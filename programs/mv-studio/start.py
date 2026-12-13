@@ -47,6 +47,19 @@ JOB_ID = re.compile(r"^[a-z0-9-]{3,80}$")
 VERSION = str(int(Path(__file__).stat().st_mtime))
 
 
+def free_job(job):
+    """Free edition: drop full-edition options the UI should already have locked (old page, failed /api/edition)."""
+    song = dict(job.get("song") or {})
+    if song.get("mode") != "new":
+        song = {"mode": "new", "genre": "ป็อปพังก์", "story": "", "lyrics": "", "seconds": 180}
+    if song.get("genre") == "เหมือนเพลงอ้างอิง":
+        song["genre"] = "ป็อปพังก์"
+    for k in ("reference", "referenceTitle", "referenceFile"):
+        song.pop(k, None)
+    style = {**(job.get("style") or {}), "cut": "slow", "grade": "none"}
+    return {**job, "song": song, "style": style, "edition": "free"}
+
+
 def read_key():
     if not ENV_FILE.exists():
         return ""
@@ -392,6 +405,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 return self.send_json({"ok": True})
             if path == "/api/jobs":
                 job = self.body_json()
+                if not PRO_FILE.exists():
+                    job = free_job(job)
                 replace_queued()  # a newer ▶ supersedes jobs nobody has picked up yet
                 job_id = new_job_id(job.get("title") or "mv")
                 d = PROJECTS / job_id

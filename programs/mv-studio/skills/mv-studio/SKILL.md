@@ -40,7 +40,9 @@ when a job starts and follow it.** This skill is only the UI ↔ Claude protocol
 
 Work in `<MVS>/projects/<id>/` (cd there so `kie.py` finds the key). Copy the
 `ai-mv-builder` scripts you need into `projects\<id>\work\`. Status helper:
-`S="py ../../tools/status.py <id>"` (relative, so a space in the install path cannot break it — always run `$S` from the job folder).
+`$S` below is shorthand for `py ../../tools/status.py <id>` — **always type it out in full, run from the job
+folder** (relative, so a space in the install path cannot break it; shell variables don't survive between
+Bash calls; and the UI finds your session by the literal text `status.py <id>` to mirror your chat).
 
 **Several jobs at once:** the newest ▶ is what the user wants — the UI shows them the job they started last.
 Several `JOB` events / queued jobs → take the NEWEST. A `JOB` arriving while you work an older job: if the older
@@ -49,7 +51,7 @@ start the new one without asking; if it already spent credits, ask in the NEW jo
 — never ask in the old job's chat, the user isn't looking there. (The UI also points a queued job to the job
 you are busy with.)
 
-0. **Claim first:** `$S claim`. If it says "already claimed", another Claude session owns the job — do nothing
+0. **Claim first:** `py ../../tools/status.py <id> claim` (exactly this form — the claim records your session by it). If it says "already claimed", another Claude session owns the job — do nothing
    (no credits, no status writes) and tell the user which session should handle it. Resuming your own job after a
    restart: the `.claimed` file exists from before — check status.json and continue only if you are sure no other
    session is working it.
@@ -57,10 +59,10 @@ you are busy with.)
    (face/outfit are URLs like `/library/uploads/x.jpg` → file `<MVS>/library/uploads/x.jpg`; `assets/…` → `ui\assets\…`),
    `scenes{mode,mood,text}, style{cut,grade,subtitles,aspect}, checkpoints{song,cast,scenes,eachVideo}, budget{capCredits}`.
 2. `$S start "<title — invent a short one if empty>" "<genre · theme · res>"`, then define tasks:
-   `$S tasks song:เพลง analyze:วิเคราะห์เพลง story:เรื่องราว cast:"นักแสดง + ตัวประกอบ" scenes:"ฉาก 4 มุม" props:พร็อพ clips:"วางคลิปทีละบรรทัด" video:"วิดีโอทีละคลิป" finish:"ประกอบ เกรดสี ซับ"`
-   (states are kept if you re-run `tasks`).
+   `$S tasks song:เพลง analyze:วิเคราะห์เพลง story:เรื่องราว cast:"นักแสดง + ตัวประกอบ" scenes:ฉาก clips:"วางคลิปทีละบรรทัด" video:"วิดีโอทีละคลิป" finish:"ประกอบ ซับ"`
+   (states are kept if you re-run `tasks`). Full edition: PRO.md's task list adds props and grading.
 3. Pressing ▶ in the UI = consent to spend up to `budget.capCredits`. Never exceed it; if a redo would, put up a
-   gate asking first. Check `py tools/kie.py credit` before/after each paid step and log credits with
+   gate asking first. Check `py ../../tools/kie.py credit` before/after each paid step and log credits with
    `$S task <key> done --credits N`.
 
 ### Pipeline (mark each task `run` → `done`, `--preview <file>` for the newest image/clip)
@@ -149,7 +151,7 @@ you are busy with.)
 - `CMD … "action":"redo_clip","clip":"c07","note":"…"` (pressed on the timeline) → edit only `clips/c07.txt`
   (and its chars/location/props) per the note, say the cost (seconds × rate) with `$S say`, rerun
   `clips.py run . c07`, then `clips.py assemble .` + finish again if the MV was already assembled.
-- `"action":"open_folder"` → `explorer.exe "<MVS>/projects/<id>"`.
+- `"action":"open_folder"` → `explorer.exe "<MVS>/projects/<id>"` with every `/` turned into `\` (Explorer ignores forward-slash paths).
 - Chat commands may carry attachments: `"files":[{"path":"D:\\…\\library\\uploads\\x.jpg","url":…,"name":…}]`
   (images, audio, video, docs the user attached or pasted). Open them from `path` (Read images to see them) and
   use them as the user intends — face/outfit/scene references, a song file, notes. Copy anything you keep using

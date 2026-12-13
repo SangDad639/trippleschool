@@ -1,9 +1,9 @@
 """Label reference sheets with code (never let the AI draw text).
 
-  py tools/sheet.py grid <grid.jpg> <out.jpg> --title "<location name>"
+  py pro/tools/sheet.py grid <grid.jpg> <out.jpg> --title "<location name>"
       A ONE-shot 2x2 location image (top-left front, top-right right, bottom-left back, bottom-right left)
       -> same image with direction labels on each quarter + title bar.
-  py tools/sheet.py states <out.jpg> <img1> <img2> [...] --labels "ก่อน|หลัง" --title "<prop name>"
+  py pro/tools/sheet.py states <out.jpg> <img1> <img2> [...] --labels "ก่อน|หลัง" --title "<prop name>"
       Prop that changes: the states side by side with arrows, in order.
 """
 import argparse

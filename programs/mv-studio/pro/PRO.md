@@ -2,6 +2,9 @@
 
 This file exists only in the paid edition. The free skills (`mv-studio`, `ai-mv-builder`) mark steps
 **[PRO]**; for each one, do the section of the same name below INSTEAD of the free version.
+Task list (replaces the free one): `$S tasks song:เพลง analyze:วิเคราะห์เพลง story:เรื่องราว cast:"นักแสดง + ตัวประกอบ" scenes:"ฉาก 4 มุม" props:พร็อพ clips:"วางคลิปทีละบรรทัด" video:"วิดีโอทีละคลิป" finish:"ประกอบ เกรดสี ซับ"`.
+Video requests are built from the reference song slice: HappyWan pacing rules and old 45-s-part builders are in
+`<MVS>/pro/craft/` (`beat_parts.py`, `lipsync_prompts.py`, `finalize.py`, `compose_locations.py`).
 Paths: pro tools `<MVS>/pro/tools/`, craft scripts + templates `<MVS>/pro/craft/`, skill `mv-breakdown`.
 Extra Python packages (installed by install.bat for the full edition): librosa, numpy, opencv-python, faster-whisper.
 
@@ -72,7 +75,7 @@ looking forward (FRONT). Top-right: camera turned 90 degrees right (RIGHT). Bott
 degrees (BACK). Bottom-right: turned 90 degrees left (LEFT). Objects at the edge of one view continue into
 the neighbouring view. FRONT shows …; RIGHT shows …; BACK shows …; LEFT shows …. Production location-scout
 photos, Sony A7S III, practical lights, no people, no text, no labels, thin black gutters."
-Label it with code: `py "<MVS>/tools/sheet.py" grid raw.jpg design/locations/<loc>.jpg --title "<ชื่อฉาก>"`
+Label it with code: `py "<MVS>/pro/tools/sheet.py" grid raw.jpg design/locations/<loc>.jpg --title "<ชื่อฉาก>"`
 and write `design/locations/<loc>.txt` = the layout in one line ("Layout: iron door FRONT, brass machine
 RIGHT, chair with cables BACK, light window LEFT; wet iron floor; light comes from the window").
 In clip text say which grid view the camera faces ("camera faces the FRONT view: iron door behind Jin").
@@ -84,7 +87,7 @@ plain mid-grey seamless backdrop, real materials, 50mm, soft key light, no text"
 `.txt` (one-line description + size). **A prop that changes** (crystal heart → black stone, clean → bloody,
 whole → broken): generate state 1, then each later state with the previous one as `image_input` ("the same
 object, now …"), combine with
-`py "<MVS>/tools/sheet.py" states design/props/<prop>.jpg s1.jpg s2.jpg --labels "ก่อน|หลัง" --title "<ชื่อ>"`
+`py "<MVS>/pro/tools/sheet.py" states design/props/<prop>.jpg s1.jpg s2.jpg --labels "ก่อน|หลัง" --title "<ชื่อ>"`
 and say in the .txt which state is left/right. Gate together with scenes when `checkpoints.scenes` is on.
 In clip text say where props start and end ("the heart rests in his LEFT palm").
 

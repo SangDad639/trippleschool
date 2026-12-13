@@ -12,13 +12,16 @@ ROOT = Path(__file__).resolve().parent
 OUT = ROOT / "build"
 TOP = "MV Studio"
 SKIP_DIRS = {"build", "projects", "library", "bin", "__pycache__", ".git"}
-SKIP_FILES = {".env", ".gitignore", ".gitattributes", "build.py"}
+SKIP_FILES = {".gitignore", ".gitattributes", "build.py"}
+SKIP_SUFFIXES = {".pyc", ".zip", ".log"}
+JUNK = {"Thumbs.db", ".DS_Store", "desktop.ini"}
 
 
 def files(include_pro):
     for p in sorted(ROOT.rglob("*")):
         rel = p.relative_to(ROOT)
-        if not p.is_file() or SKIP_DIRS & set(rel.parts) or p.name in SKIP_FILES or p.suffix == ".pyc":
+        if (not p.is_file() or SKIP_DIRS & set(rel.parts) or p.name in SKIP_FILES or p.name.startswith(".env")
+                or p.suffix in SKIP_SUFFIXES or p.name in JUNK):
             continue
         if rel.parts[0] == "pro" and not include_pro:
             continue

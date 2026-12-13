@@ -2,7 +2,8 @@
 
 1. Python packages (ตัวเต็ม adds the audio/vision ones)   2. ffmpeg (winget if missing)
 3. Skills -> ~/.claude/skills, with <MVS>/<SKILLS> replaced by this folder / the skills folder.
-   An existing skill folder is backed up to <name>.backup-<time> first.
+   An existing skill folder is moved to ~/.claude/skills-backup/<name>-<time> first (outside the folder
+   Claude Code scans, so two skills with the same name never load).
 4. Checks that Claude Code and the `py` launcher exist, then prints what to do next (Thai).
 """
 import shutil
@@ -13,9 +14,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 SKILLS_DIR = Path.home() / ".claude" / "skills"
+BACKUP_DIR = Path.home() / ".claude" / "skills-backup"
 IS_PRO = (ROOT / "pro" / "PRO.md").exists()
+PRO_REQUIREMENTS = ROOT / "pro" / "requirements.txt"
 FREE_PACKAGES = ["pillow"]
-PRO_PACKAGES = ["librosa", "numpy", "opencv-python", "faster-whisper"]
 MIN_PYTHON = (3, 10)
 
 
@@ -28,7 +30,8 @@ def have(cmd):
 
 
 def install_packages():
-    pkgs = FREE_PACKAGES + (PRO_PACKAGES if IS_PRO else [])
+    pro = PRO_REQUIREMENTS.read_text(encoding="utf-8").split() if IS_PRO and PRO_REQUIREMENTS.exists() else []
+    pkgs = FREE_PACKAGES + pro
     say(f"\n[1/4] ติดตั้งไลบรารี Python: {', '.join(pkgs)}")
     # no --upgrade: a version that is already installed stays, so other apps' pins are not broken
     r = subprocess.run([sys.executable, "-m", "pip", "install", *pkgs])
@@ -75,9 +78,13 @@ def install_skills():
             continue
         dest = SKILLS_DIR / src.name
         if dest.exists():
-            backup = SKILLS_DIR / f"{src.name}.backup-{stamp}"
-            dest.rename(backup)
-            say(f"  สำรองสกิลเดิมไว้ที่ {backup.name}")
+            BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+            backup = BACKUP_DIR / f"{src.name}-{stamp}"
+            try:
+                shutil.move(str(dest), str(backup))
+            except OSError as e:
+                sys.exit(f"ย้ายสกิลเดิม {src.name} ไม่ได้ ({e}) — ปิด Claude Code / โปรแกรมที่เปิดไฟล์นั้นอยู่ แล้วรันใหม่")
+            say(f"  สำรองสกิลเดิมไว้ที่ {backup}")
         shutil.copytree(src, dest)
         fill_placeholders(dest)
         say(f"  {src.name} ✓")

@@ -1,20 +1,18 @@
 """Clip-per-lyric-line video: plan small clips, generate each with only its own references, assemble.
 
   py tools/clips.py plan <project_dir> [--min 2.5] [--max 10] [--bars 4] [--force]
-      song/lyrics_words.json (Suno words) or reference-free song/lines.json ([{start,end,text}]) +
-      work/beatmap.json (beats, downbeats) -> clips/clips.json. One clip per sung line, instrumental
-      stretches cut every --bars bars, all cuts snapped to beats. Without beatmap.json (free edition) cuts
-      follow the sung lines and sections come from Suno's [Verse]/[Chorus] tags. Claude then fills each clip's
-      "chars", "location", "props" and writes clips/<id>.txt (shots with left/right blocking).
+      song/lyrics_words.json (Suno words) or song/lines.json ([{start,end,text}]) [+ work/beatmap.json]
+      -> clips/clips.json. One clip per sung line, instrumental stretches cut every --bars bars; sections
+      come from Suno's [Verse]/[Chorus] tags. Claude then fills each clip's "chars" and "location" and
+      writes clips/<id>.txt (with left/right blocking).
   py tools/clips.py run <project_dir> <id ...|all|todo|section:<name>> [--res 480P] [--parallel 4] [--dry]
-      Builds one HappyWan request per clip: refs = its characters, its location grid, its props (numbered
-      Image1..N automatically, with each ref's .txt description), clips/_header.txt (world + style), then
-      clips/<id>.txt. Audio = that slice of the song plus HANDLE seconds each side. Old takes go to clips/old/.
+      Builds one HappyWan request per clip: refs = its characters and its location (numbered Image1..N
+      automatically, with each ref's .txt description), clips/_header.txt, then clips/<id>.txt.
+      Audio = that slice of the song plus HANDLE seconds each side. Old takes go to clips/old/.
   py tools/clips.py assemble <project_dir> [--out final/mv_raw.mp4]
       Trims the handles, joins all clips on the song timeline and lays the original song on top.
 
-Reference files (each image may have a same-name .txt description):
-  design/cast/<name>.jpg   design/locations/<name>.jpg (4-view grid)   design/props/<name>.jpg
+Reference files (each image may have a same-name .txt description): design/cast/<name>.jpg, design/locations/<name>.jpg
 """
 import argparse
 import concurrent.futures
@@ -38,6 +36,9 @@ MAX_CALL = 45
 MAX_REFS = 10         # reference images per call
 RATE = {"480P": 10, "720P": 20, "1080P": 40}  # credits per second
 REF_DIRS = {"chars": "design/cast", "location": "design/locations", "props": "design/props"}
+IS_PRO = (Path(__file__).resolve().parent.parent / "pro" / "PRO.md").exists()
+REF_KIND = {"chars": "character", "props": "prop",
+            "location": "location (4-view grid: front / right / back / left from one spot)" if IS_PRO else "location"}
 LOCK = threading.Lock()
 
 
@@ -60,9 +61,14 @@ def duration(path):
 
 # ---------- plan ----------
 
+SECTION_WORDS = re.compile(r"^(intro|verse|pre-?\s?chorus|post-?\s?chorus|chorus|hook|refrain|bridge|break(down)?|"
+                           r"drop|build|interlude|instrumental|solo|guitar solo|outro|ending)\b", re.I)
+
+
 def section_name(tag):
-    """'[Chorus 2 - 16 bars, explosive]' -> 'Chorus 2'."""
-    return re.split(r"\s+-\s+|,|:", tag, maxsplit=1)[0].strip()
+    """'[Chorus 2 - 16 bars, explosive]' -> 'Chorus 2'; style-only tags like '[Whisper]' -> '' (keep the section)."""
+    name = re.split(r"\s+-\s+|,|:", tag, maxsplit=1)[0].strip()
+    return name if SECTION_WORDS.match(name) else ""
 
 
 def lines_from_words(words):
@@ -167,7 +173,7 @@ def plan(a):
     if lines:
         t = snap(lines[-1]["end"] + bar / 4, beats)
         if t - cuts[-1][0] >= a.min and total - t >= a.min:
-            cuts.append((t, "inst", "", ""))
+            cuts.append((t, "inst", "", "Outro"))
     t = cuts[-1][0] + a.bars * bar if cuts[-1][1] == "inst" else cuts[-1][0] + a.max
     while t < total - a.min:
         t = snap(t, downs, tol=bar / 2)
@@ -215,8 +221,7 @@ def refs_for(d, clip):
             if not p:
                 sys.exit(f"{clip['id']}: missing {REF_DIRS[key]}/{name}.jpg")
             txt = p.with_suffix(".txt")
-            kind = {"chars": "character", "location": "location (4-view grid: front / right / back / left from one spot)",
-                    "props": "prop"}[key]
+            kind = REF_KIND[key]
             out.append((p, kind, name, txt.read_text(encoding="utf-8").strip() if txt.exists() else ""))
     if len(out) > MAX_REFS:
         sys.exit(f"{clip['id']}: {len(out)} reference images (max {MAX_REFS})")
