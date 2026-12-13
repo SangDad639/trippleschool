@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 import { toast } from 'sonner';
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { api } from '@/lib/api';
+import { PAYMENT_ACCOUNT } from '@/lib/paymentAccount';
 import { PRICING, VAT_RATE, perMonthOfYearly } from '@/lib/pricing';
 
 /** ยอดที่เซิร์ฟเวอร์รับได้ — แนบมากับ INVALID_AMOUNT (ราคาเปลี่ยนตามเวลาได้ ไม่มีช่วงรับราคาเก่า) */
@@ -128,9 +129,9 @@ const SubscriptionTransferV2 = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const BANK_ACCOUNT = '231-3-08816-5';
-  const BANK_NAME = l('ธนาคารกสิกรไทย', 'Kasikorn Bank (KBank)');
-  const ACCOUNT_NAME = l('บจก. ทริปเปิล สปาร์ค เทค', 'Triple Spark Tech Co., Ltd.');
+  const BANK_ACCOUNT = PAYMENT_ACCOUNT.accountNo;
+  const BANK_NAME = l(PAYMENT_ACCOUNT.bankTh, PAYMENT_ACCOUNT.bankEn);
+  const ACCOUNT_NAME = l(PAYMENT_ACCOUNT.nameTh, PAYMENT_ACCOUNT.nameEn);
 
   const handleCopy = (text: string, label: string) => {
     navigator.clipboard.writeText(text);

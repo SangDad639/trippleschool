@@ -4,6 +4,22 @@ import type { PlanPriceSchedule } from '@/types/pricing';
 import type { PromoMeta, PromoAdmin, PromoInput, PromoSettings, PromoSettingsInput } from '@/types/promo';
 import type { AutoChaptersResult, LessonChaptersStatus } from '@/types/lesson';
 
+/** GET /api/mvstudio/product — server/src/services/mvstudioAccess.ts shapeMvStudioProduct */
+export interface MvStudioProduct {
+  courseId: number;
+  slug: string;
+  name: string;
+  price: number;
+  discountPrice: number | null;
+  isFree: boolean;
+  autoApprove: boolean;
+  loggedIn: boolean;
+  /** มีตัวเต็มแล้ว (ซื้อแล้ว / สมาชิกรายปี / แอดมิน) */
+  owned: boolean;
+  edition: 'free' | 'full' | null;
+  enrollment: { status: string; paid_amount: number | null; refcode: string | null; rejection_reason: string | null } | null;
+}
+
 class ApiClient {
   private token: string | null = null;
   private _cachedApiUrl: string | null = null;
@@ -240,6 +256,11 @@ class ApiClient {
 
   async getCurrentUser() {
     return this.request('/api/auth/me');
+  }
+
+  /** การ์ดซื้อ MV Studio ตัวเต็มในหน้า /programs/mv-studio — ราคา + สถานะของคนที่ดูอยู่ (ไม่ล็อกอินก็เรียกได้) */
+  async getMvStudioProduct(): Promise<MvStudioProduct> {
+    return this.request('/api/mvstudio/product', {}, 1);
   }
 
   /**

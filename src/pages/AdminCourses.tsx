@@ -124,7 +124,8 @@ interface Course {
   enrollment_count: number;
   price: number;
   discount_price: number | null;
-  content_type?: 'course' | 'tip';
+  /** 081: 'program' = สินค้าโปรแกรม (เช่น MV Studio ตัวเต็ม) ขายที่หน้า /programs ไม่โผล่เป็นคอร์ส */
+  content_type?: 'course' | 'tip' | 'program';
   learning_outcomes?: string[];
   requirements?: string[];
   /** HTML สำหรับแท็บ "พื้นฐานสำหรับผู้เริ่มต้น" บนหน้ารายละเอียดคอร์ส */
@@ -204,7 +205,7 @@ const initialCourseForm = {
   display_order: 0,
   price: 0,
   discount_price: null as number | null,
-  content_type: 'course' as 'course' | 'tip',
+  content_type: 'course' as 'course' | 'tip' | 'program',
   tag_id: null as number | null,
   tip_tag_id: null as number | null,
   learning_outcomes: [] as string[],
@@ -670,7 +671,7 @@ const AdminCourses = () => {
         display_order: course.display_order || 0,
         price: course.price || 0,
         discount_price: course.discount_price,
-        content_type: course.content_type === 'tip' ? 'tip' : 'course',
+        content_type: course.content_type === 'tip' || course.content_type === 'program' ? course.content_type : 'course',
         tag_id: course.tag_id ?? null,
         tip_tag_id: course.tip_tag_id ?? null,
         learning_outcomes: Array.isArray(course.learning_outcomes) ? course.learning_outcomes : [],
@@ -1444,7 +1445,7 @@ const AdminCourses = () => {
     courses.find((c) => c.is_billboard && c.is_active && Number(c.lesson_count) > 0) ?? null;
   const autoBillboard =
     [...courses]
-      .filter((c) => c.is_active && c.content_type !== 'tip' && Number(c.lesson_count) > 0)
+      .filter((c) => c.is_active && c.content_type !== 'tip' && c.content_type !== 'program' && Number(c.lesson_count) > 0)
       .sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime())[0] ?? null;
   const billboardId = (pinnedBillboard ?? autoBillboard)?.id ?? null;
   // HTML อาจยาวถึง 256 KiB — ไม่ sanitize ทุกครั้งที่พิมพ์ถ้ายังไม่ได้เปิด preview
@@ -1587,6 +1588,9 @@ const AdminCourses = () => {
                         )}
                         {course.content_type === 'tip' && (
                           <Badge className="bg-sky-500/15 text-sky-400 border border-sky-500/30">💡 Tip</Badge>
+                        )}
+                        {course.content_type === 'program' && (
+                          <Badge className="bg-fuchsia-500/15 text-fuchsia-300 border border-fuchsia-500/30" title="สินค้าโปรแกรม — ขายที่หน้า Program ไม่โผล่เป็นคอร์ส">🖥️ Program</Badge>
                         )}
                         {course.is_free && (
                           <Badge className="bg-green-500/15 text-green-400 border border-green-500/30">🆓 ฟรี</Badge>
@@ -2215,7 +2219,16 @@ const AdminCourses = () => {
                 <Label>ประเภทคอนเทนต์</Label>
                 <Select
                   value={courseForm.content_type}
-                  onValueChange={(value) => setCourseForm({ ...courseForm, content_type: value === 'tip' ? 'tip' : 'course', tip_tag_id: value === 'tip' ? courseForm.tip_tag_id : null })}
+                  onValueChange={(value) => {
+                    const nextType = value === 'tip' || value === 'program' ? value : 'course';
+                    setCourseForm({
+                      ...courseForm,
+                      content_type: nextType,
+                      tip_tag_id: nextType === 'tip' ? courseForm.tip_tag_id : null,
+                      // โปรแกรมไม่อยู่ในเมนู Course บน header — server ล้าง tag ให้อยู่แล้ว
+                      tag_id: nextType === 'program' ? null : courseForm.tag_id,
+                    });
+                  }}
                 >
                   <SelectTrigger>
                     <SelectValue />
@@ -2223,8 +2236,15 @@ const AdminCourses = () => {
                   <SelectContent>
                     <SelectItem value="course">📚 Course — คอร์สหลายตอน (แสดงในเมนู Course)</SelectItem>
                     <SelectItem value="tip">💡 Tip — ตอนเดียวจบ (แสดงในเมนู Tip)</SelectItem>
+                    <SelectItem value="program">🖥️ Program — สินค้าโปรแกรม (ขายที่หน้า Program · ไม่โผล่เป็นคอร์ส)</SelectItem>
                   </SelectContent>
                 </Select>
+                {courseForm.content_type === 'program' && (
+                  <p className="text-xs text-sky-300/90 mt-1.5">
+                    🖥️ ซ่อนจากแคตตาล็อก/หน้าแรก/คอร์สของฉัน · ลูกค้าซื้อที่หน้าโปรแกรม (MV Studio ใช้ slug = MVSTUDIO_COURSE_SLUG ค่าเริ่มต้น mv-studio)
+                    · การซื้อ สลิป อนุมัติ ค่าคอม ทำงานเหมือนคอร์สทุกอย่าง
+                  </p>
+                )}
               </div>
               <div>
                 <Label>

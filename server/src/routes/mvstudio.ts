@@ -2,7 +2,7 @@ import express, { Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
 import { body, validationResult } from 'express-validator';
 import pool from '../db.js';
-import { authenticate, AuthRequest, JWT_SECRET } from '../middleware/auth.js';
+import { authenticate, AuthRequest, JWT_SECRET, optionalAuth } from '../middleware/auth.js';
 import { rateLimit } from '../middleware/rateLimit.js';
 import { getObjectBuffer, getSignedFileUrl } from '../utils/s3.js';
 import { desktopVersionHandler, type DesktopVersionDeps } from './desktopVersion.js';
@@ -21,6 +21,9 @@ import {
   MVSTUDIO_PRO_CHANNEL,
   MVSTUDIO_USER_COLUMNS,
   buildMvStudioUser,
+  loadMvStudioEnrollment,
+  loadMvStudioProduct,
+  shapeMvStudioProduct,
   mvstudioEdition,
   type MvStudioUserRow,
 } from '../services/mvstudioAccess.js';
@@ -45,6 +48,7 @@ import {
 //   GET  /version/app  Bearer                        → feed อัปเดตตัวแอป · S3 mvstudio/app/manifest.json (ทุกบัญชี)
 //   GET  /version/pro  Bearer                        → feed pro pack · S3 mvstudio/pro/manifest.json
 //                                                      · ยังไม่ซื้อ → 403 NOT_PURCHASED
+//   GET  /product      (ล็อกอินหรือไม่ก็ได้)          → ราคา/สถานะซื้อ MV Studio ตัวเต็ม ให้การ์ดซื้อในหน้า /programs/mv-studio
 //   รูปแบบ manifest / การ presign ดู routes/desktopVersion.ts
 //
 //   ไม่มี register/forgot ที่นี่ — สมัครที่เว็บ school (/register) หรือกดปุ่ม Google ในแอป
@@ -202,6 +206,35 @@ export function mvstudioHandlers(db: Db, deps: MvStudioDeps) {
     }
   }
 
+  /**
+   * การ์ด "ปลดล็อกตัวเต็ม" ในหน้า /programs/mv-studio — ราคา + สถานะของคนที่ดูอยู่ (ไม่ล็อกอินก็เรียกได้)
+   * owned ใช้กติกาเดียวกับแอป (mvstudioEdition: แอดมิน / ซื้อแล้ว / สมาชิกรายปี) · token ตาย/บัญชีหาย = มองเป็นคนไม่ล็อกอิน
+   */
+  async function product(req: AuthRequest, res: Response) {
+    try {
+      const item = await loadMvStudioProduct(db);
+      if (!item) {
+        return res.status(404).json({ error: 'ยังไม่เปิดขาย MV Studio ตัวเต็ม', code: 'NOT_CONFIGURED' });
+      }
+      let viewer: Parameters<typeof shapeMvStudioProduct>[1] = null;
+      if (req.userId) {
+        const found = await db.query(USER_BY_ID, [req.userId]);
+        const user = found.rows[0] as UserRow | undefined;
+        if (user) {
+          viewer = {
+            edition: await mvstudioEdition(db, user),
+            enrollment: await loadMvStudioEnrollment(db, user.id, item.id),
+          };
+        }
+      }
+      res.set('Cache-Control', 'no-store');
+      return res.json(shapeMvStudioProduct(item, viewer));
+    } catch (error) {
+      console.error('[mvstudio] product error:', error);
+      return res.status(500).json({ error: 'Server error' });
+    }
+  }
+
   /** ตัวแอป: บัญชีไหนก็อัปเดตได้ (ตัวติดตั้งเป็นของสาธารณะอยู่แล้ว) */
   async function versionApp(req: AuthRequest, res: Response) {
     return appFeed(req, res);
@@ -225,7 +258,7 @@ export function mvstudioHandlers(db: Db, deps: MvStudioDeps) {
     }
   }
 
-  return { login, google, me, refresh, logout, versionApp, versionPro };
+  return { login, google, me, refresh, logout, versionApp, versionPro, product };
 }
 
 const router = express.Router();
@@ -262,6 +295,8 @@ router.get('/auth/me', authenticate, handlers.me);
 router.post('/auth/refresh', authenticate, handlers.refresh);
 router.post('/auth/logout', authenticate, handlers.logout);
 router.get('/version/app', authenticate, handlers.versionApp);
+// หน้าเว็บ /programs/mv-studio: ราคา + สถานะซื้อของคนที่ดูอยู่ (ไม่ล็อกอินก็ได้)
+router.get('/product', optionalAuth, handlers.product);
 router.get('/version/pro', authenticate, handlers.versionPro);
 
 export default router;

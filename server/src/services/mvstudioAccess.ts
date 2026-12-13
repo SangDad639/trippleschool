@@ -87,3 +87,66 @@ export function shapeMvStudioUser(row: MvStudioUserRow, edition: MvStudioEdition
 export async function buildMvStudioUser(db: Db, row: MvStudioUserRow) {
   return shapeMvStudioUser(row, await mvstudioEdition(db, row));
 }
+
+// ---- สินค้า "MV Studio ตัวเต็ม" สำหรับการ์ดซื้อในหน้า /programs/mv-studio (GET /api/mvstudio/product) ----------
+//   แถว courses slug = MVSTUDIO_COURSE_SLUG (content_type 'program' · migration 081) — ซื้อผ่าน
+//   POST /api/enrollments/:courseId/enroll ตัวเดียวกับคอร์ส (สลิป + Thunder auto-approve + ค่าคอม)
+
+export interface MvStudioProductRow {
+  id: number;
+  slug: string;
+  name: string;
+  price: number | string | null;
+  discount_price: number | string | null;
+  is_free: boolean | null;
+  auto_approve_slip: boolean | null;
+}
+
+/** แถวสินค้าที่เปิดขายอยู่ — null = ยังไม่ได้สร้าง/ปิดขาย */
+export async function loadMvStudioProduct(db: Db, slug: string = mvstudioCourseSlug()): Promise<MvStudioProductRow | null> {
+  const r = await db.query(
+    `SELECT id, slug, name, price, discount_price, is_free, auto_approve_slip
+       FROM courses WHERE slug = $1 AND is_active = true`,
+    [slug]
+  );
+  return (r.rows[0] as MvStudioProductRow | undefined) ?? null;
+}
+
+/** คำสั่งซื้อของบัญชีนี้ (ถ้ามี) — การ์ดใช้บอกสถานะ "รอตรวจสลิป" / "ถูกปฏิเสธ" และ prefill โค้ด/ยอดเดิมตอนส่งใหม่ */
+export async function loadMvStudioEnrollment(db: Db, userId: number, courseId: number) {
+  const r = await db.query(
+    `SELECT status, paid_amount, refcode, rejection_reason
+       FROM course_enrollments WHERE user_id = $1 AND course_id = $2`,
+    [userId, courseId]
+  );
+  const row = r.rows[0];
+  if (!row) return null;
+  return {
+    status: String(row.status),
+    paid_amount: row.paid_amount != null ? Number(row.paid_amount) : null,
+    refcode: (row.refcode as string | null) ?? null,
+    rejection_reason: (row.rejection_reason as string | null) ?? null,
+  };
+}
+
+const num = (v: number | string | null): number | null => (v == null ? null : Number(v));
+
+/** body ของ /product — ไม่ล็อกอิน: owned=false, edition=null, enrollment=null */
+export function shapeMvStudioProduct(
+  product: MvStudioProductRow,
+  viewer: { edition: MvStudioEdition; enrollment: Awaited<ReturnType<typeof loadMvStudioEnrollment>> } | null
+) {
+  return {
+    courseId: product.id,
+    slug: product.slug,
+    name: product.name,
+    price: num(product.price) ?? 0,
+    discountPrice: num(product.discount_price),
+    isFree: product.is_free === true,
+    autoApprove: product.auto_approve_slip === true,
+    loggedIn: viewer != null,
+    owned: viewer?.edition === 'full',
+    edition: viewer?.edition ?? null,
+    enrollment: viewer?.enrollment ?? null,
+  };
+}

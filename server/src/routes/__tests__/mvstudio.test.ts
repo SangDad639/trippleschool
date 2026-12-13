@@ -43,6 +43,10 @@ interface State {
   enrollments?: Enrollment[];
   /** แถวที่ services/membership.getMembership อ่าน (users.subscription_expires_at + subscriptions.plan_type) */
   membership?: Membership;
+  /** แถว courses ของสินค้า MV Studio ตัวเต็ม (GET /product) */
+  product?: Record<string, unknown> | null;
+  /** คำสั่งซื้อของบัญชีนี้ (GET /product) */
+  order?: Record<string, unknown> | null;
 }
 
 function fakeDb(state: State) {
@@ -65,6 +69,12 @@ function fakeDb(state: State) {
           e.user_id === params[0] && e.slug === params[1] && e.status === 'approved'
           && (e.source ?? 'purchase') !== 'subscription');
         return { rows: hit ? [{ '?column?': 1 }] : [] };
+      }
+      if (sql.includes('FROM courses WHERE slug')) {
+        return { rows: state.product && state.product.slug === params[0] ? [{ ...state.product }] : [] };
+      }
+      if (sql.includes('FROM course_enrollments WHERE user_id')) {
+        return { rows: state.order ? [{ ...state.order }] : [] };
       }
       if (sql.includes('FROM users u')) {
         // services/membership.getMembership
@@ -620,4 +630,89 @@ test('takeVerifySlot: เกิน 10 ครั้ง/10 นาที ต่อ�
   assert.equal(takeVerifySlot(42, t0), false);
   assert.equal(takeVerifySlot(43, t0), true);
   assert.equal(takeVerifySlot(42, t0 + 10 * 60 * 1000), true);
+});
+
+// ---- GET /product (การ์ดซื้อตัวเต็มในหน้า /programs/mv-studio) -------------------------------------
+
+const PRODUCT = {
+  id: 9, slug: SLUG, name: 'MV Studio ตัวเต็ม', price: '1290.00', discount_price: '990.00', is_free: false, auto_approve_slip: true,
+};
+
+test('product: ไม่ล็อกอิน → ราคา + autoApprove · owned false · edition/enrollment null', async () => {
+  const { h, calls } = handlers({ product: PRODUCT });
+  const r = res();
+  await h.product(req(), r.res);
+  assert.equal(r.state.statusCode, 200);
+  assert.deepEqual(r.state.body, {
+    courseId: 9, slug: SLUG, name: 'MV Studio ตัวเต็ม', price: 1290, discountPrice: 990, isFree: false,
+    autoApprove: true, loggedIn: false, owned: false, edition: null, enrollment: null,
+  });
+  assert.equal(r.state.headers['Cache-Control'], 'no-store');
+  assert.ok(!calls.some((c) => /FROM users/.test(c.sql)), 'ไม่ล็อกอินไม่ต้องอ่านบัญชี');
+});
+
+test('product: ล็อกอิน + มีสลิปรอตรวจ → owned false พร้อมสถานะ pending และยอดเดิม', async () => {
+  const { h } = handlers({
+    user: user(), product: PRODUCT,
+    order: { status: 'pending', paid_amount: '891.00', refcode: 'abc', rejection_reason: null },
+  });
+  const r = res();
+  await h.product(req({}, {}, 42), r.res);
+  const body = r.state.body as { owned: boolean; edition: string; loggedIn: boolean; enrollment: unknown };
+  assert.equal(body.loggedIn, true);
+  assert.equal(body.owned, false);
+  assert.equal(body.edition, 'free');
+  assert.deepEqual(body.enrollment, { status: 'pending', paid_amount: 891, refcode: 'abc', rejection_reason: null });
+});
+
+test('product: ซื้อแล้ว / สมาชิกรายปี / แอดมิน → owned true (กติกาเดียวกับแอป)', async () => {
+  for (const state of [
+    { user: user(), product: PRODUCT, enrollments: [{ user_id: 42, slug: SLUG, status: 'approved' }] },
+    { user: user(), product: PRODUCT, membership: { expires: FUTURE, plan_type: 'yearly', plan_days: 365 } },
+    { user: user({ is_admin: true }), product: PRODUCT },
+  ]) {
+    const { h } = handlers(state);
+    const r = res();
+    await h.product(req({}, {}, 42), r.res);
+    const body = r.state.body as { owned: boolean; edition: string };
+    assert.equal(body.owned, true);
+    assert.equal(body.edition, 'full');
+  }
+});
+
+test('product: สมาชิกรายเดือน → owned false', async () => {
+  const { h } = handlers({ user: user(), product: PRODUCT, membership: { expires: FUTURE, plan_type: 'monthly', plan_days: 30 } });
+  const r = res();
+  await h.product(req({}, {}, 42), r.res);
+  assert.equal((r.state.body as { owned: boolean }).owned, false);
+});
+
+test('product: ยังไม่มีแถวสินค้า/ปิดขาย → 404 NOT_CONFIGURED', async () => {
+  const { h } = handlers({ product: null });
+  const r = res();
+  await h.product(req(), r.res);
+  assert.equal(r.state.statusCode, 404);
+  assert.equal((r.state.body as { code: string }).code, 'NOT_CONFIGURED');
+});
+
+test('product: token ของบัญชีที่ถูกลบไปแล้ว → ตอบแบบคนไม่ล็อกอิน (ไม่ 401)', async () => {
+  const { h } = handlers({ user: undefined, product: PRODUCT });
+  const r = res();
+  await h.product(req({}, {}, 42), r.res);
+  assert.equal(r.state.statusCode, 200);
+  assert.equal((r.state.body as { loggedIn: boolean }).loggedIn, false);
+});
+
+// ---- สินค้าโปรแกรม (content_type 'program' · migration 081) ---------------------------------------
+
+test('programProducts: SQL กรองโปรแกรมออก · แถวโปรแกรมเปิดเป็นคอร์สได้ 404 พร้อม program_slug', async () => {
+  const { notProgramSql, isProgramRow, programNotCourseBody, programPageSlugFor } = await import('../../services/programProducts.js');
+  assert.equal(notProgramSql('c'), "c.content_type <> 'program'");
+  assert.equal(isProgramRow({ content_type: 'program' }), true);
+  assert.equal(isProgramRow({ content_type: 'course' }), false);
+  assert.equal(isProgramRow(null), false);
+  assert.deepEqual(programNotCourseBody(SLUG), { error: 'รายการนี้เป็นโปรแกรม ไม่ใช่คอร์ส', code: 'PROGRAM_PRODUCT', program_slug: 'mv-studio' });
+  // slug คอร์สถูกตั้งผ่าน env เป็นค่าอื่น → ยังพาไปหน้า mv-studio
+  assert.equal(programPageSlugFor('mvs-full', { MVSTUDIO_COURSE_SLUG: 'mvs-full' }), 'mv-studio');
+  assert.equal(programPageSlugFor('other-program', {}), 'other-program');
 });

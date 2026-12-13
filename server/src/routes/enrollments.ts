@@ -15,6 +15,7 @@ import { createAffiliateCommission } from '../services/stripeService.js';
 import { checkCheckoutCode, bindReferrerIfEmpty, applyRefDiscount } from '../services/refcode.js';
 import { cancelCommissionsBySource } from '../services/affiliateRules.js';
 import { healEnrollment, validLessonIds } from '../services/lessonRefs.js';
+import { notProgramSql } from '../services/programProducts.js';
 import { tryAutoApproveCourseSlip } from '../services/courseSlipAutoApprove.js';
 import { verifySlipImage } from '../utils/thunderApi.js';
 
@@ -284,6 +285,8 @@ router.get('/mine', authenticate, async (req: AuthRequest, res: Response) => {
       JOIN courses c ON e.course_id = c.id
       LEFT JOIN lessons ll ON ll.id = e.last_lesson_id AND ll.course_id = e.course_id AND ll.is_active = true
       WHERE e.user_id = $1
+        -- 081: สินค้าโปรแกรม (MV Studio ตัวเต็ม) ไม่ใช่คอร์ส — ไม่โผล่ใน "คอร์สของฉัน" / "เรียนต่อ"
+        AND ${notProgramSql('c')}
     `;
     const params: any[] = [userId];
     if (status) { query += ` AND e.status = $2`; params.push(status); }

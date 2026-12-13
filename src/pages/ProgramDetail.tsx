@@ -4,6 +4,7 @@ import PublicHeader from '@/components/PublicHeader';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import ProgramVideoSection from '@/components/programs/ProgramVideoSection';
+import MvStudioPurchaseCard from '@/components/programs/MvStudioPurchaseCard';
 import { getProgram, isDirectFileUrl } from '@/components/programs/programsData';
 import { useAuth } from '@/contexts/AuthContext';
 import { Crown, Gift, ArrowRight, ArrowLeft, CheckCircle2, Download, Pencil, Cpu, ListChecks, Info } from 'lucide-react';
@@ -187,8 +188,11 @@ const ProgramDetail = () => {
             </div>
           </div>
 
-          {/* แถบล่าง: สมาชิก = ชวนสมัคร · course = ชวนดูคอร์ส (โปรแกรมฟรี) · specs = ชวนเช็กสเปกก่อนโหลด */}
-          {footer === 'member' ? (
+          {/* แถบล่าง: สมาชิก = ชวนสมัคร · course = ชวนดูคอร์ส (โปรแกรมฟรี) · specs = ชวนเช็กสเปกก่อนโหลด · purchase = ซื้อตัวเต็ม */}
+          {footer === 'purchase' ? (
+            // ซื้อตัวเต็มในหน้านี้ (ตอนนี้มีเฉพาะ MV Studio — สินค้าคือคอร์สชนิด 'program' ที่ไม่โผล่ในแคตตาล็อก)
+            <MvStudioPurchaseCard />
+          ) : footer === 'member' ? (
             <div className="border-t border-gray-800 bg-[#FFB300]/5 px-6 py-4 flex flex-col sm:flex-row items-center gap-3" data-testid="program-footer-member">
               <p className="flex-1 text-sm text-yellow-200/90 text-center sm:text-left">
                 <Crown className="inline h-4 w-4 mr-1.5 text-[#FFB300]" />
