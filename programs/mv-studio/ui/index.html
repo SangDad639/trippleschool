@@ -375,6 +375,20 @@
     .slots { min-height: 200px; }
     .hero-steps { grid-template-columns: repeat(2, 1fr); }
   }
+  /* free edition: full-edition options stay visible but locked — a click opens the buy page */
+  .locked { position: relative; }
+  .locked > :not(.pro-badge) { opacity: .45; transition: opacity .15s; }
+  .locked:hover > :not(.pro-badge) { opacity: .75; }
+  .seg button.locked { color: var(--ink-3, #777); }
+  body.free .pro-only { display: none; }
+  .locked::after { content: ""; position: absolute; inset: 0; cursor: pointer; z-index: 2; }
+  .pro-badge { position: absolute; top: 5px; right: 6px; z-index: 3; pointer-events: none; white-space: nowrap; font-size: 10px; font-weight: 600; line-height: 1.6; padding: 0 6px; border-radius: 6px; background: var(--accent); color: var(--accent-ink); }
+  .opt span.pro-badge { font-size: 10px; color: var(--accent-ink); }
+  .seg .pro-badge { top: -9px; right: -6px; }
+  .pro-wrap { display: flex; flex-direction: column; gap: 8px; }
+  .pill.buy { display: none; border-color: var(--accent); color: var(--accent); cursor: pointer; }
+  .pill.buy:hover { background: var(--accent-soft); }
+  body.free .pill.buy { display: inline-flex; }
 </style>
 </head>
 <body>
@@ -382,6 +396,7 @@
 <header class="top">
   <span class="brand" onclick="go(0)"><i>▶</i>MV Studio</span>
   <span class="sp"></span>
+  <span class="pill buy" onclick="openBuy()">🔒 ตัวฟรี · ปลดล็อกตัวเต็ม</span>
   <span class="pill">💰 ใช้ไปแล้ว <b id="usedTxt">0</b> บาท</span>
   <span class="pill" id="creditPill">🔑 <b>ยังไม่เชื่อมต่อ KIE</b></span>
 </header>
@@ -449,7 +464,7 @@
 <!-- 3 SONG -->
 <section class="page" id="s3">
   <div class="head"><div><h2>เพลง</h2><p>ให้ AI แต่งเพลงใหม่ หรือใช้เพลงที่มีอยู่แล้ว</p></div>
-    <div class="seg" id="songMode"><button class="on" data-v="new">สร้างเพลงใหม่</button><button data-v="have">มีเพลงแล้ว</button></div></div>
+    <div class="seg" id="songMode"><button class="on" data-v="new">สร้างเพลงใหม่</button><button data-v="have" data-pro>มีเพลงแล้ว</button></div></div>
   <div class="body" id="songNew" style="grid-template-columns: 1.15fr 1fr">
     <div class="card">
       <h3>แนวเพลง</h3>
@@ -465,9 +480,11 @@
         <div><div class="lbl">ความยาว</div><div class="row" style="gap:6px"><div class="seg" id="lenSeg"><button data-s="60">1 นาที</button><button data-s="120">2 นาที</button><button class="on" data-s="180">3 นาที</button><button data-s="custom">กำหนดเอง</button></div>
           <input class="field" id="lenCustom" type="number" min="30" max="480" step="5" placeholder="วินาที" style="width:84px;display:none"></div></div>
       </div>
+      <div class="pro-wrap" data-pro>
       <span class="lbl">เพลงอ้างอิงแนว <span class="hint">· ไม่บังคับ</span></span>
       <div class="row"><input class="field" id="refLink" placeholder="วางลิงก์ YouTube / TikTok / Facebook / Spotify · ใส่อย่างเดียวก็ได้"><button class="btn btn-sm" onclick="openPicker('ref')" title="ใช้ไฟล์เพลงหรือ MV ในเครื่องเป็นอ้างอิง">🎬 ไฟล์</button><input type="file" id="refFile" accept="audio/*,video/*" hidden></div>
       <span class="hint" id="refInfo">ระบบอ่านชื่อเพลงจากลิงก์ แล้วแต่งเพลงใหม่แนวเดียวกัน · ทำนองและเนื้อเป็นของใหม่</span>
+      </div>
       <span class="lbl">เนื้อเพลงเขียนเอง <span class="hint">· เว้นว่างให้ AI แต่ง</span></span>
       <textarea class="field" id="songLyrics" rows="3" style="flex:1;min-height:52px" placeholder="วางเนื้อเพลงที่นี่"></textarea>
     </div>
@@ -524,7 +541,7 @@
 
 <!-- 6 STYLE -->
 <section class="page" id="s6">
-  <div class="head"><div><h2>สไตล์ตัดต่อ</h2><p>ตั้งค่าที่นิยมไว้ให้แล้ว · ทุกคัตลงตรงจังหวะกลอง</p></div></div>
+  <div class="head"><div><h2>สไตล์ตัดต่อ</h2><p>ตั้งค่าที่นิยมไว้ให้แล้ว<span class="pro-only"> · ทุกคัตลงตรงจังหวะกลอง</span></p></div></div>
   <div class="body" style="grid-template-rows: auto 1fr auto">
     <div class="card"><h3>ความเร็วการตัด</h3><div class="opts" id="cuts" style="grid-template-columns: repeat(3, 1fr)"></div></div>
     <div class="card"><h3>โทนสี</h3><div class="opts" id="grades" style="grid-template-columns: repeat(4, 1fr)"></div></div>
@@ -775,7 +792,7 @@ function optCards(el, items, key, onPick) {
     const img = o.img !== undefined;
     const media = img ? (o.img ? `<img src="${o.img}" class="${o.imgCls || ""}" alt="">` : `<div class="ph" style="background:${o.phBg}">${o.em}</div>`) : o.em ? `<span class="em">${o.em}</span>` : "";
     const tag = o.tag ? `<span class="tag ${o.tag === "แนะนำ" ? "" : "gray"}">${o.tag}</span>` : "";
-    return `<button class="opt ${img ? "img-opt" : ""} ${state[key] === o.v ? "on" : ""}" data-v="${o.v}">${media}<span class="tx"><b>${o.t}</b><span>${o.d}</span>${o.priceTxt ? `<span class="price">${o.priceTxt}</span>` : ""}</span>${tag}</button>`;
+    return `<button class="opt ${img ? "img-opt" : ""} ${state[key] === o.v ? "on" : ""}" data-v="${o.v}"${o.pro ? " data-pro" : ""}>${media}<span class="tx"><b>${o.t}</b><span>${o.d}</span>${o.priceTxt ? `<span class="price">${o.priceTxt}</span>` : ""}</span>${tag}</button>`;
   }).join("");
   el.querySelectorAll(".opt").forEach((b) => b.onclick = () => {
     state[key] = b.dataset.v;
@@ -1273,7 +1290,7 @@ MODELS.video.forEach((m) => {
   card.appendChild(seg);
 });
 optCards($("#genres"), [
-  { v: "ref", t: "เหมือนเพลงอ้างอิง", d: "ใช้แนวจากลิงก์หรือไฟล์ที่ใส่", em: "🔗" },
+  { v: "ref", t: "เหมือนเพลงอ้างอิง", d: "ใช้แนวจากลิงก์หรือไฟล์ที่ใส่", em: "🔗", pro: true },
   { v: "ป็อปพังก์", t: "ป็อปพังก์", d: "กีตาร์แตก ร้องกวน ๆ", em: "🎸" }, { v: "ร็อก", t: "ร็อก", d: "หนัก แน่น ดุดัน", em: "🤘" },
   { v: "บัลลาด", t: "ป็อปบัลลาด", d: "ช้า ซึ้ง เปียโน", em: "🎹" }, { v: "EDM", t: "EDM", d: "ดรอปหนัก ปาร์ตี้", em: "🎧" },
   { v: "ฮิปฮอป", t: "ฮิปฮอป / แร็ป", d: "บีตหนัก ฟลอว์เท่", em: "🎤" }, { v: "ลูกทุ่ง", t: "ลูกทุ่ง", d: "พิณ แคน สนุก", em: "🪕" },
@@ -1288,16 +1305,37 @@ $("#sceneIdeas").innerHTML = ["ปราสาทโกธิกกลางฝ�
 $("#sceneIdeas").querySelectorAll("button").forEach((b) => b.onclick = () => { const ta = $("#sceneText"); ta.value = (ta.value.trim() ? ta.value.trim() + "\n" : "") + b.dataset.t; });
 optCards($("#cuts"), [
   { v: "slow", t: "ช้า", d: "ช็อตยาว เน้นเล่าเรื่อง", em: "🐢" },
-  { v: "normal", t: "ปกติ", d: "เร็วขึ้นตอนฮุก · แนะนำ", em: "🎬" },
-  { v: "fast", t: "เร็วสุด", d: "ตัดทุกห้อง ดุดัน", em: "⚡" },
+  { v: "normal", t: "ปกติ", d: "เร็วขึ้นตอนฮุก · แนะนำ", em: "🎬", pro: true },
+  { v: "fast", t: "เร็วสุด", d: "ตัดทุกห้อง ดุดัน", em: "⚡", pro: true },
 ], "cut");
 optCards($("#grades"), [
-  { v: "teal", t: "Teal-Orange หม่น", d: "เงาเขียวอมฟ้า ผิวอุ่น · แนะนำ", img: "assets/duel.jpg" },
+  { v: "teal", t: "Teal-Orange หม่น", d: "เงาเขียวอมฟ้า ผิวอุ่น · แนะนำ", img: "assets/duel.jpg", pro: true },
   { v: "none", t: "ไม่เกรด", d: "สีธรรมชาติจาก AI", img: "assets/grade_none.jpg" },
-  { v: "warm", t: "อบอุ่นฟิล์ม", d: "ส้มทอง นุ่ม", img: "assets/grade_none.jpg", imgCls: "g-warm" },
-  { v: "bw", t: "ขาวดำ", d: "คอนทราสต์สูง", img: "assets/grade_none.jpg", imgCls: "g-bw" },
+  { v: "warm", t: "อบอุ่นฟิล์ม", d: "ส้มทอง นุ่ม", img: "assets/grade_none.jpg", imgCls: "g-warm", pro: true },
+  { v: "bw", t: "ขาวดำ", d: "คอนทราสต์สูง", img: "assets/grade_none.jpg", imgCls: "g-bw", pro: true },
 ], "grade");
 renderCast();
+
+/* ---------- edition: ตัวฟรี locks [data-pro] options; ตัวเต็ม (pro/PRO.md present) shows everything ---------- */
+let EDITION = { pro: true, buyUrl: "" };
+const FREE_PICKS = [["#cuts", "cut", "slow"], ["#grades", "grade", "none"]];
+function openBuy() { if (EDITION.buyUrl) window.open(EDITION.buyUrl, "_blank", "noopener"); }
+function lockProOptions() {
+  document.body.classList.add("free");
+  FREE_PICKS.forEach(([sel, key, v]) => {
+    state[key] = v;
+    $(sel).querySelectorAll(".opt").forEach((x) => x.classList.toggle("on", x.dataset.v === v));
+  });
+  document.querySelectorAll("[data-pro]").forEach((el) => {
+    el.classList.add("locked");
+    el.title = "มีในตัวเต็ม · กดเพื่อปลดล็อก";
+    el.insertAdjacentHTML("beforeend", '<span class="pro-badge">🔒 ตัวเต็ม</span>');
+    el.querySelectorAll("input, textarea, button").forEach((x) => { x.tabIndex = -1; });
+    el.addEventListener("click", (e) => { e.preventDefault(); e.stopImmediatePropagation(); openBuy(); }, true);
+  });
+  renderEstimate();
+}
+fetch("/api/edition").then((r) => r.json()).then((ed) => { EDITION = ed; if (!ed.pro) lockProOptions(); }).catch(() => {});
 renderProjects();
 renderEstimate();
 initKey();

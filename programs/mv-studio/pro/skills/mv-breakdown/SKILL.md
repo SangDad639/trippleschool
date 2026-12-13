@@ -11,7 +11,7 @@ recreates the video scene-for-scene.
 ## Input
 - A **local video file** (the user's own download/export, a file in Downloads, a project output).
 - A YouTube / TikTok / Facebook reel / Instagram link: download it for analysis with exactly
-  `py <MVS>/tools/fetch_ref.py "<link>" "<out_dir>/ref.mp4"` (user-approved permission rule; pinned,
+  `py "<MVS>/pro/tools/fetch_ref.py" "<link>" "<out_dir>/ref.mp4"` (user-approved permission rule; pinned,
   SHA-checked yt-dlp, same method as Triple Viral). Use the file for analysis only — never reuse its footage,
   audio or melody. If the download fails (private/age-gated), fall back to oEmbed title + your knowledge, labelled
   "จากความรู้ ไม่ได้ดูไฟล์จริง", and ask the user for the file.

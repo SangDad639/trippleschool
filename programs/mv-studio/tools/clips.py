@@ -3,7 +3,8 @@
   py tools/clips.py plan <project_dir> [--min 2.5] [--max 10] [--bars 4] [--force]
       song/lyrics_words.json (Suno words) or reference-free song/lines.json ([{start,end,text}]) +
       work/beatmap.json (beats, downbeats) -> clips/clips.json. One clip per sung line, instrumental
-      stretches cut every --bars bars, all cuts snapped to beats. Claude then fills each clip's
+      stretches cut every --bars bars, all cuts snapped to beats. Without beatmap.json (free edition) cuts
+      follow the sung lines and sections come from Suno's [Verse]/[Chorus] tags. Claude then fills each clip's
       "chars", "location", "props" and writes clips/<id>.txt (shots with left/right blocking).
   py tools/clips.py run <project_dir> <id ...|all|todo|section:<name>> [--res 480P] [--parallel 4] [--dry]
       Builds one HappyWan request per clip: refs = its characters, its location grid, its props (numbered
@@ -59,38 +60,49 @@ def duration(path):
 
 # ---------- plan ----------
 
+def section_name(tag):
+    """'[Chorus 2 - 16 bars, explosive]' -> 'Chorus 2'."""
+    return re.split(r"\s+-\s+|,|:", tag, maxsplit=1)[0].strip()
+
+
 def lines_from_words(words):
-    """Suno aligned words -> [{start,end,text}]. '[Tag ...]' spans (may cover several words) are skipped,
-    '\n' ends a line, and lines Suno squeezed into almost no time (not actually sung) are dropped."""
-    lines, cur, in_tag = [], [], False
+    """Suno aligned words -> [{start,end,text,section}]. '[Tag ...]' spans (may cover several words) are skipped
+    but remembered as the section of the lines after them, '\n' ends a line, and lines Suno squeezed into
+    almost no time (not actually sung) are dropped."""
+    lines, cur, in_tag, tag, section = [], [], False, "", ""
     for w in words:
         text = ""
         for ch in w["word"]:
             if ch == "[":
-                in_tag = True
+                in_tag, tag = True, ""
             elif ch == "]":
                 in_tag = False
-            elif ch == "\n" and not in_tag:
+                section = section_name(tag) or section
+            elif in_tag:
+                tag += ch
+            elif ch == "\n":
                 if text.strip():
                     cur.append({"t": text, "start": w["start"], "end": w["end"]})
                 text = ""
                 if cur:
-                    lines.append(cur); cur = []
-            elif not in_tag:
+                    lines.append((cur, section)); cur = []
+            else:
                 text += ch
         if text.strip():
             cur.append({"t": text, "start": w["start"], "end": w["end"]})
     if cur:
-        lines.append(cur)
+        lines.append((cur, section))
     out = []
-    for ws in lines:
-        line = {"start": ws[0]["start"], "end": ws[-1]["end"], "text": " ".join("".join(x["t"] for x in ws).split())}
+    for ws, sec in lines:
+        line = {"start": ws[0]["start"], "end": ws[-1]["end"], "section": sec,
+                "text": " ".join("".join(x["t"] for x in ws).split())}
         if line["text"] and (line["end"] - line["start"]) / len(ws) >= SUNG_MIN:
             out.append(line)
     return out
 
 
 SUNG_MIN = 0.08  # average seconds per word; below this Suno did not really sing the line
+NO_BEAT_BAR = 2.0  # seconds treated as one "bar" when there is no beat map (instrumental clip = --bars x this)
 
 
 def section_at(t, sections):
@@ -117,10 +129,14 @@ def plan(a):
         lines = load(d / "song" / "lines.json")
     else:
         lines = lines_from_words(load(d / "song" / "lyrics_words.json"))
-    bm = load(d / "work" / "beatmap.json")
-    beats, downs = bm["beats"], bm.get("downbeats") or bm["beats"][::4]
-    bar = 60 / bm["tempo"] * 4
-    sections = bm.get("sections") or []
+    bm_path = d / "work" / "beatmap.json"
+    if bm_path.exists():
+        bm = load(bm_path)
+        beats, downs = bm["beats"], bm.get("downbeats") or bm["beats"][::4]
+        bar = 60 / bm["tempo"] * 4
+        sections = bm.get("sections") or []
+    else:  # free edition: no beat map — cuts follow the sung lines, sections come from the lyric tags
+        beats, downs, bar, sections = [], [], NO_BEAT_BAR, []
     for ln in lines:
         ln.setdefault("section", "")
 

@@ -36,6 +36,8 @@ UI_DIR = ROOT / "ui"
 PROJECTS = ROOT / "projects"
 LIBRARY = ROOT / "library"
 ENV_FILE = ROOT / ".env"
+PRO_FILE = ROOT / "pro" / "PRO.md"  # shipped only in the paid edition (ตัวเต็ม)
+BUY_URL = "https://www.triple-school.com/courses/mv-studio"
 PREFERRED_PORT = 8765
 KIE_CREDIT_URL = "https://api.kie.ai/api/v1/chat/credit"
 MAX_UPLOAD = 200 * 1024 * 1024
@@ -316,6 +318,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 return self.send_json(recent_media())
             if path == "/api/version":
                 return self.send_json({"version": VERSION})
+            if path == "/api/edition":
+                return self.send_json({"pro": PRO_FILE.exists(), "buyUrl": BUY_URL})
             if path == "/api/ref":
                 return self.send_json(ref_info(urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).get("url", [""])[0]))
             if path == "/api/kie/status":
