@@ -1,0 +1,216 @@
+import express, { Request, Response } from 'express';
+import bcrypt from 'bcryptjs';
+import { body, validationResult } from 'express-validator';
+import pool from '../db.js';
+import { authenticate, AuthRequest, JWT_SECRET } from '../middleware/auth.js';
+import { rateLimit } from '../middleware/rateLimit.js';
+import { getObjectBuffer, getSignedFileUrl } from '../utils/s3.js';
+import { desktopVersionHandler, type DesktopVersionDeps } from './desktopVersion.js';
+import {
+  bindDesktopDevice,
+  deviceIdHeader,
+  deviceMismatch,
+  loadBoundDevice,
+  releaseDesktopDevice,
+  signDesktopToken,
+  type Db,
+} from '../services/desktopAppAccess.js';
+import {
+  MVSTUDIO_APP_CHANNEL,
+  MVSTUDIO_APP_KEY,
+  MVSTUDIO_PRO_CHANNEL,
+  MVSTUDIO_USER_COLUMNS,
+  buildMvStudioUser,
+  mvstudioEdition,
+  type MvStudioUserRow,
+} from '../services/mvstudioAccess.js';
+
+// MV Studio (โปรแกรม desktop · programs/mv-studio) — mount ที่ /api/mvstudio
+//   ทุกคนโหลดตัวติดตั้งสาธารณะตัวเดียว (รุ่นฟรี) แล้วล็อกอินในแอปด้วยบัญชี Triple School (ตาราง users)
+//   รุ่น full = ซื้อคอร์ส MV Studio (services/mvstudioAccess.ts) → แอปโหลด pro pack เองจาก /version/pro
+//   เซสชันผูกกับเครื่อง (desktop_app_access app_key 'mvstudio' · หนึ่งเครื่องต่อบัญชี เครื่องล่าสุดชนะ)
+//
+//   POST /auth/login   {email, password, device_id}  → {token, user}   · user = {id, email, edition: 'free'|'full'}
+//   GET  /auth/me      Bearer + X-Device-Id          → {user}          · 401 DEVICE_CHANGED เมื่อเครื่องอื่นล็อกอินทับ
+//   POST /auth/refresh Bearer + X-Device-Id          → {token, user}   · ต่ออายุ token ที่ยังไม่หมด
+//   POST /auth/logout  Bearer + X-Device-Id          → {ok: true}      · ปล่อยเครื่อง
+//   GET  /version/app  Bearer                        → feed อัปเดตตัวแอป · S3 mvstudio/app/manifest.json (ทุกบัญชี)
+//   GET  /version/pro  Bearer                        → feed pro pack · S3 mvstudio/pro/manifest.json
+//                                                      · ยังไม่ซื้อ → 403 NOT_PURCHASED
+//   รูปแบบ manifest / การ presign ดู routes/desktopVersion.ts
+//
+//   ไม่มี register/forgot/Google ที่นี่ — สมัครที่เว็บ school (/register) ที่เดียว
+//   บัญชีที่สมัครด้วย Google ไม่มีรหัสผ่าน → login ตอบ 401 GOOGLE_ONLY (กติกาเดียวกับ Triple Idol)
+
+const USER_BY_EMAIL = `SELECT ${MVSTUDIO_USER_COLUMNS} FROM users WHERE email = $1`;
+const USER_BY_ID = `SELECT ${MVSTUDIO_USER_COLUMNS} FROM users WHERE id = $1`;
+
+type UserRow = MvStudioUserRow & {
+  password_hash: string | null;
+  is_approved: boolean | null;
+  is_guide_admin: boolean | null;
+};
+
+export function signMvStudioToken(user: UserRow): string {
+  // claims ชุดเดียวกับเว็บ (middleware/auth.ts อ่าน) + app: 'mvstudio' — อายุ 7 วันเท่า Triple Idol
+  return signDesktopToken(user, MVSTUDIO_APP_KEY, JWT_SECRET);
+}
+
+export interface MvStudioDeps {
+  /** S3 + telemetry ของ feed อัปเดต (prod: utils/s3 + pool) — เทสต์ยัดของปลอม */
+  version: DesktopVersionDeps;
+}
+
+/** handler ทั้งชุด รับ db (+ S3 ของ feed อัปเดต) เพื่อให้เทสต์ยัดของปลอมได้ — router ด้านล่างใช้ของจริง */
+export function mvstudioHandlers(db: Db, deps: MvStudioDeps) {
+  const appFeed = desktopVersionHandler({ ...MVSTUDIO_APP_CHANNEL }, deps.version);
+  const proFeed = desktopVersionHandler({ ...MVSTUDIO_PRO_CHANNEL }, deps.version);
+
+  async function login(req: Request, res: Response) {
+    try {
+      const errors = validationResult(req);
+      if (!errors.isEmpty()) {
+        return res.status(400).json({ error: 'กรอกอีเมลและรหัสผ่านให้ถูกต้อง', code: 'INVALID_INPUT' });
+      }
+      const { email, password } = req.body as { email: string; password: string };
+      const deviceId = typeof req.body?.device_id === 'string' ? req.body.device_id : null;
+
+      const found = await db.query(USER_BY_EMAIL, [email]);
+      const user = found.rows[0] as UserRow | undefined;
+      if (!user) {
+        return res.status(401).json({ error: 'อีเมลหรือรหัสผ่านไม่ถูกต้อง', code: 'INVALID_CREDENTIALS' });
+      }
+      if (!user.password_hash) {
+        return res.status(401).json({
+          // ยังไม่มีทางตั้งรหัสผ่านเองให้บัญชี Google ทั้งระบบ — แอปควรพาไปติดต่อแอดมิน
+          error: 'บัญชีนี้สมัครด้วย Google จึงยังไม่มีรหัสผ่าน — กรุณาติดต่อแอดมิน Triple School',
+          code: 'GOOGLE_ONLY',
+        });
+      }
+      const ok = await bcrypt.compare(password, user.password_hash);
+      if (!ok) {
+        return res.status(401).json({ error: 'อีเมลหรือรหัสผ่านไม่ถูกต้อง', code: 'INVALID_CREDENTIALS' });
+      }
+      // เว็บ school auto-approve ตอนล็อกอินเหมือนกัน (routes/auth.ts) — ทำให้เท่ากัน
+      if (!user.is_approved) {
+        await db.query('UPDATE users SET is_approved = true WHERE id = $1', [user.id]);
+        user.is_approved = true;
+      }
+      await bindDesktopDevice(db, MVSTUDIO_APP_KEY, user.id, deviceId);
+      return res.json({ token: signMvStudioToken(user), user: await buildMvStudioUser(db, user) });
+    } catch (error) {
+      console.error('[mvstudio] login error:', error);
+      return res.status(500).json({ error: 'Server error' });
+    }
+  }
+
+  /** โหลดบัญชีของ token — คืน null เมื่อตอบ error ไปแล้ว */
+  async function loadUser(req: AuthRequest, res: Response): Promise<UserRow | null> {
+    const found = await db.query(USER_BY_ID, [req.userId]);
+    const user = found.rows[0] as UserRow | undefined;
+    if (!user) {
+      res.status(401).json({ error: 'ไม่พบบัญชีนี้แล้ว', code: 'UNAUTHORIZED' });
+      return null;
+    }
+    return user;
+  }
+
+  /** โหลดบัญชี + ตรวจว่าเครื่องนี้ยังถือเซสชันอยู่ — คืน null เมื่อตอบ error ไปแล้ว */
+  async function currentUser(req: AuthRequest, res: Response): Promise<UserRow | null> {
+    const user = await loadUser(req, res);
+    if (!user) return null;
+    const bound = await loadBoundDevice(db, MVSTUDIO_APP_KEY, user.id);
+    if (deviceMismatch(bound, deviceIdHeader(req))) {
+      res.status(401).json({ error: 'บัญชีนี้ถูกใช้งานบนเครื่องอื่น', code: 'DEVICE_CHANGED' });
+      return null;
+    }
+    return user;
+  }
+
+  async function me(req: AuthRequest, res: Response) {
+    try {
+      const user = await currentUser(req, res);
+      if (!user) return;
+      return res.json({ user: await buildMvStudioUser(db, user) });
+    } catch (error) {
+      console.error('[mvstudio] me error:', error);
+      return res.status(500).json({ error: 'Server error' });
+    }
+  }
+
+  async function refresh(req: AuthRequest, res: Response) {
+    try {
+      const user = await currentUser(req, res);
+      if (!user) return;
+      return res.json({ token: signMvStudioToken(user), user: await buildMvStudioUser(db, user) });
+    } catch (error) {
+      console.error('[mvstudio] refresh error:', error);
+      return res.status(500).json({ error: 'Server error' });
+    }
+  }
+
+  async function logout(req: AuthRequest, res: Response) {
+    try {
+      await releaseDesktopDevice(db, MVSTUDIO_APP_KEY, req.userId as number, deviceIdHeader(req));
+      return res.json({ ok: true });
+    } catch (error) {
+      console.error('[mvstudio] logout error:', error);
+      return res.status(500).json({ error: 'Server error' });
+    }
+  }
+
+  /** ตัวแอป: บัญชีไหนก็อัปเดตได้ (ตัวติดตั้งเป็นของสาธารณะอยู่แล้ว) */
+  async function versionApp(req: AuthRequest, res: Response) {
+    return appFeed(req, res);
+  }
+
+  /** pro pack: เฉพาะรุ่น full — ตรวจสิทธิ์จาก DB ทุกครั้ง (ซื้อแล้วปลดล็อกทันที · ถูกเพิกถอนก็ปิดทันที) */
+  async function versionPro(req: AuthRequest, res: Response) {
+    try {
+      const user = await loadUser(req, res);
+      if (!user) return;
+      if ((await mvstudioEdition(db, user)) !== 'full') {
+        return res.status(403).json({
+          error: 'บัญชีนี้ยังไม่ได้ซื้อ MV Studio รุ่นเต็ม — ซื้อคอร์ส MV Studio ที่เว็บ Triple School เพื่อปลดล็อก',
+          code: 'NOT_PURCHASED',
+        });
+      }
+      return proFeed(req, res);
+    } catch (error) {
+      console.error('[mvstudio] version/pro error:', error);
+      return res.status(500).json({ error: 'Server error' });
+    }
+  }
+
+  return { login, me, refresh, logout, versionApp, versionPro };
+}
+
+const router = express.Router();
+const handlers = mvstudioHandlers(pool, {
+  version: { readObject: getObjectBuffer, signUrl: getSignedFileUrl, db: pool },
+});
+
+// กันเดารหัสผ่าน: นับต่อ "อีเมล + IP" แบบเดียวกับ routes/tripleidol.ts (req.ip บน Railway อาจเป็น IP ของ proxy)
+const loginLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 20,
+  keyBy: (req) => `mvstudio:${String(req.body?.email ?? '').trim().toLowerCase()}|${req.ip ?? ''}`,
+  message: 'ลองเข้าสู่ระบบถี่เกินไป กรุณารอสักครู่แล้วลองใหม่',
+});
+
+router.post(
+  '/auth/login',
+  loginLimiter,
+  [
+    body('email').isEmail().normalizeEmail({ gmail_remove_dots: false }),
+    body('password').notEmpty(),
+  ],
+  handlers.login
+);
+router.get('/auth/me', authenticate, handlers.me);
+router.post('/auth/refresh', authenticate, handlers.refresh);
+router.post('/auth/logout', authenticate, handlers.logout);
+router.get('/version/app', authenticate, handlers.versionApp);
+router.get('/version/pro', authenticate, handlers.versionPro);
+
+export default router;

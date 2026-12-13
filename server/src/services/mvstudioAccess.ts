@@ -1,0 +1,74 @@
+// สิทธิ์ใช้ MV Studio (โปรแกรม desktop · ตัวติดตั้งสาธารณะตัวเดียว = รุ่นฟรี) ของบัญชี Triple School
+//
+//   กติกา ธ.ค. 2026
+//     ฟรี  : บัญชี school ทุกคนล็อกอินเข้าแอปได้ · อัปเดตตัวแอปผ่าน GET /api/mvstudio/version/app
+//     full : ซื้อคอร์ส MV Studio (ขายเป็น "คอร์ส" 990 บาท · slug จาก MVSTUDIO_COURSE_SLUG ไม่ตั้ง = 'mv-studio')
+//            = มีแถว course_enrollments ของคอร์สนั้นที่ status 'approved' · หรือเป็นแอดมิน
+//            → แอปโหลด "pro pack" เองผ่าน GET /api/mvstudio/version/pro (คนที่ยังไม่ซื้อได้ 403 NOT_PURCHASED)
+//   ⚠️ ไม่นับแถว source='subscription' — แถวนั้น routes/courses.ts สร้างให้สมาชิกอัตโนมัติแค่ "เปิดหน้าคอร์ส"
+//      และไม่ถูกถอนเมื่อสมาชิกหมด → ถ้านับ สมาชิกที่เคยเปิดหน้าคอร์สจะได้รุ่น full ถาวรโดยไม่ได้จ่าย 990
+//   ตาราง desktop_app_access (migration 078) app_key 'mvstudio' เก็บเครื่องที่ถือเซสชัน (services/desktopAppAccess.ts)
+//
+//   ฟังก์ชันที่รับ `db` ทดสอบได้โดยไม่ต่อ DB (routes/__tests__/mvstudio.test.ts ยัด DB ปลอม)
+import type { Db } from './desktopAppAccess.js';
+
+export const MVSTUDIO_APP_KEY = 'mvstudio';
+/** app_key ของ channel อัปเดต (desktop_app_versions + S3 prefix) */
+export const MVSTUDIO_APP_CHANNEL = { app: 'mvstudio', manifestPrefix: 'mvstudio/app' } as const;
+export const MVSTUDIO_PRO_CHANNEL = { app: 'mvstudio-pro', manifestPrefix: 'mvstudio/pro' } as const;
+export const DEFAULT_MVSTUDIO_COURSE_SLUG = 'mv-studio';
+
+export type MvStudioEdition = 'free' | 'full';
+
+export interface MvStudioUserRow {
+  id: number;
+  email: string;
+  is_admin: boolean | null;
+  is_super_admin: boolean | null;
+}
+
+/** คอลัมน์ที่ route ต้องใช้ — อ่าน is_guide_admin ผ่าน to_jsonb แบบเดียวกับ routes/auth.ts (คอลัมน์อาจยังไม่มี) */
+export const MVSTUDIO_USER_COLUMNS = `
+  id, email, password_hash, is_admin, is_approved,
+  COALESCE(is_super_admin, false) AS is_super_admin,
+  COALESCE((to_jsonb(users.*) ->> 'is_guide_admin')::boolean, false) AS is_guide_admin`;
+
+/** slug ของคอร์สที่ปลดล็อกรุ่น full — อ่านทุกครั้ง (เปลี่ยน env แล้วไม่ต้อง restart โค้ดส่วนนี้) */
+export function mvstudioCourseSlug(env: NodeJS.ProcessEnv = process.env): string {
+  const slug = (env.MVSTUDIO_COURSE_SLUG || '').trim();
+  return slug || DEFAULT_MVSTUDIO_COURSE_SLUG;
+}
+
+export function isAdminRow(row: Pick<MvStudioUserRow, 'is_admin' | 'is_super_admin'>): boolean {
+  return row.is_admin === true || row.is_super_admin === true;
+}
+
+/**
+ * ซื้อคอร์สแล้วจริง (อนุมัติแล้ว ไม่ใช่สิทธิ์สมาชิกอัตโนมัติ) — ไม่สนว่าคอร์สยังเปิดขายอยู่ไหม
+ * (ปิดคอร์สทีหลัง คนที่ซื้อไปแล้วต้องไม่เสียรุ่น full)
+ */
+export async function hasPurchasedMvStudio(db: Db, userId: number, slug: string = mvstudioCourseSlug()): Promise<boolean> {
+  const r = await db.query(
+    `SELECT 1 FROM course_enrollments e
+       JOIN courses c ON c.id = e.course_id
+      WHERE e.user_id = $1 AND c.slug = $2 AND e.status = 'approved'
+        AND COALESCE(e.source, 'purchase') <> 'subscription'
+      LIMIT 1`,
+    [userId, slug]
+  );
+  return r.rows.length > 0;
+}
+
+export async function mvstudioEdition(db: Db, row: MvStudioUserRow): Promise<MvStudioEdition> {
+  if (isAdminRow(row)) return 'full';
+  return (await hasPurchasedMvStudio(db, row.id)) ? 'full' : 'free';
+}
+
+/** รูปที่แอปอ่าน — {id, email, edition} เท่านั้น (สัญญากับ client: programs/mv-studio) */
+export function shapeMvStudioUser(row: MvStudioUserRow, edition: MvStudioEdition) {
+  return { id: row.id, email: row.email, edition };
+}
+
+export async function buildMvStudioUser(db: Db, row: MvStudioUserRow) {
+  return shapeMvStudioUser(row, await mvstudioEdition(db, row));
+}

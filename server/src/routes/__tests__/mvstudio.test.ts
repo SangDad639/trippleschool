@@ -1,0 +1,494 @@
+// Offline unit tests for routes/mvstudio.ts + services/mvstudioAccess.ts + services/courseSlipAutoApprove.ts
+// (DB ปลอม · S3 ปลอม · Thunder ปลอม — ไม่ต่อ Postgres/เน็ต)
+// Run: npm run test:mvstudio   (tsx --test src/routes/__tests__/mvstudio.test.ts)
+import { test, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import bcrypt from 'bcryptjs';
+import jwt from 'jsonwebtoken';
+import type { Request, Response } from 'express';
+import type { AuthRequest } from '../../middleware/auth.js';
+
+// middleware/auth.ts ออกจาก process ถ้าไม่มี JWT_SECRET · db.ts สร้าง Pool จาก DATABASE_URL (ไม่ต่อจนกว่าจะ query)
+// ตั้งก่อน import เพื่อให้เทสต์ไม่แตะ server/.env ซึ่งชี้ DB production
+process.env.JWT_SECRET = 'test-secret';
+process.env.DATABASE_URL = 'postgres://nobody:nobody@127.0.0.1:1/none';
+delete process.env.MVSTUDIO_COURSE_SLUG;
+
+const { mvstudioHandlers } = await import('../mvstudio.js');
+const {
+  DEFAULT_MVSTUDIO_COURSE_SLUG,
+  mvstudioCourseSlug,
+  mvstudioEdition,
+  shapeMvStudioUser,
+} = await import('../../services/mvstudioAccess.js');
+const {
+  decideCourseSlip,
+  expectedReceiverAccounts,
+  resetVerifySlots,
+  shouldTryAutoApprove,
+  takeVerifySlot,
+  tryAutoApproveCourseSlip,
+  VERIFY_MAX_PER_WINDOW,
+} = await import('../../services/courseSlipAutoApprove.js');
+
+const HASH = bcrypt.hashSync('442285', 4);
+
+interface Enrollment { user_id: number; slug: string; status: string; source?: string | null }
+
+interface State {
+  user?: Record<string, unknown>;
+  device?: string | null;
+  enrollments?: Enrollment[];
+}
+
+function fakeDb(state: State) {
+  const calls: Array<{ sql: string; params: unknown[] }> = [];
+  const db = {
+    async query(sql: string, params: unknown[] = []) {
+      calls.push({ sql, params });
+      if (sql.includes('FROM users WHERE email')) {
+        return { rows: state.user && state.user.email === params[0] ? [{ ...state.user }] : [] };
+      }
+      if (sql.includes('FROM users WHERE id')) {
+        return { rows: state.user && state.user.id === params[0] ? [{ ...state.user }] : [] };
+      }
+      if (sql.includes('FROM desktop_app_access')) {
+        return { rows: state.device === undefined ? [] : [{ device_id: state.device }] };
+      }
+      if (sql.includes('FROM course_enrollments e')) {
+        // เลียน WHERE ของ hasPurchasedMvStudio: บัญชีนี้ + คอร์ส slug นี้ + approved + ไม่ใช่สิทธิ์สมาชิกอัตโนมัติ
+        const hit = (state.enrollments ?? []).some((e) =>
+          e.user_id === params[0] && e.slug === params[1] && e.status === 'approved'
+          && (e.source ?? 'purchase') !== 'subscription');
+        return { rows: hit ? [{ '?column?': 1 }] : [] };
+      }
+      if (/^\s*INSERT INTO desktop_app_access/.test(sql)) return { rows: [] };
+      if (/^\s*UPDATE desktop_app_access/.test(sql)) return { rows: [] };
+      if (/^\s*UPDATE users SET is_approved/.test(sql)) return { rows: [] };
+      throw new Error('unexpected sql: ' + sql.slice(0, 60));
+    },
+  };
+  return { db, calls };
+}
+
+function user(over: Record<string, unknown> = {}) {
+  return {
+    id: 42, email: 'aet@example.com', password_hash: HASH, is_admin: false, is_super_admin: false,
+    is_guide_admin: false, is_approved: true, ...over,
+  };
+}
+
+function versionDeps() {
+  const reads: string[] = [];
+  const deps = {
+    readObject: async (key: string) => {
+      reads.push(key);
+      return Buffer.from(JSON.stringify({ latest: '1.2.0', exeKey: `${key.replace('/manifest.json', '')}/1.2.0/pack.zip` }));
+    },
+    signUrl: async (key: string) => `https://signed.example/${key}`,
+    db: null,
+  };
+  return { deps, reads };
+}
+
+function handlers(state: State) {
+  const { db, calls } = fakeDb(state);
+  const v = versionDeps();
+  return { h: mvstudioHandlers(db, { version: v.deps }), calls, reads: v.reads };
+}
+
+function req(body: Record<string, unknown> = {}, headers: Record<string, string> = {}, userId?: number) {
+  return { body, headers, userId } as unknown as Request & AuthRequest;
+}
+
+function res() {
+  const state = { statusCode: 200, body: undefined as unknown, headers: {} as Record<string, string> };
+  const r = {
+    status(code: number) { state.statusCode = code; return r; },
+    json(value: unknown) { state.body = value; return r; },
+    set(name: string, value: string) { state.headers[name] = value; return r; },
+  };
+  return { state, res: r as unknown as Response };
+}
+
+const SLUG = DEFAULT_MVSTUDIO_COURSE_SLUG;
+
+// ---- edition rules ---------------------------------------------------------------------------
+
+test('mvstudioCourseSlug: ค่าเริ่มต้น mv-studio · ตั้ง env แล้วใช้ค่านั้น (ตัดช่องว่าง)', () => {
+  assert.equal(mvstudioCourseSlug({}), 'mv-studio');
+  assert.equal(mvstudioCourseSlug({ MVSTUDIO_COURSE_SLUG: '  mv-pro ' }), 'mv-pro');
+  assert.equal(mvstudioCourseSlug({ MVSTUDIO_COURSE_SLUG: '' }), 'mv-studio');
+});
+
+test('edition: แอดมิน / super admin = full โดยไม่ต้องซื้อ', async () => {
+  const { db, calls } = fakeDb({ enrollments: [] });
+  assert.equal(await mvstudioEdition(db, user({ is_admin: true })), 'full');
+  assert.equal(await mvstudioEdition(db, user({ is_super_admin: true })), 'full');
+  assert.equal(calls.length, 0, 'แอดมินไม่ต้องถาม DB');
+});
+
+test('edition: ซื้อคอร์ส MV Studio แล้ว (approved) = full', async () => {
+  const { db, calls } = fakeDb({ enrollments: [{ user_id: 42, slug: SLUG, status: 'approved' }] });
+  assert.equal(await mvstudioEdition(db, user()), 'full');
+  assert.deepEqual(calls[0].params, [42, SLUG]);
+  assert.match(calls[0].sql, /e\.status = 'approved'/);
+  assert.match(calls[0].sql, /<> 'subscription'/);
+});
+
+test('edition: ยัง pending / rejected = free', async () => {
+  for (const status of ['pending', 'rejected']) {
+    const { db } = fakeDb({ enrollments: [{ user_id: 42, slug: SLUG, status }] });
+    assert.equal(await mvstudioEdition(db, user()), 'free', status);
+  }
+});
+
+test('edition: ซื้อคอร์สอื่น / บัญชีอื่นซื้อ / ไม่มีอะไรเลย = free', async () => {
+  const other = fakeDb({ enrollments: [{ user_id: 42, slug: 'some-other-course', status: 'approved' }] });
+  assert.equal(await mvstudioEdition(other.db, user()), 'free');
+  const someoneElse = fakeDb({ enrollments: [{ user_id: 7, slug: SLUG, status: 'approved' }] });
+  assert.equal(await mvstudioEdition(someoneElse.db, user()), 'free');
+  const none = fakeDb({});
+  assert.equal(await mvstudioEdition(none.db, user()), 'free');
+});
+
+test('edition: แถวสิทธิ์สมาชิกอัตโนมัติ (source=subscription) ไม่นับเป็นการซื้อ', async () => {
+  const { db } = fakeDb({ enrollments: [{ user_id: 42, slug: SLUG, status: 'approved', source: 'subscription' }] });
+  assert.equal(await mvstudioEdition(db, user()), 'free');
+});
+
+test('shapeMvStudioUser: ส่งแค่ {id, email, edition} ตามสัญญากับแอป', () => {
+  assert.deepEqual(shapeMvStudioUser(user(), 'full'), { id: 42, email: 'aet@example.com', edition: 'full' });
+});
+
+// ---- login / device binding ------------------------------------------------------------------
+
+test('login: รหัสผิด / ไม่มีบัญชี → 401 INVALID_CREDENTIALS', async () => {
+  const { h } = handlers({ user: user() });
+  for (const body of [{ email: 'aet@example.com', password: 'nope' }, { email: 'ghost@example.com', password: '442285' }]) {
+    const r = res();
+    await h.login(req(body), r.res);
+    assert.equal(r.state.statusCode, 401);
+    assert.equal((r.state.body as { code: string }).code, 'INVALID_CREDENTIALS');
+  }
+});
+
+test('login: บัญชี Google (ไม่มี password_hash) → 401 GOOGLE_ONLY', async () => {
+  const { h } = handlers({ user: user({ password_hash: null }) });
+  const r = res();
+  await h.login(req({ email: 'aet@example.com', password: 'x' }), r.res);
+  assert.equal(r.state.statusCode, 401);
+  assert.equal((r.state.body as { code: string }).code, 'GOOGLE_ONLY');
+});
+
+test('login: สำเร็จ → token ที่ middleware ตรวจได้ (app mvstudio) + ผูกเครื่อง app_key mvstudio + user free', async () => {
+  const { h, calls } = handlers({ user: user(), enrollments: [] });
+  const r = res();
+  await h.login(req({ email: 'aet@example.com', password: '442285', device_id: 'dev-1' }), r.res);
+  assert.equal(r.state.statusCode, 200);
+  const body = r.state.body as { token: string; user: unknown };
+  const claims = jwt.verify(body.token, 'test-secret') as { userId: number; email: string; isAdmin: boolean; app: string; exp: number; iat: number };
+  assert.equal(claims.userId, 42);
+  assert.equal(claims.email, 'aet@example.com');
+  assert.equal(claims.isAdmin, false);
+  assert.equal(claims.app, 'mvstudio');
+  assert.equal(claims.exp - claims.iat, 7 * 86400, 'อายุ token เท่า Triple Idol (7 วัน)');
+  assert.deepEqual(body.user, { id: 42, email: 'aet@example.com', edition: 'free' });
+  const bind = calls.find((c) => /INSERT INTO desktop_app_access/.test(c.sql));
+  assert.ok(bind, 'login ต้องจดเครื่องที่ถือเซสชัน');
+  assert.deepEqual(bind!.params, [42, 'mvstudio', 'dev-1']);
+});
+
+test('login: ซื้อคอร์สแล้ว → edition full ตั้งแต่ล็อกอิน', async () => {
+  const { h } = handlers({ user: user(), enrollments: [{ user_id: 42, slug: SLUG, status: 'approved' }] });
+  const r = res();
+  await h.login(req({ email: 'aet@example.com', password: '442285', device_id: 'dev-1' }), r.res);
+  assert.equal((r.state.body as { user: { edition: string } }).user.edition, 'full');
+});
+
+test('login: บัญชีที่ยังไม่ approve ถูก approve ให้เหมือนเว็บ', async () => {
+  const { h, calls } = handlers({ user: user({ is_approved: false }) });
+  const r = res();
+  await h.login(req({ email: 'aet@example.com', password: '442285' }), r.res);
+  assert.equal(r.state.statusCode, 200);
+  assert.ok(calls.some((c) => /UPDATE users SET is_approved/.test(c.sql)));
+});
+
+test('me: เครื่องอื่นล็อกอินทับ → 401 DEVICE_CHANGED · เครื่องเดิม/ไม่บอกเครื่อง → ผ่าน', async () => {
+  const { h } = handlers({ user: user(), device: 'dev-1' });
+  const kicked = res();
+  await h.me(req({}, { 'x-device-id': 'dev-2' }, 42), kicked.res);
+  assert.equal(kicked.state.statusCode, 401);
+  assert.equal((kicked.state.body as { code: string }).code, 'DEVICE_CHANGED');
+
+  const same = res();
+  await h.me(req({}, { 'x-device-id': 'dev-1' }, 42), same.res);
+  assert.equal(same.state.statusCode, 200);
+  assert.deepEqual((same.state.body as { user: unknown }).user, { id: 42, email: 'aet@example.com', edition: 'free' });
+
+  const blind = res();
+  await h.me(req({}, {}, 42), blind.res);
+  assert.equal(blind.state.statusCode, 200);
+});
+
+test('me: บัญชีถูกลบไปแล้ว → 401 UNAUTHORIZED', async () => {
+  const { h } = handlers({ user: undefined });
+  const r = res();
+  await h.me(req({}, {}, 42), r.res);
+  assert.equal(r.state.statusCode, 401);
+  assert.equal((r.state.body as { code: string }).code, 'UNAUTHORIZED');
+});
+
+test('refresh: ออก token ใหม่ให้เครื่องที่ถือเซสชัน · เครื่องอื่นได้ DEVICE_CHANGED', async () => {
+  const { h } = handlers({ user: user(), device: 'dev-1' });
+  const ok = res();
+  await h.refresh(req({}, { 'x-device-id': 'dev-1' }, 42), ok.res);
+  assert.equal(ok.state.statusCode, 200);
+  const body = ok.state.body as { token: string; user: { edition: string } };
+  assert.equal((jwt.verify(body.token, 'test-secret') as { app: string }).app, 'mvstudio');
+  assert.equal(body.user.edition, 'free');
+
+  const no = res();
+  await h.refresh(req({}, { 'x-device-id': 'dev-9' }, 42), no.res);
+  assert.equal(no.state.statusCode, 401);
+  assert.equal((no.state.body as { code: string }).code, 'DEVICE_CHANGED');
+});
+
+test('logout: ปล่อยเครื่องของ app_key mvstudio ด้วย device ที่ส่งมา → {ok:true}', async () => {
+  const { h, calls } = handlers({ user: user() });
+  const r = res();
+  await h.logout(req({}, { 'x-device-id': 'dev-1' }, 42), r.res);
+  assert.deepEqual(r.state.body, { ok: true });
+  const rel = calls.find((c) => /UPDATE desktop_app_access/.test(c.sql));
+  assert.deepEqual(rel!.params, [42, 'mvstudio', 'dev-1']);
+});
+
+// ---- version feeds ---------------------------------------------------------------------------
+
+test('version/app: บัญชีไหนก็ได้ → อ่าน mvstudio/app/manifest.json', async () => {
+  const { h, reads } = handlers({ user: user() });
+  const r = res();
+  await h.versionApp(req({}, {}, 42), r.res);
+  assert.equal(r.state.statusCode, 200);
+  assert.deepEqual(reads, ['mvstudio/app/manifest.json']);
+  assert.equal((r.state.body as { latest: string }).latest, '1.2.0');
+});
+
+test('version/pro: ยังไม่ซื้อ → 403 NOT_PURCHASED และไม่แตะ S3', async () => {
+  const { h, reads } = handlers({ user: user(), enrollments: [{ user_id: 42, slug: SLUG, status: 'pending' }] });
+  const r = res();
+  await h.versionPro(req({}, {}, 42), r.res);
+  assert.equal(r.state.statusCode, 403);
+  assert.equal((r.state.body as { code: string }).code, 'NOT_PURCHASED');
+  assert.deepEqual(reads, []);
+});
+
+test('version/pro: ซื้อแล้ว / แอดมิน → อ่าน mvstudio/pro/manifest.json แล้ว presign', async () => {
+  for (const state of [
+    { user: user(), enrollments: [{ user_id: 42, slug: SLUG, status: 'approved' }] },
+    { user: user({ is_admin: true }), enrollments: [] },
+  ]) {
+    const { h, reads } = handlers(state);
+    const r = res();
+    await h.versionPro(req({}, {}, 42), r.res);
+    assert.equal(r.state.statusCode, 200);
+    assert.deepEqual(reads, ['mvstudio/pro/manifest.json']);
+    assert.equal((r.state.body as { url: string }).url, 'https://signed.example/mvstudio/pro/1.2.0/pack.zip');
+  }
+});
+
+test('ทุก handler ตอบ 500 แทนที่จะพัง เมื่อ DB ล้ม', async () => {
+  const db = { async query() { throw new Error('db down'); } };
+  const h = mvstudioHandlers(db, { version: versionDeps().deps });
+  const orig = console.error;
+  console.error = () => {};
+  try {
+    for (const run of [
+      (r: Response) => h.login(req({ email: 'aet@example.com', password: 'x' }), r),
+      (r: Response) => h.me(req({}, {}, 42), r),
+      (r: Response) => h.refresh(req({}, {}, 42), r),
+      (r: Response) => h.logout(req({}, {}, 42), r),
+      (r: Response) => h.versionPro(req({}, {}, 42), r),
+    ]) {
+      const r = res();
+      await run(r.res);
+      assert.equal(r.state.statusCode, 500);
+    }
+  } finally {
+    console.error = orig;
+  }
+});
+
+// ---- course slip auto-approve ----------------------------------------------------------------
+
+const NOW = new Date('2026-12-14T10:00:00.000Z');
+const ACCOUNTS = ['2313088165'];
+
+function slip(over: Record<string, unknown> = {}, raw: Record<string, unknown> = {}) {
+  return {
+    isDuplicate: false,
+    matchedAccount: {
+      bank: { nameTh: '', nameEn: '', code: '', shortCode: '' },
+      nameTh: '', nameEn: '', type: 'JURISTIC' as const, bankNumber: '231-3-08816-5',
+    },
+    amountInSlip: 990,
+    rawSlip: { transRef: 'TX-1', date: '2026-12-14T09:30:00.000Z', ...raw },
+    ...over,
+  };
+}
+
+function decide(check: Parameters<typeof decideCourseSlip>[0]['check'], expectedAmount = 990) {
+  return decideCourseSlip({ expectedAmount, expectedAccounts: ACCOUNTS, check, now: NOW });
+}
+
+test('expectedReceiverAccounts: PAYMENT_BANK_ACCOUNT คั่น , ได้ ตัดขีด · ไม่ตั้ง = บัญชีเดียวกับสมาชิก', () => {
+  assert.deepEqual(expectedReceiverAccounts({ PAYMENT_BANK_ACCOUNT: '123-4-56789-0, 999' }), ['1234567890', '999']);
+  assert.deepEqual(expectedReceiverAccounts({}), ['2313088165']);
+});
+
+test('shouldTryAutoApprove: flag ปิด / คอร์สฟรี / ไม่มีสลิป / ยอด 0 → ไม่ลอง (flow เดิม)', () => {
+  const base = { autoApproveSlip: true, isFree: false, hasSlip: true, expectedAmount: 990 };
+  assert.equal(shouldTryAutoApprove(base), true);
+  assert.equal(shouldTryAutoApprove({ ...base, autoApproveSlip: false }), false);
+  assert.equal(shouldTryAutoApprove({ ...base, autoApproveSlip: null }), false);
+  assert.equal(shouldTryAutoApprove({ ...base, isFree: true }), false);
+  assert.equal(shouldTryAutoApprove({ ...base, hasSlip: false }), false);
+  assert.equal(shouldTryAutoApprove({ ...base, expectedAmount: 0 }), false);
+  assert.equal(shouldTryAutoApprove({ ...base, expectedAmount: NaN }), false);
+});
+
+test('decideCourseSlip: สลิปดี → อนุมัติ (ยอดพอดี หรือโอนเกิน)', () => {
+  assert.deepEqual(decide({ ok: true, data: slip() }), { approve: true, transRef: 'TX-1', amount: 990 });
+  assert.equal(decide({ ok: true, data: slip({ amountInSlip: 1000 }) }).approve, true);
+  // ยอดหลังส่วนลดโค้ด (paid_amount) คือยอดที่ต้องเทียบ
+  assert.equal(decide({ ok: true, data: slip({ amountInSlip: 891 }) }, 891).approve, true);
+});
+
+test('decideCourseSlip: ยอดขาด / บัญชีผู้รับผิด / ไม่รู้ผู้รับ / สลิปซ้ำ / Thunder ล่ม / สลิปเก่า → ไม่อนุมัติ', () => {
+  const reason = (d: ReturnType<typeof decide>) => (d.approve ? 'APPROVED' : d.reason);
+  assert.equal(reason(decide({ ok: true, data: slip({ amountInSlip: 989 }) })), 'INVALID_AMOUNT');
+  assert.equal(reason(decide({ ok: true, data: slip({ amountInSlip: 891 }) }, 990)), 'INVALID_AMOUNT');
+  assert.equal(reason(decide({ ok: true, data: slip({ matchedAccount: { ...slip().matchedAccount, bankNumber: '111-1-11111-1' } }) })), 'INVALID_ACCOUNT');
+  assert.equal(reason(decide({ ok: true, data: slip({ matchedAccount: null }) })), 'INVALID_ACCOUNT');
+  assert.equal(reason(decide({ ok: true, data: slip({ isDuplicate: true }) })), 'DUPLICATE_SLIP');
+  assert.equal(reason(decide({ ok: false, code: 'TIMEOUT' })), 'THUNDER_ERROR:TIMEOUT');
+  assert.equal(reason(decide({ ok: true, data: slip({}, { date: '2026-12-12T09:00:00.000Z' }) })), 'EXPIRED_SLIP');
+  assert.equal(reason(decide({ ok: true, data: slip({}, { transRef: '' }) })), 'NO_TRANS_REF');
+});
+
+interface PoolState { dupRef?: boolean; notPending?: boolean; failUpdate?: boolean }
+
+function fakePool(state: PoolState = {}) {
+  const calls: string[] = [];
+  const params: unknown[][] = [];
+  let released = 0;
+  const client = {
+    async query(sql: string, values: unknown[] = []) {
+      calls.push(sql.trim().split(/\s+/).slice(0, 3).join(' '));
+      params.push(values);
+      if (/^\s*INSERT INTO verified_slips/.test(sql)) {
+        if (state.dupRef) throw Object.assign(new Error('duplicate key'), { code: '23505' });
+        return { rows: [] };
+      }
+      if (/^\s*UPDATE course_enrollments/.test(sql)) {
+        if (state.failUpdate) throw new Error('db down');
+        return { rows: state.notPending ? [] : [{ id: 5, user_id: 42, course_id: 9, status: 'approved', paid_amount: '990.00' }] };
+      }
+      return { rows: [] };
+    },
+    release() { released++; },
+  };
+  return { pool: { connect: async () => client }, calls, params, releasedCount: () => released };
+}
+
+const ENROLLMENT = { id: 5, user_id: 42, course_id: 9, paid_amount: '990.00' };
+const COURSE_ON = { auto_approve_slip: true, is_free: false };
+const IMAGE = { buffer: Buffer.from('img'), mimetype: 'image/jpeg' };
+
+function verifyWith(data: ReturnType<typeof slip> | Error) {
+  let called = 0;
+  return {
+    verify: async () => { called++; if (data instanceof Error) throw data; return data as any; },
+    calls: () => called,
+  };
+}
+
+beforeEach(() => resetVerifySlots());
+
+test('tryAutoApproveCourseSlip: flag ปิด → pending ไม่เรียก Thunder ไม่แตะ DB', async () => {
+  const p = fakePool();
+  const v = verifyWith(slip());
+  const r = await tryAutoApproveCourseSlip(p.pool, { enrollment: ENROLLMENT, course: { auto_approve_slip: false }, slip: IMAGE },
+    { verify: v.verify, now: () => NOW, expectedAccounts: ACCOUNTS });
+  assert.deepEqual(r, { approved: false, reason: 'NOT_ELIGIBLE' });
+  assert.equal(v.calls(), 0);
+  assert.equal(p.calls.length, 0);
+});
+
+test('tryAutoApproveCourseSlip: สลิปดี → จด transRef + approved ใน transaction เดียว', async () => {
+  const p = fakePool();
+  const r = await tryAutoApproveCourseSlip(p.pool, { enrollment: ENROLLMENT, course: COURSE_ON, slip: IMAGE },
+    { verify: verifyWith(slip()).verify, now: () => NOW, expectedAccounts: ACCOUNTS });
+  assert.equal(r.approved, true);
+  assert.equal((r as { enrollment: { status: string } }).enrollment.status, 'approved');
+  assert.deepEqual(p.calls, ['BEGIN', 'INSERT INTO verified_slips', 'UPDATE course_enrollments SET', 'COMMIT']);
+  assert.deepEqual(p.params[1], ['TX-1', 42, 'course_9', 990]);
+  assert.equal(p.releasedCount(), 1);
+});
+
+test('tryAutoApproveCourseSlip: transRef เคยใช้แล้ว (UNIQUE ชน) → pending ไม่อนุมัติ', async () => {
+  const p = fakePool({ dupRef: true });
+  const r = await tryAutoApproveCourseSlip(p.pool, { enrollment: ENROLLMENT, course: COURSE_ON, slip: IMAGE },
+    { verify: verifyWith(slip()).verify, now: () => NOW, expectedAccounts: ACCOUNTS });
+  assert.deepEqual(r, { approved: false, reason: 'DUPLICATE_SLIP' });
+  assert.ok(!p.calls.some((c) => c.startsWith('UPDATE course_enrollments')));
+  assert.ok(p.calls.includes('ROLLBACK'));
+  assert.equal(p.releasedCount(), 1);
+});
+
+test('tryAutoApproveCourseSlip: ยอดผิด / บัญชีผิด / Thunder ล่ม → pending ไม่แตะ DB', async () => {
+  const cases: Array<[ReturnType<typeof slip> | Error, string]> = [
+    [slip({ amountInSlip: 500 }), 'INVALID_AMOUNT'],
+    [slip({ matchedAccount: { ...slip().matchedAccount, bankNumber: '000' } }), 'INVALID_ACCOUNT'],
+    [Object.assign(new Error('down'), { code: 'NETWORK_ERROR' }), 'THUNDER_ERROR:NETWORK_ERROR'],
+    [new Error('weird'), 'THUNDER_ERROR:UNKNOWN'],
+  ];
+  for (const [data, reason] of cases) {
+    const p = fakePool();
+    const r = await tryAutoApproveCourseSlip(p.pool, { enrollment: ENROLLMENT, course: COURSE_ON, slip: IMAGE },
+      { verify: verifyWith(data).verify, now: () => NOW, expectedAccounts: ACCOUNTS });
+    assert.deepEqual(r, { approved: false, reason });
+    assert.equal(p.calls.length, 0, reason);
+  }
+});
+
+test('tryAutoApproveCourseSlip: แอดมินจัดการแถวไปก่อนแล้ว (ไม่ pending) → ถอย ไม่จด transRef ค้าง', async () => {
+  const p = fakePool({ notPending: true });
+  const r = await tryAutoApproveCourseSlip(p.pool, { enrollment: ENROLLMENT, course: COURSE_ON, slip: IMAGE },
+    { verify: verifyWith(slip()).verify, now: () => NOW, expectedAccounts: ACCOUNTS });
+  assert.deepEqual(r, { approved: false, reason: 'NOT_PENDING' });
+  assert.equal(p.calls.at(-1), 'ROLLBACK');
+});
+
+test('tryAutoApproveCourseSlip: DB ล้มกลางทาง → pending (ไม่โยน error ใส่ผู้ซื้อ)', async () => {
+  const p = fakePool({ failUpdate: true });
+  const orig = console.error;
+  console.error = () => {};
+  try {
+    const r = await tryAutoApproveCourseSlip(p.pool, { enrollment: ENROLLMENT, course: COURSE_ON, slip: IMAGE },
+      { verify: verifyWith(slip()).verify, now: () => NOW, expectedAccounts: ACCOUNTS });
+    assert.deepEqual(r, { approved: false, reason: 'DB_ERROR' });
+  } finally {
+    console.error = orig;
+  }
+  assert.ok(p.calls.includes('ROLLBACK'));
+  assert.equal(p.releasedCount(), 1);
+});
+
+test('takeVerifySlot: เกิน 10 ครั้ง/10 นาที ต่อบัญชี → ข้าม Thunder · บัญชีอื่นไม่โดน · หมดรอบแล้วกลับมาได้', () => {
+  const t0 = 1_000_000;
+  for (let i = 0; i < VERIFY_MAX_PER_WINDOW; i++) assert.equal(takeVerifySlot(42, t0), true);
+  assert.equal(takeVerifySlot(42, t0), false);
+  assert.equal(takeVerifySlot(43, t0), true);
+  assert.equal(takeVerifySlot(42, t0 + 10 * 60 * 1000), true);
+});

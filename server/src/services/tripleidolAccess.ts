@@ -10,6 +10,10 @@
 import crypto from 'crypto';
 import type { Pool } from 'pg';
 import { getMembership } from './membership.js';
+import { bindDesktopDevice, deviceMismatch, releaseDesktopDevice, type Db } from './desktopAppAccess.js';
+
+// การผูกเครื่องใช้ตัวกลางร่วมกับโปรแกรม desktop อื่น (services/desktopAppAccess.ts) — re-export ให้ import เดิมยังใช้ได้
+export { deviceMismatch, type Db };
 
 export const APP_KEY = 'tripleidol';
 export const FREE_CARD_LIMIT = 1;
@@ -21,11 +25,6 @@ export const FREE_ACCOUNTS_PER_PLATFORM = 1;
  * เมื่อสมาชิกหมด แต่ลดเหลือระดับฟรีแทน
  */
 export const ACCESS_NO_END = '2999-12-31T00:00:00.000Z';
-
-/** พอสำหรับ route/service นี้ — pg.Pool/PoolClient เข้าได้ และเทสต์เขียน DB ปลอมได้โดยไม่ต้องเลียน overload ของ pg */
-export interface Db {
-  query(text: string, values?: unknown[]): Promise<{ rows: any[] }>;
-}
 
 export type IdolTier = 'free' | 'member';
 
@@ -112,37 +111,15 @@ export async function loadIdolAccess(db: Db, userId: number): Promise<IdolAccess
 
 /**
  * ล็อกอินสำเร็จ: จดเครื่องที่ถือเซสชัน (เครื่องล่าสุดชนะ — เครื่องเก่าจะได้ DEVICE_CHANGED ที่ /me รอบถัดไป)
- * ไม่ส่ง device_id มา (เช่น ยิงจาก curl) = ไม่แตะการผูกเครื่องเดิม
+ * ไม่ส่ง device_id มา (เช่น ยิงจาก curl) = ไม่แตะการผูกเครื่องเดิม · SQL อยู่ที่ services/desktopAppAccess.ts
  */
 export async function bindIdolDevice(db: Db, userId: number, deviceId: string | null): Promise<void> {
-  const dev = deviceId && deviceId.length <= 64 ? deviceId : null;
-  await db.query(
-    `INSERT INTO desktop_app_access (user_id, app_key, device_id, device_bound_at, last_login_at)
-     VALUES ($1, $2, $3, CASE WHEN $3::varchar IS NULL THEN NULL ELSE NOW() END, NOW())
-     ON CONFLICT (user_id, app_key) DO UPDATE SET
-       device_id       = COALESCE(EXCLUDED.device_id, desktop_app_access.device_id),
-       device_bound_at = CASE WHEN EXCLUDED.device_id IS NULL
-                              THEN desktop_app_access.device_bound_at ELSE NOW() END,
-       last_login_at   = NOW(),
-       updated_at      = NOW()`,
-    [userId, APP_KEY, dev]
-  );
+  await bindDesktopDevice(db, APP_KEY, userId, deviceId);
 }
 
 /** ออกจากระบบ: ปล่อยเครื่องเฉพาะเมื่อเป็นเครื่องที่ถืออยู่ (หรือไม่บอกเครื่อง) — เครื่องอื่นสั่ง logout แทนกันไม่ได้ */
 export async function releaseIdolDevice(db: Db, userId: number, deviceId: string | undefined): Promise<void> {
-  await db.query(
-    `UPDATE desktop_app_access
-        SET device_id = NULL, device_bound_at = NULL, updated_at = NOW()
-      WHERE user_id = $1 AND app_key = $2
-        AND ($3::varchar IS NULL OR device_id IS NULL OR device_id = $3)`,
-    [userId, APP_KEY, deviceId ?? null]
-  );
-}
-
-/** เครื่องที่ถามมาไม่ใช่เครื่องที่ถือเซสชัน — เฉพาะเมื่อรู้ทั้งสองฝั่ง (คำขอที่ไม่ส่ง header ไม่ถูกเตะ) */
-export function deviceMismatch(bound: string | null | undefined, presented: string | undefined): boolean {
-  return !!bound && !!presented && bound !== presented;
+  await releaseDesktopDevice(db, APP_KEY, userId, deviceId);
 }
 
 /**

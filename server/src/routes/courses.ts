@@ -1109,7 +1109,7 @@ router.post('/', authenticate, async (req: AuthRequest, res) => {
       name, slug, description, short_description, thumbnail_url,
       instructor_name, instructor_avatar, difficulty, duration_hours,
       is_featured, display_order, price, discount_price, learning_outcomes, requirements,
-      content_type, tag_id, tip_tag_id, tools, samples, is_free, beginner_content_html,
+      content_type, tag_id, tip_tag_id, tools, samples, is_free, beginner_content_html, auto_approve_slip,
     } = req.body;
     if (!name || !slug) return res.status(400).json({ error: 'Name and slug are required' });
     const beginnerContent = normalizeBeginnerContentHtml(beginner_content_html);
@@ -1125,9 +1125,10 @@ router.post('/', authenticate, async (req: AuthRequest, res) => {
         name, slug, description, short_description, thumbnail_url,
         instructor_name, instructor_avatar, difficulty, duration_hours,
         is_featured, display_order, price, discount_price, learning_outcomes, requirements,
-        content_type, tag_id, tip_tag_id, tools, samples, is_free, beginner_content_html, share_code
+        content_type, tag_id, tip_tag_id, tools, samples, is_free, beginner_content_html, share_code,
+        auto_approve_slip
       )
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24)
       RETURNING *
     `, [
       name, slug, description || null, short_description || null, thumbnail_url || null,
@@ -1143,6 +1144,8 @@ router.post('/', authenticate, async (req: AuthRequest, res) => {
       is_free === true,
       beginnerContent.value,
       await uniqueShareCode(),
+      // 080: อนุมัติสลิปอัตโนมัติด้วย Thunder (opt-in ต่อคอร์ส · services/courseSlipAutoApprove.ts)
+      auto_approve_slip === true,
     ]);
     const created = result.rows[0];
     // ไม่ถอดปัก Billboard ตรงนี้แล้ว — คอร์สเพิ่งสร้างยังไม่มีบทเรียน (Coming Soon)
@@ -1165,7 +1168,7 @@ router.put('/:id', authenticate, async (req: AuthRequest, res) => {
       name, slug, description, short_description, thumbnail_url,
       instructor_name, instructor_avatar, difficulty, duration_hours,
       is_featured, is_active, display_order, price, discount_price, learning_outcomes, requirements,
-      content_type, tag_id, tip_tag_id, tools, samples, is_free, beginner_content_html,
+      content_type, tag_id, tip_tag_id, tools, samples, is_free, beginner_content_html, auto_approve_slip,
     } = req.body;
     // Optional fields below update only when sent. beginner_content_html accepts null/blank to clear.
     const extraSets: string[] = [];
@@ -1204,6 +1207,11 @@ router.put('/:id', authenticate, async (req: AuthRequest, res) => {
     if (is_free !== undefined) {
       extraParams.push(is_free === true);
       extraSets.push(`is_free = $${18 + extraParams.length}`);
+    }
+    if (auto_approve_slip !== undefined) {
+      // 080: อนุมัติสลิปอัตโนมัติด้วย Thunder (services/courseSlipAutoApprove.ts)
+      extraParams.push(auto_approve_slip === true);
+      extraSets.push(`auto_approve_slip = $${18 + extraParams.length}`);
     }
     if (beginner_content_html !== undefined) {
       const beginnerContent = normalizeBeginnerContentHtml(beginner_content_html);

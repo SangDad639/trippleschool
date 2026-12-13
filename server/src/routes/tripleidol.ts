@@ -1,6 +1,5 @@
 import express, { Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
-import jwt from 'jsonwebtoken';
 import { body, validationResult } from 'express-validator';
 import { OAuth2Client } from 'google-auth-library';
 import pool from '../db.js';
@@ -18,6 +17,7 @@ import {
   type Db,
   type IdolUserRow,
 } from '../services/tripleidolAccess.js';
+import { deviceIdHeader, signDesktopToken } from '../services/desktopAppAccess.js';
 
 // Triple Idol (โปรแกรม desktop · repo Triple-Idol) — mount ที่ /api/tripleidol
 //   เส้นล็อกอินของแอป ใช้บัญชี Triple School เดียวกับเว็บ (ตาราง users) แต่ตอบในรูปที่แอปอ่าน
@@ -70,25 +70,10 @@ type UserRow = IdolUserRow & { password_hash: string | null; is_guide_admin: boo
 
 export function signIdolToken(user: UserRow): string {
   // claims ชุดเดียวกับ routes/auth.ts (middleware/auth.ts อ่าน) + app ไว้ดูใน log ว่า token นี้ออกให้แอป
-  return jwt.sign(
-    {
-      userId: user.id,
-      email: user.email,
-      isAdmin: user.is_admin === true,
-      isSuperAdmin: !!user.is_super_admin,
-      isGuideAdmin: !!user.is_guide_admin,
-      app: APP_KEY,
-    },
-    JWT_SECRET,
-    { expiresIn: '7d' }
-  );
+  return signDesktopToken(user, APP_KEY, JWT_SECRET);
 }
 
-function deviceHeader(req: Request): string | undefined {
-  const raw = req.headers['x-device-id'];
-  const value = Array.isArray(raw) ? raw[0] : raw;
-  return value && value.length <= 64 ? value : undefined;
-}
+const deviceHeader = deviceIdHeader;
 
 /** handler ทั้งชุด รับ db (+ ตัวตรวจ Google) เพื่อให้เทสต์ยัดของปลอมได้ — router ด้านล่างใช้ของจริง */
 export function idolHandlers(db: Db, deps: IdolDeps = { verifyGoogle: verifyGoogleIdToken }) {

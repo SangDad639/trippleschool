@@ -101,6 +101,27 @@ const TRIPLE_IDOL_MAC_URL = import.meta.env.VITE_TRIPLE_IDOL_MAC_URL || '';
 //   VITE_KLEIN_STUDIO_MAC_URL = ไฟล์ .dmg เมื่อมี build macOS → ตั้งค่าแล้วปุ่ม macOS + ชิปบนการ์ดโผล่เอง (ไม่ตั้ง = ไม่แสดงปุ่ม
 //                               เพราะสเปกปัจจุบันระบุว่าไม่รองรับ macOS — อย่าลืมแก้ข้อความ "ไม่รองรับ" ในสเปกด้วย)
 // Windows ไม่ตั้ง = ปุ่มกดไม่ได้ + โน้ตใต้ปุ่มบอกว่าลิงก์จะเปิดเร็ว ๆ นี้ (โน้ตหายเองเมื่อตั้งค่า)
+// ลิงก์ดาวน์โหลด MV Studio (ตัวติดตั้งสาธารณะตัวเดียว = รุ่นฟรี) — ตั้งผ่าน env บน Railway service frontend แล้ว redeploy:
+//   VITE_MVSTUDIO_DOWNLOAD_URL = ไฟล์ .exe / หน้าฝากไฟล์ของตัวติดตั้ง Windows (ตั้งใจไม่ hardcode ที่นี่ เหมือน Triple Idol)
+// ไม่ตั้ง = ปุ่มกดไม่ได้ + โน้ตใต้ปุ่มบอกว่าลิงก์จะเปิดเร็ว ๆ นี้ (โน้ตหายเองเมื่อตั้งค่า)
+const MVSTUDIO_DOWNLOAD_URL = import.meta.env.VITE_MVSTUDIO_DOWNLOAD_URL || '';
+
+// ยังไม่มีภาพปก/โลโก้จริงของ MV Studio — วาด SVG ฝังไว้ในโค้ด (ไม่เพิ่มไฟล์ใน public/) มีไฟล์จริงเมื่อไหร่ค่อยเปลี่ยนเป็น /programs/...
+const svgDataUri = (svg: string) => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+const MVSTUDIO_MARK = svgDataUri(
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">' +
+    '<rect x="4" y="4" width="56" height="56" rx="16" fill="#e11d48"/>' +
+    '<path d="M26 20v24l20-12z" fill="#fff"/></svg>'
+);
+const MVSTUDIO_COVER = svgDataUri(
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" width="1280" height="720">' +
+    '<rect width="1280" height="720" fill="#1a0b12"/>' +
+    '<rect x="540" y="200" width="200" height="200" rx="52" fill="#e11d48"/>' +
+    '<path d="M610 250v100l80-50z" fill="#fff"/>' +
+    '<text x="640" y="500" text-anchor="middle" font-family="sans-serif" font-size="72" font-weight="700" fill="#fff">MV Studio</text>' +
+    '</svg>'
+);
+
 const KLEIN_STUDIO_WIN_URL = import.meta.env.VITE_KLEIN_STUDIO_WIN_URL || '';
 const KLEIN_STUDIO_MAC_URL = import.meta.env.VITE_KLEIN_STUDIO_MAC_URL || '';
 
@@ -352,6 +373,51 @@ export const PROGRAMS: Program[] = [
       ...(KLEIN_STUDIO_MAC_URL
         ? [{ key: 'macos', label: 'ดาวน์โหลดฟรี (macOS)', platform: 'macOS', icon: Apple, url: KLEIN_STUDIO_MAC_URL }]
         : []),
+    ],
+  },
+  {
+    // MV Studio (programs/mv-studio) — แอป Windows ทำมิวสิกวิดีโอด้วย AI · เพิ่ม ธ.ค. 2026
+    // ตัวติดตั้งตัวเดียวแจกทุกคน (รุ่นฟรี) · ล็อกอินด้วยบัญชี Triple School · รุ่นเต็มปลดล็อกเมื่อบัญชีซื้อคอร์ส MV Studio
+    // (server/src/services/mvstudioAccess.ts) — แอปโหลดส่วนเสริมรุ่นเต็มเองหลังซื้อ ไม่ต้องติดตั้งใหม่
+    slug: 'mv-studio',
+    name: 'MV Studio',
+    tagline: 'ทำมิวสิกวิดีโอจากเพลงของคุณด้วย AI',
+    version: 'v1.0.0',
+    access: 'free',
+    footer: 'course',
+    footerText: '🎬 อยากได้รุ่นเต็มของ MV Studio? ซื้อคอร์ส MV Studio แล้วล็อกอินบัญชีเดิมในแอป รุ่นเต็มปลดล็อกให้เอง',
+    // slug คอร์สต้องตรงกับ MVSTUDIO_COURSE_SLUG ฝั่ง server (ค่าเริ่มต้น 'mv-studio' ทั้งคู่)
+    footerCta: { label: 'ดูคอร์ส MV Studio', to: `/courses/${import.meta.env.VITE_MVSTUDIO_COURSE_SLUG || 'mv-studio'}` },
+    logo: MVSTUDIO_MARK,
+    thumbnail: MVSTUDIO_COVER,
+    // คลิปคู่มือจัดการที่ /admin/programs — env var นี้เป็นแค่ลิงก์สำรอง
+    videoUrl: import.meta.env.VITE_MVSTUDIO_VIDEO_URL || '',
+    screenshots: [],
+    summary:
+      'ดาวน์โหลดฟรี แล้วล็อกอินในแอปด้วยบัญชี Triple School ก็เริ่มทำมิวสิกวิดีโอจากเพลงของคุณได้ทันที ' +
+      'อยากได้ฟีเจอร์ครบ ซื้อคอร์ส MV Studio ที่ Triple School แล้วรุ่นเต็มจะปลดล็อกในแอปเองโดยไม่ต้องติดตั้งใหม่',
+    features: [
+      { icon: Music, text: 'ใส่เพลงของคุณแล้วให้ AI ช่วยวางเรื่อง ตัวละคร และฉาก จนออกมาเป็นมิวสิกวิดีโอ' },
+      { icon: Users, text: 'ล็อกอินด้วยบัญชี Triple School · ใช้ได้ 1 เครื่องต่อบัญชี (ล็อกอินเครื่องใหม่ เครื่องเดิมจะออกจากระบบ)' },
+      { icon: Sparkles, text: 'รุ่นเต็ม: ซื้อคอร์ส MV Studio แล้วแอปปลดล็อกและโหลดส่วนเสริมให้เอง' },
+    ],
+    highlights: [
+      { label: 'ดาวน์โหลดฟรี', sub: 'ทุกบัญชี Triple School' },
+      { label: 'รุ่นเต็ม', sub: 'ปลดล็อกเมื่อซื้อคอร์ส' },
+      { label: 'อัปเดตอัตโนมัติ', sub: 'ไม่ต้องโหลดตัวติดตั้งใหม่' },
+      { label: 'Windows', sub: 'Windows 10 / 11 64-bit' },
+    ],
+    requirements: ['Windows 10 / 11 แบบ 64-bit', 'macOS: ยังไม่รองรับ'],
+    downloadNote: MVSTUDIO_DOWNLOAD_URL ? 'มีเฉพาะ Windows' : 'ลิงก์ดาวน์โหลดจะเปิดเร็ว ๆ นี้',
+    downloads: [
+      {
+        key: 'windows',
+        label: 'ดาวน์โหลดฟรี (Windows)',
+        platform: 'Windows',
+        icon: Monitor,
+        // ลิงก์มาจาก env เท่านั้น (ดู MVSTUDIO_DOWNLOAD_URL ด้านบน)
+        url: MVSTUDIO_DOWNLOAD_URL,
+      },
     ],
   },
 ];

@@ -107,6 +107,8 @@ interface Course {
   share_code?: string | null;
   /** คอร์สฟรี: ทุกบทดูได้ไม่ต้อง login — flag ชัดเจน ไม่ผูกกับราคา */
   is_free?: boolean;
+  /** 080: ตรวจสลิปผู้ซื้อกับ Thunder แล้วอนุมัติเองเมื่อผ่าน (ไม่ผ่าน = รอแอดมินเหมือนเดิม) */
+  auto_approve_slip?: boolean;
   /** ปักขึ้น Billboard หน้าแรกเอง (ได้ครั้งละ 1 คอร์ส); ไม่ปัก = ใช้คอร์สล่าสุดอัตโนมัติ */
   is_billboard?: boolean;
   /** ชื่อย่อขึ้นเมนู header (join จากตาราง tags) */
@@ -198,6 +200,7 @@ const initialCourseForm = {
   duration_hours: 0,
   is_featured: false,
   is_free: false,
+  auto_approve_slip: false,
   display_order: 0,
   price: 0,
   discount_price: null as number | null,
@@ -663,6 +666,7 @@ const AdminCourses = () => {
         duration_hours: course.duration_hours || 0,
         is_featured: course.is_featured,
         is_free: course.is_free === true,
+        auto_approve_slip: course.auto_approve_slip === true,
         display_order: course.display_order || 0,
         price: course.price || 0,
         discount_price: course.discount_price,
@@ -2371,6 +2375,20 @@ const AdminCourses = () => {
                     ⚠️ คอร์สนี้ตั้งราคาไว้ ฿{Number(courseForm.price).toLocaleString()} — แนะนำตั้งราคาเป็น 0 ให้ป้ายราคาบนเว็บตรงกับสิทธิ์ฟรี
                   </p>
                 )}
+              </div>
+              {/* 080: ผู้ซื้อแนบสลิป → ตรวจกับ Thunder แล้วปลดล็อกทันทีเมื่อผ่าน · ไม่ผ่าน = รอแอดมินตรวจตามเดิม */}
+              <div className="space-y-1">
+                <div className="flex items-center gap-2">
+                  <Checkbox
+                    id="course-auto-approve-slip"
+                    checked={courseForm.auto_approve_slip}
+                    onCheckedChange={(checked) => setCourseForm({ ...courseForm, auto_approve_slip: checked === true })}
+                  />
+                  <Label htmlFor="course-auto-approve-slip">อนุมัติสลิปอัตโนมัติ (Thunder)</Label>
+                </div>
+                <p className="text-gray-400 text-xs pl-6">
+                  สลิปผ่าน (ยอดครบ บัญชีรับเงินถูก สลิปไม่ซ้ำ) = ปลดล็อกคอร์สทันที · ตรวจไม่ผ่าน = เข้าคิวรออนุมัติตามปกติ
+                </p>
               </div>
             </div>
             <DialogFooter>

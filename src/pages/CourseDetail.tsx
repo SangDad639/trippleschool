@@ -535,8 +535,13 @@ const CourseDetail = () => {
     const wasResubmit = enrollment?.status === 'pending' || enrollment?.status === 'rejected';
     try {
       setSubmitting(true);
-      await api.enrollCourse(course.id, slipFile ?? undefined, refCheck?.valid ? refCheck.code : undefined);
-      toast.success('ส่งคำขอแล้ว รอแอดมินอนุมัติ');
+      const result = await api.enrollCourse(course.id, slipFile ?? undefined, refCheck?.valid ? refCheck.code : undefined);
+      // 080: คอร์สที่เปิดตรวจสลิปอัตโนมัติ (Thunder) ผ่านแล้วได้ status 'approved' ทันที — loadCourse ด้านล่างปลดล็อกบทให้เอง
+      if ((result as { status?: string } | null)?.status === 'approved') {
+        toast.success('ตรวจสลิปผ่านแล้ว — ปลดล็อกคอร์สเรียบร้อย เริ่มเรียนได้เลย');
+      } else {
+        toast.success('ส่งคำขอแล้ว รอแอดมินอนุมัติ');
+      }
       setBuyDialogOpen(false);
       await loadCourse();
       if (buyAmount > 0 && !wasResubmit) setSurveyOpen(true);
