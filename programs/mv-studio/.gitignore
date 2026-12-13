@@ -1,0 +1,7 @@
+.env
+projects/
+library/
+__pycache__/
+*.pyc
+build/
+*.zip

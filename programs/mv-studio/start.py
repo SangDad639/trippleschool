@@ -1,0 +1,479 @@
+"""MV Studio local server.
+
+Serves the wizard UI and a small JSON API. The UI only collects input; the actual work is done by
+Claude (skill `mv-studio`), which watches `projects/` for new jobs and writes progress back to each
+project's status.json. The KIE API key never leaves this machine.
+
+Endpoints
+  GET  /api/kie/status            -> {connected, credit, masked}
+  POST /api/kie/check   {key}     -> verify with KIE, save to .env
+  POST /api/kie/reset             -> forget the saved key
+  POST /api/upload?name=f.jpg     -> raw body saved to library/uploads, returns {url}
+  GET  /api/library               -> library.json
+  POST /api/library               -> overwrite library.json
+  GET  /api/projects              -> [status summaries]
+  POST /api/jobs        {...}     -> create project, returns {id}
+  GET  /api/jobs/<id>             -> status.json
+  POST /api/jobs/<id>/command     -> append {gate, action, note} to commands.jsonl
+  GET  /projects/<id>/<file>      -> project outputs (images, audio, video)
+"""
+import datetime
+import http.server
+import json
+import os
+import re
+import socket
+import subprocess
+import sys
+import threading
+import urllib.parse
+import urllib.request
+import webbrowser
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+UI_DIR = ROOT / "ui"
+PROJECTS = ROOT / "projects"
+LIBRARY = ROOT / "library"
+ENV_FILE = ROOT / ".env"
+PREFERRED_PORT = 8765
+KIE_CREDIT_URL = "https://api.kie.ai/api/v1/chat/credit"
+MAX_UPLOAD = 200 * 1024 * 1024
+SAFE_NAME = re.compile(r"[^A-Za-z0-9._-]+")
+JOB_ID = re.compile(r"^[a-z0-9-]{3,80}$")
+# Changes whenever start.py changes, so a newer launch can replace an outdated server (the UI is read from disk per request).
+VERSION = str(int(Path(__file__).stat().st_mtime))
+
+
+def read_key():
+    if not ENV_FILE.exists():
+        return ""
+    for line in ENV_FILE.read_text(encoding="utf-8").splitlines():
+        if line.startswith("KIE_API_KEY="):
+            return line.split("=", 1)[1].strip()
+    return ""
+
+
+def kie_credit(key):
+    req = urllib.request.Request(KIE_CREDIT_URL, headers={"Authorization": f"Bearer {key}"})
+    with urllib.request.urlopen(req, timeout=20) as resp:
+        data = json.loads(resp.read())
+    if data.get("code") != 200:
+        raise ValueError(data.get("msg") or "KIE rejected the key")
+    return data["data"]
+
+
+OEMBED = {
+    r"youtu\.?be": "https://www.youtube.com/oembed?format=json&url=",
+    r"open\.spotify\.com": "https://open.spotify.com/oembed?url=",
+    r"tiktok\.com": "https://www.tiktok.com/oembed?url=",
+}
+NO_OEMBED = {r"facebook\.com": "Facebook", r"instagram\.com": "Instagram"}  # need a token; downloaded by the worker anyway
+
+
+def ref_info(url):
+    """Title/artist of a reference link via the platform's public oEmbed (metadata only, no audio)."""
+    for pattern, endpoint in OEMBED.items():
+        if re.search(pattern, url):
+            try:
+                req = urllib.request.Request(endpoint + urllib.parse.quote(url, safe=""), headers={"User-Agent": "Mozilla/5.0"})
+                with urllib.request.urlopen(req, timeout=15) as r:
+                    d = json.loads(r.read())
+                return {"ok": True, "title": d.get("title", ""), "author": d.get("author_name", "")}
+            except Exception:
+                return {"ok": False, "error": "เปิดลิงก์นี้ไม่ได้ ลองก๊อปลิงก์ใหม่"}
+    for pattern, site in NO_OEMBED.items():
+        if re.search(pattern, url):
+            return {"ok": True, "title": f"คลิปจาก {site}", "author": ""}
+    return {"ok": False, "error": "รองรับลิงก์ YouTube, TikTok, Facebook, Instagram และ Spotify"}
+
+
+TRANSCRIPTS = Path.home() / ".claude" / "projects"
+THAI = re.compile(r"[฀-๿]")
+CODE_BLOCK = re.compile(r"```.*?```", re.S)
+_narr_cache = {}  # transcript path -> (bytes parsed, [messages])
+_worker_cache = {}  # job id -> (checked at, transcript path)
+
+
+def worker_transcript(d, job_id):
+    """The Claude Code session working this job: recorded at claim time, else the transcript that ran status.py for it most."""
+    claimed = d / ".claimed"
+    if claimed.exists():
+        parts = claimed.read_text(encoding="utf-8").split(maxsplit=2)
+        if len(parts) == 3 and Path(parts[2]).is_file():
+            return Path(parts[2])
+    hit = _worker_cache.get(job_id)
+    if hit and datetime.datetime.now().timestamp() - hit[0] < 60:
+        return hit[1]
+    best, hits = None, 0
+    needle = f"status.py {job_id}"
+    for f in TRANSCRIPTS.glob("*/*.jsonl"):
+        try:
+            n = f.read_text(encoding="utf-8", errors="ignore").count(needle)
+        except OSError:
+            continue
+        if n > hits:
+            best, hits = f, n
+    _worker_cache[job_id] = (datetime.datetime.now().timestamp(), best)
+    return best
+
+
+def narration(d, job_id, since):
+    """What the worker Claude wrote to the user (Thai text only, no thinking/code), to mirror into the UI chat."""
+    f = worker_transcript(d, job_id)
+    if not f:
+        return []
+    size = f.stat().st_size
+    offset, msgs = _narr_cache.get(f, (0, []))
+    if size < offset:  # file replaced/truncated
+        offset, msgs = 0, []
+    if size > offset:
+        with open(f, "rb") as fh:  # read only what was appended since last time
+            fh.seek(offset)
+            chunk = fh.read()
+        complete = chunk[: chunk.rfind(b"\n") + 1]  # leave a half-written last line for next time
+        offset += len(complete)
+        msgs = list(msgs)
+        for line in complete.decode("utf-8", errors="ignore").splitlines():
+            try:
+                e = json.loads(line)
+            except ValueError:
+                continue
+            if e.get("type") != "assistant" or e.get("isSidechain"):
+                continue
+            for c in e.get("message", {}).get("content", []):
+                text = CODE_BLOCK.sub("", c.get("text", "")).strip() if c.get("type") == "text" else ""
+                if text and THAI.search(text):
+                    ts = e.get("timestamp", "")
+                    try:  # transcript is UTC; job times are local
+                        ts = datetime.datetime.fromisoformat(ts.replace("Z", "+00:00")).astimezone().replace(tzinfo=None).isoformat(timespec="seconds")
+                    except ValueError:
+                        pass
+                    msgs.append({"from": "claude", "text": text, "at": ts})
+        _narr_cache[f] = (offset, msgs)
+    return [m for m in msgs if m["at"] >= since]
+
+
+MEDIA_EXT = {".mp4", ".mov", ".mkv", ".webm", ".m4v", ".mp3", ".wav", ".m4a"}
+RECENT_HOURS = 48
+RECENT_LIMIT = 6
+
+
+def recent_media():
+    """Newest audio/video files the user already has in Downloads (nothing is downloaded by us)."""
+    folder = Path.home() / "Downloads"
+    cutoff = datetime.datetime.now().timestamp() - RECENT_HOURS * 3600
+    files = [f for f in folder.glob("*") if f.suffix.lower() in MEDIA_EXT and f.is_file() and f.stat().st_mtime > cutoff]
+    files.sort(key=lambda f: f.stat().st_mtime, reverse=True)
+    return [{"name": f.name, "path": str(f), "mb": round(f.stat().st_size / 1e6, 1), "video": f.suffix.lower() not in {".mp3", ".wav", ".m4a"},
+             "when": datetime.datetime.fromtimestamp(f.stat().st_mtime).strftime("%d/%m %H:%M")} for f in files[:RECENT_LIMIT]]
+
+
+def mask(key):
+    return f"{key[:4]}••••••••{key[-4:]}" if len(key) > 8 else "••••"
+
+
+def read_json(path, default):
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return default
+
+
+def new_job_id(title):
+    stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    slug = SAFE_NAME.sub("-", title.lower()).strip("-.")[:30] or "mv"
+    return f"{stamp}-{slug}".lower()
+
+
+ACTIVE = ("running", "waiting")
+
+
+def busy_job(exclude):
+    """The job a Claude worker is on right now (running/waiting, newest update), so a queued job can point to it."""
+    best = None
+    for f in PROJECTS.glob("*/status.json"):
+        if f.parent.name == exclude:
+            continue
+        st = read_json(f, {})
+        if st.get("state") in ACTIVE and (best is None or st.get("updated", "") > best["updated"]):
+            best = {"id": f.parent.name, "title": st.get("title"), "state": st.get("state"),
+                    "message": st.get("message"), "updated": st.get("updated", "")}
+    return best
+
+
+def replace_queued():
+    for f in PROJECTS.glob("*/status.json"):
+        st = read_json(f, {})
+        if st.get("state") == "queued" and not (f.parent / ".claimed").exists():
+            st.update(state="replaced", message="ถูกแทนด้วยงานใหม่ที่กดเริ่มทีหลัง")
+            f.write_text(json.dumps(st, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+CMD_TEXT = {"approve": "✓ ผ่าน ไปต่อ", "redo": "↻ ทำใหม่", "open_folder": "📁 เปิดโฟลเดอร์", "redo_clip": "↻ ทำคลิปใหม่"}
+
+
+def chat_log(d, st):
+    """User side = commands.jsonl, Claude side = status.json 'chat'; merged by time."""
+    msgs = [dict(m, **{"from": "claude"}) for m in st.get("chat", [])]
+    said = {m["text"] for m in msgs}
+    job = read_json(d / "job.json", {})
+    try:
+        msgs += [m for m in narration(d, d.name, job.get("created", "")) if m["text"] not in said]
+    except OSError:
+        pass
+    c = d / "commands.jsonl"
+    if c.exists():
+        for line in c.read_text(encoding="utf-8").splitlines():
+            try:
+                cmd = json.loads(line)
+            except ValueError:
+                continue
+            label = CMD_TEXT.get(cmd.get("action"), "") + (f" {cmd['clip']}" if cmd.get("clip") else "")
+            text = cmd.get("note", "") if cmd.get("action") == "chat" else " · ".join(x for x in (label, cmd.get("note", "")) if x)
+            files = [{"url": f.get("url"), "name": f.get("name")} for f in cmd.get("files", []) if f.get("url")]
+            if text or files:
+                msgs.append({"from": "user", "text": text, "files": files, "at": cmd.get("at", "")})
+    return sorted(msgs, key=lambda m: m.get("at", ""))
+
+
+def now():
+    return datetime.datetime.now().isoformat(timespec="seconds")
+
+
+class Handler(http.server.SimpleHTTPRequestHandler):
+    def __init__(self, *a, **kw):
+        super().__init__(*a, directory=str(UI_DIR), **kw)
+
+    def log_message(self, fmt, *args):  # quiet: never risk logging request bodies
+        pass
+
+    def end_headers(self):
+        self.send_header("Cache-Control", "no-store")
+        super().end_headers()
+
+    # ---------- helpers ----------
+    def send_json(self, obj, code=200):
+        body = json.dumps(obj, ensure_ascii=False).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def body(self, limit=1024 * 1024):
+        n = int(self.headers.get("Content-Length") or 0)
+        if n > limit:
+            raise ValueError("body too large")
+        return self.rfile.read(n)
+
+    def body_json(self):
+        return json.loads(self.body() or b"{}")
+
+    @staticmethod
+    def job_dir(job_id):
+        if not JOB_ID.match(job_id):
+            raise ValueError("bad job id")
+        d = PROJECTS / job_id
+        if not d.is_dir():
+            raise FileNotFoundError(job_id)
+        return d
+
+    def send_file(self, f):
+        size = f.stat().st_size
+        start, end = 0, size - 1
+        rng = self.headers.get("Range")
+        if rng and rng.startswith("bytes="):
+            a, _, b = rng[6:].partition("-")
+            start = int(a) if a else max(0, size - int(b))
+            end = min(int(b), size - 1) if a and b else size - 1
+            self.send_response(206)
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+        else:
+            self.send_response(200)
+        self.send_header("Content-Type", self.guess_type(str(f)))
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Length", str(end - start + 1))
+        self.end_headers()
+        with open(f, "rb") as fh:
+            fh.seek(start)
+            remaining = end - start + 1
+            while remaining > 0:
+                chunk = fh.read(min(1 << 20, remaining))
+                if not chunk:
+                    break
+                try:
+                    self.wfile.write(chunk)
+                except (ConnectionResetError, BrokenPipeError):
+                    return
+                remaining -= len(chunk)
+
+    # ---------- routing ----------
+    def do_GET(self):
+        path = urllib.parse.unquote(self.path.split("?")[0])
+        try:
+            if path == "/api/recent-media":
+                return self.send_json(recent_media())
+            if path == "/api/version":
+                return self.send_json({"version": VERSION})
+            if path == "/api/ref":
+                return self.send_json(ref_info(urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).get("url", [""])[0]))
+            if path == "/api/kie/status":
+                key = read_key()
+                if not key:
+                    return self.send_json({"connected": False})
+                try:
+                    return self.send_json({"connected": True, "credit": kie_credit(key), "masked": mask(key)})
+                except Exception:
+                    return self.send_json({"connected": False, "error": "key ที่บันทึกไว้ใช้ไม่ได้แล้ว ใส่ key ใหม่"})
+            if path == "/api/library":
+                return self.send_json(read_json(LIBRARY / "library.json", {"face": [], "outfit": [], "char": []}))
+            if path == "/api/projects":
+                out = []
+                for f in sorted(PROJECTS.glob("*/status.json"), reverse=True):
+                    st = read_json(f, {})
+                    st["id"] = f.parent.name
+                    out.append({k: st.get(k) for k in ("id", "title", "state", "progress", "preview", "updated", "meta", "message")})
+                return self.send_json(out)
+            m = re.match(r"^/api/jobs/([^/]+)$", path)
+            if m:
+                d = self.job_dir(m.group(1))
+                st = read_json(d / "status.json", {})
+                st["chat"] = chat_log(d, st)
+                if st.get("state") == "queued":  # tell the UI which job Claude is busy with instead
+                    st["busyWith"] = busy_job(d.name)
+                return self.send_json(st)
+            for prefix, base in (("/projects/", PROJECTS), ("/library/", LIBRARY)):
+                if path.startswith(prefix):
+                    f = (base / path[len(prefix):]).resolve()
+                    if base.resolve() not in f.parents or not f.is_file():
+                        return self.send_error(404)
+                    return self.send_file(f)
+            return super().do_GET()
+        except FileNotFoundError:
+            self.send_json({"error": "not found"}, 404)
+        except ValueError as e:
+            self.send_json({"error": str(e)}, 400)
+
+    def do_POST(self):
+        path, _, query = self.path.partition("?")
+        try:
+            if path == "/api/kie/check":
+                key = str(self.body_json().get("key", "")).strip()
+                if not re.fullmatch(r"[A-Za-z0-9_-]{16,128}", key):
+                    return self.send_json({"ok": False, "error": "รูปแบบ API Key ไม่ถูกต้อง"}, 400)
+                try:
+                    credit = kie_credit(key)
+                except Exception:
+                    return self.send_json({"ok": False, "error": "KIE ไม่ยอมรับ key นี้ ลองคัดลอกใหม่"}, 400)
+                ENV_FILE.write_text(f"KIE_API_KEY={key}\n", encoding="utf-8")
+                return self.send_json({"ok": True, "credit": credit, "masked": mask(key)})
+            if path == "/api/shutdown":  # a newer start.py replacing this outdated server
+                self.send_json({"ok": True})
+                threading.Thread(target=self.server_ref.shutdown, daemon=True).start()
+                return
+            if path == "/api/kie/reset":
+                ENV_FILE.unlink(missing_ok=True)
+                return self.send_json({"ok": True})
+            if path == "/api/upload":
+                name = SAFE_NAME.sub("_", urllib.parse.parse_qs(query).get("name", ["file"])[0])[-60:]
+                up = LIBRARY / "uploads"
+                up.mkdir(parents=True, exist_ok=True)
+                dest = up / f"{datetime.datetime.now():%Y%m%d%H%M%S%f}_{name}"
+                dest.write_bytes(self.body(MAX_UPLOAD))
+                return self.send_json({"url": "/library/uploads/" + dest.name, "path": str(dest)})
+            if path == "/api/library":
+                LIBRARY.mkdir(exist_ok=True)
+                (LIBRARY / "library.json").write_text(json.dumps(self.body_json(), ensure_ascii=False, indent=1), encoding="utf-8")
+                return self.send_json({"ok": True})
+            if path == "/api/jobs":
+                job = self.body_json()
+                replace_queued()  # a newer ▶ supersedes jobs nobody has picked up yet
+                job_id = new_job_id(job.get("title") or "mv")
+                d = PROJECTS / job_id
+                d.mkdir(parents=True)
+                job.update(id=job_id, created=now())
+                (d / "job.json").write_text(json.dumps(job, ensure_ascii=False, indent=1), encoding="utf-8")
+                status = {"id": job_id, "title": job.get("title") or "MV ใหม่", "state": "queued", "progress": 0,
+                          "message": "รอ Claude รับงาน · หน้าต่าง Claude ที่พิมพ์ /mv-studio ต้องเปิดค้างไว้",
+                          "tasks": [], "gate": None, "outputs": [], "creditsUsed": 0, "updated": job["created"]}
+                (d / "status.json").write_text(json.dumps(status, ensure_ascii=False, indent=1), encoding="utf-8")
+                return self.send_json({"id": job_id})
+            m = re.match(r"^/api/jobs/([^/]+)/open$", path)
+            if m:  # open the project folder right here — works even after the worker session has stopped
+                d = self.job_dir(m.group(1))
+                sub = d / "final" if (d / "final").is_dir() else d
+                os.startfile(sub) if hasattr(os, "startfile") else subprocess.Popen(["xdg-open", str(sub)])
+                return self.send_json({"ok": True})
+            m = re.match(r"^/api/jobs/([^/]+)/command$", path)
+            if m:
+                d = self.job_dir(m.group(1))
+                cmd = self.body_json()
+                cmd["at"] = now()
+                with open(d / "commands.jsonl", "a", encoding="utf-8") as f:
+                    f.write(json.dumps(cmd, ensure_ascii=False) + "\n")
+                return self.send_json({"ok": True})
+            self.send_json({"error": "not found"}, 404)
+        except FileNotFoundError:
+            self.send_json({"error": "not found"}, 404)
+        except ValueError as e:
+            self.send_json({"error": str(e)}, 400)
+
+
+def free_port(start):
+    for port in range(start, start + 50):
+        with socket.socket() as s:
+            if s.connect_ex(("127.0.0.1", port)) != 0:
+                return port
+    sys.exit("ไม่มีพอร์ตว่างสำหรับเปิด MV Studio")
+
+
+def running_version(port):
+    """Version of an MV Studio server already on this port, '' for an old server, None if not ours."""
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/version", timeout=2) as r:
+            return json.loads(r.read()).get("version", "")
+    except urllib.error.HTTPError:
+        return ""  # an MV Studio build from before /api/version existed (or another app)
+    except Exception:
+        return None
+
+
+def stop_server(port):
+    try:
+        urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{port}/api/shutdown", data=b"{}", method="POST"), timeout=3)
+    except Exception:
+        pass
+
+
+def main():
+    if not (UI_DIR / "index.html").exists():
+        sys.exit(f"ไม่พบหน้า UI ที่ {UI_DIR}")
+    PROJECTS.mkdir(exist_ok=True)
+    LIBRARY.mkdir(exist_ok=True)
+    # One server for everyone: reuse a current one, replace an outdated one.
+    for p in range(PREFERRED_PORT, PREFERRED_PORT + 5):
+        v = running_version(p)
+        if v == VERSION:
+            url = f"http://127.0.0.1:{p}/"
+            if "--no-browser" not in sys.argv:
+                webbrowser.open(url)
+            print(f"MV Studio already running at {url} (reused)", flush=True)
+            return
+        if v:
+            stop_server(p)
+    port = free_port(PREFERRED_PORT)
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    Handler.server_ref = server
+    url = f"http://127.0.0.1:{port}/"
+    if "--no-browser" not in sys.argv:
+        threading.Timer(0.5, lambda: webbrowser.open(url)).start()
+    print(f"MV Studio running at {url}  (Ctrl+C to stop)", flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()

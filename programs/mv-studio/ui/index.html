@@ -1,0 +1,1380 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MV Studio</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Kanit:wght@300;400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #121212; --panel: #1a1a1a; --card: #222222; --card-2: #2a2a2a;
+    --line: #2f2f2f; --line-2: #3a3a3a;
+    --ink: #f1f1f1; --ink-2: #9b9b9b; --ink-3: #6f6f6f;
+    --accent: #ff9a1f; --accent-hover: #ffad47; --accent-ink: #1a1a1a; --accent-soft: rgba(255,154,31,.12);
+    --ok: #35c46a; --err: #ff5a4f;
+    --r-lg: 14px; --r-md: 10px;
+    --gutter: clamp(16px, 5vw, 96px);
+    --font: "Kanit", system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--font); font-size: 13px;
+         display: grid; grid-template-rows: auto auto 1fr auto; height: 100vh; overflow: hidden; }
+  button, input, textarea, select { font: inherit; color: inherit; }
+  a { color: inherit; }
+
+  .top { display: flex; align-items: center; gap: 14px; padding: 10px var(--gutter); border-bottom: 1px solid var(--line); }
+  .brand { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 15px; cursor: pointer; }
+  .brand i { width: 24px; height: 24px; border-radius: 7px; background: var(--accent); color: var(--accent-ink); display: grid; place-items: center; font-style: normal; font-size: 11px; }
+  .top .sp { flex: 1; }
+  .pill { display: flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 8px; background: var(--card); border: 1px solid var(--line); font-size: 12px; color: var(--ink-2); white-space: nowrap; }
+  .pill b { color: var(--ink); font-weight: 500; }
+  .pill.live b { color: var(--accent); }
+
+  .tabs { display: grid; grid-template-columns: repeat(9, 1fr); gap: 4px; margin: 12px var(--gutter) 0; padding: 5px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-lg); }
+  .tab { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 9px 4px; border: 0; border-radius: 10px; background: transparent; color: var(--ink-2); font-weight: 500; font-size: 13px; cursor: pointer; position: relative; transition: background .15s, color .15s; white-space: nowrap; }
+  .tab:hover { color: var(--ink); background: var(--card); }
+  .tab.on { background: var(--accent); color: var(--accent-ink); font-weight: 600; box-shadow: 0 4px 16px rgba(255,154,31,.25); }
+  .tab.done::after { content: ""; position: absolute; top: 6px; right: 8px; width: 6px; height: 6px; border-radius: 50%; background: var(--ok); }
+  .tab.on.done::after { background: var(--accent-ink); }
+  .tab svg { width: 15px; height: 15px; flex: none; }
+
+  main { overflow: hidden; padding: 12px var(--gutter) 0; min-height: 0; }
+  .page { display: none; height: 100%; flex-direction: column; gap: 10px; animation: fade .25s ease both; }
+  .page.on { display: flex; }
+  @keyframes fade { from { opacity: 0; transform: translateY(4px); } }
+  .head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; }
+  .head h2 { margin: 0; font-size: 19px; font-weight: 600; }
+  .head p { margin: 2px 0 0; color: var(--ink-2); font-size: 12.5px; }
+  .body { flex: 1; min-height: 0; display: grid; gap: 10px; }
+
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 14px; min-height: 0; display: flex; flex-direction: column; gap: 8px; }
+  .card h3 { margin: 0; font-size: 14px; font-weight: 600; }
+  .card .sub { margin: -4px 0 0; color: var(--ink-2); font-size: 12px; }
+  .lbl { font-size: 12px; font-weight: 500; color: var(--ink-2); margin-top: 4px; }
+  .hint { font-size: 11.5px; color: var(--ink-3); }
+  .field { width: 100%; padding: 9px 11px; border-radius: 8px; border: 1px solid var(--line-2); background: var(--card); font-size: 13px; outline: none; transition: border-color .15s, box-shadow .15s; }
+  .field::placeholder { color: var(--ink-3); }
+  .field:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  textarea.field { resize: none; line-height: 1.45; }
+  .row { display: flex; gap: 8px; align-items: center; }
+  .row .field { flex: 1; }
+
+  .btn { border: 1px solid var(--line-2); background: var(--card); border-radius: 8px; padding: 8px 14px; font-size: 13px; font-weight: 500; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 6px; transition: background .15s, border-color .15s, transform .1s; white-space: nowrap; text-decoration: none; }
+  .btn:hover { background: var(--card-2); border-color: #4a4a4a; }
+  .btn:active { transform: scale(.97); }
+  .btn-o { border-color: var(--accent); color: var(--accent); background: transparent; }
+  .btn-o:hover { background: var(--accent-soft); border-color: var(--accent-hover); }
+  .btn-y { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
+  .btn-y:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+  .btn-sm { padding: 5px 9px; font-size: 12px; }
+  .btn:disabled { opacity: .35; cursor: not-allowed; }
+  .link { color: var(--accent); text-decoration: none; }
+  .link:hover { text-decoration: underline; }
+
+  .seg { display: inline-flex; background: var(--card); border: 1px solid var(--line); border-radius: 9px; padding: 3px; gap: 2px; flex-wrap: wrap; }
+  .seg button { border: 0; background: transparent; padding: 5px 12px; border-radius: 7px; cursor: pointer; font-size: 12.5px; color: var(--ink-2); transition: background .15s, color .15s; }
+  .seg button:hover { color: var(--ink); }
+  .seg button.on { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+
+  .status { display: none; padding: 8px 10px; border-radius: 8px; font-size: 12.5px; }
+  .status.ok { display: block; background: rgba(53,196,106,.12); color: #7fe0a3; }
+  .status.err { display: block; background: rgba(255,90,79,.12); color: #ff9890; }
+
+  /* KIE */
+  .guide { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px 10px; }
+  .g-shot img { background: #fff; }
+  .g-step { display: flex; flex-direction: column; gap: 6px; }
+  .g-shot { aspect-ratio: 16/9; border-radius: 10px; overflow: hidden; border: 1px solid var(--line-2); background: var(--card); display: grid; place-items: center; color: var(--ink-3); font-size: 12px; text-align: center; padding: 8px; }
+  .g-shot img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .g-shot:has(img) { padding: 0; }
+  .g-step .n { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 500; }
+  .g-step .n i { font-style: normal; flex: none; width: 22px; height: 22px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); display: grid; place-items: center; font-weight: 600; font-size: 12px; }
+  .g-step p { margin: 0; font-size: 12px; color: var(--ink-2); line-height: 1.5; }
+  .guide2 { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 2.4fr; gap: 14px; }
+  .gl { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; overflow: auto; }
+  .gl li { display: flex; gap: 10px; align-items: center; padding: 3px 9px; border-radius: 9px; cursor: pointer; border: 1px solid transparent; transition: background .15s, border-color .15s; }
+  .gl li:hover { background: var(--card); }
+  .gl li.on { background: var(--accent-soft); border-color: var(--accent); }
+  .gl li i { font-style: normal; flex: none; width: 22px; height: 22px; border-radius: 50%; background: var(--card-2); color: var(--ink-2); display: grid; place-items: center; font-weight: 600; font-size: 12px; }
+  .gl li.on i { background: var(--accent); color: var(--accent-ink); }
+  .gl li b { font-size: 13px; font-weight: 500; }
+  .g-desc { font-size: 13px; color: var(--ink-2); line-height: 1.5; }
+  .g-desc b { color: var(--ink); font-weight: 600; }
+  .gview { display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+  .g-big { position: relative; flex: 1; min-height: 0; border-radius: 10px; overflow: hidden; border: 1px solid var(--line-2); background: #fff; display: grid; place-items: center; font-size: 40px; color: #888; }
+  .g-big img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; }
+  .conn { display: flex; align-items: center; gap: 14px; }
+  .conn .ok-ic { width: 44px; height: 44px; border-radius: 12px; background: rgba(53,196,106,.15); color: var(--ok); display: grid; place-items: center; font-size: 22px; flex: none; }
+  .conn .big { font-size: 24px; font-weight: 600; color: var(--accent); }
+
+  /* option cards */
+  .opts { display: grid; gap: 8px; }
+  .opt { position: relative; border: 1px solid var(--line-2); border-radius: var(--r-md); padding: 10px 12px; cursor: pointer; background: var(--card); display: flex; align-items: center; gap: 10px; text-align: left; transition: border-color .15s, background .15s; min-width: 0; }
+  .opt:hover { border-color: #555; background: var(--card-2); }
+  .opt.on { border-color: var(--accent); background: var(--accent-soft); }
+  .opt .em { font-size: 20px; flex: none; }
+  .opt .tx { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+  .opt b { font-size: 13.5px; font-weight: 500; }
+  .opt span { font-size: 11.5px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .opt .tag { position: absolute; top: 8px; right: 10px; font-size: 10.5px; padding: 1px 7px; border-radius: 999px; background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+  .opt .tag.gray { background: var(--card-2); color: var(--ink-2); font-weight: 500; }
+  .opt .price { font-size: 11.5px; color: var(--accent); white-space: nowrap; }
+  .img-opt { padding: 0; overflow: hidden; flex-direction: column; align-items: stretch; gap: 0; }
+  .img-opt img, .img-opt .ph { width: 100%; aspect-ratio: 16/8; object-fit: cover; display: block; }
+  .img-opt .ph { display: grid; place-items: center; font-size: 26px; }
+  .img-opt .tx { padding: 7px 10px 8px; }
+  .img-opt.on::after { content: "✓"; position: absolute; top: 6px; right: 6px; width: 20px; height: 20px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); font-size: 11px; font-weight: 700; display: grid; place-items: center; }
+  .theme-grid { grid-template-columns: repeat(3, 1fr); grid-auto-rows: 1fr; flex: 1; min-height: 0; }
+  .theme-grid .img-opt img, .theme-grid .img-opt .ph { aspect-ratio: auto; flex: 1; min-height: 0; height: 0; }
+
+  .model-col { display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+  .model-col .opts { grid-template-columns: 1fr; }
+  .model-col .opt { padding: 11px 12px; align-items: flex-start; }
+  .res-seg { margin-top: 6px; align-self: flex-start; }
+  .res-seg button { padding: 3px 10px; font-size: 11.5px; }
+
+  .drop { border: 1px dashed var(--line-2); border-radius: var(--r-md); padding: 14px; text-align: center; color: var(--ink-2); cursor: pointer; transition: border-color .15s, background .15s; }
+  .drop:hover { border-color: var(--accent); background: var(--accent-soft); color: var(--ink); }
+  .chips { display: flex; gap: 6px; flex-wrap: wrap; }
+  .chip { font-size: 11px; padding: 3px 8px; border-radius: 6px; background: var(--card); border: 1px solid var(--line); color: var(--ink-2); }
+
+  /* cast */
+  .cast { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; min-height: 0; }
+  .who { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 8px; display: flex; flex-direction: column; gap: 7px; min-height: 0; }
+  .who-top { display: flex; gap: 6px; align-items: center; }
+  .who-top .field { padding: 6px 9px; font-weight: 500; min-width: 0; }
+  .rank { flex: none; display: flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--ink-2); }
+  .rank i { font-style: normal; width: 20px; height: 20px; border-radius: 6px; background: var(--accent); color: var(--accent-ink); display: grid; place-items: center; font-weight: 600; font-size: 11px; }
+  .ctrl { display: flex; gap: 3px; flex: none; }
+  .ctrl button { width: 24px; height: 24px; border-radius: 6px; border: 1px solid var(--line-2); background: var(--card); cursor: pointer; font-size: 11px; display: grid; place-items: center; }
+  .ctrl button:hover { border-color: #555; }
+  .quick-unused { display: flex; align-items: center; gap: 6px; overflow-x: auto; padding-bottom: 2px; scrollbar-width: thin; }
+  .quick .hint { flex: none; margin-right: 2px; }
+  .qa { flex: none; width: 34px; height: 34px; border-radius: 50%; padding: 0; overflow: hidden; cursor: pointer; border: 2px solid var(--line-2); background: var(--card-2); color: var(--ink-2); font-size: 13px; transition: border-color .15s, transform .15s; }
+  .qa:hover { border-color: var(--accent); transform: translateY(-1px); }
+  .qa.on { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+  .qa img { width: 100%; height: 100%; object-fit: cover; object-position: center 20%; display: block; }
+  .lib-btn { width: 100%; border-style: dashed; }
+  .lib-btn:hover { border-color: var(--accent); color: var(--accent); }
+  .pick-list { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+  .pick-list:empty::after { content: "ไม่มีไฟล์เพลงหรือวิดีโอใหม่ใน Downloads"; color: var(--ink-3); font-size: 12.5px; }
+  .pick-item { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-radius: 10px; border: 1px solid var(--line-2); background: var(--card); cursor: pointer; text-align: left; }
+  .pick-item:hover { border-color: var(--accent); }
+  .pick-item.on { border-color: var(--accent); background: var(--accent-soft); }
+  .pick-item b { flex: 1; font-size: 13px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .recent { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .recent:empty { display: none; }
+  .recent .hint { width: 100%; }
+  .rf { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line-2); background: var(--card); font-size: 12px; cursor: pointer; }
+  .rf:hover { border-color: var(--accent); }
+  .rf.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+  .rf span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 220px; }
+  .slots { flex: 1; min-height: 110px; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .slot { position: relative; border-radius: 10px; overflow: hidden; background: var(--card); border: 1px dashed var(--line-2); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; color: var(--ink-3); cursor: pointer; font-size: 12px; text-align: center; padding: 6px; transition: border-color .15s; }
+  .slot:hover { border-color: var(--accent); color: var(--ink); }
+  .slot.has { border-style: solid; padding: 0; }
+  .slot img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .slot .cap { position: absolute; left: 6px; bottom: 6px; z-index: 1; font-size: 11px; padding: 2px 7px; border-radius: 6px; background: rgba(0,0,0,.7); color: #fff; }
+  .slot b { font-size: 20px; font-weight: 300; }
+  .who textarea.field { padding: 6px 9px; font-size: 12px; height: 42px; }
+  .meta { display: flex; justify-content: space-between; align-items: center; font-size: 11.5px; color: var(--ink-2); }
+  .bar { height: 4px; background: var(--card-2); border-radius: 2px; overflow: hidden; }
+  .bar b { display: block; height: 100%; background: var(--accent); }
+  .toggle { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12.5px; cursor: pointer; user-select: none; }
+  .sw { width: 34px; height: 20px; border-radius: 10px; background: #444; position: relative; transition: background .2s; flex: none; }
+  .sw::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: transform .2s; }
+  .toggle.on .sw { background: var(--accent); }
+  .toggle.on .sw::after { transform: translateX(14px); }
+  .who-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .who-btns .btn { padding: 6px; font-size: 12px; }
+  .add { border: 1px dashed var(--line-2); border-radius: var(--r-lg); display: flex; flex-direction: column; gap: 4px; align-items: center; justify-content: center; color: var(--ink-2); cursor: pointer; background: transparent; }
+  .add:hover { border-color: var(--accent); color: var(--ink); background: var(--accent-soft); }
+  .add b { font-size: 26px; font-weight: 300; }
+
+  /* modal */
+  .modal { position: fixed; inset: 0; z-index: 50; background: rgba(0,0,0,.7); backdrop-filter: blur(4px); display: none; place-items: center; padding: 24px; }
+  .modal.on { display: grid; }
+  .sheet { width: min(860px, 100%); max-height: 86vh; background: var(--panel); border: 1px solid var(--line-2); border-radius: 16px; display: flex; flex-direction: column; overflow: hidden; }
+  .sheet-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 14px 16px; border-bottom: 1px solid var(--line); }
+  .sheet-head h3 { margin: 0; font-size: 15px; font-weight: 600; }
+  .sheet-body { padding: 14px 16px; overflow: auto; }
+  .lib { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 10px; }
+  .lib-item { border: 1px solid var(--line-2); border-radius: 10px; overflow: hidden; background: var(--card); cursor: pointer; text-align: left; padding: 0; transition: border-color .15s, transform .15s; }
+  .lib-item:hover { border-color: var(--accent); transform: translateY(-2px); }
+  .lib-item .pics { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; aspect-ratio: 3/4; }
+  .lib-item img { width: 100%; height: 100%; object-fit: cover; object-position: center 20%; display: block; }
+  .lib-item .tx { padding: 7px 9px; font-size: 12.5px; }
+  .lib-item .tx span { display: block; font-size: 11px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .lib-new { border-style: dashed; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; color: var(--ink-2); min-height: 170px; }
+  .lib-new b { font-size: 24px; font-weight: 300; }
+  .video-sheet { width: min(1000px, 100%); }
+  .video-sheet video { width: 100%; display: block; background: #000; }
+  .toast { position: fixed; bottom: 70px; left: 50%; transform: translateX(-50%); background: var(--card-2); border: 1px solid var(--line-2); padding: 9px 16px; border-radius: 10px; font-size: 13px; opacity: 0; pointer-events: none; transition: opacity .25s; z-index: 60; }
+  .toast.on { opacity: 1; }
+
+  .g-warm { filter: sepia(.35) saturate(1.1) contrast(1.05); }
+  .g-bw { filter: grayscale(1) contrast(1.15); }
+
+  /* estimate / run */
+  .est { width: 100%; border-collapse: collapse; }
+  .est td { padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
+  .est td:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+  .est tr.total td { border-bottom: 0; font-size: 17px; font-weight: 600; padding-top: 10px; }
+  .est .baht { color: var(--accent); font-size: 13px; font-weight: 500; }
+  .over { color: var(--err); font-size: 12px; display: none; }
+  .go { width: 100%; padding: 12px; font-size: 15px; }
+  .tasks { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; }
+  .task { display: flex; gap: 10px; align-items: center; padding: 8px 10px; border-radius: 10px; background: var(--card); }
+  .dot { width: 26px; height: 26px; border-radius: 8px; flex: none; display: grid; place-items: center; background: var(--card-2); font-size: 12px; color: var(--ink-2); }
+  .task.run { box-shadow: inset 0 0 0 1px var(--accent); }
+  .task.run .dot { background: var(--accent); color: var(--accent-ink); }
+  .task.ok .dot { background: var(--ok); color: #fff; }
+  @keyframes pulse { 50% { box-shadow: 0 0 0 5px var(--accent-soft); } }
+  .task .tx { flex: 1; min-width: 0; }
+  .task .tx b { display: block; font-size: 13px; font-weight: 500; }
+  .task .tx span { font-size: 11.5px; color: var(--ink-2); }
+  .task .cr { font-size: 12px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+  .big-bar { height: 8px; border-radius: 4px; background: var(--card-2); overflow: hidden; }
+  .big-bar b { display: block; height: 100%; width: 0; background: var(--accent); transition: width .6s; }
+  .preview { flex: 1; min-height: 0; border-radius: 10px; overflow: hidden; background: var(--card); display: grid; place-items: center; color: var(--ink-3); position: relative; }
+  .preview img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .preview video { position: absolute; inset: 0; width: 100%; height: 100%; background: #000; }
+  .gate { display: flex; flex-direction: column; gap: 8px; width: 100%; height: 100%; padding: 10px; }
+  .gate-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .gate-head b { font-size: 15px; color: var(--accent); }
+  .gate-text { flex: 1; min-height: 0; overflow: auto; padding: 14px 16px; border-radius: 10px; background: var(--card); border: 1px solid var(--line-2); font-size: 13.5px; line-height: 1.7; }
+  .gate-text h1, .gate-text h2, .gate-text h3 { margin: 12px 0 4px; font-size: 15px; color: var(--accent); font-weight: 600; }
+  .gate-text h1:first-child, .gate-text h2:first-child, .gate-text h3:first-child { margin-top: 0; }
+  .gate-text p { margin: 4px 0; }
+  .gate-text ul { margin: 4px 0; padding-left: 20px; }
+  .gate-text b { color: var(--ink); }
+  .gate-items { flex: 1; min-height: 0; display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); grid-auto-rows: 1fr; overflow: auto; }
+  .gi { position: relative; border-radius: 8px; overflow: hidden; background: #000; border: 1px solid var(--line-2); min-height: 120px; cursor: zoom-in; }
+  .gi img, .gi video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+  .gi audio { position: absolute; left: 8px; right: 8px; bottom: 8px; width: calc(100% - 16px); z-index: 3; }
+  .gate-items:has(audio) { grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); grid-auto-rows: minmax(150px, 1fr); }
+  .gi .cap { position: absolute; left: 6px; top: 6px; font-size: 11px; padding: 2px 7px; border-radius: 6px; background: rgba(0,0,0,.75); }
+  .gate-act { display: flex; gap: 8px; align-items: center; }
+  .gi .pick { position: absolute; right: 8px; top: 8px; z-index: 2; }
+
+  .gate-act .field { flex: 1; }
+  .msg { font-size: 12.5px; color: var(--ink-2); }
+  .task.wait .dot { background: var(--accent); color: var(--accent-ink); }
+  .task.error .dot { background: var(--err); color: #fff; }
+  .side { padding: 10px; }
+  .side-tabs { align-self: stretch; display: grid; grid-template-columns: repeat(3, 1fr); }
+  .side-tabs button { position: relative; }
+  #chatDot { position: absolute; top: 4px; right: 8px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); display: none; }
+  #chatDot.on { display: block; }
+  .pane { flex: 1; min-height: 0; overflow: auto; }
+  .chat { display: flex; flex-direction: column; gap: 8px; overflow: hidden; }
+  .msgs { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding: 4px 2px; }
+  .msg { max-width: 86%; padding: 8px 12px; border-radius: 14px; font-size: 13px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; }
+  .msg.claude { align-self: flex-start; background: var(--card-2); border-bottom-left-radius: 4px; }
+  .msg.user { align-self: flex-end; background: var(--accent); color: var(--accent-ink); border-bottom-right-radius: 4px; }
+  .msg.typing { color: var(--ink-2); }
+  .msg.typing .dots::after { content: ""; animation: dots 1.2s steps(4) infinite; }
+  @keyframes dots { 0% { content: ""; } 25% { content: "."; } 50% { content: ".."; } 75% { content: "..."; } }
+  .now { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--ink-2); padding: 6px 10px; border-radius: 8px; background: var(--card); }
+  .now:empty { display: none; }
+  .timeline { display: none; margin-top: 8px; }
+  .timeline.on { display: block; }
+  .tl-sec, .tl-row { display: flex; gap: 2px; }
+  .tl-sec span { flex-basis: 0; font-size: 10.5px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 2px 3px; border-left: 1px solid var(--line, #333); }
+  .tl-c { flex-basis: 0; min-width: 5px; height: 26px; border: 0; border-radius: 4px; cursor: pointer; background: var(--card); box-shadow: inset 0 0 0 1px var(--ink-3); transition: transform var(--duration-fast, .15s); }
+  .tl-c:hover { transform: translateY(-2px); }
+  .tl-c.done { background: var(--ok); box-shadow: none; }
+  .tl-c.run { background: var(--accent); box-shadow: none; animation: tlpulse 1.2s ease-in-out infinite; }
+  .tl-c.error { background: var(--err); box-shadow: none; }
+  .tl-c.sel { outline: 2px solid #fff; outline-offset: 1px; }
+  @keyframes tlpulse { 50% { opacity: .45; } }
+  .tl-info { display: flex; align-items: center; gap: 8px; margin-top: 7px; font-size: 12.5px; color: var(--ink-2); min-height: 30px; }
+  .tl-info b { color: var(--ink); }
+  .tl-info .ln { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .gatebar { display: none; flex-direction: column; gap: 8px; padding: 10px; border-radius: 12px; border: 1px solid var(--accent); background: var(--accent-soft); }
+  .gatebar.on { display: flex; }
+  .gatebar b { color: var(--accent); font-size: 13.5px; }
+  .gatebar span { font-size: 12px; color: var(--ink-2); }
+  .gatebar .row .btn { flex: 1; }
+  .now b { color: var(--ink); font-weight: 500; }
+  .spin { width: 14px; height: 14px; border-radius: 50%; border: 2px solid rgba(255,154,31,.25); border-top-color: var(--accent); flex: none; display: inline-block; vertical-align: -2px; animation: spin .8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .now i { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex: none; }
+  .now.wait i { background: var(--accent); animation: none; }
+  .now.done i { background: var(--ok); animation: none; }
+  .file-row .tx { cursor: pointer; }
+  .file-row audio { width: 100%; height: 34px; margin-top: 6px; }
+  .file-thumb { width: 44px; height: 30px; border-radius: 6px; object-fit: cover; flex: none; cursor: zoom-in; }
+  .msg .md p { margin: 0 0 4px; } .msg .md ul { margin: 2px 0 4px; padding-left: 18px; } .msg .md h1, .msg .md h2, .msg .md h3 { font-size: 13.5px; margin: 6px 0 2px; color: var(--accent); }
+  .msg.claude { white-space: normal; }
+  .att { display: flex; flex-wrap: wrap; gap: 6px; }
+  .att:empty { display: none; }
+  .att-chip { position: relative; display: flex; align-items: center; gap: 6px; padding: 4px 26px 4px 4px; border-radius: 8px; background: var(--card); border: 1px solid var(--line-2); font-size: 12px; max-width: 200px; }
+  .att-chip img { width: 36px; height: 36px; object-fit: cover; border-radius: 6px; }
+  .att-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .att-chip button { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); border: 0; background: none; color: var(--ink-2); cursor: pointer; }
+  .att-chip.up { opacity: .5; }
+  .att-btn { padding: 8px 11px; font-size: 15px; }
+  .msg .mf { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 4px; }
+  .msg .mf img { max-width: 160px; max-height: 120px; border-radius: 8px; cursor: zoom-in; display: block; }
+  .msg .mf a { color: inherit; font-size: 12px; text-decoration: underline; }
+  .msg time { display: block; font-size: 10.5px; opacity: .6; margin-top: 2px; }
+  .zoom img, .zoom video { max-width: 92vw; max-height: 86vh; display: block; }
+
+  /* home */
+  #s0 { overflow-y: auto; display: none; padding-bottom: 20px; scrollbar-width: thin; scrollbar-color: #333 transparent; }
+  #s0.on { display: block; }
+  .hero { position: relative; height: calc(100vh - 150px); min-height: 460px; border-radius: var(--r-lg); overflow: hidden; border: 1px solid var(--line); display: flex; flex-direction: column; justify-content: space-between; margin-bottom: 16px; }
+  .hero-bg img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity 1.2s ease; }
+  .hero-bg img.on { opacity: 1; }
+  .hero::before { content: ""; position: absolute; inset: 0; z-index: 1; background: linear-gradient(90deg, rgba(12,12,12,.94) 0%, rgba(12,12,12,.7) 38%, rgba(12,12,12,.1) 72%), linear-gradient(0deg, rgba(12,12,12,.95) 0%, transparent 32%); }
+  .hero-in { position: relative; z-index: 2; padding: clamp(24px, 5vh, 56px) clamp(20px, 4vw, 48px) 0; max-width: 640px; display: flex; flex-direction: column; gap: 14px; }
+  .badge { align-self: flex-start; font-size: 12px; padding: 4px 11px; border-radius: 999px; border: 1px solid rgba(255,255,255,.25); background: rgba(0,0,0,.35); }
+  .hero-in h1 { margin: 0; font-size: clamp(34px, 4.6vw, 56px); line-height: 1.12; font-weight: 600; }
+  .hero-in h1 span { color: var(--accent); }
+  .hero-in p { margin: 0; font-size: 15px; line-height: 1.6; color: #d4d4d4; }
+  .btn-glass { background: rgba(0,0,0,.35); border-color: rgba(255,255,255,.3); backdrop-filter: blur(6px); }
+  .btn-glass:hover { background: rgba(0,0,0,.55); border-color: #fff; }
+  .hero-steps { position: relative; z-index: 2; display: grid; grid-template-columns: repeat(8, 1fr); gap: 14px; padding: 0 clamp(20px, 4vw, 48px) 22px; }
+  .hero-steps a { text-decoration: none; display: flex; flex-direction: column; gap: 2px; padding-top: 10px; border-top: 2px solid rgba(255,255,255,.18); cursor: pointer; transition: border-color .2s; }
+  .hero-steps a:hover { border-color: var(--accent); }
+  .hero-steps .num { font-size: 11px; font-weight: 600; color: var(--accent); letter-spacing: .04em; }
+  .hero-steps b { font-size: 13px; font-weight: 500; }
+  .hero-steps span { font-size: 11px; color: var(--ink-2); }
+  .projects-head { display: flex; align-items: flex-end; justify-content: space-between; margin: 8px 0 12px; }
+  .projects-head h2 { margin: 0; font-size: 19px; font-weight: 600; }
+  .projects-head p { margin: 2px 0 0; color: var(--ink-2); font-size: 12.5px; }
+  .projects { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+  .proj { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-lg); overflow: hidden; display: flex; flex-direction: column; cursor: pointer; transition: border-color .15s, transform .15s; }
+  .proj:hover { border-color: var(--accent); transform: translateY(-2px); }
+  .proj-thumb { position: relative; aspect-ratio: 16/9; background: var(--card); display: grid; place-items: center; color: var(--ink-3); font-size: 28px; }
+  .proj-thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .proj-thumb .st { position: absolute; top: 8px; left: 8px; font-size: 11px; font-weight: 500; padding: 3px 9px; border-radius: 999px; background: rgba(0,0,0,.7); }
+  .st.done { color: #7fe0a3; } .st.doing { color: var(--accent); } .st.draft { color: var(--ink-2); }
+  .proj-thumb .dur { position: absolute; bottom: 8px; right: 8px; font-size: 11px; padding: 2px 7px; border-radius: 6px; background: rgba(0,0,0,.7); }
+  .proj-body { padding: 11px 12px 12px; display: flex; flex-direction: column; gap: 6px; }
+  .proj-body b { font-size: 14px; font-weight: 500; }
+  .proj-body .m { font-size: 11.5px; color: var(--ink-2); }
+  .proj-btns { display: flex; gap: 6px; margin-top: 2px; }
+  .proj-btns .btn { flex: 1; padding: 6px; font-size: 12px; }
+  .proj.new { border-style: dashed; justify-content: center; align-items: center; min-height: 230px; color: var(--ink-2); gap: 4px; }
+  .proj.new b { font-size: 28px; font-weight: 300; }
+  .proj.new:hover { color: var(--ink); background: var(--accent-soft); }
+
+  .foot { display: flex; align-items: center; gap: 12px; padding: 10px var(--gutter); border-top: 1px solid var(--line); margin-top: 10px; }
+  .foot .prog { flex: 1; font-size: 12px; color: var(--ink-2); }
+
+  @media (max-width: 980px) {
+    body { overflow: auto; height: auto; }
+    main { overflow: visible; }
+    .tabs { grid-template-columns: repeat(3, 1fr); }
+    .cast, .guide { grid-template-columns: repeat(2, 1fr); }
+    .body { grid-template-columns: 1fr !important; }
+    .slots { min-height: 200px; }
+    .hero-steps { grid-template-columns: repeat(2, 1fr); }
+  }
+</style>
+</head>
+<body>
+
+<header class="top">
+  <span class="brand" onclick="go(0)"><i>▶</i>MV Studio</span>
+  <span class="sp"></span>
+  <span class="pill">💰 ใช้ไปแล้ว <b id="usedTxt">0</b> บาท</span>
+  <span class="pill" id="creditPill">🔑 <b>ยังไม่เชื่อมต่อ KIE</b></span>
+</header>
+
+<nav class="tabs" id="tabs"></nav>
+
+<main>
+
+<!-- 0 HOME -->
+<section class="page" id="s0">
+  <div class="hero">
+    <div class="hero-bg" id="heroBg"><img class="on" src="assets/hero1.jpg" alt=""><img src="assets/hero2.jpg" alt=""><img src="assets/hero3.jpg" alt=""><img src="assets/hero4.jpg" alt=""></div>
+    <div class="hero-in">
+      <span class="badge">ใหม่ · MV Studio</span>
+      <h1>เพลงเดียว<br>ได้ <span>MV</span> ทั้งเรื่อง</h1>
+      <p>ใส่เพลง ใส่หน้านักแสดง เลือกธีม แล้วกดเริ่ม ระบบแต่งเพลง สร้างนักแสดง ถ่ายฉาก ตัดต่อตามจังหวะ และเกรดสีให้ครบ ใช้เครดิต KIE ของคุณเอง</p>
+      <div class="row"><button class="btn btn-y" onclick="go(1)">→ เริ่มสร้าง MV</button><button class="btn btn-glass" onclick="openModal('videoModal')">▶ ดู MV ตัวอย่าง</button></div>
+    </div>
+    <div class="hero-steps" id="homeSteps"></div>
+  </div>
+  <div class="projects-head"><div><h2>งานของฉัน</h2><p>กดที่งานเพื่อเปิดแก้ไขต่อ</p></div><button class="btn btn-o" onclick="newProject()">＋ สร้างเรื่องใหม่</button></div>
+  <div class="projects" id="projects"></div>
+</section>
+
+<!-- 1 KIE -->
+<section class="page" id="s1">
+  <div class="head"><div><h2>เชื่อมต่อ KIE</h2><p>ใช้บัญชี KIE ของคุณเอง จ่ายตามที่ใช้จริง</p></div></div>
+  <div class="body" style="grid-template-rows: auto 1fr; align-content: start">
+    <div class="card" id="keyForm">
+      <div class="row" style="justify-content:space-between"><h3>API Key ของ KIE</h3><span class="hint">🔒 เก็บไว้ในเครื่องคุณเท่านั้น ไม่ส่งไปที่อื่น</span></div>
+      <div class="row"><input class="field" id="kieKey" type="password" placeholder="วาง API Key ที่นี่" autocomplete="off"><button class="btn btn-y" onclick="checkKey()">ตรวจสอบ</button></div>
+      <div class="status" id="keyStatus"></div>
+    </div>
+    <div class="card" id="keyDone" style="display:none">
+      <div class="conn">
+        <span class="ok-ic">✓</span>
+        <div style="flex:1"><h3>เชื่อมต่อ KIE แล้ว</h3><span class="hint" id="keyMasked"></span></div>
+        <div style="text-align:right"><span class="hint">เครดิตคงเหลือ</span><div class="big" id="creditBig">0</div><span class="hint" id="creditBaht"></span></div>
+      </div>
+      <div class="row" style="justify-content:flex-end"><a class="btn" href="https://kie.ai/billing" target="_blank" rel="noopener">💳 เติมเครดิต</a><button class="btn" onclick="resetKey()">เปลี่ยน API Key</button><button class="btn btn-y" onclick="next()">ไปขั้นถัดไป ›</button></div>
+    </div>
+    <div class="card" id="keyHelp">
+      <h3>ยังไม่มี API Key? ทำตาม 11 ขั้นนี้</h3>
+      <div class="guide2">
+        <ol class="gl" id="guideList"></ol>
+        <div class="gview"><div class="g-big" id="guideImg"></div>
+          <div class="g-desc" id="guideDesc"></div>
+          <div class="row" style="justify-content:space-between"><button class="btn btn-sm" onclick="guideGo(gIdx - 1)">‹ ก่อนหน้า</button><span class="hint" id="guideCount"></span><button class="btn btn-sm btn-o" onclick="guideGo(gIdx + 1)">ถัดไป ›</button></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 2 MODELS -->
+<section class="page" id="s2">
+  <div class="head"><div><h2>เลือกโมเดล AI</h2><p>เลือกว่าจะใช้โมเดลไหนทำเพลง ภาพ และคลิป · ตั้งไว้ให้แล้วแบบที่ผ่านการทดสอบ</p></div></div>
+  <div class="body" style="grid-template-columns: repeat(3, 1fr)">
+    <div class="card model-col"><h3>🎵 ทำเพลงด้วย</h3><div class="opts" id="mMusic"></div></div>
+    <div class="card model-col"><h3>🖼️ ทำภาพด้วย</h3><p class="sub">นักแสดงและฉาก</p><div class="opts" id="mImage"></div></div>
+    <div class="card model-col"><h3>🎬 ทำคลิปด้วย</h3><div class="opts" id="mVideo"></div></div>
+  </div>
+</section>
+
+<!-- 3 SONG -->
+<section class="page" id="s3">
+  <div class="head"><div><h2>เพลง</h2><p>ให้ AI แต่งเพลงใหม่ หรือใช้เพลงที่มีอยู่แล้ว</p></div>
+    <div class="seg" id="songMode"><button class="on" data-v="new">สร้างเพลงใหม่</button><button data-v="have">มีเพลงแล้ว</button></div></div>
+  <div class="body" id="songNew" style="grid-template-columns: 1.15fr 1fr">
+    <div class="card">
+      <h3>แนวเพลง</h3>
+      <div class="opts" id="genres" style="grid-template-columns: repeat(2, 1fr)"></div>
+      <input class="field" id="genreOther" placeholder="พิมพ์แนวเพลงที่อยากได้ เช่น ซิตี้ป็อปยุค 80 ซินธ์นุ่ม ๆ" style="display:none">
+    </div>
+    <div class="card">
+      <span class="lbl">เพลงเล่าเรื่องอะไร</span>
+      <textarea class="field" id="songStory" rows="2" placeholder="เช่น ราชินีน้ำแข็งที่แอบหลงรักคู่ปรับสายไฟ ปากแข็งไม่ยอมรับ"></textarea>
+      <div class="row" style="flex-wrap:wrap;gap:12px;align-items:flex-end">
+        <div><div class="lbl">ภาษา</div><div class="seg" data-k="lang"><button class="on">ไทย</button><button>อังกฤษ</button><button>ญี่ปุ่น</button></div></div>
+        <div><div class="lbl">เสียงร้อง</div><div class="seg" data-k="voice"><button class="on">หญิง</button><button>ชาย</button><button>คู่</button></div></div>
+        <div><div class="lbl">ความยาว</div><div class="row" style="gap:6px"><div class="seg" id="lenSeg"><button data-s="60">1 นาที</button><button data-s="120">2 นาที</button><button class="on" data-s="180">3 นาที</button><button data-s="custom">กำหนดเอง</button></div>
+          <input class="field" id="lenCustom" type="number" min="30" max="480" step="5" placeholder="วินาที" style="width:84px;display:none"></div></div>
+      </div>
+      <span class="lbl">เพลงอ้างอิงแนว <span class="hint">· ไม่บังคับ</span></span>
+      <div class="row"><input class="field" id="refLink" placeholder="วางลิงก์ YouTube / TikTok / Facebook / Spotify · ใส่อย่างเดียวก็ได้"><button class="btn btn-sm" onclick="openPicker('ref')" title="ใช้ไฟล์เพลงหรือ MV ในเครื่องเป็นอ้างอิง">🎬 ไฟล์</button><input type="file" id="refFile" accept="audio/*,video/*" hidden></div>
+      <span class="hint" id="refInfo">ระบบอ่านชื่อเพลงจากลิงก์ แล้วแต่งเพลงใหม่แนวเดียวกัน · ทำนองและเนื้อเป็นของใหม่</span>
+      <span class="lbl">เนื้อเพลงเขียนเอง <span class="hint">· เว้นว่างให้ AI แต่ง</span></span>
+      <textarea class="field" id="songLyrics" rows="3" style="flex:1;min-height:52px" placeholder="วางเนื้อเพลงที่นี่"></textarea>
+    </div>
+  </div>
+  <div class="body" id="songHave" style="grid-template-columns: 1fr 1fr; display:none; align-content:start">
+    <div class="card">
+      <h3>ลิงก์เพลง</h3>
+      <div class="row"><input class="field" id="songLink" placeholder="วางลิงก์ Suno / Google Drive / ไฟล์ .mp3 .wav"><button class="btn btn-o" onclick="fetchSong()">ดึงเพลง</button></div>
+      <div class="chips"><span class="chip">Suno</span><span class="chip">Google Drive</span><span class="chip">Dropbox</span><span class="chip">ลิงก์ .mp3 / .wav</span></div>
+      <div class="status" id="linkStatus"></div>
+    </div>
+    <div class="card">
+      <h3>หรืออัปโหลดไฟล์</h3>
+      <label class="drop" for="songFile">🎵 ลากไฟล์เพลงมาวาง หรือกดเลือก<br><span class="hint">mp3 · wav · m4a</span></label>
+      <input type="file" id="songFile" accept="audio/*" hidden>
+      <button class="btn btn-sm" onclick="openPicker('song')">📂 เลือกจาก Downloads</button>
+      <span class="hint">ระบบถอดเนื้อร้อง วัดจังหวะ และแยกเสียงร้องให้อัตโนมัติ</span>
+    </div>
+  </div>
+</section>
+
+<!-- 4 CAST -->
+<section class="page" id="s4">
+  <div class="head"><div><h2>นักแสดง</h2><p>เรียงตามลำดับบท · ใส่หน้ากับชุดแยกกัน · เลือกจากคลังที่เคยทำ หรืออัปใหม่ก็ได้</p></div>
+    <div class="row"><span class="pill">👥 <b id="castCount">0</b>&nbsp;คน</span></div></div>
+  <div class="cast body" id="cast"></div>
+</section>
+
+<!-- 5 THEME -->
+<section class="page" id="s5">
+  <div class="head"><div><h2>ธีมและฉาก</h2><p>ให้ AI เลือกฉากจากเนื้อเรื่องของเพลง หรือกรอกฉากที่อยากได้เอง</p></div></div>
+  <div class="body" style="grid-template-columns: 1fr 1.4fr">
+    <div class="card">
+      <h3>วิธีเลือกฉาก</h3>
+      <div class="opts" id="sceneMode" style="grid-template-columns:1fr"></div>
+      <span class="lbl">อารมณ์</span>
+      <div class="seg" data-k="mood"><button class="on">ดาร์ก</button><button>หวาน</button><button>ดุดัน</button><button>เศร้า</button><button>สนุก</button></div>
+    </div>
+    <div class="card" id="sceneAuto">
+      <h3>🤖 AI เลือกฉากตามเรื่อง</h3>
+      <p class="sub">ระบบอ่านเนื้อเพลงกับเรื่องที่ใส่ไว้ แล้วออกแบบฉาก 4–6 ฉากให้เข้ากันทั้งเรื่อง</p>
+      <div class="preview"><img src="assets/loc2.jpg" alt=""></div>
+      <span class="hint">ตัวอย่าง: เพลงราชินีน้ำแข็ง → ปราสาทกลางพายุ · หอสมุดเทียน · ลานเวทีกลางฝน · หลังคากลางฟ้าผ่า</span>
+    </div>
+    <div class="card" id="sceneCustom" style="display:none">
+      <h3>✏️ กรอกฉากเอง</h3>
+      <p class="sub">บรรยายโลกของ MV หรือใส่ฉากทีละบรรทัด</p>
+      <textarea class="field" id="sceneText" style="flex:1" placeholder="เช่น&#10;ปราสาทโกธิกบนหน้าผา กลางพายุฟ้าผ่า&#10;หอสมุดเก่า แสงเทียน ฝนกระทบหน้าต่าง&#10;ลานเวทีวงร็อกกลางสายฝน"></textarea>
+      <span class="lbl">ไอเดียเร็ว · กดเพื่อเพิ่ม</span>
+      <div class="chips" id="sceneIdeas"></div>
+    </div>
+  </div>
+</section>
+
+<!-- 6 STYLE -->
+<section class="page" id="s6">
+  <div class="head"><div><h2>สไตล์ตัดต่อ</h2><p>ตั้งค่าที่นิยมไว้ให้แล้ว · ทุกคัตลงตรงจังหวะกลอง</p></div></div>
+  <div class="body" style="grid-template-rows: auto 1fr auto">
+    <div class="card"><h3>ความเร็วการตัด</h3><div class="opts" id="cuts" style="grid-template-columns: repeat(3, 1fr)"></div></div>
+    <div class="card"><h3>โทนสี</h3><div class="opts" id="grades" style="grid-template-columns: repeat(4, 1fr)"></div></div>
+    <div class="body" style="grid-template-columns: 1fr 1fr">
+      <div class="card"><span class="lbl" style="margin:0">ซับไตเติล</span><div class="seg" data-k="subs"><button class="on">อังกฤษ</button><button>ไทย</button><button>สองภาษา</button><button>ไม่ใส่</button></div></div>
+      <div class="card"><span class="lbl" style="margin:0">สัดส่วนภาพ</span><div class="seg" data-k="aspect"><button class="on">16:9 YouTube</button><button>9:16 TikTok / Reels</button><button>1:1</button></div></div>
+    </div>
+  </div>
+</section>
+
+<!-- 7 BUDGET -->
+<section class="page" id="s7">
+  <div class="head"><div><h2>คุณภาพและงบ</h2><p>ตรวจราคาก่อนเริ่ม · ระบบไม่ใช้เครดิตเกินเพดาน</p></div></div>
+  <div class="body" style="grid-template-columns: 1fr 1fr; align-content: start">
+    <div class="body" style="align-content:start">
+      <div class="card"><h3>สรุปการตั้งค่า</h3><input class="field" id="jobTitle" placeholder="ชื่อเรื่อง (ไม่ใส่ก็ได้ AI ตั้งให้)"><table class="est" id="summary"></table></div>
+      <div class="card">
+        <h3>จุดหยุดให้ตรวจ</h3><p class="sub">ระบบรอให้คุณกดผ่านก่อนทำขั้นที่แพงกว่า</p>
+        <div class="toggle on" data-key="stopSong">ฟังเพลงก่อนทำภาพ<span class="sw"></span></div>
+        <div class="toggle on" data-key="stopCast"><span>ดูนักแสดงก่อนทำฉาก <span class="hint">· แนะนำ</span></span><span class="sw"></span></div>
+        <div class="toggle on" data-key="stopScene"><span>ดูฉากก่อนทำวิดีโอ <span class="hint">· แนะนำ</span></span><span class="sw"></span></div>
+        <div class="toggle on" data-key="stopEach"><span>ทำวิดีโอทีละช่วง ดูก่อนทำช่วงถัดไป <span class="hint">· แนะนำ</span></span><span class="sw"></span></div>
+      </div>
+    </div>
+    <div class="card">
+      <h3>ประเมินราคา</h3>
+      <table class="est" id="est"></table>
+      <div class="row"><span class="lbl" style="margin:0;white-space:nowrap">เพดานเครดิต</span><input class="field" id="cap" type="number" value="3000" min="0" step="100"></div>
+      <div class="over" id="over">⚠️ เกินเพดาน · เพิ่มเพดานหรือลดความละเอียด</div>
+      <button class="btn btn-y go" id="goBtn" onclick="startRun()">▶ เริ่มสร้าง MV</button>
+      <span class="hint" style="text-align:center">ราคาเป็นค่าประมาณ · ระหว่างทำงานแสดงเครดิตที่ใช้จริง</span>
+    </div>
+  </div>
+</section>
+
+<!-- 8 RESULT -->
+<section class="page" id="s8">
+  <div class="head"><div><h2 id="runTitle">ผลลัพธ์</h2><p id="runSub">ยังไม่ได้เริ่มสร้าง · ไปที่ขั้นงบแล้วกด "เริ่มสร้าง MV"</p></div>
+    <div class="row"><b id="runPct" style="font-size:15px">0%</b><span class="pill">ใช้ไป <b id="runCredits">0</b>&nbsp;เครดิต</span></div></div>
+  <div class="big-bar"><b id="runBar"></b></div>
+  <div class="body" style="grid-template-columns: 1.6fr 1fr">
+    <div class="card">
+      <div class="preview" id="preview"><div style="text-align:center"><div style="font-size:34px">🎬</div>MV จะแสดงที่นี่<br><button class="btn btn-y" style="margin-top:10px" onclick="go(LAST - 1)">ไปขั้นงบและเริ่ม ›</button></div></div>
+      <div class="timeline" id="timeline"></div>
+    </div>
+    <div class="card side">
+      <div class="seg side-tabs" id="sideTabs"><button class="on" data-t="chat">💬 แชท<i id="chatDot"></i></button><button data-t="steps">📋 ขั้นตอน</button><button data-t="files">📁 ไฟล์</button></div>
+      <div class="pane chat" id="paneChat">
+        <div class="now" id="nowDoing"></div>
+        <div class="msgs" id="msgs"><div class="msg claude">สวัสดีครับ 👋 มีอะไรอยากปรับ อยากถาม พิมพ์บอกได้เลยนะ</div></div>
+        <div class="gatebar" id="gateBar"></div>
+        <div class="att" id="attList"></div>
+        <div class="row"><label class="btn att-btn" title="แนบรูปหรือไฟล์ (วางรูปด้วย Ctrl+V ก็ได้)">📎<input type="file" id="attIn" multiple hidden></label><input class="field" id="chatIn" placeholder="พิมพ์คุยได้เลย เช่น ขอเพลงเร็วขึ้นหน่อย" autocomplete="off"><button class="btn btn-y" onclick="sendChat()">ส่ง</button></div>
+      </div>
+      <div class="pane" id="paneSteps" style="display:none"><ul class="tasks" id="tasks"></ul></div>
+      <div class="pane" id="paneFiles" style="display:none"><div id="files"></div></div>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<footer class="foot" id="foot">
+  <button class="btn" onclick="go(cur - 1)">‹ ย้อนกลับ</button>
+  <span class="prog" id="footTxt"></span>
+  <button class="btn btn-y" id="nextBtn" onclick="next()">ถัดไป ›</button>
+</footer>
+
+<!-- library modal -->
+<div class="modal" id="libModal" onclick="if (event.target === this) closeModal('libModal')">
+  <div class="sheet">
+    <div class="sheet-head"><h3 id="libTitle">คลังนักแสดง</h3>
+      <input class="field" id="libSearch" placeholder="🔍 ค้นหาชื่อ หรือลุค" style="max-width:220px">
+      <div class="seg" id="libTabs"><button data-t="char">ทั้งตัว</button><button data-t="face">หน้า</button><button data-t="outfit">ชุด</button></div>
+      <button class="btn btn-sm" onclick="closeModal('libModal')">✕</button></div>
+    <div class="sheet-body"><div class="lib" id="libGrid"></div></div>
+  </div>
+</div>
+
+<!-- sample video modal -->
+<div class="modal" id="videoModal" onclick="if (event.target === this) closeModal('videoModal')">
+  <div class="sheet video-sheet">
+    <div class="sheet-head"><h3>MV ตัวอย่าง · Ice Queen Anthem</h3><button class="btn btn-sm" onclick="closeModal('videoModal')">✕</button></div>
+    <video id="sampleVideo" src="assets/sample_mv.mp4" controls preload="none" poster="assets/hero1.jpg"></video>
+  </div>
+</div>
+
+<div class="modal" id="zoomModal" onclick="closeModal('zoomModal')"><div class="zoom"></div></div>
+
+<div class="modal" id="pickModal" onclick="if (event.target === this) closeModal('pickModal')">
+  <div class="sheet" style="width:min(620px,100%)">
+    <div class="sheet-head"><h3 id="pickTitle">เลือกไฟล์</h3><button class="btn btn-sm" onclick="closeModal('pickModal')">✕</button></div>
+    <div class="sheet-body"><span class="hint">ไฟล์ล่าสุดใน Downloads (48 ชม.)</span><div class="pick-list" id="pickList"></div>
+      <label class="btn" style="width:100%;margin-top:10px">💻 เลือกไฟล์อื่นจากเครื่อง<input type="file" id="pickFile" hidden></label></div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const ICONS = {
+  home: '<path d="M12 3l9 8h-3v9h-5v-6h-2v6H6v-9H3z"/>',
+  key: '<path d="M15 7a5 5 0 1 1-4.6 7H8v3H5v-3H3v-3h7.4A5 5 0 0 1 15 7zm0 3a2 2 0 1 0 0 4 2 2 0 0 0 0-4z"/>',
+  chip: '<path d="M9 2h2v3h2V2h2v3h2a2 2 0 0 1 2 2v2h3v2h-3v2h3v2h-3v2a2 2 0 0 1-2 2h-2v3h-2v-3h-2v3H9v-3H7a2 2 0 0 1-2-2v-2H2v-2h3v-2H2V9h3V7a2 2 0 0 1 2-2h2zm0 6v8h6V8z"/>',
+  music: '<path d="M9 18a3 3 0 1 1-2-2.8V5l12-2v11a3 3 0 1 1-2-2.8V6.3L9 7.6z"/>',
+  cast: '<path d="M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm8 1a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM1 21a8 8 0 0 1 16 0zm16.5 0a9.6 9.6 0 0 0-2.4-6.3A6 6 0 0 1 23 21z"/>',
+  theme: '<path d="M3 20h18v2H3zM5 10l4-6 4 6 3-3 4 6v5H4v-8z"/>',
+  cut: '<path d="M6 3a3 3 0 0 1 2.8 4.1L12 10.3l7-7h3L13.4 11.6 22 20.2V21h-3l-7-7-3.2 3.2A3 3 0 1 1 6 15a3 3 0 0 1 .8.1L10.3 12 6.8 8.9A3 3 0 1 1 6 3z"/>',
+  coin: '<path d="M12 2a10 10 0 1 1 0 20 10 10 0 0 1 0-20zm1 4h-2v1.1A3 3 0 0 0 11.5 13h1a1 1 0 0 1 0 2H9v2h2v1h2v-1.1A3 3 0 0 0 12.5 11h-1a1 1 0 0 1 0-2H15V7h-2z"/>',
+  play: '<path d="M4 4h16a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zm6 4v8l6-4z"/>',
+};
+const STEPS = [
+  { t: "เชื่อมต่อ KIE", ic: "key", d: "ใช้บัญชีของคุณเอง" },
+  { t: "โมเดล AI", ic: "chip", d: "เลือกตัวทำเพลง ภาพ คลิป" },
+  { t: "เพลง", ic: "music", d: "แต่งใหม่ หรือใส่ลิงก์" },
+  { t: "นักแสดง", ic: "cast", d: "หน้าเหมือนทุกช็อต" },
+  { t: "ธีมและฉาก", ic: "theme", d: "ฉากแบบภาพถ่ายจริง" },
+  { t: "สไตล์ตัดต่อ", ic: "cut", d: "ตัดตรงจังหวะกลอง" },
+  { t: "งบและเริ่ม", ic: "coin", d: "รู้ราคาก่อนกดเริ่ม" },
+  { t: "ผลลัพธ์", ic: "play", d: "ดู ดาวน์โหลด แก้ไข" },
+];
+const LAST = STEPS.length;
+const RANKS = [{ name: "ตัวเด่น", share: 50 }, { name: "ตัวคู่", share: 25 }, { name: "ตัวเสริม", share: 15 }, { name: "รับเชิญ", share: 10 }];
+const BAHT_PER_CREDIT = 0.17;
+
+// Models. price in KIE credits; null = read live from KIE once connected (not verified yet).
+const MODELS = {
+  music: [
+    { v: "suno-v6", t: "Suno V6", d: "เวอร์ชันล่าสุด · เสียงร้องชัด · ทำเพลงเต็มเพลง", price: null, tag: "แนะนำ" },
+  ],
+  image: [
+    { v: "nano-banana-3", t: "Nano Banana 3", d: "เหมือนภาพถ่ายจริงที่สุด · หน้าตรงต้นแบบ", price: 6, unit: "ภาพ", tag: "แนะนำ" },
+    { v: "gpt-image-2-6", t: "GPT Image 2.6", d: "ดราม่า อลังการ · ออกแนว CG นิด ๆ", price: 15, unit: "ภาพ" },
+  ],
+  video: [
+    { v: "happywan", t: "HappyWan", d: "45 วิ/คลิป · ใส่เพลงได้ · ตัดหลายช็อตในคลิปเดียว", res: ["480P", "720P", "1080P"], perSec: { "480P": 10, "720P": 20, "1080P": 40 }, tag: "แนะนำ" },
+    { v: "h3", t: "MiniMax H3", d: "ภาพสวย การเคลื่อนไหวลื่น", res: ["720P", "1080P"], perSec: null },
+    { v: "seedance-2-5", t: "Seedance 2.5", d: "ตัวละครนิ่ง หน้าไม่เพี้ยน", res: ["480P", "720P", "1080P"], perSec: null },
+  ],
+};
+
+// Library: saved faces / outfits / whole characters. Seed data until the local server lists the user's library.
+const LIB = {
+  face: [
+    { id: "f1", name: "ยูกิ", img: "assets/char1.jpg" }, { id: "f2", name: "จิน", img: "assets/char2.jpg" },
+    { id: "f3", name: "ไป๋ ซวง", img: "assets/char3.jpg" }, { id: "f4", name: "เหยียน ฉือ", img: "assets/char4.jpg" },
+  ],
+  outfit: [
+    { id: "o1", name: "ชุดร็อกหนังดำ", img: "assets/outfit1.jpg" }, { id: "o2", name: "กักคุรันเปิดอก", img: "assets/outfit2.jpg" },
+    { id: "o3", name: "ฮั่นฝูน้ำแข็ง", img: "assets/outfit3.jpg" }, { id: "o4", name: "ฮั่นฝูเพลิง", img: "assets/outfit4.jpg" },
+    { id: "o5", name: "ชุดกะลาสีดำ", img: "assets/outfit5.jpg" },
+  ],
+  char: [
+    { id: "c1", name: "ยูกิ", face: "f1", outfit: "o1", look: "นักร้องร็อก ผมบ็อบไล่สีดำ-เงิน หูหมาป่า" },
+    { id: "c2", name: "จิน", face: "f2", outfit: "o2", look: "นักเลงรอยสัก มวยผม" },
+    { id: "c3", name: "ไป๋ ซวง", face: "f3", outfit: "o3", look: "ศิษย์สำนักน้ำแข็ง หูจิ้งจอก" },
+    { id: "c4", name: "เหยียน ฉือ", face: "f4", outfit: "o4", look: "ศิษย์สำนักเพลิง หางม้าสูง" },
+  ],
+};
+const libGet = (type, id) => LIB[type].find((x) => x.id === id);
+const api = async (path, opt = {}) => {
+  const r = await fetch(path, { ...opt, headers: { "Content-Type": "application/json", ...(opt.headers || {}) } });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+};
+const post = (path, body) => api(path, { method: "POST", body: JSON.stringify(body) });
+async function upload(file) {
+  const r = await fetch("/api/upload?name=" + encodeURIComponent(file.name), { method: "POST", body: file });
+  if (!r.ok) throw new Error("อัปโหลดไม่สำเร็จ");
+  return r.json();
+}
+async function loadLibrary() {
+  try {
+    const lib = await api("/api/library");
+    if ((lib.face || []).length + (lib.outfit || []).length + (lib.char || []).length) { Object.assign(LIB, lib); renderCast(); }
+  } catch (e) { /* offline: keep starter library */ }
+}
+const saveLibrary = () => post("/api/library", LIB).catch(() => toast("บันทึกคลังไม่สำเร็จ"));
+
+const blankWho = () => ({ name: "", face: null, outfit: null, look: "", sings: false });
+const state = {
+  key: "", credit: null, songMode: "new", genre: "ป็อปพังก์", theme: "gothic", cut: "normal", grade: "teal", res: "480P", secs: 180,
+  music: "suno-v6", image: "nano-banana-3", video: "happywan", vres: { happywan: "480P", h3: "720P", "seedance-2-5": "480P" }, scene: "auto",
+  cast: [{ ...blankWho(), sings: true }],
+};
+let cur = 0;
+const $ = (s) => document.querySelector(s);
+const baht = (c) => Math.round(c * BAHT_PER_CREDIT).toLocaleString();
+function toast(msg) { const t = $("#toast"); t.textContent = msg; t.classList.add("on"); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("on"), 1800); }
+
+/* ---------- navigation ---------- */
+function go(i) {
+  cur = Math.max(0, Math.min(LAST, i));
+  document.querySelectorAll(".page").forEach((p) => p.classList.toggle("on", p.id === "s" + cur));
+  document.querySelectorAll(".tab").forEach((t, k) => t.classList.toggle("on", k === cur));
+  $("#foot").style.display = cur === 0 ? "none" : "";
+  history.replaceState(null, "", cur === 0 ? "#home" : "#s" + cur);
+  if (cur === 0) return;
+  $("#footTxt").textContent = `ขั้นที่ ${cur} จาก ${LAST} · ${STEPS[cur - 1].t}`;
+  $("#nextBtn").style.visibility = cur >= LAST - 1 ? "hidden" : "visible";
+  if (cur === LAST - 1) renderEstimate();
+}
+function next() {
+  if (cur === 1 && state.credit === null) { status("#keyStatus", "err", "กรุณาใส่ API Key แล้วกดตรวจสอบก่อน"); return; }
+  document.querySelectorAll(".tab")[cur].classList.add("done");
+  go(cur + 1);
+}
+function status(sel, kind, msg) { const el = $(sel); el.className = "status " + kind; el.textContent = msg; }
+
+/* ---------- KIE ---------- */
+function showConnected(credit, masked) {
+  state.credit = credit;
+  $("#keyForm").style.display = "none"; $("#keyHelp").style.display = "none"; $("#keyDone").style.display = "";
+  $("#keyMasked").textContent = "API Key · " + masked;
+  $("#creditBig").textContent = Math.round(credit).toLocaleString(); $("#creditBaht").textContent = "~฿" + baht(credit);
+  const p = $("#creditPill"); p.classList.add("live"); p.innerHTML = `🔑 เครดิต <b>${Math.round(credit).toLocaleString()}</b>`;
+  document.querySelectorAll(".tab")[1].classList.add("done");
+}
+async function checkKey() {
+  const k = $("#kieKey").value.trim();
+  if (k.length < 16) { status("#keyStatus", "err", "API Key ไม่ถูกต้อง ลองคัดลอกใหม่จากหน้า KIE"); return; }
+  status("#keyStatus", "ok", "กำลังตรวจสอบกับ KIE...");
+  try { const r = await post("/api/kie/check", { key: k }); $("#kieKey").value = ""; showConnected(r.credit, r.masked); }
+  catch (e) { status("#keyStatus", "err", e.message); }
+}
+async function resetKey() {
+  await post("/api/kie/reset", {}).catch(() => {});
+  state.credit = null; $("#kieKey").value = "";
+  $("#keyForm").style.display = ""; $("#keyHelp").style.display = ""; $("#keyDone").style.display = "none"; $("#keyStatus").className = "status";
+  const p = $("#creditPill"); p.classList.remove("live"); p.innerHTML = "🔑 <b>ยังไม่เชื่อมต่อ KIE</b>";
+  document.querySelectorAll(".tab")[1].classList.remove("done");
+}
+async function initKey() {
+  try { const r = await api("/api/kie/status"); if (r.connected) showConnected(r.credit, r.masked); else if (r.error) status("#keyStatus", "err", r.error); }
+  catch (e) { status("#keyStatus", "err", "เชื่อมต่อโปรแกรมไม่ได้ · เปิดใหม่ด้วยคำสั่ง /mv-studio"); }
+}
+function fetchSong() {
+  const v = $("#songLink").value.trim();
+  if (!/^https?:\/\//.test(v)) { status("#linkStatus", "err", "วางลิงก์ที่ขึ้นต้นด้วย http:// หรือ https://"); return; }
+  state.songLink = v; state.songFile = null;
+  status("#linkStatus", "ok", "✓ บันทึกลิงก์แล้ว · ระบบจะดึงเพลงตอนเริ่มทำงาน");
+}
+
+/* ---------- option cards ---------- */
+function optCards(el, items, key, onPick) {
+  el.innerHTML = items.map((o) => {
+    const img = o.img !== undefined;
+    const media = img ? (o.img ? `<img src="${o.img}" class="${o.imgCls || ""}" alt="">` : `<div class="ph" style="background:${o.phBg}">${o.em}</div>`) : o.em ? `<span class="em">${o.em}</span>` : "";
+    const tag = o.tag ? `<span class="tag ${o.tag === "แนะนำ" ? "" : "gray"}">${o.tag}</span>` : "";
+    return `<button class="opt ${img ? "img-opt" : ""} ${state[key] === o.v ? "on" : ""}" data-v="${o.v}">${media}<span class="tx"><b>${o.t}</b><span>${o.d}</span>${o.priceTxt ? `<span class="price">${o.priceTxt}</span>` : ""}</span>${tag}</button>`;
+  }).join("");
+  el.querySelectorAll(".opt").forEach((b) => b.onclick = () => {
+    state[key] = b.dataset.v;
+    el.querySelectorAll(".opt").forEach((x) => x.classList.toggle("on", x === b));
+    if (onPick) onPick(b.dataset.v);
+    renderEstimate();
+  });
+}
+
+/* ---------- cast ---------- */
+function slotHtml(c, i, type) {
+  const item = c[type] && libGet(type, c[type]);
+  const label = type === "face" ? "หน้า" : "ชุด";
+  return item
+    ? `<div class="slot has" data-slot="${type}" data-i="${i}"><img src="${item.img}" alt=""><span class="cap">${label} · ${item.name}</span></div>`
+    : `<div class="slot" data-slot="${type}" data-i="${i}"><b>＋</b>${label}<span class="hint">อัปรูป / เลือกจากคลัง</span></div>`;
+}
+function renderCast() {
+  const el = $("#cast");
+  el.innerHTML = state.cast.map((c, i) => {
+    const r = RANKS[i];
+    return `<div class="who">
+      <div class="who-top"><span class="rank"><i>${i + 1}</i>${r.name}</span><input class="field" value="${c.name}" placeholder="ชื่อ" data-f="name" data-i="${i}">
+        <span class="ctrl">${i > 0 ? `<button data-up="${i}" title="เลื่อนขึ้น">←</button>` : ""}${i < state.cast.length - 1 ? `<button data-down="${i}" title="เลื่อนลง">→</button>` : ""}<button data-del="${i}" title="ลบ">✕</button></span></div>
+      <button class="btn lib-btn" data-lib="${i}">📚 เลือกจากคลังนักแสดง${LIB.char.length ? ` <span class="hint">· ${LIB.char.length} ตัว</span>` : ""}</button>
+      <div class="slots">${slotHtml(c, i, "face")}${slotHtml(c, i, "outfit")}</div>
+      <textarea class="field" placeholder="ลุค บุคลิก หรือชุดที่อยากให้ AI สร้าง" data-f="look" data-i="${i}">${c.look}</textarea>
+      <div class="meta"><span>เวลาบนจอ</span><span>~${r.share}%</span></div><div class="bar"><b style="width:${r.share * 2}%"></b></div>
+      <div class="toggle ${c.sings ? "on" : ""}" data-sing="${i}">🎤 เป็นคนร้องเพลง<span class="sw"></span></div>
+      <div class="who-btns" style="grid-template-columns:1fr"><button class="btn" data-save="${i}">💾 บันทึกลงคลัง</button></div>
+    </div>`;
+  }).join("") + (state.cast.length < 4 ? `<button class="add" id="addWho"><b>＋</b>เพิ่มนักแสดง<span class="hint">สูงสุด 4 คน</span></button>` : "");
+  $("#castCount").textContent = state.cast.length;
+
+  const swap = (a, b) => { [state.cast[a], state.cast[b]] = [state.cast[b], state.cast[a]]; renderCast(); };
+  el.querySelectorAll("[data-up]").forEach((b) => b.onclick = () => swap(+b.dataset.up, +b.dataset.up - 1));
+  el.querySelectorAll("[data-down]").forEach((b) => b.onclick = () => swap(+b.dataset.down, +b.dataset.down + 1));
+  el.querySelectorAll("[data-del]").forEach((b) => b.onclick = () => { state.cast.splice(+b.dataset.del, 1); renderCast(); });
+  el.querySelectorAll("[data-sing]").forEach((t) => t.onclick = () => { const c = state.cast[+t.dataset.sing]; c.sings = !c.sings; t.classList.toggle("on", c.sings); });
+  el.querySelectorAll("[data-f]").forEach((f) => f.oninput = () => { state.cast[+f.dataset.i][f.dataset.f] = f.value; });
+  el.querySelectorAll("[data-slot]").forEach((s) => s.onclick = () => openLib(+s.dataset.i, s.dataset.slot));
+  el.querySelectorAll("[data-lib]").forEach((b) => b.onclick = () => openLib(+b.dataset.lib, "char"));
+  el.querySelectorAll("[data-save]").forEach((b) => b.onclick = () => saveToLib(+b.dataset.save));
+  const add = $("#addWho");
+  if (add) add.onclick = () => { state.cast.push(blankWho()); renderCast(); };
+}
+function saveToLib(i) {
+  const c = state.cast[i];
+  if (!c.name || (!c.face && !c.outfit)) { toast("ใส่ชื่อ และหน้าหรือชุดก่อนบันทึก"); return; }
+  const existing = LIB.char.find((x) => x.name === c.name);
+  const rec = { id: existing ? existing.id : "c" + Date.now(), name: c.name, face: c.face, outfit: c.outfit, look: c.look };
+  if (existing) Object.assign(existing, rec); else LIB.char.push(rec);
+  saveLibrary();
+  toast(`💾 บันทึก "${c.name}" ลงคลังแล้ว`);
+}
+
+/* ---------- library modal ---------- */
+let libTarget = -1, libType = "char";
+function openLib(i, type) { libTarget = i; libType = type; $("#libSearch").value = ""; renderLib(); openModal("libModal"); setTimeout(() => $("#libSearch").focus(), 50); }
+function renderLib() {
+  document.querySelectorAll("#libTabs button").forEach((b) => b.classList.toggle("on", b.dataset.t === libType));
+  $("#libTitle").textContent = libTarget >= 0 ? `เลือกให้ลำดับ ${libTarget + 1}` : "คลังนักแสดง";
+  const q = ($("#libSearch").value || "").trim().toLowerCase();
+  const items = LIB[libType].filter((x) => !q || (x.name + " " + (x.look || "")).toLowerCase().includes(q)).map((x) => {
+    const pics = libType === "char"
+      ? [libGet("face", x.face), libGet("outfit", x.outfit)].filter(Boolean).map((p) => `<img src="${p.img}" alt="">`).join("")
+      : `<img src="${x.img}" alt="">`;
+    const sub = libType === "char" ? x.look : libType === "face" ? "หน้า" : "ชุด";
+    return `<button class="lib-item" data-id="${x.id}"><div class="pics">${pics}</div><div class="tx">${x.name}<span>${sub || ""}</span></div></button>`;
+  }).join("");
+  const upload = libType === "char" ? "" : `<label class="lib-item lib-new"><b>＋</b>อัปรูป${libType === "face" ? "หน้า" : "ชุด"}ใหม่<input type="file" accept="image/*" hidden id="libUpload"></label>`;
+  $("#libGrid").innerHTML = upload + items;
+  $("#libGrid").querySelectorAll("[data-id]").forEach((b) => b.onclick = () => pickLib(b.dataset.id));
+  const up = $("#libUpload");
+  if (up) up.onchange = async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    toast("กำลังอัปโหลด...");
+    try {
+      const { url } = await upload(f);
+      const id = libType[0] + Date.now();
+      LIB[libType].unshift({ id, name: f.name.replace(/\.[^.]+$/, ""), img: url });
+      saveLibrary(); pickLib(id);
+    } catch (err) { toast(err.message); }
+  };
+}
+function pickLib(id) {
+  let i = libTarget;
+  if (i < 0) {
+    if (state.cast.length >= 4) { toast("มีนักแสดงครบ 4 คนแล้ว"); return; }
+    const empty = state.cast.findIndex((c) => !c.name && !c.face && !c.outfit);
+    if (empty >= 0) i = empty; else { state.cast.push(blankWho()); i = state.cast.length - 1; }
+  }
+  const c = state.cast[i];
+  if (libType === "char") { const x = libGet("char", id); Object.assign(c, { name: x.name, face: x.face, outfit: x.outfit, look: x.look }); }
+  else { c[libType] = id; if (!c.name && libType === "face") c.name = libGet("face", id).name; }
+  closeModal("libModal"); renderCast();
+}
+document.querySelectorAll("#libTabs button").forEach((b) => b.onclick = () => { libType = b.dataset.t; renderLib(); });
+$("#libSearch").oninput = renderLib;
+function openModal(id) { $("#" + id).classList.add("on"); }
+function closeModal(id) { $("#" + id).classList.remove("on"); $("#" + id).querySelectorAll("video,audio").forEach((v) => v.pause()); }
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") document.querySelectorAll(".modal.on").forEach((m) => closeModal(m.id)); });
+
+/* ---------- estimate ---------- */
+function estimate() {
+  const img = MODELS.image.find((m) => m.v === state.image);
+  const vid = MODELS.video.find((m) => m.v === state.video);
+  const stills = state.cast.length * 4 + 6;
+  const lines = [
+    [`เพลง · ${MODELS.music.find((m) => m.v === state.music).t}`, state.songMode === "new" ? null : 0],
+    [`ภาพ ${stills} ภาพ · ${img.t}`, img.price ? stills * img.price : null],
+    [`วิดีโอ ${state.secs} วินาที · ${state.vres[vid.v]} · ${vid.t}`, vid.perSec ? state.secs * vid.perSec[state.vres[vid.v]] : null],
+  ];
+  const known = lines.every((l) => l[1] !== null);
+  return { lines, total: lines.reduce((s, l) => s + (l[1] || 0), 0), known };
+}
+function renderEstimate() {
+  const { lines, total, known } = estimate();
+  const nm = (k, v) => MODELS[k].find((m) => m.v === v).t;
+  $("#summary").innerHTML = [
+    ["เพลง", `${nm("music", state.music)} · ${Math.floor(state.secs / 60)}:${String(state.secs % 60).padStart(2, "0")} นาที`],
+    ["ภาพ", nm("image", state.image)],
+    ["คลิป", `${nm("video", state.video)} · ${state.vres[state.video]}`],
+    ["นักแสดง", `${state.cast.length} คน`],
+    ["ฉาก", state.scene === "auto" ? "ตามเรื่อง (AI เลือก)" : "กรอกเอง"],
+  ].map(([a, b]) => `<tr><td>${a}</td><td>${b}</td></tr>`).join("");
+  $("#est").innerHTML = lines.map(([t, c]) => `<tr><td>${t}</td><td>${c === null ? '<span class="hint">ดูราคาจาก KIE</span>' : c.toLocaleString()}</td></tr>`).join("") +
+    `<tr class="total"><td>รวมประมาณ${known ? "" : " <span class='hint'>(ยังไม่รวมบางรายการ)</span>"}</td><td>${total.toLocaleString()} <span class="baht">~฿${baht(total)}</span></td></tr>`;
+  const over = total > +$("#cap").value;
+  $("#over").style.display = over ? "block" : "none";
+  $("#goBtn").disabled = over;
+}
+
+/* ---------- run: send job, poll status ---------- */
+const segVal = (k) => { const b = document.querySelector(`.seg[data-k="${k}"] button.on`); return b ? b.textContent.trim() : ""; };
+const tog = (k) => document.querySelector(`.toggle[data-key="${k}"]`).classList.contains("on");
+function collectJob() {
+  const nm = (k, v) => MODELS[k].find((m) => m.v === v).t;
+  return {
+    title: $("#jobTitle").value.trim(),
+    models: { music: nm("music", state.music), image: nm("image", state.image), video: nm("video", state.video), videoRes: state.vres[state.video] },
+    song: state.songMode === "new"
+      ? { mode: "new", genre: state.genre === "other" ? ($("#genreOther").value.trim() || "ตามเพลงอ้างอิง") : state.genre === "ref" ? "เหมือนเพลงอ้างอิง" : state.genre,
+          referenceTitle: state.refTitle || "", referenceFile: state.refFile || null, story: $("#songStory").value.trim(), language: segVal("lang"),
+          voice: segVal("voice"), seconds: state.secs, reference: $("#refLink").value.trim(), lyrics: $("#songLyrics").value.trim() }
+      : { mode: "have", link: state.songLink || $("#songLink").value.trim(), file: state.songFile || null },
+    cast: state.cast.map((c, i) => ({
+      rank: i + 1, role: RANKS[i].name, name: c.name, look: c.look, sings: c.sings,
+      face: c.face ? libGet("face", c.face).img : null, outfit: c.outfit ? libGet("outfit", c.outfit).img : null,
+    })),
+    scenes: { mode: state.scene, mood: segVal("mood"), text: state.scene === "custom" ? $("#sceneText").value.trim() : "" },
+    style: { cut: state.cut, grade: state.grade, subtitles: segVal("subs"), aspect: segVal("aspect").split(" ")[0] },
+    checkpoints: { song: tog("stopSong"), cast: tog("stopCast"), scenes: tog("stopScene"), eachVideo: tog("stopEach") },
+    budget: { capCredits: +$("#cap").value, estimate: estimate().total },
+  };
+}
+let jobId = null, pollTimer = null, lastJson = "", pollNow = () => {};
+async function startRun() {
+  if (state.credit === null) { toast("เชื่อมต่อ KIE ก่อน"); go(1); return; }
+  if (state.songMode === "have" && !state.songLink && !state.songFile && !$("#songLink").value.trim()) { toast("ใส่ลิงก์เพลงหรืออัปไฟล์ก่อน"); go(3); return; }
+  if (state.songMode === "new" && state.genre === "ref" && !$("#refLink").value.trim() && !state.refFile) { toast("เลือกแนว \"เหมือนเพลงอ้างอิง\" ต้องใส่ลิงก์หรือไฟล์อ้างอิง"); go(3); $("#refLink").focus(); return; }
+  if (state.songMode === "new" && !$("#songStory").value.trim() && !$("#songLyrics").value.trim() && !$("#refLink").value.trim() && !state.refFile) {
+    toast("ใส่อย่างน้อย 1 อย่าง: เรื่องของเพลง เนื้อเพลง หรือเพลงอ้างอิง"); go(3); $("#songStory").focus(); return;
+  }
+  $("#goBtn").disabled = true;
+  try {
+    const { id } = await post("/api/jobs", collectJob());
+    document.querySelectorAll(".tab")[LAST - 1].classList.add("done");
+    watchJob(id);
+    go(LAST);
+  } catch (e) { toast("ส่งงานไม่สำเร็จ: " + e.message); }
+  $("#goBtn").disabled = false;
+}
+function watchJob(id) {
+  jobId = id; lastJson = ""; lastPv = ""; lastFiles = "";
+  clearInterval(pollTimer);
+  const tick = async () => {
+    try {
+      const st = await api("/api/jobs/" + id);
+      const j = JSON.stringify(st);
+      if (j !== lastJson) { lastJson = j; renderJob(st); }
+    } catch (e) { $("#runSub").textContent = "เชื่อมต่อโปรแกรมไม่ได้ · เปิดใหม่ด้วยคำสั่ง /mv-studio"; }
+  };
+  pollNow = tick;
+  tick(); pollTimer = setInterval(tick, 2000);
+}
+const isTxt = (u) => /\.(md|txt|srt)$/i.test(u);
+const isVid = (u) => /\.(mp4|mov|webm)$/i.test(u), isAud = (u) => /\.(mp3|wav|m4a|ogg)$/i.test(u);
+function media(u) {
+  if (isVid(u)) return `<video src="${u}" controls preload="metadata"></video>`;
+  if (isAud(u)) return `<div style="position:absolute;inset:0;display:grid;place-items:center;font-size:40px">🎵</div><audio src="${u}" controls preload="metadata"></audio>`;
+  return `<img src="${u}" alt="">`;
+}
+const ICON_ST = { done: "✓", run: '<span class="spin" style="border-color:rgba(0,0,0,.2);border-top-color:#1a1a1a"></span>', wait: "⏸", error: "!", todo: "" };
+function renderJob(st) {
+  const titles = { queued: "รอ Claude รับงาน", running: "กำลังสร้าง MV", waiting: "รอคุณตรวจ", done: "MV ของคุณพร้อมแล้ว 🎉", error: "เกิดข้อผิดพลาด", replaced: "งานนี้ถูกแทนแล้ว" };
+  $("#runTitle").textContent = `${titles[st.state] || "ผลลัพธ์"}${st.title ? " · " + st.title : ""}`;
+  $("#runSub").textContent = st.message || "";
+  $("#runPct").textContent = (st.progress || 0) + "%"; $("#runBar").style.width = (st.progress || 0) + "%";
+  $("#runCredits").textContent = Math.round(st.creditsUsed || 0).toLocaleString(); $("#usedTxt").textContent = baht(st.creditsUsed || 0);
+  $("#tasks").innerHTML = (st.tasks || []).map((t, i) =>
+    `<li class="task ${t.state === "done" ? "ok" : t.state}"><span class="dot">${ICON_ST[t.state] || i + 1}</span><div class="tx"><b>${t.label}</b><span>${t.detail || ""}</span></div><span class="cr">${t.credits ? Math.round(t.credits).toLocaleString() : ""}</span></li>`).join("")
+    || `<li class="task"><span class="dot">…</span><div class="tx"><b>รอ Claude รับงาน</b><span>หน้าต่าง Claude ที่พิมพ์ /mv-studio ต้องเปิดค้างไว้</span></div></li>`;
+  const main = (st.outputs || []).find((o) => o.main);
+  const clip = (st.clips || []).find((c) => c.id === selClip);
+  const pvKey = JSON.stringify([st.gate, main && main.url, st.preview, st.gate ? "" : st.message, clip && clip.url, st.busyWith]);
+  if (pvKey === lastPv) { /* unchanged: keep players running */ }
+  else if ((lastPv = pvKey) && clip && clip.url) {
+    $("#preview").innerHTML = media(clip.url);
+  } else if (st.gate) {
+    const g = st.gate;
+    $("#preview").innerHTML = `<div class="gate"><div class="gate-head"><b>⏸ ${g.title}</b><span class="msg">${g.question || ""}</span></div>
+      ${g.text ? `<div class="gate-text">${md(g.text)}</div>` : ""}
+      <div class="gate-items" style="${(g.items || []).length ? "" : "display:none"}">${(g.items || []).map((it, k) => `<div class="gi" data-u="${it.url}">${media(it.url)}${it.label ? `<span class="cap">${it.label}</span>` : ""}${g.pick ? `<button class="btn btn-y btn-sm pick" onclick="event.stopPropagation();pickItem(${k})">✓ เลือกอันนี้</button>` : ""}</div>`).join("")}</div></div>`;
+    document.querySelectorAll(".gi").forEach((el) => el.onclick = (e) => { if (e.target.tagName !== "VIDEO" && e.target.tagName !== "AUDIO") zoom(el.dataset.u); });
+  } else if (main) {
+    $("#preview").innerHTML = media(main.url);
+  } else if (st.preview) {
+    $("#preview").innerHTML = media(st.preview);
+  } else if (st.state === "queued" && st.busyWith) {
+    const b = st.busyWith;
+    $("#preview").innerHTML = `<div style="text-align:center;max-width:440px;line-height:1.7">⏳<br>Claude ยังทำงาน <b>${b.title || "อีกงาน"}</b> อยู่${b.state === "waiting" ? " และ<b>มีคำถามรอคุณตอบ</b>ในงานนั้น" : ""}<br><span style="color:var(--ink-3)">${b.message || ""}</span><br><button class="btn btn-y" style="margin-top:10px" onclick="openProject('${b.id}')">ไปที่งานนั้น ›</button></div>`;
+  } else {
+    $("#preview").innerHTML = `<div style="text-align:center">⏳<br>${st.message || "กำลังทำงาน"}</div>`;
+  }
+  renderChat(st);
+  renderGateBar(st);
+  renderTimeline(st);
+  const outs = st.outputs || [];
+  const fKey = JSON.stringify([outs, st.state]);
+  if (fKey === lastFiles) return;
+  lastFiles = fKey;
+  setTimeout(wireFiles, 0);
+  if (!outs.length) $("#files").innerHTML = '<span class="hint">ยังไม่มีไฟล์ · ไฟล์จะขึ้นที่นี่เมื่อแต่ละขั้นเสร็จ</span>';
+  $("#files").innerHTML = outs.length ? `<div class="tasks">${outs.map((o) => {
+    const vid = isVid(o.url), aud = isAud(o.url);
+    const lead = vid || aud ? `<button class="dot" style="border:0;cursor:pointer;${o.main ? "background:var(--accent);color:var(--accent-ink)" : ""}" data-play="${o.url}" title="เล่น">▶</button>`
+      : isTxt(o.url) ? `<button class="dot" style="border:0;cursor:pointer" data-zoom="${o.url}" title="อ่าน">📝</button>`
+      : `<img class="file-thumb" src="${o.url}" data-zoom="${o.url}" alt="">`;
+    return `<div class="task file-row" style="flex-wrap:wrap">${lead}<div class="tx" data-play="${vid || aud ? o.url : ""}" data-zoom="${vid || aud ? "" : o.url}"><b>${o.label}</b><span>${o.url.split("/").pop()}</span></div><a class="btn btn-sm ${o.main ? "btn-y" : ""}" href="${o.url}" download title="ดาวน์โหลด">⬇</a>${aud ? `<audio controls preload="none" src="${o.url}" style="display:none"></audio>` : ""}</div>`;
+  }).join("")}</div>
+    ${st.state === "done" ? `<div class="row" style="margin-top:10px"><button class="btn" style="flex:1" onclick="openFolder()">📁 เปิดโฟลเดอร์</button><button class="btn" style="flex:1" onclick="go(3)">✏️ แก้แล้วสร้างใหม่</button></div>` : ""}` : "";
+}
+let seenClaude = 0, lastPv = "", lastFiles = "";
+const curTask = (st) => (st.tasks || []).find((t) => t.state === "run" || t.state === "wait");
+function nowText(st) {
+  if (st.state === "queued" && st.busyWith) return `Claude กำลังทำงาน <b>${st.busyWith.title || "อีกงาน"}</b> อยู่${st.busyWith.state === "waiting" ? " · <b>มีคำถามรอคุณ</b>" : ""} <button class="btn btn-sm btn-y" onclick="openProject('${st.busyWith.id}')">ไปที่งานนั้น ›</button>`;
+  if (st.state === "queued") return "รอ Claude รับงาน";
+  if (st.state === "replaced") return "งานนี้ถูกแทนด้วยงานใหม่แล้ว";
+  if (st.state === "done") return "<b>เสร็จแล้ว</b> · ดูไฟล์ได้ที่แท็บไฟล์";
+  if (st.state === "error") return "<b>มีปัญหา</b> · " + (st.message || "");
+  if (st.gate) return `<b>รอคุณตรวจ</b> · ${st.gate.title}`;
+  const t = curTask(st);
+  return t ? `กำลังทำ <b>${t.label}</b>${t.detail ? " · " + t.detail : ""}` : (st.message || "");
+}
+function renderChat(st) {
+  const msgs = st.chat || [];
+  const box = $("#msgs");
+  const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+  const hhmm = (t) => (t || "").slice(11, 16);
+  const esc = (t) => String(t).replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
+  const last = msgs[msgs.length - 1];
+  const waiting = st.state !== "done" && last && last.from === "user" && !/^✓/.test(last.text) && !/^เลือก /.test(last.text);
+  const doing = nowText(st);
+  $("#nowDoing").className = "now " + (st.state === "waiting" ? "wait" : st.state === "done" ? "done" : "");
+  const busy = st.state === "running" || st.state === "queued";
+  $("#nowDoing").innerHTML = doing ? `${busy ? '<span class="spin"></span>' : "<i></i>"}<span>${doing}</span>` : "";
+  box.innerHTML = `<div class="msg claude">สวัสดีครับ 👋 มีอะไรอยากปรับ อยากถาม พิมพ์บอกได้เลยนะ</div>` +
+    msgs.map((m) => `<div class="msg ${m.from}">${(m.files || []).length ? `<div class="mf">${m.files.map((f) => /\.(png|jpe?g|webp|gif)$/i.test(f.url) ? `<img src="${f.url}" data-zoom="${f.url}" alt="">` : `<a href="${f.url}" target="_blank">📄 ${esc(f.name || "ไฟล์")}</a>`).join("")}</div>` : ""}${m.from === "claude" ? `<div class="md">${md(m.text)}</div>` : esc(m.text)}<time>${hhmm(m.at)}</time></div>`).join("") +
+    (waiting ? `<div class="msg claude typing"><span class="spin"></span> รับแล้ว 👍 ${st.state === "waiting" ? "กำลังดูให้อยู่นะ" : "ตอนนี้กำลัง" + (curTask(st) ? ` <b>${curTask(st).label}</b>` : "ทำงาน") + "อยู่"} เดี๋ยวตอบนะ<span class="dots"></span></div>` : "");
+  if (atBottom || waiting) box.scrollTop = box.scrollHeight;
+  box.querySelectorAll("[data-zoom]").forEach((im) => im.onclick = () => zoom(im.dataset.zoom));
+  const claudeCount = msgs.filter((m) => m.from === "claude").length;
+  const chatOpen = $("#paneChat").style.display !== "none";
+  if (claudeCount > seenClaude && !chatOpen) $("#chatDot").classList.add("on");
+  if (chatOpen) seenClaude = claudeCount;
+}
+let attach = [];
+function renderAtt() {
+  $("#attList").innerHTML = attach.map((a, i) => `<div class="att-chip ${a.url ? "" : "up"}">${a.preview ? `<img src="${a.preview}" alt="">` : "📄"}<span>${a.name}</span><button onclick="attach.splice(${i},1);renderAtt()" title="เอาออก">✕</button></div>`).join("");
+}
+async function addFiles(files) {
+  for (const f of files) {
+    const a = { name: f.name || "รูปที่วาง.png", preview: f.type.startsWith("image") ? URL.createObjectURL(f) : "" };
+    attach.push(a); renderAtt();
+    try { const r = await upload(new File([f], a.name, { type: f.type })); a.url = r.url; a.path = r.path; }
+    catch (e) { attach = attach.filter((x) => x !== a); toast("อัปโหลดไม่สำเร็จ: " + a.name); }
+    renderAtt();
+  }
+}
+async function sendChat() {
+  const inp = $("#chatIn"); const text = inp.value.trim();
+  if (attach.some((a) => !a.url)) { toast("รออัปโหลดไฟล์ให้เสร็จก่อนนะ"); return; }
+  const files = attach.map((a) => ({ url: a.url, path: a.path, name: a.name }));
+  if (!text && !files.length) return;
+  if (!jobId) { toast("เริ่มสร้าง MV ก่อน แล้วค่อยแชทนะ"); return; }
+  inp.value = "";
+  const gate = (JSON.parse(lastJson || "{}").gate || {}).key || null;
+  attach = []; renderAtt();
+  try { await post(`/api/jobs/${jobId}/command`, { gate, action: "chat", note: text, files }); lastJson = ""; pollNow(); }
+  catch (e) { toast("ส่งไม่สำเร็จ: " + e.message); inp.value = text; }
+}
+function wireFiles() {
+  document.querySelectorAll("#files [data-play]").forEach((el) => {
+    const u = el.dataset.play; if (!u) return;
+    el.onclick = () => {
+      if (isVid(u)) { zoom(u); return; }
+      const a = el.closest(".file-row").querySelector("audio");
+      document.querySelectorAll("#files audio").forEach((x) => { if (x !== a) { x.pause(); x.style.display = "none"; } });
+      a.style.display = ""; a.paused ? a.play() : a.pause();
+    };
+  });
+  document.querySelectorAll("#files [data-zoom]").forEach((el) => { if (el.dataset.zoom) el.onclick = () => zoom(el.dataset.zoom); });
+}
+function md(t) {
+  const esc = (x) => x.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
+  const inline = (x) => esc(x).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>");
+  let html = "", list = false;
+  for (const line of t.split("\n")) {
+    const h = line.match(/^(#{1,3})\s+(.*)/), li = line.match(/^\s*[-*•]\s+(.*)/);
+    if (!li && list) { html += "</ul>"; list = false; }
+    if (h) html += `<h${h[1].length}>${inline(h[2])}</h${h[1].length}>`;
+    else if (li) { if (!list) { html += "<ul>"; list = true; } html += `<li>${inline(li[1])}</li>`; }
+    else if (line.trim()) html += `<p>${inline(line)}</p>`;
+  }
+  return html + (list ? "</ul>" : "");
+}
+let selClip = null, lastTl = "";
+const mmss = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
+const CLIP_ST = { todo: "ยังไม่เจน", run: "กำลังเจน", done: "เสร็จ", error: "พัง" };
+function renderTimeline(st) {
+  const clips = st.clips || [], tl = $("#timeline");
+  tl.classList.toggle("on", clips.length > 0);
+  const key = JSON.stringify([clips, selClip]);
+  if (!clips.length || key === lastTl) return;
+  lastTl = key;
+  const secs = [];
+  clips.forEach((c) => { const s = secs[secs.length - 1]; if (s && s.name === c.section) s.dur += c.end - c.start; else secs.push({ name: c.section, dur: c.end - c.start }); });
+  const done = clips.filter((c) => c.state === "done").length;
+  const c = clips.find((x) => x.id === selClip);
+  tl.innerHTML = `<div class="tl-sec">${secs.map((s) => `<span style="flex-grow:${s.dur}">${s.name}</span>`).join("")}</div>
+    <div class="tl-row">${clips.map((x) => `<button class="tl-c ${x.state} ${x.id === selClip ? "sel" : ""}" style="flex-grow:${x.end - x.start}" data-c="${x.id}" title="${x.id} · ${mmss(x.start)} · ${CLIP_ST[x.state] || x.state}${x.line ? " · " + x.line.replace(/"/g, "'") : ""}"></button>`).join("")}</div>
+    <div class="tl-info">${c ? `<b>${c.id}</b><span>${mmss(c.start)}–${mmss(c.end)} · ${CLIP_ST[c.state] || c.state}${c.version > 1 ? " · ครั้งที่ " + c.version : ""}</span><span class="ln">${c.line ? "“" + c.line + "”" : "ดนตรี"}</span>
+      <button class="btn btn-sm" onclick="redoClip('${c.id}')">↻ ทำคลิปนี้ใหม่</button><button class="btn btn-sm" onclick="selClip=null;lastPv='';renderJob(JSON.parse(lastJson))">✕</button>`
+      : `<span>คลิป <b>${done}/${clips.length}</b> เสร็จ · กดที่คลิปเพื่อดู หรือสั่งทำใหม่เฉพาะคลิปนั้น</span>`}</div>`;
+  tl.querySelectorAll(".tl-c").forEach((b) => b.onclick = () => { selClip = b.dataset.c; lastPv = ""; renderJob(JSON.parse(lastJson)); });
+}
+async function redoClip(id) {
+  const note = $("#chatIn").value.trim();
+  if (!note) { toast("พิมพ์ในช่องแชทก่อนว่าคลิปนี้อยากแก้อะไร"); sidePane("chat"); $("#chatIn").focus(); return; }
+  $("#chatIn").value = "";
+  try { await post(`/api/jobs/${jobId}/command`, { gate: null, action: "redo_clip", clip: id, note }); lastJson = ""; pollNow(); toast(`↻ ส่งให้ทำคลิป ${id} ใหม่แล้ว`); }
+  catch (e) { toast("ส่งไม่สำเร็จ: " + e.message); }
+}
+function renderGateBar(st) {
+  const bar = $("#gateBar"), g = st.gate;
+  if (!g && st.state === "done") {  // finished: offer the folder right in the chat
+    const main = (st.outputs || []).find((o) => o.main);
+    bar.classList.add("on");
+    bar.innerHTML = `<b>🎉 MV เสร็จแล้ว</b><span>ไฟล์ทั้งหมดอยู่ในโฟลเดอร์งานนี้</span>
+      <div class="row"><button class="btn btn-y" onclick="openFolder()">📁 เปิดโฟลเดอร์</button>${main ? `<button class="btn" onclick="zoom('${main.url}')">▶ ดู MV</button>` : ""}</div>`;
+    lastGateKey = null; return;
+  }
+  if (!g) { bar.classList.remove("on"); bar.innerHTML = ""; lastGateKey = null; return; }
+  bar.classList.add("on");
+  bar.innerHTML = `<b>⏸ ${g.title}</b><span>${g.question || ""}${g.pick ? " · กด ✓ เลือกอันนี้ ที่ภาพ/เพลงด้านซ้าย" : ""}</span>
+    <div class="row">${g.pick ? "" : `<button class="btn btn-y" onclick="sendCmd('approve')">✓ ผ่าน ไปต่อ</button>`}
+      <button class="btn" onclick="sendCmd('redo')">${g.pick ? "＋ ทำเพิ่มอีก" : "↻ ทำใหม่"}</button></div>
+    <span>อยากแก้อะไร พิมพ์ในช่องแชทด้านล่างก่อน แล้วกด ${g.pick ? "＋ ทำเพิ่มอีก" : "↻ ทำใหม่"}</span>`;
+  if (g.key !== lastGateKey) sidePane("chat");  // jump to the chat once when a new gate opens
+  lastGateKey = g.key;
+}
+let lastGateKey = null;
+function sidePane(t) {
+  document.querySelectorAll("#sideTabs button").forEach((b) => b.classList.toggle("on", b.dataset.t === t));
+  $("#paneChat").style.display = t === "chat" ? "" : "none";
+  $("#paneSteps").style.display = t === "steps" ? "" : "none";
+  $("#paneFiles").style.display = t === "files" ? "" : "none";
+  if (t === "chat") { $("#chatDot").classList.remove("on"); const b = $("#msgs"); b.scrollTop = b.scrollHeight; }
+}
+
+async function pickItem(k) {
+  const g = JSON.parse(lastJson || "{}").gate || {};
+  const it = (g.items || [])[k] || {};
+  try {
+    await post(`/api/jobs/${jobId}/command`, { gate: g.key, action: "approve", pick: k + 1, note: "เลือก " + (it.label || "อันที่ " + (k + 1)) });
+    lastJson = ""; pollNow(); toast("✓ เลือกแล้ว Claude ทำต่อ");
+  } catch (e) { toast("ส่งไม่สำเร็จ: " + e.message); }
+}
+async function openFolder() {
+  if (!jobId) return;
+  try { await post(`/api/jobs/${jobId}/open`, {}); toast("📁 เปิดโฟลเดอร์แล้ว"); }
+  catch (e) { toast("เปิดไม่ได้: " + e.message); }
+}
+async function sendCmd(action) {
+  if (!jobId) return;
+  const gate = (JSON.parse(lastJson || "{}").gate || {}).key || null;
+  const note = $("#chatIn").value.trim();
+  if (action === "redo" && !note) { toast("พิมพ์ในช่องแชทก่อนว่าอยากแก้อะไร"); $("#chatIn").focus(); return; }
+  if (action === "redo") $("#chatIn").value = "";
+  try { await post(`/api/jobs/${jobId}/command`, { gate, action, note }); lastJson = ""; pollNow(); toast(action === "approve" ? "✓ ส่งแล้ว Claude ทำต่อ" : action === "redo" ? "↻ ส่งให้ Claude ทำใหม่แล้ว" : "ส่งคำสั่งแล้ว"); }
+  catch (e) { toast("ส่งไม่สำเร็จ: " + e.message); }
+}
+async function zoom(u) {
+  if (isTxt(u)) {
+    const t = await fetch(u).then((r) => r.text()).catch(() => "เปิดไฟล์ไม่ได้");
+    const m = $("#zoomModal"); m.querySelector(".zoom").innerHTML = `<div class="gate-text" style="max-width:760px;max-height:84vh">${md(t)}</div>`; openModal("zoomModal"); return;
+  }
+  const m = $("#zoomModal"); m.querySelector(".zoom").innerHTML = isVid(u) ? `<video src="${u}" controls autoplay></video>` : `<img src="${u}" alt="">`; openModal("zoomModal");
+}
+
+/* ---------- projects (from projects/ on disk) ---------- */
+const ST = { done: ["done", "✓ เสร็จแล้ว"], running: ["doing", "● กำลังทำ"], waiting: ["doing", "⏸ รอคุณตรวจ"], queued: ["draft", "รอเริ่ม"], error: ["draft", "⚠ ผิดพลาด"] };
+async function renderProjects() {
+  let list = [];
+  try { list = await api("/api/projects"); } catch (e) { /* server not running */ }
+  $("#projects").innerHTML = list.map((p) => {
+    const [cls, label] = ST[p.state] || ST.queued;
+    const thumb = p.preview && !isAud(p.preview) ? (isVid(p.preview) ? `<video src="${p.preview}#t=5" muted preload="metadata" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover"></video>` : `<img src="${p.preview}" alt="">`) : "🎬";
+    return `<div class="proj" onclick="openProject('${p.id}')">
+      <div class="proj-thumb">${thumb}<span class="st ${cls}">${label}</span></div>
+      <div class="proj-body"><b>${p.title || "MV ใหม่"}</b><span class="m">${p.meta || ""}${p.updated ? " · " + p.updated.replace("T", " ").slice(0, 16) : ""}</span>
+        <div class="meta"><span>${p.message || ""}</span><span>${p.progress || 0}%</span></div><div class="bar"><b style="width:${p.progress || 0}%"></b></div>
+        <div class="proj-btns"><button class="btn btn-y" onclick="event.stopPropagation();openProject('${p.id}')">${p.state === "done" ? "▶ ดูผลงาน" : "เปิดดู ›"}</button></div>
+      </div></div>`;
+  }).join("") + `<div class="proj new" onclick="newProject()"><b>＋</b>สร้างเรื่องใหม่</div>`;
+}
+function openProject(id) { watchJob(id); go(LAST); }
+function newProject() {
+  state.cast = [{ ...blankWho(), sings: true }]; renderCast();
+  document.querySelectorAll(".tab").forEach((t, k) => { if (k > 1 || state.credit === null) t.classList.remove("done"); });
+  go(state.credit === null ? 1 : 2);
+}
+
+/* ---------- KIE guide ---------- */
+const GUIDE = [
+  ["kie_g1_signup.jpg", "สมัคร / ล็อกอิน", 'เข้า <a class="link" href="https://kie.ai" target="_blank" rel="noopener">kie.ai</a> กด <b>Get Started</b> มุมขวาบน แล้วล็อกอินด้วย Google'],
+  ["kie_g2_explore.jpg", "เข้าหน้าจัดการ", "กดปุ่ม <b>Explore AI API</b>"],
+  ["kie_g3_billing.jpg", "ไปที่ Billing", "กดเมนู <b>Billing</b> ทางซ้าย"],
+  ["kie_g4_topup.jpg", "เติมเครดิต", "เลือกแพ็กเครดิต แล้วใส่เลขบัตรจ่ายเงิน · เครดิตไม่มีวันหมดอายุ"],
+  ["kie_g5a_apikeys.jpg", "ไปที่ API Keys", "เติมเงินเสร็จแล้ว กดเมนู <b>API Keys</b> ทางซ้าย"],
+  ["kie_g5_newkey.jpg", "สร้าง API Key", "กดปุ่ม <b>Create New Key</b> มุมขวาบน"],
+  ["kie_g6_name.jpg", "ตั้งชื่อ key", "พิมพ์ชื่ออะไรก็ได้ เช่น <b>MV Studio</b>"],
+  ["kie_g7_days.jpg", "เลือกอายุ key", "เลือก <b>30 days</b>"],
+  ["kie_g8_anyip.jpg", "เลือก Allow any IP", "เลื่อนลงมา แล้วเลือก <b>Allow any IP</b>"],
+  ["kie_g9_create.jpg", "กด Create", "กด <b>Create</b> มุมขวาล่าง แล้ว<b>คัดลอก key ทันที</b> (เห็นได้ครั้งเดียว)"],
+  ["kie_g10_paste.jpg", "วางแล้วตรวจสอบ", "กลับมาวาง key ในช่องด้านบน แล้วกด <b>ตรวจสอบ</b>"],
+];
+let gIdx = 0;
+function guideGo(i) {
+  gIdx = (i + GUIDE.length) % GUIDE.length;
+  document.querySelectorAll("#guideList li").forEach((li, k) => li.classList.toggle("on", k === gIdx));
+  const img = GUIDE[gIdx][0];
+  $("#guideImg").innerHTML = img ? `<img src="assets/${img}" alt="${GUIDE[gIdx][1]}">` : "📋 → 🔑";
+  $("#guideCount").textContent = `ขั้นที่ ${gIdx + 1} จาก ${GUIDE.length}`;
+  $("#guideDesc").innerHTML = `<b>${gIdx + 1}. ${GUIDE[gIdx][1]}</b> · ${GUIDE[gIdx][2]}`;
+}
+$("#guideList").innerHTML = GUIDE.map(([, t], i) => `<li onclick="guideGo(${i})"><i>${i + 1}</i><b>${t}</b></li>`).join("");
+guideGo(0);
+
+/* ---------- wire up ---------- */
+$("#tabs").innerHTML = `<button class="tab" onclick="go(0)"><svg viewBox="0 0 24 24" fill="currentColor">${ICONS.home}</svg>หน้าแรก</button>` +
+  STEPS.map((s, i) => `<button class="tab" onclick="go(${i + 1})"><svg viewBox="0 0 24 24" fill="currentColor">${ICONS[s.ic]}</svg>${s.t}</button>`).join("");
+$("#homeSteps").innerHTML = STEPS.map((s, i) => `<a onclick="go(${i + 1})"><span class="num">${String(i + 1).padStart(2, "0")}</span><b>${s.t}</b><span>${s.d}</span></a>`).join("");
+document.querySelectorAll(".seg:not(#libTabs)").forEach((s) => s.querySelectorAll("button").forEach((b) => b.addEventListener("click", () => s.querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b)))));
+$("#songMode").querySelectorAll("button").forEach((b) => b.addEventListener("click", () => {
+  state.songMode = b.dataset.v;
+  $("#songNew").style.display = b.dataset.v === "new" ? "" : "none";
+  $("#songHave").style.display = b.dataset.v === "have" ? "" : "none";
+}));
+$("#lenSeg").querySelectorAll("button").forEach((b) => b.addEventListener("click", () => {
+  const custom = b.dataset.s === "custom";
+  $("#lenCustom").style.display = custom ? "" : "none";
+  if (custom) $("#lenCustom").focus(); else state.secs = +b.dataset.s;
+}));
+$("#lenCustom").oninput = (e) => { const v = +e.target.value; if (v >= 30) state.secs = v; };
+document.querySelectorAll(".toggle[data-key]").forEach((t) => t.onclick = () => t.classList.toggle("on"));
+$("#cap").oninput = renderEstimate;
+
+const priceTxt = (m) => m.price ? `${m.price} เครดิต / ${m.unit}` : m.perSec ? `${m.perSec["480P"]}–${m.perSec["1080P"]} เครดิต / วินาที` : "ราคาจาก KIE";
+optCards($("#mMusic"), MODELS.music, "music");
+optCards($("#mImage"), MODELS.image, "image");
+optCards($("#mVideo"), MODELS.video, "video");
+MODELS.video.forEach((m) => {
+  const card = $(`#mVideo .opt[data-v="${m.v}"] .tx`);
+  const seg = document.createElement("div");
+  seg.className = "seg res-seg";
+  seg.innerHTML = m.res.map((r) => `<button class="${state.vres[m.v] === r ? "on" : ""}">${r}</button>`).join("");
+  seg.querySelectorAll("button").forEach((b) => b.onclick = (e) => {
+    e.stopPropagation(); state.vres[m.v] = b.textContent; state.video = m.v;
+    seg.querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b));
+    document.querySelectorAll("#mVideo .opt").forEach((o) => o.classList.toggle("on", o.dataset.v === m.v));
+    renderEstimate();
+  });
+  card.appendChild(seg);
+});
+optCards($("#genres"), [
+  { v: "ref", t: "เหมือนเพลงอ้างอิง", d: "ใช้แนวจากลิงก์หรือไฟล์ที่ใส่", em: "🔗" },
+  { v: "ป็อปพังก์", t: "ป็อปพังก์", d: "กีตาร์แตก ร้องกวน ๆ", em: "🎸" }, { v: "ร็อก", t: "ร็อก", d: "หนัก แน่น ดุดัน", em: "🤘" },
+  { v: "บัลลาด", t: "ป็อปบัลลาด", d: "ช้า ซึ้ง เปียโน", em: "🎹" }, { v: "EDM", t: "EDM", d: "ดรอปหนัก ปาร์ตี้", em: "🎧" },
+  { v: "ฮิปฮอป", t: "ฮิปฮอป / แร็ป", d: "บีตหนัก ฟลอว์เท่", em: "🎤" }, { v: "ลูกทุ่ง", t: "ลูกทุ่ง", d: "พิณ แคน สนุก", em: "🪕" },
+  { v: "J-Rock", t: "J-Rock / อนิเมะ", d: "เร็ว พลังสูง", em: "⚡" }, { v: "other", t: "แนวอื่น", d: "พิมพ์เองได้", em: "✏️" },
+], "genre", (v) => { $("#genreOther").style.display = v === "other" ? "" : "none"; if (v === "other") $("#genreOther").focus(); if (v === "ref") $("#refLink").focus(); });
+optCards($("#sceneMode"), [
+  { v: "auto", t: "ตามเรื่อง", d: "AI เลือกฉากจากเนื้อเพลง · แนะนำ", em: "🤖" },
+  { v: "custom", t: "กรอกเอง", d: "บรรยายฉากที่อยากได้", em: "✏️" },
+], "scene", (v) => { $("#sceneAuto").style.display = v === "auto" ? "" : "none"; $("#sceneCustom").style.display = v === "custom" ? "" : "none"; });
+$("#sceneIdeas").innerHTML = ["ปราสาทโกธิกกลางฝน", "วังจีนกลางพายุหิมะ", "เวทีคอนเสิร์ตกลางฝน", "เมืองนีออนยามค่ำ", "ดาดฟ้ายามเย็น", "ทะเลทรายตอนพระอาทิตย์ตก", "ป่าหมอกยามเช้า"]
+  .map((t) => `<button class="chip" style="cursor:pointer" data-t="${t}">＋ ${t}</button>`).join("");
+$("#sceneIdeas").querySelectorAll("button").forEach((b) => b.onclick = () => { const ta = $("#sceneText"); ta.value = (ta.value.trim() ? ta.value.trim() + "\n" : "") + b.dataset.t; });
+optCards($("#cuts"), [
+  { v: "slow", t: "ช้า", d: "ช็อตยาว เน้นเล่าเรื่อง", em: "🐢" },
+  { v: "normal", t: "ปกติ", d: "เร็วขึ้นตอนฮุก · แนะนำ", em: "🎬" },
+  { v: "fast", t: "เร็วสุด", d: "ตัดทุกห้อง ดุดัน", em: "⚡" },
+], "cut");
+optCards($("#grades"), [
+  { v: "teal", t: "Teal-Orange หม่น", d: "เงาเขียวอมฟ้า ผิวอุ่น · แนะนำ", img: "assets/duel.jpg" },
+  { v: "none", t: "ไม่เกรด", d: "สีธรรมชาติจาก AI", img: "assets/grade_none.jpg" },
+  { v: "warm", t: "อบอุ่นฟิล์ม", d: "ส้มทอง นุ่ม", img: "assets/grade_none.jpg", imgCls: "g-warm" },
+  { v: "bw", t: "ขาวดำ", d: "คอนทราสต์สูง", img: "assets/grade_none.jpg", imgCls: "g-bw" },
+], "grade");
+renderCast();
+renderProjects();
+renderEstimate();
+initKey();
+loadLibrary();
+document.querySelectorAll("#sideTabs button").forEach((b) => b.onclick = () => sidePane(b.dataset.t));
+// only one song / clip plays at a time
+document.addEventListener("play", (e) => document.querySelectorAll("audio, video").forEach((m) => { if (m !== e.target) m.pause(); }), true);
+$("#attIn").onchange = (e) => { addFiles([...e.target.files]); e.target.value = ""; };
+$("#chatIn").addEventListener("paste", (e) => { const fs = [...(e.clipboardData?.files || [])]; if (fs.length) { e.preventDefault(); addFiles(fs); } });
+$("#paneChat").addEventListener("dragover", (e) => e.preventDefault());
+$("#paneChat").addEventListener("drop", (e) => { e.preventDefault(); addFiles([...e.dataTransfer.files]); });
+$("#chatIn").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) sendChat(); });
+let pickMode = "ref";
+function usePicked(mode, path, name, isVideo) {
+  if (mode === "ref") {
+    state.refFile = path;
+    $("#refInfo").innerHTML = `✓ ไฟล์อ้างอิง <b>${name}</b> · ${isVideo ? "จะแกะสไตล์ MV ทีละช็อต + วัดจังหวะ" : "ใช้วัดจังหวะและคีย์"}`;
+  } else {
+    state.songFile = path; state.songLink = null;
+    status("#linkStatus", "ok", "✓ ใช้ไฟล์ " + name);
+  }
+  closeModal("pickModal");
+}
+async function openPicker(mode) {
+  pickMode = mode;
+  $("#pickTitle").textContent = mode === "ref" ? "เลือกเพลงหรือ MV อ้างอิง" : "เลือกไฟล์เพลง";
+  $("#pickFile").accept = mode === "ref" ? "audio/*,video/*" : "audio/*";
+  $("#pickList").innerHTML = '<span class="hint">กำลังโหลด...</span>';
+  openModal("pickModal");
+  let list = [];
+  try { list = await api("/api/recent-media"); } catch (e) { /* server offline */ }
+  if (mode === "song") list = list.filter((f) => !f.video);
+  const cur = mode === "ref" ? state.refFile : state.songFile;
+  $("#pickList").innerHTML = list.map((f, i) => `<button class="pick-item ${cur === f.path ? "on" : ""}" data-i="${i}">${f.video ? "🎬" : "🎵"}<b title="${f.name}">${f.name}</b><span class="hint">${f.mb} MB · ${f.when}</span></button>`).join("");
+  $("#pickList").querySelectorAll(".pick-item").forEach((b) => b.onclick = () => { const f = list[+b.dataset.i]; usePicked(mode, f.path, f.name, f.video); });
+}
+$("#pickFile").onchange = async (e) => {
+  const f = e.target.files[0]; if (!f) return;
+  toast("กำลังอัปโหลด " + f.name + "...");
+  try { const r = await upload(f); usePicked(pickMode, r.path, f.name, f.type.startsWith("video")); }
+  catch (err) { toast(err.message); }
+  e.target.value = "";
+};
+let refTimer;
+$("#refLink").oninput = () => {
+  clearTimeout(refTimer); state.refTitle = "";
+  const v = $("#refLink").value.trim();
+  if (!/^https?:\/\//.test(v)) { $("#refInfo").textContent = "ระบบอ่านชื่อเพลงจากลิงก์ แล้วแต่งเพลงใหม่แนวเดียวกัน · ทำนองและเนื้อเป็นของใหม่"; return; }
+  $("#refInfo").textContent = "กำลังอ่านลิงก์...";
+  refTimer = setTimeout(async () => {
+    try {
+      const r = await api("/api/ref?url=" + encodeURIComponent(v));
+      if (r.ok) { state.refTitle = `${r.title}${r.author ? " · " + r.author : ""}`; $("#refInfo").innerHTML = `✓ <b>${state.refTitle}</b> · ${/spotify/.test(v) ? "จะแต่งเพลงใหม่แนวเดียวกัน" : "จะโหลดมาแกะ MV ทีละช็อต แล้วทำเพลงกับ MV แนวเดียวกัน"}`; }
+      else $("#refInfo").textContent = "⚠ " + r.error;
+    } catch (e) { $("#refInfo").textContent = "⚠ อ่านลิงก์ไม่ได้"; }
+  }, 500);
+};
+$("#refFile").onchange = async (e) => {
+  const f = e.target.files[0]; if (!f) return;
+  $("#refInfo").textContent = "กำลังอัปโหลด " + f.name + "...";
+  try { const r = await upload(f); state.refFile = r.path; $("#refInfo").innerHTML = `✓ ไฟล์อ้างอิง <b>${f.name}</b> · ${f.type.startsWith("video") ? "จะแกะสไตล์ MV ทีละช็อต + วัดจังหวะ" : "ใช้วัดจังหวะและคีย์"}`; }
+  catch (err) { $("#refInfo").textContent = "⚠ " + err.message; }
+};
+$("#songFile").onchange = async (e) => {
+  const f = e.target.files[0]; if (!f) return;
+  status("#linkStatus", "ok", "กำลังอัปโหลด " + f.name + "...");
+  try { const r = await upload(f); state.songFile = r.path; state.songLink = null; status("#linkStatus", "ok", "✓ อัปโหลด " + f.name + " แล้ว"); }
+  catch (err) { status("#linkStatus", "err", err.message); }
+};
+const _go = go;
+go = (i) => { _go(i); if (i === 0) renderProjects(); };
+const slides = document.querySelectorAll("#heroBg img"); let slide = 0;
+setInterval(() => { slides[slide].classList.remove("on"); slide = (slide + 1) % slides.length; slides[slide].classList.add("on"); }, 5000);
+
+const jobHash = location.hash.match(/^#job=([\w-]+)$/);
+const start = parseInt(location.hash.replace("#s", ""), 10);
+if (jobHash) openProject(jobHash[1]); else go(start >= 1 && start <= LAST ? start : 0);
+</script>
+</body>
+</html>
