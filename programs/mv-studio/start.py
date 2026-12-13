@@ -18,9 +18,11 @@ Endpoints
   GET  /projects/<id>/<file>      -> project outputs (images, audio, video)
   GET  /api/account               -> Triple School login state + edition + pro-pack install progress
   POST /api/account/login {email, password} | /api/account/logout | /api/account/recheck (after buying)
+  GET  /api/account/google -> {url} Google sign-in; Google returns to GET /oauth/google/callback (PKCE, loopback)
 On launch the app and (for buyers) the pro pack update themselves first — tools/cloud.py.
 """
 import datetime
+import html
 import http.server
 import json
 import os
@@ -74,6 +76,20 @@ def sync_pro_in_background():
             SYNC["busy"] = ""
             SYNC_LOCK.release()
     threading.Thread(target=work, daemon=True).start()
+
+
+GOOGLE_PENDING = {}  # state -> (PKCE verifier, redirect uri, created) for sign-ins started from the UI
+GOOGLE_PENDING_TTL = 600
+GOOGLE_CALLBACK = "/oauth/google/callback"
+
+
+def google_done_page(ok, message):
+    color = "#ff9a1f" if ok else "#ff7a7a"
+    return (f"<!doctype html><meta charset='utf-8'><title>MV Studio</title>"
+            f"<body style='background:#121212;color:#eee;font-family:sans-serif;display:grid;place-items:center;height:100vh'>"
+            f"<div style='text-align:center'><h2 style='color:{color}'>{html.escape(message)}</h2>"
+            f"<p>กลับไปที่หน้า MV Studio ได้เลย · ปิดแท็บนี้ได้</p></div>"
+            f"<script>setTimeout(() => window.close(), 1500)</script></body>").encode("utf-8")
 
 
 def account_state():
@@ -368,6 +384,35 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 return self.send_json({"pro": PRO_FILE.exists(), "buyUrl": BUY_URL})
             if path == "/api/account":
                 return self.send_json(account_state())
+            if path == "/api/account/google":
+                redirect = f"http://127.0.0.1:{self.server.server_address[1]}{GOOGLE_CALLBACK}"
+                try:
+                    url, state, verifier = cloud.google_start(redirect)
+                except cloud.CloudError as e:
+                    return self.send_json({"error": str(e)}, 400)
+                now_ts = datetime.datetime.now().timestamp()
+                for s in [s for s, v in GOOGLE_PENDING.items() if now_ts - v[2] > GOOGLE_PENDING_TTL]:
+                    GOOGLE_PENDING.pop(s, None)
+                GOOGLE_PENDING[state] = (verifier, redirect, now_ts)
+                return self.send_json({"url": url})
+            if path == GOOGLE_CALLBACK:
+                q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                pending = GOOGLE_PENDING.pop(q.get("state", [""])[0], None)
+                if not pending or "code" not in q:
+                    page = google_done_page(False, "เข้าสู่ระบบด้วย Google ไม่สำเร็จ — กดปุ่มในหน้า MV Studio ใหม่อีกครั้ง")
+                else:
+                    try:
+                        cloud.google_finish(q["code"][0], pending[0], pending[1])
+                        sync_pro_in_background()
+                        page = google_done_page(True, "เข้าสู่ระบบแล้ว 🎉")
+                    except cloud.CloudError as e:
+                        page = google_done_page(False, str(e))
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(page)))
+                self.end_headers()
+                self.wfile.write(page)
+                return
             if path == "/api/ref":
                 return self.send_json(ref_info(urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).get("url", [""])[0]))
             if path == "/api/kie/status":
