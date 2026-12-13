@@ -35,10 +35,14 @@ const HASH = bcrypt.hashSync('442285', 4);
 
 interface Enrollment { user_id: number; slug: string; status: string; source?: string | null }
 
+interface Membership { expires: string | null; plan_type: string | null; plan_days: number | null }
+
 interface State {
   user?: Record<string, unknown>;
   device?: string | null;
   enrollments?: Enrollment[];
+  /** แถวที่ services/membership.getMembership อ่าน (users.subscription_expires_at + subscriptions.plan_type) */
+  membership?: Membership;
 }
 
 function fakeDb(state: State) {
@@ -61,6 +65,20 @@ function fakeDb(state: State) {
           e.user_id === params[0] && e.slug === params[1] && e.status === 'approved'
           && (e.source ?? 'purchase') !== 'subscription');
         return { rows: hit ? [{ '?column?': 1 }] : [] };
+      }
+      if (sql.includes('FROM users u')) {
+        // services/membership.getMembership
+        const m = state.membership;
+        return { rows: [{ subscription_expires_at: m?.expires ?? null, plan_type: m?.plan_type ?? null, plan_days: m?.plan_days ?? null }] };
+      }
+      // services/desktopGoogleAuth.ensureGoogleUser (SELECT id FROM users WHERE email ตกเคสแรกด้านบนอยู่แล้ว)
+      if (/^\s*UPDATE users SET google_id/.test(sql)) return { rows: [] };
+      if (sql.includes('FROM system_settings') || sql.includes('FROM affiliate_tiers') || sql.includes('FROM affiliate_settings')) {
+        return { rows: [] };
+      }
+      if (/^\s*INSERT INTO users/.test(sql)) {
+        state.user = { ...user(), id: 99, email: params[0], password_hash: null };
+        return { rows: [{ id: 99 }] };
       }
       if (/^\s*INSERT INTO desktop_app_access/.test(sql)) return { rows: [] };
       if (/^\s*UPDATE desktop_app_access/.test(sql)) return { rows: [] };
@@ -91,11 +109,19 @@ function versionDeps() {
   return { deps, reads };
 }
 
+const GOOGLE_OK = async (credential: string) => {
+  if (credential !== 'good-id-token') throw new Error('bad token');
+  return { email: 'aet@example.com', googleId: 'sub-1' };
+};
+
 function handlers(state: State) {
   const { db, calls } = fakeDb(state);
   const v = versionDeps();
-  return { h: mvstudioHandlers(db, { version: v.deps }), calls, reads: v.reads };
+  return { h: mvstudioHandlers(db, { version: v.deps, verifyGoogle: GOOGLE_OK }), calls, reads: v.reads };
 }
+
+const FUTURE = new Date(Date.now() + 200 * 86400000).toISOString();
+const PAST = new Date(Date.now() - 86400000).toISOString();
 
 function req(body: Record<string, unknown> = {}, headers: Record<string, string> = {}, userId?: number) {
   return { body, headers, userId } as unknown as Request & AuthRequest;
@@ -157,6 +183,54 @@ test('edition: แถวสิทธิ์สมาชิกอัตโนม�
   assert.equal(await mvstudioEdition(db, user()), 'free');
 });
 
+test('edition: สมาชิกรายเดือนที่ยัง active = free (รายเดือนไม่ได้รุ่นเต็ม)', async () => {
+  const { db } = fakeDb({ membership: { expires: FUTURE, plan_type: 'monthly', plan_days: 30 } });
+  assert.equal(await mvstudioEdition(db, user()), 'free');
+});
+
+test('edition: สมาชิกรายปีที่ยัง active = full · แผนที่แอดมินสร้างเองยาว ≥ 365 วันก็นับ', async () => {
+  const yearly = fakeDb({ membership: { expires: FUTURE, plan_type: 'yearly', plan_days: 365 } });
+  assert.equal(await mvstudioEdition(yearly.db, user()), 'full');
+  const custom = fakeDb({ membership: { expires: FUTURE, plan_type: 'promo-400d', plan_days: 400 } });
+  assert.equal(await mvstudioEdition(custom.db, user()), 'full');
+});
+
+test('edition: สมาชิกรายปีที่หมดอายุแล้ว = free (กลับเป็นรุ่นฟรีเอง)', async () => {
+  const { db } = fakeDb({ membership: { expires: PAST, plan_type: 'yearly', plan_days: 365 } });
+  assert.equal(await mvstudioEdition(db, user()), 'free');
+});
+
+test('edition: ยัง active แต่ไม่มีแถว subscriptions (ไม่รู้แผน) = free', async () => {
+  const { db } = fakeDb({ membership: { expires: FUTURE, plan_type: null, plan_days: null } });
+  assert.equal(await mvstudioEdition(db, user()), 'free');
+});
+
+test('edition: ซื้อคอร์สแล้ว = full แม้เป็นสมาชิกรายเดือนหรือสมาชิกหมดแล้ว', async () => {
+  const enrollments = [{ user_id: 42, slug: SLUG, status: 'approved' }];
+  for (const membership of [
+    { expires: FUTURE, plan_type: 'monthly', plan_days: 30 },
+    { expires: PAST, plan_type: 'yearly', plan_days: 365 },
+  ]) {
+    const { db } = fakeDb({ enrollments, membership });
+    assert.equal(await mvstudioEdition(db, user()), 'full');
+  }
+});
+
+test('version/pro: สมาชิกรายปี active → ผ่าน · รายเดือน → 403 NOT_PURCHASED', async () => {
+  const yearly = handlers({ user: user(), membership: { expires: FUTURE, plan_type: 'yearly', plan_days: 365 } });
+  const ok = res();
+  await yearly.h.versionPro(req({}, {}, 42), ok.res);
+  assert.equal(ok.state.statusCode, 200);
+  assert.deepEqual(yearly.reads, ['mvstudio/pro/manifest.json']);
+
+  const monthly = handlers({ user: user(), membership: { expires: FUTURE, plan_type: 'monthly', plan_days: 30 } });
+  const no = res();
+  await monthly.h.versionPro(req({}, {}, 42), no.res);
+  assert.equal(no.state.statusCode, 403);
+  assert.equal((no.state.body as { code: string }).code, 'NOT_PURCHASED');
+  assert.deepEqual(monthly.reads, []);
+});
+
 test('shapeMvStudioUser: ส่งแค่ {id, email, edition} ตามสัญญากับแอป', () => {
   assert.deepEqual(shapeMvStudioUser(user(), 'full'), { id: 42, email: 'aet@example.com', edition: 'full' });
 });
@@ -179,6 +253,60 @@ test('login: บัญชี Google (ไม่มี password_hash) → 401 GOOG
   await h.login(req({ email: 'aet@example.com', password: 'x' }), r.res);
   assert.equal(r.state.statusCode, 401);
   assert.equal((r.state.body as { code: string }).code, 'GOOGLE_ONLY');
+});
+
+test('login: ข้อความ GOOGLE_ONLY ชี้ไปปุ่ม Google หรือตั้งรหัสที่หน้าโปรไฟล์', async () => {
+  const { h } = handlers({ user: user({ password_hash: null }) });
+  const r = res();
+  await h.login(req({ email: 'aet@example.com', password: 'x' }), r.res);
+  const msg = (r.state.body as { error: string }).error;
+  assert.match(msg, /เข้าสู่ระบบด้วย Google/);
+  assert.match(msg, /โปรไฟล์/);
+});
+
+test('google: token ปลอม → 401 GOOGLE_INVALID · ไม่ส่ง credential → 400 · ไม่สร้างบัญชี', async () => {
+  const { h, calls } = handlers({ user: user() });
+  const orig = console.warn;
+  console.warn = () => {};
+  try {
+    const bad = res();
+    await h.google(req({ credential: 'forged', device_id: 'dev-1' }), bad.res);
+    assert.equal(bad.state.statusCode, 401);
+    assert.equal((bad.state.body as { code: string }).code, 'GOOGLE_INVALID');
+  } finally {
+    console.warn = orig;
+  }
+  const none = res();
+  await h.google(req({ device_id: 'dev-1' }), none.res);
+  assert.equal(none.state.statusCode, 400);
+  assert.equal(calls.filter((c) => /INSERT INTO users/.test(c.sql)).length, 0);
+});
+
+test('google: บัญชีมีอยู่แล้ว → ล็อกอินเข้าบัญชีนั้น ผูก google_id + ผูกเครื่อง mvstudio + edition ตามสิทธิ์', async () => {
+  const { h, calls } = handlers({ user: user(), enrollments: [{ user_id: 42, slug: SLUG, status: 'approved' }] });
+  const r = res();
+  await h.google(req({ credential: 'good-id-token', device_id: 'dev-G' }), r.res);
+  assert.equal(r.state.statusCode, 200);
+  const body = r.state.body as { token: string; user: unknown };
+  const claims = jwt.verify(body.token, 'test-secret') as { userId: number; app: string };
+  assert.equal(claims.userId, 42);
+  assert.equal(claims.app, 'mvstudio');
+  assert.deepEqual(body.user, { id: 42, email: 'aet@example.com', edition: 'full' });
+  assert.ok(calls.some((c) => /UPDATE users SET google_id/.test(c.sql) && c.params[0] === 'sub-1' && c.params[1] === 42));
+  assert.ok(!calls.some((c) => /INSERT INTO users/.test(c.sql)), 'ไม่สร้างซ้ำ');
+  const bind = calls.find((c) => /INSERT INTO desktop_app_access/.test(c.sql));
+  assert.deepEqual(bind!.params, [42, 'mvstudio', 'dev-G']);
+});
+
+test('google: ยังไม่มีบัญชี → สร้างให้ (ไม่มีรหัสผ่าน) แล้วล็อกอินเป็นรุ่นฟรี', async () => {
+  const { h, calls } = handlers({ user: undefined });
+  const r = res();
+  await h.google(req({ credential: 'good-id-token', device_id: 'dev-G' }), r.res);
+  assert.equal(r.state.statusCode, 200);
+  assert.deepEqual((r.state.body as { user: unknown }).user, { id: 99, email: 'aet@example.com', edition: 'free' });
+  const ins = calls.find((c) => /INSERT INTO users/.test(c.sql));
+  assert.ok(ins);
+  assert.match(ins!.sql, /NULL, \$2/, 'บัญชี Google ไม่มีรหัสผ่าน');
 });
 
 test('login: สำเร็จ → token ที่ middleware ตรวจได้ (app mvstudio) + ผูกเครื่อง app_key mvstudio + user free', async () => {
@@ -299,12 +427,13 @@ test('version/pro: ซื้อแล้ว / แอดมิน → อ่า�
 
 test('ทุก handler ตอบ 500 แทนที่จะพัง เมื่อ DB ล้ม', async () => {
   const db = { async query() { throw new Error('db down'); } };
-  const h = mvstudioHandlers(db, { version: versionDeps().deps });
+  const h = mvstudioHandlers(db, { version: versionDeps().deps, verifyGoogle: GOOGLE_OK });
   const orig = console.error;
   console.error = () => {};
   try {
     for (const run of [
       (r: Response) => h.login(req({ email: 'aet@example.com', password: 'x' }), r),
+      (r: Response) => h.google(req({ credential: 'good-id-token' }), r),
       (r: Response) => h.me(req({}, {}, 42), r),
       (r: Response) => h.refresh(req({}, {}, 42), r),
       (r: Response) => h.logout(req({}, {}, 42), r),

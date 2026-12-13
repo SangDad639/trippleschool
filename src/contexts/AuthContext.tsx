@@ -16,6 +16,8 @@ interface User {
   subscriptionPlan?: string | null;
   /** สมาชิกรายปี (แผน ≥ 365 วัน) — ได้สิทธิ์เพิ่ม เช่น ดาวน์โหลด Ebook */
   isYearlyMember?: boolean;
+  /** บัญชีมีรหัสผ่านแล้วไหม (บัญชี Google ไม่มี) — มาจาก /api/auth/me · undefined = ยังไม่รู้ */
+  hasPassword?: boolean;
   refcode?: string;
   createdAt?: string;
 }
@@ -75,6 +77,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             subscriptionExpiresAt: userData.subscriptionExpiresAt,
             subscriptionPlan: userData.subscriptionPlan ?? null,
             isYearlyMember: !!userData.isYearlyMember,
+            hasPassword: userData.hasPassword,
             refcode: userData.refcode,
             createdAt: userData.createdAt,
           });
@@ -111,6 +114,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         subscriptionExpiresAt: response.user.subscriptionExpiresAt,
         subscriptionPlan: response.user.subscriptionPlan ?? null,
         isYearlyMember: !!response.user.isYearlyMember,
+        hasPassword: true, // ล็อกอินด้วยรหัสผ่านได้ = มีรหัสผ่านแน่นอน
         refcode: response.user.refcode,
         createdAt: response.user.createdAt,
       });
@@ -206,6 +210,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         subscriptionExpiresAt: userData.subscriptionExpiresAt,
         subscriptionPlan: userData.subscriptionPlan ?? null,
         isYearlyMember: !!userData.isYearlyMember,
+        hasPassword: userData.hasPassword,
         refcode: userData.refcode,
       });
     } catch (error) {

@@ -1,7 +1,6 @@
 import express, { Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
 import { body, validationResult } from 'express-validator';
-import { OAuth2Client } from 'google-auth-library';
 import pool from '../db.js';
 import { authenticate, AuthRequest, JWT_SECRET } from '../middleware/auth.js';
 import { rateLimit } from '../middleware/rateLimit.js';
@@ -11,13 +10,13 @@ import {
   bindIdolDevice,
   buildIdolUser,
   deviceMismatch,
-  ensureGoogleUser,
   loadIdolAccess,
   releaseIdolDevice,
   type Db,
   type IdolUserRow,
 } from '../services/tripleidolAccess.js';
 import { deviceIdHeader, signDesktopToken } from '../services/desktopAppAccess.js';
+import { ensureGoogleUser, verifyGoogleIdToken, type GoogleIdentity } from '../services/desktopGoogleAuth.js';
 
 // Triple Idol (โปรแกรม desktop · repo Triple-Idol) — mount ที่ /api/tripleidol
 //   เส้นล็อกอินของแอป ใช้บัญชี Triple School เดียวกับเว็บ (ตาราง users) แต่ตอบในรูปที่แอปอ่าน
@@ -30,37 +29,14 @@ import { deviceIdHeader, signDesktopToken } from '../services/desktopAppAccess.j
 //   POST /auth/refresh Bearer + X-Device-Id          → {token, user} · ต่ออายุ token ที่ยังไม่หมด (แอปโพสต์เองไม่มีคนเฝ้า)
 //   POST /auth/logout  Bearer + X-Device-Id          → {ok}          · ปล่อยเครื่อง
 //
-//   ไม่มี register/forgot ที่นี่ — สมัครที่เว็บ school (/register) ที่เดียว · รีเซ็ตรหัสผ่านยังไม่มีทั้งระบบ
+//   ไม่มี register/forgot ที่นี่ — สมัครที่เว็บ school (/register) ที่เดียว · ตั้ง/เปลี่ยนรหัสผ่านที่หน้าโปรไฟล์เว็บ (POST /api/auth/password)
 //   บัญชีที่สมัครด้วย Google ไม่มีรหัสผ่าน → login ด้วยรหัสตอบ 401 GOOGLE_ONLY ให้แอปชี้ไปปุ่ม Google
 
 const USER_BY_EMAIL = `SELECT ${IDOL_USER_COLUMNS} FROM users WHERE email = $1`;
 const USER_BY_ID = `SELECT ${IDOL_USER_COLUMNS} FROM users WHERE id = $1`;
 
-// OAuth client ชนิด Desktop ของแอป desktop (ใช้ร่วมกับ Triple Music) — client id เป็นค่าสาธารณะ จึงใส่เป็น
-// fallback ได้ · GOOGLE_DESKTOP_CLIENT_ID บน Railway (ถ้าตั้ง) ยังถูกรับด้วย แบบเดียวกับ routes/auth.ts
-const DESKTOP_GOOGLE_CLIENT_ID =
-  '1033381804439-p9nk559r3b38p73rk5sjda24msnb3919.apps.googleusercontent.com';
-const googleClient = new OAuth2Client();
-
-export interface GoogleIdentity {
-  email: string;
-  googleId: string;
-}
-
-/** ตรวจ Google ID token กับ Google แล้วคืนอีเมล + sub · โยน error เมื่อ token ปลอม/หมดอายุ/คนละ client */
-export async function verifyGoogleIdToken(credential: string): Promise<GoogleIdentity> {
-  const audience = [
-    process.env.GOOGLE_CLIENT_ID,
-    process.env.GOOGLE_DESKTOP_CLIENT_ID,
-    DESKTOP_GOOGLE_CLIENT_ID,
-  ].filter(Boolean) as string[];
-  const ticket = await googleClient.verifyIdToken({ idToken: credential, audience });
-  const payload = ticket.getPayload();
-  if (!payload?.email || !payload.sub || payload.email_verified === false) {
-    throw new Error('google token without a verified email');
-  }
-  return { email: payload.email.toLowerCase(), googleId: payload.sub };
-}
+// ตรวจ Google ID token + หา/สร้างบัญชี ใช้ร่วมกับ MV Studio (services/desktopGoogleAuth.ts) — re-export ให้ import เดิมยังใช้ได้
+export { verifyGoogleIdToken, type GoogleIdentity };
 
 export interface IdolDeps {
   verifyGoogle: (credential: string) => Promise<GoogleIdentity>;

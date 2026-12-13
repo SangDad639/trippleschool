@@ -21,6 +21,7 @@ import {
 import { toast } from 'sonner';
 import TaxInfoSection from '@/components/profile/TaxInfoSection';
 import BankInfoSection from '@/components/profile/BankInfoSection';
+import PasswordSection from '@/components/profile/PasswordSection';
 
 const Profile = () => {
   const navigate = useNavigate();
@@ -100,6 +101,9 @@ const Profile = () => {
               ) : null}
             </div>
           </div>
+
+          {/* ตั้ง / เปลี่ยนรหัสผ่าน — บัญชี Google ตั้งรหัสได้ที่นี่ (ใช้ล็อกอินโปรแกรม desktop ด้วย) */}
+          <PasswordSection />
 
           {/* Settings — ธีม + ภาษา (ที่เดียวของทั้งเว็บ) */}
           <div className="bg-card p-6 rounded-xl border border-border space-y-5">

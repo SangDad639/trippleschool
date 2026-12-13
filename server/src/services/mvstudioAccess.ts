@@ -2,15 +2,22 @@
 //
 //   กติกา ธ.ค. 2026
 //     ฟรี  : บัญชี school ทุกคนล็อกอินเข้าแอปได้ · อัปเดตตัวแอปผ่าน GET /api/mvstudio/version/app
-//     full : ซื้อคอร์ส MV Studio (ขายเป็น "คอร์ส" 990 บาท · slug จาก MVSTUDIO_COURSE_SLUG ไม่ตั้ง = 'mv-studio')
-//            = มีแถว course_enrollments ของคอร์สนั้นที่ status 'approved' · หรือเป็นแอดมิน
+//     full : (ก) ซื้อคอร์ส MV Studio (ขายเป็น "คอร์ส" 990 บาท · slug จาก MVSTUDIO_COURSE_SLUG ไม่ตั้ง = 'mv-studio')
+//                = มีแถว course_enrollments ของคอร์สนั้นที่ status 'approved'
+//            (ข) สมาชิกรายปีที่ยัง active (รายเดือนไม่ได้) — ตัดสินด้วย services/membership.getMembership().isYearly
+//                ตัวเดียวกับสิทธิ์ดาวน์โหลด Ebook: วันหมดจาก users.subscription_expires_at + ชนิดแผนจาก
+//                subscriptions.plan_type (ทุกทางที่ให้สิทธิ์สมาชิกเขียนแถวนี้: ตรวจสลิปอัตโนมัติ / แอดมินต่ออายุ /
+//                แอดมินเปลี่ยนแผน) · หมดปีแล้ว = กลับเป็น free เอง
+//            (ค) เป็นแอดมิน
 //            → แอปโหลด "pro pack" เองผ่าน GET /api/mvstudio/version/pro (คนที่ยังไม่ซื้อได้ 403 NOT_PURCHASED)
 //   ⚠️ ไม่นับแถว source='subscription' — แถวนั้น routes/courses.ts สร้างให้สมาชิกอัตโนมัติแค่ "เปิดหน้าคอร์ส"
 //      และไม่ถูกถอนเมื่อสมาชิกหมด → ถ้านับ สมาชิกที่เคยเปิดหน้าคอร์สจะได้รุ่น full ถาวรโดยไม่ได้จ่าย 990
 //   ตาราง desktop_app_access (migration 078) app_key 'mvstudio' เก็บเครื่องที่ถือเซสชัน (services/desktopAppAccess.ts)
 //
 //   ฟังก์ชันที่รับ `db` ทดสอบได้โดยไม่ต่อ DB (routes/__tests__/mvstudio.test.ts ยัด DB ปลอม)
+import type { Pool } from 'pg';
 import type { Db } from './desktopAppAccess.js';
+import { getMembership } from './membership.js';
 
 export const MVSTUDIO_APP_KEY = 'mvstudio';
 /** app_key ของ channel อัปเดต (desktop_app_versions + S3 prefix) */
@@ -59,9 +66,17 @@ export async function hasPurchasedMvStudio(db: Db, userId: number, slug: string 
   return r.rows.length > 0;
 }
 
+/** สมาชิกรายปีที่ยังไม่หมด — รายเดือน / หมดอายุ / ไม่มีแถว subscriptions = false */
+export async function isActiveYearlyMember(db: Db, userId: number): Promise<boolean> {
+  const membership = await getMembership(userId, db as unknown as Pool);
+  return membership.active && membership.isYearly;
+}
+
+/** กติกาเดียวใช้ทั้ง /auth/* (user.edition) และ /version/pro */
 export async function mvstudioEdition(db: Db, row: MvStudioUserRow): Promise<MvStudioEdition> {
   if (isAdminRow(row)) return 'full';
-  return (await hasPurchasedMvStudio(db, row.id)) ? 'full' : 'free';
+  if (await hasPurchasedMvStudio(db, row.id)) return 'full';
+  return (await isActiveYearlyMember(db, row.id)) ? 'full' : 'free';
 }
 
 /** รูปที่แอปอ่าน — {id, email, edition} เท่านั้น (สัญญากับ client: programs/mv-studio) */

@@ -242,6 +242,17 @@ class ApiClient {
     return this.request('/api/auth/me');
   }
 
+  /**
+   * ตั้งรหัสผ่าน (บัญชี Google ที่ยังไม่มีรหัส — ส่งแค่ newPassword) / เปลี่ยนรหัสผ่าน (ต้องส่ง currentPassword)
+   * retries = 0: ไม่ยิงซ้ำเอง — 429 คือโดนจำกัดจำนวนครั้ง ยิงซ้ำยิ่งกินโควตา
+   */
+  async changePassword(newPassword: string, currentPassword?: string): Promise<{ ok: true; mode: 'set' | 'change'; message: string }> {
+    return this.request('/api/auth/password', {
+      method: 'POST',
+      body: JSON.stringify({ new_password: newPassword, ...(currentPassword ? { current_password: currentPassword } : {}) }),
+    }, 0);
+  }
+
   // ============================================
   // Scheduler Channels
   // ============================================

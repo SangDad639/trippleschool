@@ -24,6 +24,12 @@ import {
   mvstudioEdition,
   type MvStudioUserRow,
 } from '../services/mvstudioAccess.js';
+import {
+  ensureGoogleUser,
+  verifyGoogleIdToken,
+  type GoogleIdentity,
+  type VerifyGoogle,
+} from '../services/desktopGoogleAuth.js';
 
 // MV Studio (โปรแกรม desktop · programs/mv-studio) — mount ที่ /api/mvstudio
 //   ทุกคนโหลดตัวติดตั้งสาธารณะตัวเดียว (รุ่นฟรี) แล้วล็อกอินในแอปด้วยบัญชี Triple School (ตาราง users)
@@ -31,6 +37,8 @@ import {
 //   เซสชันผูกกับเครื่อง (desktop_app_access app_key 'mvstudio' · หนึ่งเครื่องต่อบัญชี เครื่องล่าสุดชนะ)
 //
 //   POST /auth/login   {email, password, device_id}  → {token, user}   · user = {id, email, edition: 'free'|'full'}
+//   POST /auth/google  {credential, device_id}       → {token, user}   · credential = Google ID token จาก desktop OAuth
+//                                                      (PKCE + loopback · OAuth client เดียวกับ Triple Idol) · ยังไม่มีบัญชี → สร้างให้
 //   GET  /auth/me      Bearer + X-Device-Id          → {user}          · 401 DEVICE_CHANGED เมื่อเครื่องอื่นล็อกอินทับ
 //   POST /auth/refresh Bearer + X-Device-Id          → {token, user}   · ต่ออายุ token ที่ยังไม่หมด
 //   POST /auth/logout  Bearer + X-Device-Id          → {ok: true}      · ปล่อยเครื่อง
@@ -39,8 +47,9 @@ import {
 //                                                      · ยังไม่ซื้อ → 403 NOT_PURCHASED
 //   รูปแบบ manifest / การ presign ดู routes/desktopVersion.ts
 //
-//   ไม่มี register/forgot/Google ที่นี่ — สมัครที่เว็บ school (/register) ที่เดียว
-//   บัญชีที่สมัครด้วย Google ไม่มีรหัสผ่าน → login ตอบ 401 GOOGLE_ONLY (กติกาเดียวกับ Triple Idol)
+//   ไม่มี register/forgot ที่นี่ — สมัครที่เว็บ school (/register) หรือกดปุ่ม Google ในแอป
+//   บัญชีที่สมัครด้วย Google ไม่มีรหัสผ่าน → login ตอบ 401 GOOGLE_ONLY ให้แอปชี้ไปปุ่ม Google
+//   (หรือให้ไปตั้งรหัสผ่านที่หน้าโปรไฟล์เว็บ · POST /api/auth/password)
 
 const USER_BY_EMAIL = `SELECT ${MVSTUDIO_USER_COLUMNS} FROM users WHERE email = $1`;
 const USER_BY_ID = `SELECT ${MVSTUDIO_USER_COLUMNS} FROM users WHERE id = $1`;
@@ -59,12 +68,15 @@ export function signMvStudioToken(user: UserRow): string {
 export interface MvStudioDeps {
   /** S3 + telemetry ของ feed อัปเดต (prod: utils/s3 + pool) — เทสต์ยัดของปลอม */
   version: DesktopVersionDeps;
+  /** ตัวตรวจ Google ID token (prod: verifyGoogleIdToken) — ไม่ส่ง = ของจริง */
+  verifyGoogle?: VerifyGoogle;
 }
 
 /** handler ทั้งชุด รับ db (+ S3 ของ feed อัปเดต) เพื่อให้เทสต์ยัดของปลอมได้ — router ด้านล่างใช้ของจริง */
 export function mvstudioHandlers(db: Db, deps: MvStudioDeps) {
   const appFeed = desktopVersionHandler({ ...MVSTUDIO_APP_CHANNEL }, deps.version);
   const proFeed = desktopVersionHandler({ ...MVSTUDIO_PRO_CHANNEL }, deps.version);
+  const verifyGoogle = deps.verifyGoogle ?? verifyGoogleIdToken;
 
   async function login(req: Request, res: Response) {
     try {
@@ -82,8 +94,7 @@ export function mvstudioHandlers(db: Db, deps: MvStudioDeps) {
       }
       if (!user.password_hash) {
         return res.status(401).json({
-          // ยังไม่มีทางตั้งรหัสผ่านเองให้บัญชี Google ทั้งระบบ — แอปควรพาไปติดต่อแอดมิน
-          error: 'บัญชีนี้สมัครด้วย Google จึงยังไม่มีรหัสผ่าน — กรุณาติดต่อแอดมิน Triple School',
+          error: "บัญชีนี้สมัครด้วย Google — กดปุ่ม 'เข้าสู่ระบบด้วย Google' หรือ ตั้งรหัสผ่านที่หน้าโปรไฟล์ในเว็บ Triple School",
           code: 'GOOGLE_ONLY',
         });
       }
@@ -100,6 +111,38 @@ export function mvstudioHandlers(db: Db, deps: MvStudioDeps) {
       return res.json({ token: signMvStudioToken(user), user: await buildMvStudioUser(db, user) });
     } catch (error) {
       console.error('[mvstudio] login error:', error);
+      return res.status(500).json({ error: 'Server error' });
+    }
+  }
+
+  /** ปุ่ม Google ในแอป: แอปทำ desktop OAuth (PKCE + loopback) เองแล้วส่ง ID token มาที่นี่ (เหมือน Triple Idol) */
+  async function google(req: Request, res: Response) {
+    try {
+      const credential = typeof req.body?.credential === 'string' ? req.body.credential.trim() : '';
+      const deviceId = typeof req.body?.device_id === 'string' ? req.body.device_id : null;
+      if (!credential || credential.length > 8192) {
+        return res.status(400).json({ error: 'ไม่พบข้อมูลจาก Google', code: 'INVALID_INPUT' });
+      }
+      let identity: GoogleIdentity;
+      try {
+        identity = await verifyGoogle(credential);
+      } catch (error) {
+        console.warn('[mvstudio] google token rejected:', (error as Error)?.message);
+        return res.status(401).json({
+          error: 'ยืนยันตัวตนกับ Google ไม่สำเร็จ กรุณาลองใหม่',
+          code: 'GOOGLE_INVALID',
+        });
+      }
+      const id = await ensureGoogleUser(db, identity.email, identity.googleId);
+      const found = await db.query(USER_BY_ID, [id]);
+      const user = found.rows[0] as UserRow | undefined;
+      if (!user) {
+        return res.status(500).json({ error: 'Server error' });
+      }
+      await bindDesktopDevice(db, MVSTUDIO_APP_KEY, user.id, deviceId);
+      return res.json({ token: signMvStudioToken(user), user: await buildMvStudioUser(db, user) });
+    } catch (error) {
+      console.error('[mvstudio] google error:', error);
       return res.status(500).json({ error: 'Server error' });
     }
   }
@@ -171,7 +214,7 @@ export function mvstudioHandlers(db: Db, deps: MvStudioDeps) {
       if (!user) return;
       if ((await mvstudioEdition(db, user)) !== 'full') {
         return res.status(403).json({
-          error: 'บัญชีนี้ยังไม่ได้ซื้อ MV Studio รุ่นเต็ม — ซื้อคอร์ส MV Studio ที่เว็บ Triple School เพื่อปลดล็อก',
+          error: 'บัญชีนี้ยังไม่มีสิทธิ์ MV Studio รุ่นเต็ม — ซื้อคอร์ส MV Studio หรือสมัครสมาชิกรายปีที่เว็บ Triple School เพื่อปลดล็อก',
           code: 'NOT_PURCHASED',
         });
       }
@@ -182,7 +225,7 @@ export function mvstudioHandlers(db: Db, deps: MvStudioDeps) {
     }
   }
 
-  return { login, me, refresh, logout, versionApp, versionPro };
+  return { login, google, me, refresh, logout, versionApp, versionPro };
 }
 
 const router = express.Router();
@@ -198,6 +241,13 @@ const loginLimiter = rateLimit({
   message: 'ลองเข้าสู่ระบบถี่เกินไป กรุณารอสักครู่แล้วลองใหม่',
 });
 
+// ปุ่ม Google ไม่มีอีเมลให้คีย์ (มีแต่ ID token) → นับต่อ IP แต่หลวมกว่า เพราะ token ปลอมเดาไม่ได้อยู่แล้ว
+const googleLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 60,
+  message: 'ลองเข้าสู่ระบบถี่เกินไป กรุณารอสักครู่แล้วลองใหม่',
+});
+
 router.post(
   '/auth/login',
   loginLimiter,
@@ -207,6 +257,7 @@ router.post(
   ],
   handlers.login
 );
+router.post('/auth/google', googleLimiter, handlers.google);
 router.get('/auth/me', authenticate, handlers.me);
 router.post('/auth/refresh', authenticate, handlers.refresh);
 router.post('/auth/logout', authenticate, handlers.logout);
