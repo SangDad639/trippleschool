@@ -16,7 +16,7 @@ edition do only what this file says.
 
 1. **Never spend credits without an explicit go for that exact job.** Quote credits + baht first
    (1 credit = $0.005, ~34 THB/$). "Show me the pictures" ≠ "generate the video". Wait for answers.
-2. **Check `py "<MVS>/tools/kie.py" credit` before and after** each batch; report the balance. KIE sometimes
+2. **Check `<PY> "<MVS>/tools/kie.py" credit` before and after** each batch; report the balance. KIE sometimes
    charges more than `creditsConsumed` says, or another session uses the key — flag gaps.
 3. Characters must be **original**. No franchise look-alikes, no real people's faces without consent.
 4. **School uniform ⇒ no sexualisation** (no cleavage, bigger bust, shorter skirt). If the user wants
@@ -40,7 +40,7 @@ AI-drawn "character sheets" come out cartoon/CG and users hate that. Instead:
   seamless backdrop, Canon EOS R5 50mm, real skin pores, real fabric, no illustration/CGI/anime/text**.
   Use the user's face reference as `image_input`; for side/back pass the front + close-up you made.
 - Compose the sheet with code (no AI redraw): copy `scripts/compose_sheet.py` to `work/`, then
-  `py work/compose_sheet.py out.jpg "<CJK name>" "<Thai name>" "<role>" "<R O M A N>" front side back cu`.
+  `<PY> work/compose_sheet.py out.jpg "<CJK name>" "<Thai name>" "<role>" "<R O M A N>" front side back cu`.
 - Nano Banana copies references almost verbatim: good for small edits (remove a shoulder plate,
   swap clothes), useless for "restyle to realistic" or body-shape changes. GPT Image 2.6
   (`gpt-image-2-6/sunburst-image-to-image`, `input_urls`, ~15 credits) is more dramatic but CG-ish.

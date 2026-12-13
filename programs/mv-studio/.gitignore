@@ -1,8 +1,10 @@
-.env
-projects/
-library/
-__pycache__/
 *.pyc
-build/
 *.zip
+.account.json
+.env
+.venv/
+__pycache__/
 bin/
+build/
+library/
+projects/

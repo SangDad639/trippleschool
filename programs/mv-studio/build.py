@@ -1,48 +1,79 @@
-"""Build the two customer zips.   py build.py
+"""Build a release.   py build.py            (version = the VERSION file — bump it before every release)
 
-  build/MV-Studio-Free.zip   everything except pro/
-  build/MV-Studio-Full.zip   everything, including pro/ (PRO.md + pro tools, craft and mv-breakdown)
-Both unzip to a single "MV Studio" folder; the customer double-clicks install.bat.
-Never put these zips in the public web folder — upload them to private storage (signed links only).
+  build/MV-Studio-<v>.zip       the app = the free edition. Public installer (Programs page) AND the "app" update.
+                                Entries "MV Studio/...", never pro/.
+  build/MV-Studio-Pro-<v>.zip   the full-edition pack, entries "pro/..." — served only to buyers (/version/pro).
+  build/app-manifest.json, build/pro-manifest.json   what publish.py uploads as mvstudio/<channel>/manifest.json
+
+Never put the Pro zip anywhere public — publish.py uploads it to private S3; the school backend presigns it for buyers.
 """
+import datetime
+import hashlib
+import json
 import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 OUT = ROOT / "build"
 TOP = "MV Studio"
-SKIP_DIRS = {"build", "projects", "library", "bin", "__pycache__", ".git"}
-SKIP_FILES = {".gitignore", ".gitattributes", "build.py"}
+VERSION = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
+SKIP_DIRS = {"build", "projects", "library", "bin", "__pycache__", ".git", ".venv"}
+SKIP_FILES = {".gitignore", ".gitattributes", "build.py", "publish.py", ".account.json"}
 SKIP_SUFFIXES = {".pyc", ".zip", ".log"}
 JUNK = {"Thumbs.db", ".DS_Store", "desktop.ini"}
 
 
-def files(include_pro):
-    for p in sorted(ROOT.rglob("*")):
+def files(base):
+    for p in sorted(base.rglob("*")):
         rel = p.relative_to(ROOT)
         if (not p.is_file() or SKIP_DIRS & set(rel.parts) or p.name in SKIP_FILES or p.name.startswith(".env")
                 or p.suffix in SKIP_SUFFIXES or p.name in JUNK):
             continue
-        if rel.parts[0] == "pro" and not include_pro:
-            continue
         yield p, rel
 
 
-def build(name, include_pro):
-    OUT.mkdir(exist_ok=True)
-    target = OUT / name
-    count = 0
+def sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def manifest(channel, zip_path):
+    m = {"latest": VERSION, "key": f"mvstudio/{channel}/{VERSION}/{zip_path.name}", "sha256": sha256(zip_path),
+         "size": zip_path.stat().st_size, "platform": "win-x64", "mandatory": False, "notes": "",
+         "published_at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")}
+    (OUT / f"{channel}-manifest.json").write_text(json.dumps(m, indent=1), encoding="utf-8")
+    return m
+
+
+def build_app():
+    target = OUT / f"MV-Studio-{VERSION}.zip"
     with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as z:
-        for p, rel in files(include_pro):
-            z.write(p, f"{TOP}/{rel.as_posix()}")
-            count += 1
+        for p, rel in files(ROOT):
+            if rel.parts[0] != "pro":
+                z.write(p, f"{TOP}/{rel.as_posix()}")
     with zipfile.ZipFile(target) as z:
-        has_pro = any(n.startswith(f"{TOP}/pro/") for n in z.namelist())
-    if has_pro != include_pro:
-        raise SystemExit(f"{name}: pro/ {'missing' if include_pro else 'LEAKED'} — not shipping this zip")
-    print(f"{target}  {count} files  {target.stat().st_size / 1e6:.1f} MB")
+        if any(n.startswith(f"{TOP}/pro/") for n in z.namelist()):
+            raise SystemExit("pro/ LEAKED into the app zip — not shipping it")
+    return target
+
+
+def build_pro():
+    target = OUT / f"MV-Studio-Pro-{VERSION}.zip"
+    with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as z:
+        for p, rel in files(ROOT / "pro"):
+            z.write(p, rel.as_posix())  # "pro/..."
+        z.writestr("pro/VERSION", VERSION + "\n")
+    with zipfile.ZipFile(target) as z:
+        if "pro/PRO.md" not in z.namelist():
+            raise SystemExit("pro/PRO.md missing from the pro pack")
+    return target
 
 
 if __name__ == "__main__":
-    build("MV-Studio-Free.zip", include_pro=False)
-    build("MV-Studio-Full.zip", include_pro=True)
+    OUT.mkdir(exist_ok=True)
+    for channel, target in (("app", build_app()), ("pro", build_pro())):
+        m = manifest(channel, target)
+        print(f"{channel:4} {target.name}  {m['size'] / 1e6:.1f} MB  sha256 {m['sha256'][:12]}…  -> s3 {m['key']}")

@@ -389,6 +389,10 @@
   .pill.buy { display: none; border-color: var(--accent); color: var(--accent); cursor: pointer; }
   .pill.buy:hover { background: var(--accent-soft); }
   body.free .pill.buy { display: inline-flex; }
+  .pill.acct { cursor: pointer; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .login-sheet { width: min(400px, 100%); }
+  .login-body { display: flex; flex-direction: column; gap: 10px; }
+  .login-err { color: #ff7a7a; min-height: 1em; }
 </style>
 </head>
 <body>
@@ -397,6 +401,8 @@
   <span class="brand" onclick="go(0)"><i>▶</i>MV Studio</span>
   <span class="sp"></span>
   <span class="pill buy" onclick="openBuy()">🔒 ตัวฟรี · ปลดล็อกตัวเต็ม</span>
+  <span class="pill buy" id="recheckPill" onclick="recheck()" title="ซื้อคอร์สตัวเต็มแล้ว กดเพื่อปลดล็อกในเครื่องนี้">↻ ซื้อแล้ว? ตรวจสิทธิ์</span>
+  <span class="pill acct" id="acctPill" onclick="logout()" title="กดเพื่อออกจากระบบ" style="display:none"></span>
   <span class="pill">💰 ใช้ไปแล้ว <b id="usedTxt">0</b> บาท</span>
   <span class="pill" id="creditPill">🔑 <b>ยังไม่เชื่อมต่อ KIE</b></span>
 </header>
@@ -636,6 +642,20 @@
     <div class="sheet-head"><h3 id="pickTitle">เลือกไฟล์</h3><button class="btn btn-sm" onclick="closeModal('pickModal')">✕</button></div>
     <div class="sheet-body"><span class="hint">ไฟล์ล่าสุดใน Downloads (48 ชม.)</span><div class="pick-list" id="pickList"></div>
       <label class="btn" style="width:100%;margin-top:10px">💻 เลือกไฟล์อื่นจากเครื่อง<input type="file" id="pickFile" hidden></label></div>
+  </div>
+</div>
+
+<!-- Triple School login — required before using MV Studio (cannot be dismissed) -->
+<div class="modal" id="loginModal">
+  <div class="sheet login-sheet">
+    <div class="sheet-head"><h3>เข้าสู่ระบบ Triple School</h3></div>
+    <form class="sheet-body login-body" onsubmit="doLogin(event)">
+      <p class="hint">ใช้บัญชีเดียวกับเว็บ Triple School · ยังไม่มีบัญชี? <a class="link" id="regLink" target="_blank" rel="noopener">สมัครฟรี</a></p>
+      <input class="field" id="loginEmail" type="email" placeholder="อีเมล" autocomplete="username" required>
+      <input class="field" id="loginPass" type="password" placeholder="รหัสผ่าน" autocomplete="current-password" required>
+      <span class="hint login-err" id="loginErr"></span>
+      <button class="btn btn-y" id="loginBtn" type="submit">เข้าสู่ระบบ</button>
+    </form>
   </div>
 </div>
 
@@ -894,7 +914,7 @@ document.querySelectorAll("#libTabs button").forEach((b) => b.onclick = () => { 
 $("#libSearch").oninput = renderLib;
 function openModal(id) { $("#" + id).classList.add("on"); }
 function closeModal(id) { $("#" + id).classList.remove("on"); $("#" + id).querySelectorAll("video,audio").forEach((v) => v.pause()); }
-document.addEventListener("keydown", (e) => { if (e.key === "Escape") document.querySelectorAll(".modal.on").forEach((m) => closeModal(m.id)); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") document.querySelectorAll(".modal.on:not(#loginModal)").forEach((m) => closeModal(m.id)); });
 
 /* ---------- estimate ---------- */
 function estimate() {
@@ -963,7 +983,10 @@ async function startRun() {
     document.querySelectorAll(".tab")[LAST - 1].classList.add("done");
     watchJob(id);
     go(LAST);
-  } catch (e) { toast("ส่งงานไม่สำเร็จ: " + e.message); }
+  } catch (e) {
+    toast("ส่งงานไม่สำเร็จ: " + e.message);
+    if (/เข้าสู่ระบบ/.test(e.message)) loadAccount();
+  }
   $("#goBtn").disabled = false;
 }
 function watchJob(id) {
@@ -1335,7 +1358,50 @@ function lockProOptions() {
   });
   renderEstimate();
 }
-fetch("/api/edition").then((r) => r.json()).then((ed) => { EDITION = ed; if (!ed.pro) lockProOptions(); }).catch(() => {});
+fetch("/api/edition").then((r) => r.json()).then((ed) => { EDITION = ed; if (!ed.pro) lockProOptions(); loadAccount(); }).catch(() => {});
+
+/* ---------- Triple School account: login gate, edition, unlocking the full edition after buying ---------- */
+let ACCOUNT = null;
+const escTxt = (t) => String(t || "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+async function loadAccount() {
+  try { ACCOUNT = await api("/api/account"); } catch { return; }
+  const a = ACCOUNT;
+  $("#regLink").href = a.registerUrl;
+  $("#acctPill").style.display = a.loggedIn ? "" : "none";
+  $("#acctPill").innerHTML = `👤 <b>${escTxt(a.email)}</b> · ${a.pro ? "ตัวเต็ม" : "ตัวฟรี"}`;
+  $("#recheckPill").textContent = a.busy || "↻ ซื้อแล้ว? ตรวจสิทธิ์";
+  if (!a.loggedIn) { openModal("loginModal"); $("#loginEmail").focus(); return; }
+  if (a.busy) { setTimeout(loadAccount, 2000); return; }
+  if (a.pro && !EDITION.pro) { toast("🎉 ปลดล็อกตัวเต็มแล้ว"); setTimeout(() => location.reload(), 1200); return; }
+  if (a.error) toast(a.error);
+}
+async function doLogin(e) {
+  e.preventDefault();
+  $("#loginErr").textContent = "";
+  $("#loginBtn").disabled = true;
+  try {
+    await post("/api/account/login", { email: $("#loginEmail").value, password: $("#loginPass").value });
+    $("#loginPass").value = "";
+    closeModal("loginModal");
+    toast("เข้าสู่ระบบแล้ว 👋");
+    loadAccount();
+  } catch (err) { $("#loginErr").textContent = err.message; }
+  $("#loginBtn").disabled = false;
+}
+async function recheck() {
+  if (ACCOUNT && ACCOUNT.busy) return;
+  try { await post("/api/account/recheck", {}); } catch (err) { toast(err.message); return; }
+  toast("กำลังตรวจสิทธิ์ตัวเต็ม...");
+  setTimeout(async () => {
+    await loadAccount();
+    if (ACCOUNT && !ACCOUNT.busy && !ACCOUNT.pro && !ACCOUNT.error) toast("บัญชีนี้ยังไม่ได้ซื้อตัวเต็ม · ซื้อแล้วรอสลิปผ่านสักครู่แล้วกดใหม่");
+  }, 2500);
+}
+async function logout() {
+  if (!confirm(`ออกจากระบบ ${ACCOUNT ? ACCOUNT.email : ""} ?`)) return;
+  await post("/api/account/logout", {}).catch(() => {});
+  loadAccount();
+}
 renderProjects();
 renderEstimate();
 initKey();

@@ -11,9 +11,9 @@ Extra Python packages (installed by install.bat for the full edition): librosa, 
 ## song — reference song ("เหมือนเพลงอ้างอิง")
 `song.referenceTitle` is the song the user wants to sound like. **Measure the reference, don't guess it:**
 1. Get it locally — `song.referenceFile`, or download the link with exactly
-   `py "<MVS>/pro/tools/fetch_ref.py" "<link>" "<MVS>/projects/<id>/reference/ref.mp4"`
+   `<PY> "<MVS>/pro/tools/fetch_ref.py" "<link>" "<MVS>/projects/<id>/reference/ref.mp4"`
    (Spotify has no file → knowledge only).
-2. `py "<MVS>/pro/tools/song_analysis.py" analyze reference/ref.mp4 reference/song.json` → BPM, key/mode, sections with
+2. `<PY> "<MVS>/pro/tools/song_analysis.py" analyze reference/ref.mp4 reference/song.json` → BPM, key/mode, sections with
    times + energy, brightness, drum drive, dynamics, density, energy curve. `$S output "วิเคราะห์เพลงอ้างอิง" reference/song.json`.
 3. **Read `<MVS>/pro/craft/song-style-recipes.md` first** (approved recipes + the measurement→texture table; the
    Forsaken recipe is the approved template). Describe the measured TEXTURE, not the genre cliché.
@@ -24,7 +24,7 @@ Extra Python packages (installed by install.bat for the full edition): librosa, 
    and set `--duration` ≈ reference length (capped by the user's length). Pass `--style-weight 0.8` if suno.py supports it.
 4. Generate, then follow **THE METHOD** in `song-style-recipes.md` (side-by-side `table` of the reference and every
    take → ask the user which is closest → fix style text AND lyric section tags → re-table).
-   Also score every take: `py "<MVS>/pro/tools/song_analysis.py" compare reference/song.json song/song_1.mp3 song/song_2.mp3 …`
+   Also score every take: `<PY> "<MVS>/pro/tools/song_analysis.py" compare reference/song.json song/song_1.mp3 song/song_2.mp3 …`
    (writes reference/compare.json: score 0–100 + the biggest differences). Put the score in the pick-gate labels
    (`"เวอร์ชัน 1 · ใกล้ต้นฉบับ 72%"`). If every take scores < 65 and budget allows, fix the style using the
    differences (e.g. "BPM 136 vs 108" → restate BPM, add "half-time feel"; wrong key → restate key) and generate
@@ -35,14 +35,14 @@ Never feed the reference audio to Suno cover/upload/extend — melody and lyrics
 empty, invent one that fits the reference's mood.
 
 ## song — own song (`mode:have`)
-`py "<MVS>/tools/fetch_song.py" <link> song/song_1.mp3` or copy `song.file`. `$S output "เพลง" song/song_1.mp3`.
+`<PY> "<MVS>/tools/fetch_song.py" <link> song/song_1.mp3` or copy `song.file`. `$S output "เพลง" song/song_1.mp3`.
 Timed lyrics come from Whisper (see **analyze**).
 
 ## analyze
-- Not a Suno song: `py "<MVS>/pro/craft/transcribe.py" song/song.mp3 song/lines.json` — faster-whisper large-v3,
+- Not a Suno song: `<PY> "<MVS>/pro/craft/transcribe.py" song/song.mp3 song/lines.json` — faster-whisper large-v3,
   **CPU int8** (GPU often fails: cublas64_12.dll missing). Whisper misses vocals under loud guitars and
   hallucinates at the end ("Thanks for watching") — fix lines by hand from the written lyrics.
-- Beat map (always): copy `<MVS>/pro/craft/beatmap.py` to `work/`, `py work/beatmap.py` — librosa
+- Beat map (always): copy `<MVS>/pro/craft/beatmap.py` to `work/`, `<PY> work/beatmap.py` — librosa
   beats/downbeats → `work/beatmap.json`. Edit `SECTIONS` (start seconds from lyrics, section name, cut length).
   Snap section changes to the first downbeat at/after the vocal pickup. clips.py then snaps every cut to a beat.
 - Vocals stem if available (Suno ⋯ → Download → Stems).
@@ -56,7 +56,7 @@ OUR story on the same premise type and vibe with original characters, original s
 never a scene-by-scene remake, never its characters' names/designs/logos.
 **Get the reference MV as a local file:** if `song.referenceFile` is a video, use it; else if `song.reference`
 is a YouTube/TikTok/Facebook/Instagram link, download it for analysis with exactly
-`py "<MVS>/pro/tools/fetch_ref.py" "<link>" "<MVS>/projects/<id>/reference/ref.mp4"`.
+`<PY> "<MVS>/pro/tools/fetch_ref.py" "<link>" "<MVS>/projects/<id>/reference/ref.mp4"`.
 The downloaded file is for style analysis ONLY: never use its footage, audio or melody in the MV, never feed it
 to Suno. **Then run skill `mv-breakdown` on it — including its Step 2b story pass exactly (Whisper timed
 lyrics → story strips with lyric labels → 1–2 web searches for the source → read every strip in order → per act
@@ -75,7 +75,7 @@ looking forward (FRONT). Top-right: camera turned 90 degrees right (RIGHT). Bott
 degrees (BACK). Bottom-right: turned 90 degrees left (LEFT). Objects at the edge of one view continue into
 the neighbouring view. FRONT shows …; RIGHT shows …; BACK shows …; LEFT shows …. Production location-scout
 photos, Sony A7S III, practical lights, no people, no text, no labels, thin black gutters."
-Label it with code: `py "<MVS>/pro/tools/sheet.py" grid raw.jpg design/locations/<loc>.jpg --title "<ชื่อฉาก>"`
+Label it with code: `<PY> "<MVS>/pro/tools/sheet.py" grid raw.jpg design/locations/<loc>.jpg --title "<ชื่อฉาก>"`
 and write `design/locations/<loc>.txt` = the layout in one line ("Layout: iron door FRONT, brass machine
 RIGHT, chair with cables BACK, light window LEFT; wet iron floor; light comes from the window").
 In clip text say which grid view the camera faces ("camera faces the FRONT view: iron door behind Jin").
@@ -87,12 +87,12 @@ plain mid-grey seamless backdrop, real materials, 50mm, soft key light, no text"
 `.txt` (one-line description + size). **A prop that changes** (crystal heart → black stone, clean → bloody,
 whole → broken): generate state 1, then each later state with the previous one as `image_input` ("the same
 object, now …"), combine with
-`py "<MVS>/pro/tools/sheet.py" states design/props/<prop>.jpg s1.jpg s2.jpg --labels "ก่อน|หลัง" --title "<ชื่อ>"`
+`<PY> "<MVS>/pro/tools/sheet.py" states design/props/<prop>.jpg s1.jpg s2.jpg --labels "ก่อน|หลัง" --title "<ชื่อ>"`
 and say in the .txt which state is left/right. Gate together with scenes when `checkpoints.scenes` is on.
 In clip text say where props start and end ("the heart rests in his LEFT palm").
 
 ## clips — shots, camera and lip-sync
-`py "<MVS>/tools/clips.py" plan .` WITH `work/beatmap.json` → cuts snapped to beats. For every clip write
+`<PY> "<MVS>/tools/clips.py" plan .` WITH `work/beatmap.json` → cuts snapped to beats. For every clip write
 `clips/<id>.txt`: **1–3 shots** with times relative to the clip (`[0.0-2.5s] Shot 1: …`), the sung words,
 camera, light. `clips/_header.txt` once: photoreal block, colour script, "Neutral, natural Rec.709 colour",
 lip-sync block.

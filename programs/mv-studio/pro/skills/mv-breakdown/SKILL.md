@@ -11,7 +11,7 @@ recreates the video scene-for-scene.
 ## Input
 - A **local video file** (the user's own download/export, a file in Downloads, a project output).
 - A YouTube / TikTok / Facebook reel / Instagram link: download it for analysis with exactly
-  `py "<MVS>/pro/tools/fetch_ref.py" "<link>" "<out_dir>/ref.mp4"` (user-approved permission rule; pinned,
+  `<PY> "<MVS>/pro/tools/fetch_ref.py" "<link>" "<out_dir>/ref.mp4"` (user-approved permission rule; pinned,
   SHA-checked yt-dlp, same method as Triple Viral). Use the file for analysis only — never reuse its footage,
   audio or melody. If the download fails (private/age-gated), fall back to oEmbed title + your knowledge, labelled
   "จากความรู้ ไม่ได้ดูไฟล์จริง", and ask the user for the file.
@@ -19,7 +19,7 @@ recreates the video scene-for-scene.
 
 ## Step 1 — measure (script, ~20–60 s for a 4-min MV)
 ```
-py "<SKILLS>/mv-breakdown/scripts/breakdown.py" <video> <out_dir>
+<PY> "<SKILLS>/mv-breakdown/scripts/breakdown.py" <video> <out_dir>
 ```
 (`pip install scenedetect opencv-python librosa` if missing.) Out: `shots.json` (times, duration, measured
 camera move, brightness/saturation/warmth, 3-colour palette, cut-on-beat), `stats.json` (shot count, avg/median
@@ -43,10 +43,10 @@ a/b/c frames. Fill these fields per shot (write them into `shots.json` as `"look
 Pictures are the evidence; timed lyrics and background explain what the pictures mean. Example of the approved
 output: `references/story-example-forsaken.md`.
 1. **Timed lyrics** (Whisper, CPU, vocal EQ, VAD off — run in background, a few minutes):
-   `py "<SKILLS>/mv-breakdown/scripts/lyrics.py" <out_dir>/ref.wav <out_dir>/lyrics.json --lang en`
+   `<PY> "<SKILLS>/mv-breakdown/scripts/lyrics.py" <out_dir>/ref.wav <out_dir>/lyrics.json --lang en`
    (extract `ref.wav` with ffmpeg if missing; drop non-lyric hallucinations).
 2. **Story strips with the sung line on each shot** — big first / middle / last frames, 8 shots per image:
-   `py "<SKILLS>/mv-breakdown/scripts/story_strips.py" <out_dir> --lyrics <out_dir>/lyrics.json`
+   `<PY> "<SKILLS>/mv-breakdown/scripts/story_strips.py" <out_dir> --lyrics <out_dir>/lyrics.json`
 3. **Background** (while Whisper runs): 1–2 WebSearch queries, e.g. `"<artist> <title> music video story meaning director"`
    and `"<artist> "<title>" lyrics meaning"` → who made the MV, what the song is based on (book, film, legend), how
    the director changed it. One line only in the write-up ("ที่มา: …").

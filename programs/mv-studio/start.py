@@ -16,6 +16,9 @@ Endpoints
   GET  /api/jobs/<id>             -> status.json
   POST /api/jobs/<id>/command     -> append {gate, action, note} to commands.jsonl
   GET  /projects/<id>/<file>      -> project outputs (images, audio, video)
+  GET  /api/account               -> Triple School login state + edition + pro-pack install progress
+  POST /api/account/login {email, password} | /api/account/logout | /api/account/recheck (after buying)
+On launch the app and (for buyers) the pro pack update themselves first — tools/cloud.py.
 """
 import datetime
 import http.server
@@ -31,6 +34,9 @@ import urllib.request
 import webbrowser
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
+import cloud  # noqa: E402
+
 ROOT = Path(__file__).resolve().parent
 UI_DIR = ROOT / "ui"
 PROJECTS = ROOT / "projects"
@@ -38,13 +44,40 @@ LIBRARY = ROOT / "library"
 ENV_FILE = ROOT / ".env"
 PRO_FILE = ROOT / "pro" / "PRO.md"  # shipped only in the paid edition (ตัวเต็ม)
 BUY_URL = "https://www.triple-school.com/courses/mv-studio"
-PREFERRED_PORT = 8765
+REGISTER_URL = "https://www.triple-school.com/register"
+PREFERRED_PORT = int(os.environ.get("MVSTUDIO_PORT", "8765"))  # override only for testing a second copy
 KIE_CREDIT_URL = "https://api.kie.ai/api/v1/chat/credit"
 MAX_UPLOAD = 200 * 1024 * 1024
 SAFE_NAME = re.compile(r"[^A-Za-z0-9._-]+")
 JOB_ID = re.compile(r"^[a-z0-9-]{3,80}$")
 # Changes whenever start.py changes, so a newer launch can replace an outdated server (the UI is read from disk per request).
 VERSION = str(int(Path(__file__).stat().st_mtime))
+
+
+SYNC = {"busy": "", "error": "", "done": ""}  # pro-pack install started from the UI (login / recheck)
+SYNC_LOCK = threading.Lock()
+
+
+def sync_pro_in_background():
+    """After login or "ซื้อแล้ว ตรวจสิทธิ์": fetch + install the pro pack if the account owns it (can take minutes)."""
+    if not SYNC_LOCK.acquire(blocking=False):
+        return
+    SYNC.update(busy="กำลังตรวจสิทธิ์ตัวเต็ม...", error="", done="")
+
+    def work():
+        try:
+            done = cloud.sync(include_app=False, log=lambda m: SYNC.update(busy=m))
+            SYNC["done"] = f"ติดตั้งตัวเต็มเวอร์ชัน {done['pro']} แล้ว" if done["pro"] else ""
+        except Exception as e:  # shown in the UI; never crash the server
+            SYNC["error"] = str(e)
+        finally:
+            SYNC["busy"] = ""
+            SYNC_LOCK.release()
+    threading.Thread(target=work, daemon=True).start()
+
+
+def account_state():
+    return {**cloud.status(), **SYNC, "buyUrl": BUY_URL, "registerUrl": REGISTER_URL}
 
 
 def free_job(job):
@@ -330,9 +363,11 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             if path == "/api/recent-media":
                 return self.send_json(recent_media())
             if path == "/api/version":
-                return self.send_json({"version": VERSION})
+                return self.send_json({"version": VERSION, "root": str(ROOT)})
             if path == "/api/edition":
                 return self.send_json({"pro": PRO_FILE.exists(), "buyUrl": BUY_URL})
+            if path == "/api/account":
+                return self.send_json(account_state())
             if path == "/api/ref":
                 return self.send_json(ref_info(urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).get("url", [""])[0]))
             if path == "/api/kie/status":
@@ -389,6 +424,22 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 self.send_json({"ok": True})
                 threading.Thread(target=self.server_ref.shutdown, daemon=True).start()
                 return
+            if path == "/api/account/login":
+                b = self.body_json()
+                try:
+                    cloud.login(str(b.get("email", "")), str(b.get("password", "")))
+                except cloud.CloudError as e:
+                    msg = ("บัญชีนี้สมัครด้วย Google — ตั้งรหัสผ่านที่เว็บ Triple School ก่อน แล้วเข้าระบบด้วยอีเมล + รหัสผ่าน"
+                           if e.code == "GOOGLE_ONLY" else str(e))
+                    return self.send_json({"ok": False, "error": msg, "code": e.code}, 400)
+                sync_pro_in_background()
+                return self.send_json({"ok": True, **account_state()})
+            if path == "/api/account/logout":
+                cloud.logout()
+                return self.send_json({"ok": True, **account_state()})
+            if path == "/api/account/recheck":
+                sync_pro_in_background()
+                return self.send_json({"ok": True, **account_state()})
             if path == "/api/kie/reset":
                 ENV_FILE.unlink(missing_ok=True)
                 return self.send_json({"ok": True})
@@ -404,6 +455,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 (LIBRARY / "library.json").write_text(json.dumps(self.body_json(), ensure_ascii=False, indent=1), encoding="utf-8")
                 return self.send_json({"ok": True})
             if path == "/api/jobs":
+                if not cloud.load_account():
+                    return self.send_json({"error": "เข้าสู่ระบบ Triple School ก่อนเริ่มสร้าง MV"}, 401)
                 job = self.body_json()
                 if not PRO_FILE.exists():
                     job = free_job(job)
@@ -447,13 +500,15 @@ def free_port(start):
     sys.exit("ไม่มีพอร์ตว่างสำหรับเปิด MV Studio")
 
 
-def running_version(port):
-    """Version of an MV Studio server already on this port, '' for an old server, None if not ours."""
+def running_server(port):
+    """(version, root) of an MV Studio server on this port; None when the port is free or not an MV Studio server.
+    root is "" for builds that did not report it (another install, or this one before an update)."""
     try:
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/version", timeout=2) as r:
-            return json.loads(r.read()).get("version", "")
+            d = json.loads(r.read())
+            return d.get("version", ""), d.get("root", "")
     except urllib.error.HTTPError:
-        return ""  # an MV Studio build from before /api/version existed (or another app)
+        return "", ""  # something else (or a very old build) answers on this port
     except Exception:
         return None
 
@@ -465,22 +520,41 @@ def stop_server(port):
         pass
 
 
+def update_then_relaunch():
+    """Self-update before serving. If files changed, run the NEW start.py as a child and stay alive as its parent,
+    so the background task that launched us keeps running."""
+    if "--no-update" in sys.argv:
+        return
+    try:
+        done = cloud.sync(include_app=True)
+    except Exception as e:  # offline / server down: start the version we have
+        print(f"ข้ามการอัปเดต: {e}", flush=True)
+        return
+    if done["app"] or done["pro"]:
+        print(f"MV Studio UPDATED app={done['app'] or '-'} pro={done['pro'] or '-'} "
+              "(Claude: re-read the mv-studio skill files before working)", flush=True)
+        sys.exit(subprocess.call([sys.executable, str(Path(__file__).resolve()), *sys.argv[1:], "--no-update"]))
+
+
 def main():
     if not (UI_DIR / "index.html").exists():
         sys.exit(f"ไม่พบหน้า UI ที่ {UI_DIR}")
+    update_then_relaunch()
     PROJECTS.mkdir(exist_ok=True)
     LIBRARY.mkdir(exist_ok=True)
-    # One server for everyone: reuse a current one, replace an outdated one.
+    # One server per install: reuse a current one, replace an outdated one OF THIS FOLDER only —
+    # never stop a server that belongs to another MV Studio folder (it may be serving someone's running job).
     for p in range(PREFERRED_PORT, PREFERRED_PORT + 5):
-        v = running_version(p)
-        if v == VERSION:
+        found = running_server(p)
+        if not found or found[1] != str(ROOT):
+            continue
+        if found[0] == VERSION:
             url = f"http://127.0.0.1:{p}/"
             if "--no-browser" not in sys.argv:
                 webbrowser.open(url)
             print(f"MV Studio already running at {url} (reused)", flush=True)
             return
-        if v:
-            stop_server(p)
+        stop_server(p)
     port = free_port(PREFERRED_PORT)
     server = http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler)
     Handler.server_ref = server

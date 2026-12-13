@@ -15,7 +15,7 @@ Project `<MVS>/`:
 **The craft (prompts, photoreal cast, video requests, subs) is in skill `ai-mv-builder` — load it
 when a job starts and follow it.** This skill is only the UI ↔ Claude protocol.
 
-## Edition — free or full (check at every start)
+## Edition — free or full (check at every start AND whenever a new `JOB` arrives — a buyer can unlock mid-session)
 - `<MVS>/pro/PRO.md` exists → **full edition (ตัวเต็ม)**: read it now. Every step below marked **[PRO]** is done
   the way the same-named section of PRO.md says, instead of the free version written here.
 - Missing → **free edition (ตัวฟรี)**: do the free version of each step. The UI already locks the full-edition
@@ -26,12 +26,16 @@ when a job starts and follow it.** This skill is only the UI ↔ Claude protocol
 
 ## 1. Start (every time /mv-studio runs)
 
-1. `py "<MVS>/start.py"` with Bash `run_in_background: true` and `timeout: 7200000`. Read its output
+1. `<PY> "<MVS>/start.py"` with Bash `run_in_background: true` and `timeout: 7200000`. Read its output
    for the URL: `MV Studio running at http://127.0.0.1:<port>/` (new server) or `already running at …(reused)` —
    there is only ever ONE server; an outdated one is replaced automatically. It opens the browser; give the user
    the URL in one Thai line. If the server task ends (time limit), run start.py again.
+   start.py updates MV Studio itself first (Triple School account, `tools/cloud.py`). If its output contains
+   `MV Studio UPDATED`, the skill files changed: Read `<SKILLS>/mv-studio/SKILL.md` and
+   `<SKILLS>/ai-mv-builder/SKILL.md` again (and `<MVS>/pro/PRO.md` if it exists) and follow the new text.
+   The user logs in to Triple School inside the UI (the UI asks first); never ask for their password in chat.
 2. Arm the event watcher: Monitor, `timeout_ms: 1800000`, command
-   `py -u "<MVS>/tools/watch.py"`, description "MV Studio jobs/commands". Re-arm when it expires
+   `<PY> -u "<MVS>/tools/watch.py"`, description "MV Studio jobs/commands". Re-arm when it expires
    while a job is open. Events: `JOB <id>` (new job), `CMD <id> {"gate","action","note"}` (button press).
 3. Tell the user (Thai, short): fill the wizard and press ▶ เริ่มสร้าง MV; keep this Claude window open.
    If a job is already `running`/`waiting` in `projects\`, resume it (read its status.json + job.json).
@@ -40,18 +44,18 @@ when a job starts and follow it.** This skill is only the UI ↔ Claude protocol
 
 Work in `<MVS>/projects/<id>/` (cd there so `kie.py` finds the key). Copy the
 `ai-mv-builder` scripts you need into `projects\<id>\work\`. Status helper:
-`$S` below is shorthand for `py ../../tools/status.py <id>` — **always type it out in full, run from the job
+`$S` below is shorthand for `<PY> ../../tools/status.py <id>` — **always type it out in full, run from the job
 folder** (relative, so a space in the install path cannot break it; shell variables don't survive between
 Bash calls; and the UI finds your session by the literal text `status.py <id>` to mirror your chat).
 
 **Several jobs at once:** the newest ▶ is what the user wants — the UI shows them the job they started last.
 Several `JOB` events / queued jobs → take the NEWEST. A `JOB` arriving while you work an older job: if the older
-one has spent 0 credits, drop it (`py "<MVS>/tools/status.py" <old> error "ถูกแทนด้วยงานใหม่"`) and
+one has spent 0 credits, drop it (`<PY> "<MVS>/tools/status.py" <old> error "ถูกแทนด้วยงานใหม่"`) and
 start the new one without asking; if it already spent credits, ask in the NEW job's chat (`status.py <new> say …`)
 — never ask in the old job's chat, the user isn't looking there. (The UI also points a queued job to the job
 you are busy with.)
 
-0. **Claim first:** `py ../../tools/status.py <id> claim` (exactly this form — the claim records your session by it). If it says "already claimed", another Claude session owns the job — do nothing
+0. **Claim first:** `<PY> ../../tools/status.py <id> claim` (exactly this form — the claim records your session by it). If it says "already claimed", another Claude session owns the job — do nothing
    (no credits, no status writes) and tell the user which session should handle it. Resuming your own job after a
    restart: the `.claimed` file exists from before — check status.json and continue only if you are sure no other
    session is working it.
@@ -62,14 +66,14 @@ you are busy with.)
    `$S tasks song:เพลง analyze:วิเคราะห์เพลง story:เรื่องราว cast:"นักแสดง + ตัวประกอบ" scenes:ฉาก clips:"วางคลิปทีละบรรทัด" video:"วิดีโอทีละคลิป" finish:"ประกอบ ซับ"`
    (states are kept if you re-run `tasks`). Full edition: PRO.md's task list adds props and grading.
 3. Pressing ▶ in the UI = consent to spend up to `budget.capCredits`. Never exceed it; if a redo would, put up a
-   gate asking first. Check `py ../../tools/kie.py credit` before/after each paid step and log credits with
+   gate asking first. Check `<PY> ../../tools/kie.py credit` before/after each paid step and log credits with
    `$S task <key> done --credits N`.
 
 ### Pipeline (mark each task `run` → `done`, `--preview <file>` for the newest image/clip)
 - **song** — `mode:new`: write lyrics (language/voice/story/genre), then build the Suno style from the chosen
   genre: describe it (sub-genre, era, instrumentation, vocal type, mood), never artist/song names (Suno blocks them).
   **[PRO]** `genre` "เหมือนเพลงอ้างอิง" (match a reference song) → PRO.md "song — reference song".
-  Then `py "<MVS>/tools/suno.py" generate song --style … --title … --lyrics-file lyrics.txt --gender f|m --model V6`.
+  Then `<PY> "<MVS>/tools/suno.py" generate song --style … --title … --lyrics-file lyrics.txt --gender f|m --model V6`.
   **[PRO]** `mode:have` (the user's own song) → PRO.md "song — own song". Free edition: Suno songs only.
   Gate if `checkpoints.song` as a **pick gate**: `$S gate song "เลือกเพลง" "ฟังแล้วกดเลือกอันที่ชอบ" song/song_1.mp3 song/song_2.mp3 --labels "เวอร์ชัน 1|เวอร์ชัน 2" --pick`.
   The user's choice arrives as `CMD … "action":"approve","pick":N` → use song_N. `redo` here means "make MORE":
@@ -80,7 +84,7 @@ you are busy with.)
   hard-stopped it, common with `--duration`). Put "· จบไม่สุด" in the pick label of cut takes and tell the user. If
   the user picks a cut take anyway, the finish step MUST fade it (below) — never ship an MV that stops mid-music. Going back: if the user asks in chat to re-pick after
   approving, re-open the same pick gate with all versions.
-- **analyze** — timed lyrics from Suno: `py "<MVS>/tools/suno.py" lyrics song N` → rename to `song/lyrics_words.json`.
+- **analyze** — timed lyrics from Suno: `<PY> "<MVS>/tools/suno.py" lyrics song N` → rename to `song/lyrics_words.json`.
   **[PRO]** Whisper for non-Suno songs + beat map → PRO.md "analyze". Free edition: no beat map.
 - **story** (always gated, free — no credits). Build it from `song.story`, the lyrics and the mood; if empty,
   invent one that fits. **[PRO]** a reference song/MV → PRO.md "story — reference MV" (runs before writing story.md).
@@ -108,7 +112,7 @@ you are busy with.)
 - **clips** — the MV is generated as SMALL CLIPS, one per sung line (instrumental: every few seconds), never
   45-second parts — a broken clip is redone alone, and clips run in parallel. Needs `song/song.mp3` (the
   picked take) and `song/lyrics_words.json` (or `song/lines.json`). Then
-  `py "<MVS>/tools/clips.py" plan .` → `clips/clips.json` (ids c01…; without `work/beatmap.json` cuts follow the sung lines).
+  `<PY> "<MVS>/tools/clips.py" plan .` → `clips/clips.json` (ids c01…; without `work/beatmap.json` cuts follow the sung lines).
   For EVERY clip fill in clips.json `chars` (design/cast names on screen) and `location` (one design/locations
   name), and write `clips/<id>.txt`: ONE shot — who, where, what they do, the sung words, the mood. Write
   `clips/_header.txt` once: "Photorealistic live-action music video: real actors, real costumes, real places.
@@ -123,17 +127,17 @@ you are busy with.)
   - 180° rule inside a location: once A is screen-left of B, keep it until a shot explicitly moves the camera
     across.
   `$S task clips done --detail "<N> คลิป"`.
-- **video** — `py "<MVS>/tools/clips.py" run . section:<name> --res <videoRes> --parallel 4`
+- **video** — `<PY> "<MVS>/tools/clips.py" run . section:<name> --res <videoRes> --parallel 4`
   (Bash `run_in_background`; `--dry` first prints the credit estimate and refs per clip). It mirrors every
   clip's state into status.json, so the timeline under the UI preview fills in live (green done / orange
   running / red error). A failed clip doesn't stop the others — rerun only it: `clips.py run . c07`. Old takes
   stay in `clips/old/`. Go section by section in song order. If `checkpoints.eachVideo`: after each section
   `$S gate video "ตรวจท่อน <name>" "ดูทีละคลิปที่ไทม์ไลน์ ผ่านแล้วทำท่อนต่อไป หรือกดคลิปที่อยากแก้" clips/c05.mp4 clips/c06.mp4 …`
   and wait; otherwise run the whole song (`clips.py run . todo`). Then
-  `py "<MVS>/tools/clips.py" assemble .` → `final/mv_raw.mp4` (handles trimmed, on the original song).
+  `<PY> "<MVS>/tools/clips.py" assemble .` → `final/mv_raw.mp4` (handles trimmed, on the original song).
 - **finish** — `final/mv_raw.mp4` (already on the original song) + subtitles (`style.subtitles`, from the timed
   lyrics) + aspect. Free edition: no colour grade. **[PRO]** grade (`style.grade`) → PRO.md "finish — colour grade". **Ending:** if the song take is `cut` (check with
-  `py -c "import sys;sys.path.insert(0,'<MVS>/tools');import suno;print(suno.ending('song/song_N.mp3'))"`),
+  `<PY> -c "import sys;sys.path.insert(0,'<MVS>/tools');import suno;print(suno.ending('song/song_N.mp3'))"`),
   add `-af "afade=t=out:st=<dur-5>:d=5:curve=qsin"` and `-vf "fade=t=out:st=<dur-4>:d=4"` so music and picture end
   together; plan the last shot as a closing image. Outputs:
   `$S output "MV · มีซับ" final/mv_sub.mp4 --main`, `$S output "MV · ไม่มีซับ" final/mv_nosub.mp4`, plus song,
