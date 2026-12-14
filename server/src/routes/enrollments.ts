@@ -88,7 +88,7 @@ async function settleAffiliateOnApprove(row: { id: number; user_id: number; cour
  * ไม่ผ่าน/ไม่เข้าเงื่อนไข → null = route ตอบ pending แบบเดิม (แอดมินตรวจเอง)
  */
 async function autoApproveIfEnabled(
-  course: { auto_approve_slip?: boolean | null; is_free?: boolean | null },
+  course: { auto_approve_slip?: boolean | null; is_free?: boolean | null; content_type?: string | null },
   enrollment: { id: number; user_id: number; course_id: number; paid_amount: number | string | null } | undefined,
   file: Express.Multer.File | undefined
 ): Promise<Record<string, unknown> | null> {
@@ -175,7 +175,7 @@ router.post('/:courseId/enroll', authenticate, uploadSlip, async (req: AuthReque
     const { courseId } = req.params;
     const userId = req.userId!;
 
-    const courseResult = await pool.query(`SELECT id, price, discount_price, is_free, auto_approve_slip FROM courses WHERE id = $1 AND is_active = true`, [courseId]);
+    const courseResult = await pool.query(`SELECT id, price, discount_price, is_free, auto_approve_slip, content_type FROM courses WHERE id = $1 AND is_active = true`, [courseId]);
     if (courseResult.rows.length === 0) return res.status(404).json({ error: 'Course not found' });
     const courseRow = courseResult.rows[0];
     // คอร์สฟรี (flag is_free): ลงทะเบียน = เก็บ progress เท่านั้น — ไม่มีเงิน ไม่มีโค้ด ไม่มีฐานค่าคอม

@@ -13,6 +13,7 @@ import {
 } from '@/components/ui/dialog';
 import { Copy, Loader2, ShoppingCart, Upload } from 'lucide-react';
 import { PAYMENT_ACCOUNT } from '@/lib/paymentAccount';
+import { VAT_RATE } from '@/lib/pricing';
 
 // กล่องซื้อคอร์ส (โค้ดส่วนลด/ผู้แนะนำ + ยอดโอน + อัปโหลดสลิป → POST /api/enrollments/:courseId/enroll)
 // ใช้ร่วมกัน: หน้าคอร์ส (pages/CourseDetail.tsx) และการ์ดซื้อตัวเต็มในหน้าโปรแกรม (components/programs/ProgramPurchaseCard.tsx)
@@ -54,6 +55,8 @@ interface Props {
   title?: string;
   /** คอร์ส/สินค้านี้เปิดตรวจสลิปอัตโนมัติ (080) — เปลี่ยนข้อความใต้ยอดโอนให้ตรงความจริง */
   autoApprove?: boolean;
+  /** ราคาที่ตั้งไว้ยังไม่รวม VAT → ยอดโอน = ราคา (หลังโค้ด) + VAT 7% · ต้องตรงกับ server (chargesVat ใน courseSlipAutoApprove.ts) */
+  addVat?: boolean;
   onSubmitted: (result: PurchaseResult) => void | Promise<void>;
 }
 
@@ -63,7 +66,7 @@ const refReasonText = (reason?: string) =>
     : reason === 'CODE_INACTIVE' ? 'โค้ดนี้ปิดใช้งานแล้ว'
     : 'ไม่พบโค้ดนี้';
 
-const CoursePurchaseDialog = ({ open, onOpenChange, course, enrollment, title, autoApprove, onSubmitted }: Props) => {
+const CoursePurchaseDialog = ({ open, onOpenChange, course, enrollment, title, autoApprove, addVat, onSubmitted }: Props) => {
   const [slipFile, setSlipFile] = useState<File | null>(null);
   const [slipPreview, setSlipPreview] = useState<string>('');
   const [submitting, setSubmitting] = useState(false);
@@ -122,6 +125,10 @@ const CoursePurchaseDialog = ({ open, onOpenChange, course, enrollment, title, a
   const effectiveBuyAmount = refCheck?.valid
     ? Math.round(buyAmount * (1 - refCheck.pct / 100) * 100) / 100
     : (storedPaid ?? buyAmount);
+  // VAT บวกหลังส่วนลด — round2 แบบเดียวกับ server withVat()
+  const vatAmount = addVat ? Math.round(effectiveBuyAmount * VAT_RATE) / 100 : 0;
+  const transferAmount = Math.round((effectiveBuyAmount + vatAmount) * 100) / 100;
+  const baht = (n: number) => n.toLocaleString('th-TH', addVat ? { minimumFractionDigits: 2, maximumFractionDigits: 2 } : undefined);
 
   const handleSlipChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -246,7 +253,9 @@ const CoursePurchaseDialog = ({ open, onOpenChange, course, enrollment, title, a
                 {effectiveBuyAmount !== buyAmount && (
                   <span className="line-through text-gray-500 mr-1">฿{buyAmount.toLocaleString()}</span>
                 )}
-                <span className="text-purple-400 font-semibold">฿{effectiveBuyAmount.toLocaleString()}</span> แล้วอัปโหลดสลิปการโอนเงิน{autoApprove ? ' — ระบบตรวจสลิปอัตโนมัติ ผ่านแล้วใช้ได้ทันที' : ' เพื่อให้แอดมินตรวจสอบ'}
+                <span className="text-purple-400 font-semibold">฿{baht(transferAmount)}</span>
+                {addVat && <span className="text-gray-500"> (฿{baht(effectiveBuyAmount)} + VAT {VAT_RATE}% ฿{baht(vatAmount)})</span>}
+                {' '}แล้วอัปโหลดสลิปการโอนเงิน{autoApprove ? ' — ระบบตรวจสลิปอัตโนมัติ ผ่านแล้วใช้ได้ทันที' : ' เพื่อให้แอดมินตรวจสอบ'}
               </p>
               {storedPaid != null && !refCheck?.valid && enrollment?.refcode && (
                 <p className="text-green-400/80 text-xs">

@@ -283,6 +283,7 @@ function Landing() {
             <p className="text-[#ff9a1f] font-semibold">ตัวเต็ม</p>
             <p className="text-4xl font-extrabold text-white my-3">
               {price != null ? price.toLocaleString() : '—'} <span className="text-base font-normal text-gray-300">บาท · ครั้งเดียว</span>
+              <span className="block text-xs font-normal text-gray-400 mt-1">ราคายังไม่รวม VAT 7%</span>
             </p>
             <ul className="space-y-2 text-sm text-gray-200 mb-6 flex-1">
               {FULL_PLAN.map((f) => <li key={f} className="flex gap-2"><Check className="h-4 w-4 text-[#ff9a1f] mt-0.5 shrink-0" />{f}</li>)}
