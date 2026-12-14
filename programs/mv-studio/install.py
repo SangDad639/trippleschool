@@ -1,8 +1,9 @@
-"""MV Studio installer — run by install.bat from the unzipped "MV Studio" folder (and with --update by the updater).
+"""MV Studio installer — run by install.bat (Windows) / install.command (macOS) from the unzipped "MV Studio"
+folder (and with --update by the updater).
 
 1. Its own Python environment in .venv (packages never touch the customer's other Python apps)
    + packages: pillow; the full edition adds pro/requirements.txt.
-2. ffmpeg (winget if missing).
+2. ffmpeg (winget on Windows, Homebrew on macOS, if missing).
 3. Skills for EVERY agent CLI: ~/.claude/skills (Claude Code, opencode), ~/.agents/skills (Codex, Copilot CLI,
    Grok Build, opencode, Qwen Code) and ~/.gemini/skills (Antigravity / Gemini CLI, when ~/.gemini exists) —
    with <MVS>/<SKILLS>/<PY> replaced by this folder / that skills folder / the venv python. A skill folder that is
@@ -21,7 +22,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 VENV = ROOT / ".venv"
-VENV_PY = VENV / "Scripts" / "python.exe"
+IS_WINDOWS = sys.platform == "win32"
+VENV_PY = VENV / ("Scripts/python.exe" if IS_WINDOWS else "bin/python")
+RERUN = "install.bat" if IS_WINDOWS else "install.command"
 HOME = Path.home()
 SKILLS_DIR = HOME / ".claude" / "skills"  # Claude Code (also read by opencode)
 SHARED_SKILLS_DIR = HOME / ".agents" / "skills"  # Codex, Copilot CLI, Grok Build, opencode, Qwen Code
@@ -63,7 +66,7 @@ def install_packages():
     quiet = ["--quiet"] if UPDATE else []
     r = subprocess.run([str(VENV_PY), "-m", "pip", "install", "--disable-pip-version-check", *quiet, *pkgs])
     if r.returncode != 0:
-        sys.exit("ติดตั้งไลบรารีไม่สำเร็จ — ตรวจอินเทอร์เน็ตแล้วรัน install.bat ใหม่")
+        sys.exit(f"ติดตั้งไลบรารีไม่สำเร็จ — ตรวจอินเทอร์เน็ตแล้วรัน {RERUN} ใหม่")
 
 
 def install_ffmpeg():
@@ -71,16 +74,19 @@ def install_ffmpeg():
     if have("ffmpeg") and have("ffprobe"):
         say("  มีแล้ว ✓")
         return
-    if not have("winget"):
-        say("  ⚠️ ไม่พบ ffmpeg — ติดตั้งจาก https://www.gyan.dev/ffmpeg/builds/ แล้วเพิ่มเข้า PATH")
+    if IS_WINDOWS and have("winget"):
+        cmd = ["winget", "install", "--id", "Gyan.FFmpeg", "-e", "--accept-source-agreements", "--accept-package-agreements"]
+    elif not IS_WINDOWS and have("brew"):
+        cmd = ["brew", "install", "ffmpeg"]
+    else:
+        say("  ⚠️ ไม่พบ ffmpeg — " + ("ติดตั้งจาก https://www.gyan.dev/ffmpeg/builds/ แล้วเพิ่มเข้า PATH" if IS_WINDOWS
+                                   else "ติดตั้ง Homebrew (https://brew.sh) แล้วพิมพ์ brew install ffmpeg"))
         return
-    say("  ไม่พบ ffmpeg — กำลังติดตั้งด้วย winget ...")
-    r = subprocess.run(["winget", "install", "--id", "Gyan.FFmpeg", "-e",
-                        "--accept-source-agreements", "--accept-package-agreements"])
-    if r.returncode == 0:
+    say(f"  ไม่พบ ffmpeg — กำลังติดตั้งด้วย {cmd[0]} ...")
+    if subprocess.run(cmd).returncode == 0:
         say("  ติดตั้งแล้ว ✓ (ปิดแล้วเปิด AI ผู้ช่วยใหม่ เพื่อให้เห็น ffmpeg)")
     else:
-        say("  ⚠️ ติดตั้ง ffmpeg ไม่สำเร็จ — ติดตั้งเองจาก https://www.gyan.dev/ffmpeg/builds/")
+        say("  ⚠️ ติดตั้ง ffmpeg ไม่สำเร็จ — ติดตั้งเองแล้วรันตัวติดตั้งใหม่")
 
 
 def fill_placeholders(folder, skills_dir):
@@ -165,7 +171,7 @@ def main():
         return
     check_tools()
     say(f"\nเสร็จแล้ว 🎉  เปิด AI ผู้ช่วยในโฟลเดอร์ {ROOT} แล้วพิมพ์  เปิด MV Studio  (ครั้งแรกต้องเข้าสู่ระบบ Triple School)")
-    say("อย่าย้ายโฟลเดอร์นี้หลังติดตั้ง — ถ้าย้าย ให้รัน install.bat ใหม่")
+    say(f"อย่าย้ายโฟลเดอร์นี้หลังติดตั้ง — ถ้าย้าย ให้รัน {RERUN} ใหม่")
 
 
 if __name__ == "__main__":

@@ -5,10 +5,24 @@ from PIL import Image, ImageDraw, ImageFont, ImageOps
 W, H = 3600, 2400
 BG = (226, 226, 224)
 INK = (40, 40, 40)
-FONTS = "C:/Windows/Fonts/"
+
+# Windows font name -> same font on Windows, else the closest macOS font (Thai / serif / Chinese)
+FONT_FILES = {
+    "LeelawUI.ttf": ["C:/Windows/Fonts/LeelawUI.ttf", "/System/Library/Fonts/Supplemental/Thonburi.ttc",
+                     "/System/Library/Fonts/Thonburi.ttc"],
+    "georgia.ttf": ["C:/Windows/Fonts/georgia.ttf", "/System/Library/Fonts/Supplemental/Georgia.ttf"],
+    "msyh.ttc": ["C:/Windows/Fonts/msyh.ttc", "/System/Library/Fonts/PingFang.ttc",
+                 "/System/Library/Fonts/Hiragino Sans GB.ttc", "/System/Library/Fonts/STHeiti Medium.ttc"],
+}
+
 
 def font(name, size):
-    return ImageFont.truetype(FONTS + name, size)
+    for path in FONT_FILES.get(name, ["C:/Windows/Fonts/" + name]):
+        try:
+            return ImageFont.truetype(path, size)
+        except OSError:
+            continue
+    return ImageFont.load_default(size)
 
 def fit(img, w, h):
     return ImageOps.fit(img, (w, h), Image.LANCZOS, centering=(0.5, 0.45))

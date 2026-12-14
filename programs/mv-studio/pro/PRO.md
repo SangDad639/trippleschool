@@ -6,7 +6,7 @@ Task list (replaces the free one): `$S tasks song:เพลง analyze:วิเ
 Video requests are built from the reference song slice: HappyWan pacing rules and old 45-s-part builders are in
 `<MVS>/pro/craft/` (`beat_parts.py`, `lipsync_prompts.py`, `finalize.py`, `compose_locations.py`).
 Paths: pro tools `<MVS>/pro/tools/`, craft scripts + templates `<MVS>/pro/craft/`, skill `mv-breakdown`.
-Extra Python packages (installed by install.bat for the full edition): librosa, numpy, opencv-python, faster-whisper.
+Extra Python packages (installed by the installer for the full edition): librosa, numpy, opencv-python, faster-whisper.
 
 ## song — reference song ("เหมือนเพลงอ้างอิง")
 `song.referenceTitle` is the song the user wants to sound like. **Measure the reference, don't guess it:**
