@@ -7,7 +7,7 @@ import { getProgram } from '@/components/programs/programsData';
 import { MvStudioPurchaseProvider, useMvStudioPurchase } from '@/components/mvstudio/MvStudioPurchaseProvider';
 import {
   COMPARE, DEMO_CAPTION, DISCLAIMER, FAQ, FINAL, FREE_PLAN, FULL_PLAN, GALLERY, HERO, MVS, OLD_WAYS, OLD_WAYS_SOURCE,
-  PROBLEMS, PROBLEMS_TITLE, REQUIREMENTS, RUNNING_COSTS, SOLUTION_HEAD, SOLUTION_NOTE, SOLUTIONS, STEPS, TRUST, YEARLY_PLAN,
+  HIGHLIGHTS, PROBLEMS, PROBLEMS_TITLE, REQUIREMENTS, RUNNING_COSTS, SOLUTION_HEAD, SOLUTION_NOTE, SOLUTIONS, STEPS, TRUST, YEARLY_PLAN,
 } from '@/components/mvstudio/mvStudioContent';
 import { track } from '@/lib/track';
 import { ArrowLeft, Check, CheckCircle2, Clock, Crown, Download, Minus, ShieldCheck, Upload, X, XCircle } from 'lucide-react';
@@ -136,7 +136,14 @@ function Landing() {
                 <span className="block"><Words text={HERO.title} /></span>
                 <span className="block text-[#ff9a1f]"><Words text={HERO.titleAccent} /></span>
               </h1>
-              <p className="text-gray-200 text-base md:text-lg leading-relaxed mb-6"><Words text={HERO.sub} /></p>
+              <p className="text-gray-200 text-base md:text-lg leading-relaxed mb-5"><Words text={HERO.sub} /></p>
+              <ul className="flex flex-wrap gap-2 mb-6">
+                {HIGHLIGHTS.map((h) => (
+                  <li key={h} className="inline-flex items-center gap-1.5 rounded-full border border-[#ff9a1f]/50 bg-[#ff9a1f]/10 px-3 py-1.5 text-sm font-semibold text-white">
+                    <Check className="h-4 w-4 text-[#ff9a1f]" />{h}
+                  </li>
+                ))}
+              </ul>
               <div className="flex flex-col sm:flex-row gap-3 mb-4">
                 <DownloadButton source="hero" className="px-6 text-base" />
                 <Button variant="outline" onClick={() => scrollTo('compare')}
