@@ -163,7 +163,8 @@ you are busy with.)
 - `CMD … "action":"redo_clip","clip":"c07","note":"…"` (pressed on the timeline) → edit only `clips/c07.txt`
   (and its chars/location/props) per the note, say the cost (seconds × rate) with `$S say`, rerun
   `clips.py run . c07`, then `clips.py assemble .` + finish again if the MV was already assembled.
-- `"action":"open_folder"` → `explorer.exe "<MVS>/projects/<id>"` with every `/` turned into `\` (Explorer ignores forward-slash paths).
+- `"action":"open_folder"` → Windows: `explorer.exe "<MVS>/projects/<id>"` with every `/` turned into `\` (Explorer
+  ignores forward-slash paths) · macOS: `open "<MVS>/projects/<id>"`.
 - Chat commands may carry attachments: `"files":[{"path":"D:\\…\\library\\uploads\\x.jpg","url":…,"name":…}]`
   (images, audio, video, docs the user attached or pasted). Open them from `path` (Read images to see them) and
   use them as the user intends — face/outfit/scene references, a song file, notes. Copy anything you keep using

@@ -520,7 +520,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             if m:  # open the project folder right here — works even after the worker session has stopped
                 d = self.job_dir(m.group(1))
                 sub = d / "final" if (d / "final").is_dir() else d
-                os.startfile(sub) if hasattr(os, "startfile") else subprocess.Popen(["xdg-open", str(sub)])
+                os.startfile(sub) if hasattr(os, "startfile") else subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", str(sub)])
                 return self.send_json({"ok": True})
             m = re.match(r"^/api/jobs/([^/]+)/command$", path)
             if m:

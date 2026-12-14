@@ -32,6 +32,16 @@ def files(base):
         yield p, rel
 
 
+def add(z, path, arcname):
+    """Add a file; shell installers (.command/.sh) get the unix exec bit so macOS can run them by double-click."""
+    info = zipfile.ZipInfo.from_file(path, arcname)
+    info.compress_type = zipfile.ZIP_DEFLATED
+    mode = 0o755 if path.suffix in (".command", ".sh") else 0o644
+    info.external_attr = (0o100000 | mode) << 16
+    with open(path, "rb") as f:
+        z.writestr(info, f.read())
+
+
 def sha256(path):
     h = hashlib.sha256()
     with open(path, "rb") as f:
@@ -53,7 +63,7 @@ def build_app():
     with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as z:
         for p, rel in files(ROOT):
             if rel.parts[0] != "pro":
-                z.write(p, f"{TOP}/{rel.as_posix()}")
+                add(z, p, f"{TOP}/{rel.as_posix()}")
     with zipfile.ZipFile(target) as z:
         if any(n.startswith(f"{TOP}/pro/") for n in z.namelist()):
             raise SystemExit("pro/ LEAKED into the app zip — not shipping it")

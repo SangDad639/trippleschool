@@ -6,7 +6,7 @@ description: Build an AI music video (MV) for a Suno song with photoreal origina
 # AI MV Builder (KIE.ai + HappyWan)
 
 The user is Thai and judges by looking. Talk Thai, short status lines, and **open every
-result for them** (`explorer.exe "<folder>"`, `cmd.exe //c start "" "<file>"`). Always tell them
+result for them** (Windows: `explorer.exe "<folder>"`, `cmd.exe //c start "" "<file>"` · macOS: `open "<folder or file>"`). Always tell them
 which file you opened and whether it is old/test material.
 
 **Edition:** if `<MVS>/pro/PRO.md` exists (ตัวเต็ม), it adds and overrides craft below — follow it. In the free

@@ -78,16 +78,43 @@ def save_account(acc):
     ACCOUNT_FILE.write_text(json.dumps(acc, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
+DEVICE_FILE = ROOT / ".device_id"  # fallback id, kept so the same machine always sends the same id
+
+
+def machine_guid():
+    """Windows MachineGuid (like Triple Idol) or the macOS IOPlatformUUID; '' when neither can be read."""
+    if sys.platform == "win32":
+        try:
+            import winreg
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Cryptography") as k:
+                return str(winreg.QueryValueEx(k, "MachineGuid")[0])
+        except OSError:
+            return ""
+    if sys.platform == "darwin":
+        try:
+            out = subprocess.run(["ioreg", "-rd1", "-c", "IOPlatformExpertDevice"], capture_output=True, text=True,
+                                 timeout=10).stdout
+            m = re.search(r'"IOPlatformUUID" = "([^"]+)"', out)
+            return m.group(1) if m else ""
+        except (OSError, subprocess.SubprocessError):
+            return ""
+    return ""
+
+
 def device_id():
-    """Stable per-machine id (sha256 of the Windows MachineGuid, like Triple Idol); random id as a fallback."""
-    try:
-        import winreg
-        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Cryptography") as k:
-            guid = winreg.QueryValueEx(k, "MachineGuid")[0]
+    """Stable per-machine id: sha256 of the machine GUID; else a random id saved once in .device_id."""
+    guid = machine_guid()
+    if guid:
         return hashlib.sha256(guid.encode()).hexdigest()[:32]
-    except (ImportError, OSError):
-        acc = load_account() or {}
-        return acc.get("device_id") or uuid.uuid4().hex
+    try:
+        saved = DEVICE_FILE.read_text(encoding="utf-8").strip()
+        if saved:
+            return saved
+    except OSError:
+        pass
+    new = uuid.uuid4().hex
+    DEVICE_FILE.write_text(new, encoding="utf-8")
+    return new
 
 
 def has_pro():
@@ -97,7 +124,8 @@ def has_pro():
 # ---------- HTTP ----------
 
 def request(method, path, body=None, token=None):
-    headers = {"Content-Type": "application/json", "X-Device-Id": device_id(), "X-App-Platform": "win-x64",
+    # no X-App-Platform: one cross-platform zip serves Windows and macOS (the server's main manifest)
+    headers = {"Content-Type": "application/json", "X-Device-Id": device_id(),
                "X-App-Version": read_version(APP_VERSION_FILE)}
     if token:
         headers["Authorization"] = f"Bearer {token}"
@@ -280,7 +308,7 @@ def run_installer():
     """Re-install skills (new paths/text) and any new Python packages into this app's venv."""
     r = subprocess.run([sys.executable, str(ROOT / "install.py"), "--update"], cwd=ROOT)
     if r.returncode != 0:
-        raise CloudError("ติดตั้งอัปเดตไม่สำเร็จ ลองรัน install.bat ใหม่", "INSTALL_FAILED")
+        raise CloudError("ติดตั้งอัปเดตไม่สำเร็จ ลองรันตัวติดตั้งใหม่ (install.bat / install.command)", "INSTALL_FAILED")
 
 
 def sync(include_app=True, log=print):

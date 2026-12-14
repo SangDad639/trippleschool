@@ -13,3 +13,4 @@ GEMINI.md
 CLAUDE.md
 tools/auth-config.json
 .env.publish
+.device_id

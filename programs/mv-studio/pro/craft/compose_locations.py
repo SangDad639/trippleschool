@@ -3,7 +3,6 @@ from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 W, H = 3600, 2400
 BG, INK, SUB = (232, 231, 227), (35, 35, 35), (90, 90, 90)
-FONTS = "C:/Windows/Fonts/"
 DIR = "design/img/locations/"
 LOCS = [
     ("loc1_peak_palace", "云巅霜宫", "PEAK PALACE EXTERIOR", "lightning strobe + cold moonlight"),
@@ -14,8 +13,23 @@ LOCS = [
     ("loc6_thunder_rooftop", "雷顶", "THUNDER ROOFTOP", "lightning key, wet tile reflections"),
 ]
 
+# Windows font name -> same font on Windows, else the closest macOS font (Thai / serif / Chinese)
+FONT_FILES = {
+    "LeelawUI.ttf": ["C:/Windows/Fonts/LeelawUI.ttf", "/System/Library/Fonts/Supplemental/Thonburi.ttc",
+                     "/System/Library/Fonts/Thonburi.ttc"],
+    "georgia.ttf": ["C:/Windows/Fonts/georgia.ttf", "/System/Library/Fonts/Supplemental/Georgia.ttf"],
+    "msyh.ttc": ["C:/Windows/Fonts/msyh.ttc", "/System/Library/Fonts/PingFang.ttc",
+                 "/System/Library/Fonts/Hiragino Sans GB.ttc", "/System/Library/Fonts/STHeiti Medium.ttc"],
+}
+
+
 def f(name, size):
-    return ImageFont.truetype(FONTS + name, size)
+    for path in FONT_FILES.get(name, ["C:/Windows/Fonts/" + name]):
+        try:
+            return ImageFont.truetype(path, size)
+        except OSError:
+            continue
+    return ImageFont.load_default(size)
 
 page = Image.new("RGB", (W, H), BG)
 d = ImageDraw.Draw(page)
