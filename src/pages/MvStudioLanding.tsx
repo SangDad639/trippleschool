@@ -7,10 +7,10 @@ import { getProgram } from '@/components/programs/programsData';
 import { MvStudioPurchaseProvider, useMvStudioPurchase } from '@/components/mvstudio/MvStudioPurchaseProvider';
 import {
   COMPARE, DEMO_CAPTION, DISCLAIMER, FAQ, FINAL, FREE_PLAN, FULL_PLAN, GALLERY, HERO, MVS, OLD_WAYS, OLD_WAYS_SOURCE,
-  HIGHLIGHTS, PROBLEMS, PROBLEMS_TITLE, REQUIREMENTS, RUNNING_COSTS, SOLUTION_HEAD, SOLUTION_NOTE, SOLUTIONS, STEPS, TRUST, YEARLY_PLAN,
+  HIGHLIGHTS, PROBLEMS, PROBLEMS_TITLE, REQUIREMENTS, RUNNING_COSTS, SOLUTION_HEAD, SOLUTION_NOTE, SOLUTIONS, STEPS, YEARLY_PLAN,
 } from '@/components/mvstudio/mvStudioContent';
 import { track } from '@/lib/track';
-import { ArrowLeft, Check, CheckCircle2, Clock, Crown, Download, Minus, ShieldCheck, Upload, X, XCircle } from 'lucide-react';
+import { ArrowLeft, Check, CheckCircle2, Clock, Crown, Download, Minus, Upload, X, XCircle } from 'lucide-react';
 
 // หน้าขาย MV Studio (/programs/mv-studio) — ปัญหา → ขยี้ → ทางแก้ → พิสูจน์ → ราคา
 // สีในหน้า = ส้มของ MV Studio · ม่วงของ Triple School ใช้แค่การ์ดสมาชิกรายปี · เนื้อหาทั้งหมดอยู่ใน mvStudioContent.ts
@@ -297,17 +297,11 @@ function Landing() {
           </div>
         </div>
 
-        <div className="grid md:grid-cols-2 gap-5 mt-8">
+        <div className="mt-8">
           <div className="min-w-0 rounded-xl border border-white/10 bg-white/[0.02] p-5">
             <p className="text-white font-semibold mb-2">นอกจากค่าโปรแกรม</p>
             <ul className="space-y-1.5 text-sm text-gray-300 list-disc pl-5">
               {RUNNING_COSTS.map((c) => <li key={c}>{c}</li>)}
-            </ul>
-          </div>
-          <div className="min-w-0 rounded-xl border border-white/10 bg-white/[0.02] p-5">
-            <p className="text-white font-semibold mb-2"><ShieldCheck className="inline h-4 w-4 mr-1.5 text-[#ff9a1f]" />ซื้ออย่างสบายใจ</p>
-            <ul className="space-y-1.5 text-sm text-gray-300">
-              {TRUST.map((t) => <li key={t} className="flex gap-2"><Check className="h-4 w-4 text-[#ff9a1f] mt-0.5 shrink-0" />{t}</li>)}
             </ul>
           </div>
         </div>
