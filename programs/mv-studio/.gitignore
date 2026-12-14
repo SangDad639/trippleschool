@@ -8,3 +8,6 @@ bin/
 build/
 library/
 projects/
+AGENTS.md
+GEMINI.md
+CLAUDE.md

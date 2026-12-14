@@ -3,10 +3,13 @@
 1. Its own Python environment in .venv (packages never touch the customer's other Python apps)
    + packages: pillow; the full edition adds pro/requirements.txt.
 2. ffmpeg (winget if missing).
-3. Skills -> ~/.claude/skills, with <MVS>/<SKILLS>/<PY> replaced by this folder / the skills folder / the venv
-   python. A skill folder that is not ours is moved to ~/.claude/skills-backup/<name>-<time> first (outside the
-   folder Claude Code scans, so two skills with the same name never load); our own (marker file) is replaced.
-4. Checks that Claude Code exists, then prints what to do next (Thai).
+3. Skills for EVERY agent CLI: ~/.claude/skills (Claude Code, opencode), ~/.agents/skills (Codex, Copilot CLI,
+   Grok Build, opencode, Qwen Code) and ~/.gemini/skills (Antigravity / Gemini CLI, when ~/.gemini exists) —
+   with <MVS>/<SKILLS>/<PY> replaced by this folder / that skills folder / the venv python. A skill folder that is
+   not ours is moved to <skills>-backup/<name>-<time> first (outside the scanned folder, so two skills with the
+   same name never load); our own (marker file) is replaced. Plus AGENTS.md / GEMINI.md / CLAUDE.md in this
+   folder, so any agent started here knows how to run MV Studio.
+4. Lists the agent CLIs found, then prints what to do next (Thai).
    --update: steps 1 + 3 only, quiet — used after an automatic update.
 """
 import shutil
@@ -19,14 +22,27 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 VENV = ROOT / ".venv"
 VENV_PY = VENV / "Scripts" / "python.exe"
-SKILLS_DIR = Path.home() / ".claude" / "skills"
-BACKUP_DIR = Path.home() / ".claude" / "skills-backup"
+HOME = Path.home()
+SKILLS_DIR = HOME / ".claude" / "skills"  # Claude Code (also read by opencode)
+SHARED_SKILLS_DIR = HOME / ".agents" / "skills"  # Codex, Copilot CLI, Grok Build, opencode, Qwen Code
+GEMINI_SKILLS_DIR = HOME / ".gemini" / "skills"  # Antigravity CLI / Gemini CLI
+AGENT_CLIS = {"claude": "Claude Code", "codex": "Codex (ChatGPT)", "agy": "Antigravity (Google)",
+              "copilot": "GitHub Copilot CLI", "opencode": "opencode", "grok": "Grok Build"}
 MARKER = ".mvstudio"  # file written into every skill folder we install
 IS_PRO = (ROOT / "pro" / "PRO.md").exists()
 PRO_REQUIREMENTS = ROOT / "pro" / "requirements.txt"
 FREE_PACKAGES = ["pillow"]
 MIN_PYTHON = (3, 10)
 UPDATE = "--update" in sys.argv
+
+AGENTS_MD = """# MV Studio — instructions for any AI agent (Claude Code, Codex, Antigravity, Copilot CLI, opencode, …)
+
+This folder is MV Studio, a local app that makes AI music videos. The user talks Thai.
+When the user says "เปิด MV Studio", "/mv-studio", "เริ่มทำ MV", or asks about an MV Studio job:
+read `{skill}` and follow it exactly
+(it loads `{builder}` for the craft{pro}).
+Every command in it finishes within ~4 minutes — never replace them with one long blocking command.
+"""
 
 
 def say(msg):
@@ -62,13 +78,13 @@ def install_ffmpeg():
     r = subprocess.run(["winget", "install", "--id", "Gyan.FFmpeg", "-e",
                         "--accept-source-agreements", "--accept-package-agreements"])
     if r.returncode == 0:
-        say("  ติดตั้งแล้ว ✓ (ปิดแล้วเปิด Claude Code ใหม่ เพื่อให้เห็น ffmpeg)")
+        say("  ติดตั้งแล้ว ✓ (ปิดแล้วเปิด AI ผู้ช่วยใหม่ เพื่อให้เห็น ffmpeg)")
     else:
         say("  ⚠️ ติดตั้ง ffmpeg ไม่สำเร็จ — ติดตั้งเองจาก https://www.gyan.dev/ffmpeg/builds/")
 
 
-def fill_placeholders(folder):
-    values = {"<MVS>": ROOT.as_posix(), "<SKILLS>": SKILLS_DIR.as_posix(), "<PY>": f'"{VENV_PY.as_posix()}"'}
+def fill_placeholders(folder, skills_dir):
+    values = {"<MVS>": ROOT.as_posix(), "<SKILLS>": skills_dir.as_posix(), "<PY>": f'"{VENV_PY.as_posix()}"'}
     for md in folder.rglob("*.md"):
         text = md.read_text(encoding="utf-8")
         new = text
@@ -78,39 +94,63 @@ def fill_placeholders(folder):
             md.write_text(new, encoding="utf-8")
 
 
-def install_skills():
-    say("\n[3/4] ติดตั้งสกิลเข้า Claude Code")
-    sources = list((ROOT / "skills").iterdir())
-    if IS_PRO:
-        sources += list((ROOT / "pro" / "skills").iterdir())
-    SKILLS_DIR.mkdir(parents=True, exist_ok=True)
-    stamp = time.strftime("%Y%m%d-%H%M%S")
+def skill_targets():
+    targets = [SKILLS_DIR, SHARED_SKILLS_DIR]
+    if GEMINI_SKILLS_DIR.parent.exists():
+        targets.append(GEMINI_SKILLS_DIR)
+    return targets
+
+
+def install_into(skills_dir, sources, stamp):
+    skills_dir.mkdir(parents=True, exist_ok=True)
+    backup_dir = skills_dir.parent / f"{skills_dir.name}-backup"
     for src in sources:
-        if not (src / "SKILL.md").exists():
-            continue
-        dest = SKILLS_DIR / src.name
+        dest = skills_dir / src.name
         try:
             if (dest / MARKER).exists():
                 shutil.rmtree(dest)
             elif dest.exists():
-                BACKUP_DIR.mkdir(parents=True, exist_ok=True)
-                backup = BACKUP_DIR / f"{src.name}-{stamp}"
+                backup_dir.mkdir(parents=True, exist_ok=True)
+                backup = backup_dir / f"{src.name}-{stamp}"
                 shutil.move(str(dest), str(backup))
                 say(f"  สำรองสกิลเดิมไว้ที่ {backup}")
         except OSError as e:
             sys.exit(f"แทนที่สกิลเดิม {src.name} ไม่ได้ ({e}) — ปิดโปรแกรมที่เปิดไฟล์นั้นอยู่ แล้วรันใหม่")
         shutil.copytree(src, dest)
         (dest / MARKER).write_text(str(ROOT), encoding="utf-8")
-        fill_placeholders(dest)
-        say(f"  {src.name} ✓")
+        fill_placeholders(dest, skills_dir)
+
+
+def write_agent_files():
+    """AGENTS.md (Codex, Antigravity, Copilot, opencode, Grok Build), GEMINI.md (Gemini CLI), CLAUDE.md (Claude Code)."""
+    skill = (SHARED_SKILLS_DIR / "mv-studio" / "SKILL.md").as_posix()
+    builder = (SHARED_SKILLS_DIR / "ai-mv-builder" / "SKILL.md").as_posix()
+    pro = f", and `{(ROOT / 'pro' / 'PRO.md').as_posix()}` in the full edition" if IS_PRO else ""
+    text = AGENTS_MD.format(skill=skill, builder=builder, pro=pro)
+    (ROOT / "AGENTS.md").write_text(text, encoding="utf-8")
+    (ROOT / "GEMINI.md").write_text(text, encoding="utf-8")
+    (ROOT / "CLAUDE.md").write_text("@AGENTS.md\n", encoding="utf-8")
+
+
+def install_skills():
+    say("\n[3/4] ติดตั้งสกิลให้ AI ผู้ช่วย")
+    sources = [s for s in (ROOT / "skills").iterdir() if (s / "SKILL.md").exists()]
+    if IS_PRO:
+        sources += [s for s in (ROOT / "pro" / "skills").iterdir() if (s / "SKILL.md").exists()]
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    for target in skill_targets():
+        install_into(target, sources, stamp)
+        say(f"  {target} ✓")
+    write_agent_files()
 
 
 def check_tools():
-    say("\n[4/4] ตรวจเครื่องมือ")
-    if have("claude"):
-        say("  Claude Code พร้อม ✓")
+    say("\n[4/4] ตรวจ AI ผู้ช่วยในเครื่อง")
+    found = [name for cmd, name in AGENT_CLIS.items() if have(cmd)]
+    if found:
+        say("  พบ: " + ", ".join(found) + " ✓")
     else:
-        say("  ⚠️ ไม่พบ Claude Code — ติดตั้งตามวิดีโอสอนก่อน แล้วค่อยใช้งาน")
+        say("  ⚠️ ยังไม่พบ AI ผู้ช่วย — ติดตั้งตัวใดตัวหนึ่งก่อน (Claude Code / Codex / Antigravity / Copilot CLI) ตามวิดีโอสอน")
 
 
 def main():
@@ -124,7 +164,7 @@ def main():
     if UPDATE:
         return
     check_tools()
-    say("\nเสร็จแล้ว 🎉  เปิด Claude Code แล้วพิมพ์  /mv-studio  เพื่อเริ่มใช้งาน (ครั้งแรกต้องเข้าสู่ระบบ Triple School)")
+    say(f"\nเสร็จแล้ว 🎉  เปิด AI ผู้ช่วยในโฟลเดอร์ {ROOT} แล้วพิมพ์  เปิด MV Studio  (ครั้งแรกต้องเข้าสู่ระบบ Triple School)")
     say("อย่าย้ายโฟลเดอร์นี้หลังติดตั้ง — ถ้าย้าย ให้รัน install.bat ใหม่")
 
 

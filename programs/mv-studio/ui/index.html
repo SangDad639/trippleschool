@@ -1017,14 +1017,14 @@ function media(u) {
 }
 const ICON_ST = { done: "✓", run: '<span class="spin" style="border-color:rgba(0,0,0,.2);border-top-color:#1a1a1a"></span>', wait: "⏸", error: "!", todo: "" };
 function renderJob(st) {
-  const titles = { queued: "รอ Claude รับงาน", running: "กำลังสร้าง MV", waiting: "รอคุณตรวจ", done: "MV ของคุณพร้อมแล้ว 🎉", error: "เกิดข้อผิดพลาด", replaced: "งานนี้ถูกแทนแล้ว" };
+  const titles = { queued: "รอ AI ผู้ช่วยรับงาน", running: "กำลังสร้าง MV", waiting: "รอคุณตรวจ", done: "MV ของคุณพร้อมแล้ว 🎉", error: "เกิดข้อผิดพลาด", replaced: "งานนี้ถูกแทนแล้ว" };
   $("#runTitle").textContent = `${titles[st.state] || "ผลลัพธ์"}${st.title ? " · " + st.title : ""}`;
   $("#runSub").textContent = st.message || "";
   $("#runPct").textContent = (st.progress || 0) + "%"; $("#runBar").style.width = (st.progress || 0) + "%";
   $("#runCredits").textContent = Math.round(st.creditsUsed || 0).toLocaleString(); $("#usedTxt").textContent = baht(st.creditsUsed || 0);
   $("#tasks").innerHTML = (st.tasks || []).map((t, i) =>
     `<li class="task ${t.state === "done" ? "ok" : t.state}"><span class="dot">${ICON_ST[t.state] || i + 1}</span><div class="tx"><b>${t.label}</b><span>${t.detail || ""}</span></div><span class="cr">${t.credits ? Math.round(t.credits).toLocaleString() : ""}</span></li>`).join("")
-    || `<li class="task"><span class="dot">…</span><div class="tx"><b>รอ Claude รับงาน</b><span>หน้าต่าง Claude ที่พิมพ์ /mv-studio ต้องเปิดค้างไว้</span></div></li>`;
+    || `<li class="task"><span class="dot">…</span><div class="tx"><b>รอ AI ผู้ช่วยรับงาน</b><span>หน้าต่าง AI ผู้ช่วยที่สั่ง 'เปิด MV Studio' ต้องเปิดค้างไว้</span></div></li>`;
   const main = (st.outputs || []).find((o) => o.main);
   const clip = (st.clips || []).find((c) => c.id === selClip);
   const pvKey = JSON.stringify([st.gate, main && main.url, st.preview, st.gate ? "" : st.message, clip && clip.url, st.busyWith]);
@@ -1043,7 +1043,7 @@ function renderJob(st) {
     $("#preview").innerHTML = media(st.preview);
   } else if (st.state === "queued" && st.busyWith) {
     const b = st.busyWith;
-    $("#preview").innerHTML = `<div style="text-align:center;max-width:440px;line-height:1.7">⏳<br>Claude ยังทำงาน <b>${b.title || "อีกงาน"}</b> อยู่${b.state === "waiting" ? " และ<b>มีคำถามรอคุณตอบ</b>ในงานนั้น" : ""}<br><span style="color:var(--ink-3)">${b.message || ""}</span><br><button class="btn btn-y" style="margin-top:10px" onclick="openProject('${b.id}')">ไปที่งานนั้น ›</button></div>`;
+    $("#preview").innerHTML = `<div style="text-align:center;max-width:440px;line-height:1.7">⏳<br>AI ผู้ช่วยยังทำงาน <b>${b.title || "อีกงาน"}</b> อยู่${b.state === "waiting" ? " และ<b>มีคำถามรอคุณตอบ</b>ในงานนั้น" : ""}<br><span style="color:var(--ink-3)">${b.message || ""}</span><br><button class="btn btn-y" style="margin-top:10px" onclick="openProject('${b.id}')">ไปที่งานนั้น ›</button></div>`;
   } else {
     $("#preview").innerHTML = `<div style="text-align:center">⏳<br>${st.message || "กำลังทำงาน"}</div>`;
   }
@@ -1068,8 +1068,8 @@ function renderJob(st) {
 let seenClaude = 0, lastPv = "", lastFiles = "";
 const curTask = (st) => (st.tasks || []).find((t) => t.state === "run" || t.state === "wait");
 function nowText(st) {
-  if (st.state === "queued" && st.busyWith) return `Claude กำลังทำงาน <b>${st.busyWith.title || "อีกงาน"}</b> อยู่${st.busyWith.state === "waiting" ? " · <b>มีคำถามรอคุณ</b>" : ""} <button class="btn btn-sm btn-y" onclick="openProject('${st.busyWith.id}')">ไปที่งานนั้น ›</button>`;
-  if (st.state === "queued") return "รอ Claude รับงาน";
+  if (st.state === "queued" && st.busyWith) return `AI ผู้ช่วยกำลังทำงาน <b>${st.busyWith.title || "อีกงาน"}</b> อยู่${st.busyWith.state === "waiting" ? " · <b>มีคำถามรอคุณ</b>" : ""} <button class="btn btn-sm btn-y" onclick="openProject('${st.busyWith.id}')">ไปที่งานนั้น ›</button>`;
+  if (st.state === "queued") return "รอ AI ผู้ช่วยรับงาน";
   if (st.state === "replaced") return "งานนี้ถูกแทนด้วยงานใหม่แล้ว";
   if (st.state === "done") return "<b>เสร็จแล้ว</b> · ดูไฟล์ได้ที่แท็บไฟล์";
   if (st.state === "error") return "<b>มีปัญหา</b> · " + (st.message || "");
@@ -1208,7 +1208,7 @@ async function pickItem(k) {
   const it = (g.items || [])[k] || {};
   try {
     await post(`/api/jobs/${jobId}/command`, { gate: g.key, action: "approve", pick: k + 1, note: "เลือก " + (it.label || "อันที่ " + (k + 1)) });
-    lastJson = ""; pollNow(); toast("✓ เลือกแล้ว Claude ทำต่อ");
+    lastJson = ""; pollNow(); toast("✓ เลือกแล้ว AI ทำต่อ");
   } catch (e) { toast("ส่งไม่สำเร็จ: " + e.message); }
 }
 async function openFolder() {
@@ -1222,7 +1222,7 @@ async function sendCmd(action) {
   const note = $("#chatIn").value.trim();
   if (action === "redo" && !note) { toast("พิมพ์ในช่องแชทก่อนว่าอยากแก้อะไร"); $("#chatIn").focus(); return; }
   if (action === "redo") $("#chatIn").value = "";
-  try { await post(`/api/jobs/${jobId}/command`, { gate, action, note }); lastJson = ""; pollNow(); toast(action === "approve" ? "✓ ส่งแล้ว Claude ทำต่อ" : action === "redo" ? "↻ ส่งให้ Claude ทำใหม่แล้ว" : "ส่งคำสั่งแล้ว"); }
+  try { await post(`/api/jobs/${jobId}/command`, { gate, action, note }); lastJson = ""; pollNow(); toast(action === "approve" ? "✓ ส่งแล้ว AI ทำต่อ" : action === "redo" ? "↻ ส่งให้ AI ทำใหม่แล้ว" : "ส่งคำสั่งแล้ว"); }
   catch (e) { toast("ส่งไม่สำเร็จ: " + e.message); }
 }
 async function zoom(u) {

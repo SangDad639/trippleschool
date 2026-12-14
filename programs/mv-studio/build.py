@@ -18,7 +18,7 @@ OUT = ROOT / "build"
 TOP = "MV Studio"
 VERSION = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
 SKIP_DIRS = {"build", "projects", "library", "bin", "__pycache__", ".git", ".venv"}
-SKIP_FILES = {".gitignore", ".gitattributes", "build.py", "publish.py", ".account.json"}
+SKIP_FILES = {".gitignore", ".gitattributes", "build.py", "publish.py", ".account.json", "AGENTS.md", "GEMINI.md", "CLAUDE.md"}
 SKIP_SUFFIXES = {".pyc", ".zip", ".log"}
 JUNK = {"Thumbs.db", ".DS_Store", "desktop.ini"}
 

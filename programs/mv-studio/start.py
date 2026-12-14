@@ -512,7 +512,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 job.update(id=job_id, created=now())
                 (d / "job.json").write_text(json.dumps(job, ensure_ascii=False, indent=1), encoding="utf-8")
                 status = {"id": job_id, "title": job.get("title") or "MV ใหม่", "state": "queued", "progress": 0,
-                          "message": "รอ Claude รับงาน · หน้าต่าง Claude ที่พิมพ์ /mv-studio ต้องเปิดค้างไว้",
+                          "message": "รอ AI ผู้ช่วยรับงาน · หน้าต่าง AI ที่สั่ง 'เปิด MV Studio' ต้องเปิดค้างไว้",
                           "tasks": [], "gate": None, "outputs": [], "creditsUsed": 0, "updated": job["created"]}
                 (d / "status.json").write_text(json.dumps(status, ensure_ascii=False, indent=1), encoding="utf-8")
                 return self.send_json({"id": job_id})
@@ -577,13 +577,40 @@ def update_then_relaunch():
         return
     if done["app"] or done["pro"]:
         print(f"MV Studio UPDATED app={done['app'] or '-'} pro={done['pro'] or '-'} "
-              "(Claude: re-read the mv-studio skill files before working)", flush=True)
+              "(AI agent: re-read the mv-studio skill files before working)", flush=True)
         sys.exit(subprocess.call([sys.executable, str(Path(__file__).resolve()), *sys.argv[1:], "--no-update"]))
+
+
+DETACH_WAIT = 300  # seconds: covers a self-update download before the server is up
+
+
+def detach():
+    """--detach: run the server as its own process (so no agent CLI timeout can kill it), print its URL, exit.
+    Works the same for Claude Code, Codex, Antigravity, Copilot, opencode … — they only see a short command."""
+    log = PROJECTS / ".server.log"
+    PROJECTS.mkdir(exist_ok=True)
+    args = [sys.executable, str(Path(__file__).resolve()), *[a for a in sys.argv[1:] if a != "--detach"]]
+    flags = {"creationflags": subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" \
+        else {"start_new_session": True}
+    with open(log, "w", encoding="utf-8") as out:
+        subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, cwd=ROOT, **flags)
+    deadline = datetime.datetime.now().timestamp() + DETACH_WAIT
+    while datetime.datetime.now().timestamp() < deadline:
+        text = log.read_text(encoding="utf-8", errors="replace") if log.exists() else ""
+        if "running at" in text or "already running at" in text:
+            print(text.strip(), flush=True)
+            return
+        if "Traceback" in text or "ไม่พบ" in text or "ไม่มีพอร์ต" in text:
+            sys.exit(text.strip())
+        threading.Event().wait(1)
+    sys.exit(f"MV Studio ยังไม่ขึ้นภายใน {DETACH_WAIT} วินาที — ดู {log}")
 
 
 def main():
     if not (UI_DIR / "index.html").exists():
         sys.exit(f"ไม่พบหน้า UI ที่ {UI_DIR}")
+    if "--detach" in sys.argv:
+        return detach()
     update_then_relaunch()
     PROJECTS.mkdir(exist_ok=True)
     LIBRARY.mkdir(exist_ok=True)

@@ -1,6 +1,6 @@
 ---
 name: mv-studio
-description: Open MV Studio and work its jobs — the wizard UI (in the user's browser) collects the inputs for a full AI music video; Claude does the work and shows every result back in the UI. Use when the user types /mv-studio, says "เปิด MV Studio", "เปิดหน้า UI", "เริ่มทำ MV", or wants to continue/fix an MV Studio job or the product itself.
+description: Open MV Studio and work its jobs — the wizard UI (in the user's browser) collects the inputs for a full AI music video; the AI agent (Claude Code, Codex, Antigravity, Copilot CLI, opencode …) does the work and shows every result back in the UI. Use when the user types /mv-studio, says "เปิด MV Studio", "เปิดหน้า UI", "เริ่มทำ MV", or wants to continue/fix an MV Studio job or the product itself.
 ---
 
 # MV Studio
@@ -8,12 +8,18 @@ description: Open MV Studio and work its jobs — the wizard UI (in the user's b
 Project `<MVS>/`:
 - `start.py` — local server (UI + JSON API). The KIE key lives in `<MVS>/.env` (saved by the UI).
 - `ui\index.html` — wizard. It ONLY collects input and shows results.
-- `tools\` — `status.py` (update the UI), `watch.py` (events from the UI), `kie.py`, `suno.py`, `fetch_song.py`.
+- `tools\` — `status.py` (update the UI), `wait_event.py` (next event from the UI), `bg.py` (long jobs in the
+  background), `kie.py`, `suno.py`, `fetch_song.py`.
 - `projects\<id>\` — one folder per job: `job.json` (what the user chose), `status.json` (what the UI shows),
   `commands.jsonl` (buttons the user pressed). Every file you put here can be shown in the UI.
 
 **The craft (prompts, photoreal cast, video requests, subs) is in skill `ai-mv-builder` — load it
-when a job starts and follow it.** This skill is only the UI ↔ Claude protocol.
+when a job starts and follow it.** This skill is only the UI ↔ agent protocol.
+
+**Works with any agent CLI.** Every command below finishes within ~4 minutes (agent CLIs cut long commands:
+opencode 2 min, Codex 5 min). Never run one command that waits longer: the server runs detached, UI events
+come from `wait_event.py` in a loop, long work runs through `bg.py`. The user sees your replies in the UI chat
+(`$S say`), whatever agent you are.
 
 ## Edition — free or full (check at every start AND whenever a new `JOB` arrives — a buyer can unlock mid-session)
 - `<MVS>/pro/PRO.md` exists → **full edition (ตัวเต็ม)**: read it now. Every step below marked **[PRO]** is done
@@ -24,20 +30,20 @@ when a job starts and follow it.** This skill is only the UI ↔ Claude protocol
   prop sheets, no colour grade, no reference song/MV analysis, no own-song upload. If the user asks for one,
   say in one friendly Thai line that it is in ตัวเต็ม (กดปุ่ม 🔒 ปลดล็อก ในหน้าโปรแกรม) and continue the free way.
 
-## 1. Start (every time /mv-studio runs)
+## 1. Start (every time /mv-studio runs, or the user says "เปิด MV Studio")
 
-1. `<PY> "<MVS>/start.py"` with Bash `run_in_background: true` and `timeout: 7200000`. Read its output
-   for the URL: `MV Studio running at http://127.0.0.1:<port>/` (new server) or `already running at …(reused)` —
-   there is only ever ONE server; an outdated one is replaced automatically. It opens the browser; give the user
-   the URL in one Thai line. If the server task ends (time limit), run start.py again.
+1. `<PY> "<MVS>/start.py" --detach` — starts the server as its own process and returns within seconds with the
+   URL: `MV Studio running at http://127.0.0.1:<port>/` (new) or `already running at …(reused)`. It opens the
+   browser; give the user the URL in one Thai line. Run it again any time the UI stops answering.
    start.py updates MV Studio itself first (Triple School account, `tools/cloud.py`). If its output contains
-   `MV Studio UPDATED`, the skill files changed: Read `<SKILLS>/mv-studio/SKILL.md` and
-   `<SKILLS>/ai-mv-builder/SKILL.md` again (and `<MVS>/pro/PRO.md` if it exists) and follow the new text.
+   `MV Studio UPDATED`, the skill files changed: read this SKILL.md, the ai-mv-builder SKILL.md (and
+   `<MVS>/pro/PRO.md` if it exists) again and follow the new text.
    The user logs in to Triple School inside the UI (the UI asks first); never ask for their password in chat.
-2. Arm the event watcher: Monitor, `timeout_ms: 1800000`, command
-   `<PY> -u "<MVS>/tools/watch.py"`, description "MV Studio jobs/commands". Re-arm when it expires
-   while a job is open. Events: `JOB <id>` (new job), `CMD <id> {"gate","action","note"}` (button press).
-3. Tell the user (Thai, short): fill the wizard and press ▶ เริ่มสร้าง MV; keep this Claude window open.
+2. **Event loop:** run `<PY> "<MVS>/tools/wait_event.py"` (returns within 4 min). It prints `JOB <id>` (new job),
+   `CMD <id> {"gate","action","note"}` (button press / chat) or `NO_EVENT`. Handle what it printed, then run it
+   again — keep looping while the user works in the UI (also between and during job steps, so chat gets answered).
+   Claude Code may instead arm Monitor on `<PY> -u "<MVS>/tools/watch.py"` (same events, streamed).
+3. Tell the user (Thai, short): fill the wizard and press ▶ เริ่มสร้าง MV; keep this AI window open.
    If a job is already `running`/`waiting` in `projects\`, resume it (read its status.json + job.json).
 
 ## 2. When `JOB <id>` arrives
@@ -128,7 +134,9 @@ you are busy with.)
     across.
   `$S task clips done --detail "<N> คลิป"`.
 - **video** — `<PY> "<MVS>/tools/clips.py" run . section:<name> --res <videoRes> --parallel 4`
-  (Bash `run_in_background`; `--dry` first prints the credit estimate and refs per clip). It mirrors every
+  — long: run it as `<PY> "<MVS>/tools/bg.py" start video_<section> -- <PY> "<MVS>/tools/clips.py" run . section:<name> --res <videoRes> --parallel 4`,
+  then alternate `bg.py wait video_<section>` with `wait_event.py --timeout 30` (answer chat) until DONE
+  (`--dry` first, directly, prints the credit estimate and refs per clip). It mirrors every
   clip's state into status.json, so the timeline under the UI preview fills in live (green done / orange
   running / red error). A failed clip doesn't stop the others — rerun only it: `clips.py run . c07`. Old takes
   stay in `clips/old/`. Go section by section in song order. If `checkpoints.eachVideo`: after each section
@@ -161,18 +169,18 @@ you are busy with.)
   use them as the user intends — face/outfit/scene references, a song file, notes. Copy anything you keep using
   into the job folder.
 - **`"action":"chat","note":"…"` = the user typed in the UI chat box. This is the main conversation channel —
-  answer THERE, not only in the Claude window:** `$S say "<reply>"`. Reply within a minute (even a quick
+  answer THERE:** `$S say "<reply>"`. Reply within a minute (even a quick
   "ได้เลย เดี๋ยวจัดให้นะ" before long work, then another `say` when done). Style: casual friendly Thai like
   chatting with a friend, short (1–3 sentences), emoji OK; never show reasoning, file paths, commands, credits
   math or internal steps — just what you'll do / what changed / a question. If the message is a change request
   for the current gate, treat it like `redo` with that note; if it's a question, just answer.
-  Everything you write to the user in the Claude window in Thai is ALSO mirrored into the UI chat automatically
-  (the server reads this session's transcript; English/code is filtered out) — so narrate in short, casual Thai
-  ("ต่อไปทำนักแสดงนะ ดูรูปหน้าอ้างอิงก่อน"), no paths/commands/credit math, and don't duplicate it with `say`.
-  Run long KIE/ffmpeg work with `run_in_background` so you stay free to answer the chat while it runs.
-  Write a short Thai line at each milestone (เพลงเสร็จแล้ว ลองฟังดูนะ / ภาพนักแสดงมาแล้ว …) — it shows in the UI.
-  Use `say` only when you can't write to the window right now (e.g. a reply from inside a background step).
-- The user may also type in the Claude window — handle it the same way.
+  **Narrate milestones with `$S say`** (เพลงเสร็จแล้ว ลองฟังดูนะ / ภาพนักแสดงมาแล้ว …) — one short Thai line each.
+  (Claude Code only: Thai text you write in the Claude window is also mirrored into the UI chat automatically, so
+  there you may narrate in the window instead of `say` — never both.)
+  **Long work (anything that can take over ~2 min: Suno, image batches, video, ffmpeg finish) goes through
+  `bg.py`:** `<PY> "<MVS>/tools/bg.py" start <name> -- <command…>`, then loop `bg.py wait <name>` and
+  `wait_event.py --timeout 30` so you keep answering the chat while it runs.
+- The user may also type in your own window — handle it the same way.
 - On any failure: `$S task <key> error --detail "<Thai reason>"`, `$S error "<Thai message>"`, tell the user in chat.
 
 ## Rules
