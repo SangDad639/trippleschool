@@ -716,3 +716,27 @@ test('programProducts: SQL กรองโปรแกรมออก · แถ�
   assert.equal(programPageSlugFor('mvs-full', { MVSTUDIO_COURSE_SLUG: 'mvs-full' }), 'mv-studio');
   assert.equal(programPageSlugFor('other-program', {}), 'other-program');
 });
+
+// ---- /download (ปุ่มดาวน์โหลดฟรี) ------------------------------------------------------------
+
+test('download: มีรุ่นในช่อง app → redirect 302 ไปไฟล์รุ่นล่าสุดที่ presign แล้ว (อ่าน mvstudio/app/manifest.json)', async () => {
+  const { h, reads } = handlers({ user: user() });
+  let redirected: [number, string] | null = null;
+  const r = res();
+  (r.res as unknown as { redirect: (c: number, u: string) => void }).redirect = (c, u) => { redirected = [c, u]; };
+  await h.download(req(), r.res);
+  assert.deepEqual(reads, ['mvstudio/app/manifest.json']);
+  assert.deepEqual(redirected, [302, 'https://signed.example/mvstudio/app/1.2.0/pack.zip']);
+});
+
+test('download: ยังไม่มีรุ่น (ไม่มี manifest) → 404 NO_RELEASE ไม่ redirect', async () => {
+  const { db } = fakeDb({ user: user() });
+  const h = mvstudioHandlers(db, {
+    version: { readObject: async () => null, signUrl: async (k: string) => k, db: null },
+    verifyGoogle: GOOGLE_OK,
+  });
+  const r = res();
+  await h.download(req(), r.res);
+  assert.equal(r.state.statusCode, 404);
+  assert.equal((r.state.body as { code: string }).code, 'NO_RELEASE');
+});

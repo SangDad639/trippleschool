@@ -5,7 +5,16 @@ import pool from '../db.js';
 import { authenticate, AuthRequest, JWT_SECRET, optionalAuth } from '../middleware/auth.js';
 import { rateLimit } from '../middleware/rateLimit.js';
 import { getObjectBuffer, getSignedFileUrl } from '../utils/s3.js';
-import { desktopVersionHandler, type DesktopVersionDeps } from './desktopVersion.js';
+import {
+  artifactKeyOf,
+  desktopVersionHandler,
+  manifestKeyFor,
+  parseManifest,
+  type DesktopVersionDeps,
+} from './desktopVersion.js';
+
+/** ลิงก์ presign ของปุ่มดาวน์โหลด — สั้น เพราะ redirect ทันทีที่กด */
+const DOWNLOAD_URL_TTL_S = 10 * 60;
 import {
   bindDesktopDevice,
   deviceIdHeader,
@@ -258,7 +267,28 @@ export function mvstudioHandlers(db: Db, deps: MvStudioDeps) {
     }
   }
 
-  return { login, google, me, refresh, logout, versionApp, versionPro, product };
+  /**
+   * ลิงก์ดาวน์โหลดตัวติดตั้งถาวร (ปุ่ม "ดาวน์โหลดฟรี" · VITE_MVSTUDIO_DOWNLOAD_URL ชี้มาที่นี่)
+   * อ่าน manifest ของช่อง app → presign ไฟล์รุ่นล่าสุด 10 นาที → redirect · ออกรุ่นใหม่ไม่ต้องแก้ลิงก์
+   * ไม่ต้องล็อกอิน: ตัวติดตั้ง = รุ่นฟรี (ไม่มี pro/) ล็อกอินบังคับอยู่ในแอปอยู่แล้ว
+   */
+  async function download(_req: Request, res: Response) {
+    try {
+      const manifestKey = manifestKeyFor(MVSTUDIO_APP_CHANNEL.manifestPrefix, 'win-x64');
+      const parsed = parseManifest(await deps.version.readObject(manifestKey));
+      const key = parsed.kind === 'ok' ? artifactKeyOf(parsed.manifest) : null;
+      if (!key) {
+        return res.status(404).json({ error: 'ยังไม่มีไฟล์ให้ดาวน์โหลด — ลองใหม่ภายหลัง', code: 'NO_RELEASE' });
+      }
+      res.set('Cache-Control', 'no-store');
+      return res.redirect(302, await deps.version.signUrl(key, DOWNLOAD_URL_TTL_S));
+    } catch (error) {
+      console.error('[mvstudio] download error:', error);
+      return res.status(500).json({ error: 'Server error' });
+    }
+  }
+
+  return { login, google, me, refresh, logout, versionApp, versionPro, product, download };
 }
 
 const router = express.Router();
@@ -298,5 +328,8 @@ router.get('/version/app', authenticate, handlers.versionApp);
 // หน้าเว็บ /programs/mv-studio: ราคา + สถานะซื้อของคนที่ดูอยู่ (ไม่ล็อกอินก็ได้)
 router.get('/product', optionalAuth, handlers.product);
 router.get('/version/pro', authenticate, handlers.versionPro);
+// ปุ่ม "ดาวน์โหลดฟรี" — สาธารณะ จำกัดต่อ IP กันยิงรัว (ไฟล์วิ่งตรงจาก S3 ไม่ผ่าน backend)
+const downloadLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 30, message: 'ดาวน์โหลดถี่เกินไป กรุณารอสักครู่' });
+router.get('/download', downloadLimiter, handlers.download);
 
 export default router;
