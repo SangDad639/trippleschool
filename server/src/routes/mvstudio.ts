@@ -12,6 +12,7 @@ import {
   parseManifest,
   type DesktopVersionDeps,
 } from './desktopVersion.js';
+import feedbackRouter, { readLiveManifest } from './mvstudioFeedback.js';
 
 /** ลิงก์ presign ของปุ่มดาวน์โหลด — สั้น เพราะ redirect ทันทีที่กด */
 const DOWNLOAD_URL_TTL_S = 10 * 60;
@@ -293,7 +294,7 @@ export function mvstudioHandlers(db: Db, deps: MvStudioDeps) {
 
 const router = express.Router();
 const handlers = mvstudioHandlers(pool, {
-  version: { readObject: getObjectBuffer, signUrl: getSignedFileUrl, db: pool },
+  version: { readObject: (key) => readLiveManifest(pool, getObjectBuffer, key), signUrl: getSignedFileUrl, db: pool },
 });
 
 // กันเดารหัสผ่าน: นับต่อ "อีเมล + IP" แบบเดียวกับ routes/tripleidol.ts (req.ip บน Railway อาจเป็น IP ของ proxy)
@@ -331,5 +332,7 @@ router.get('/version/pro', authenticate, handlers.versionPro);
 // ปุ่ม "ดาวน์โหลดฟรี" — สาธารณะ จำกัดต่อ IP กันยิงรัว (ไฟล์วิ่งตรงจาก S3 ไม่ผ่าน backend)
 const downloadLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 30, message: 'ดาวน์โหลดถี่เกินไป กรุณารอสักครู่' });
 router.get('/download', downloadLimiter, handlers.download);
+// ปุ่ม 💬 แจ้งปัญหา / เสนอความคิดเห็นในแอป — routes/mvstudioFeedback.ts
+router.use('/feedback', feedbackRouter);
 
 export default router;
