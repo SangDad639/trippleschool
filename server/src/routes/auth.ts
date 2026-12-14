@@ -5,7 +5,9 @@ import crypto from 'crypto';
 import { body, validationResult } from 'express-validator';
 import { OAuth2Client } from 'google-auth-library';
 import pool from '../db.js';
-import { JWT_SECRET } from '../middleware/auth.js';
+import { authenticate, AuthRequest, JWT_SECRET } from '../middleware/auth.js';
+import { rateLimit } from '../middleware/rateLimit.js';
+import { changeOwnPassword } from '../services/passwordChange.js';
 import { getMembership } from '../services/membership.js';
 
 /** ฟิลด์สมาชิกที่ FE ใช้แยกสิทธิ์รายเดือน/รายปี (เช่น ดาวน์โหลด Ebook เฉพาะรายปี) */
@@ -338,6 +340,31 @@ router.post('/google', async (req: Request, res: Response) => {
   }
 });
 
+// ตั้ง / เปลี่ยนรหัสผ่านของบัญชีตัวเอง (หน้าโปรไฟล์) — กติกาอยู่ที่ services/passwordChange.ts
+//   ไม่มีรหัส (บัญชี Google) → {new_password} · มีแล้ว → {current_password, new_password}
+//   กันเดารหัสเดิม: ต่อบัญชี 10 ครั้ง / 15 นาที
+const passwordLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  keyBy: (req) => (req.userId ? `password:${req.userId}` : undefined),
+  message: 'ลองเปลี่ยนรหัสผ่านถี่เกินไป กรุณารอสักครู่แล้วลองใหม่',
+});
+
+router.post('/password', authenticate, passwordLimiter, async (req: AuthRequest, res: Response) => {
+  try {
+    const result = await changeOwnPassword(pool, req.userId as number, req.body ?? {});
+    if (!result.ok) return res.status(result.status).json({ error: result.error, code: result.code });
+    return res.json({
+      ok: true,
+      mode: result.mode,
+      message: result.mode === 'set' ? 'ตั้งรหัสผ่านเรียบร้อย' : 'เปลี่ยนรหัสผ่านเรียบร้อย',
+    });
+  } catch (error) {
+    console.error('Change password error:', error);
+    return res.status(500).json({ error: 'เปลี่ยนรหัสผ่านไม่สำเร็จ กรุณาลองใหม่' });
+  }
+});
+
 // Get current user
 router.get('/me', async (req: Request, res: Response) => {
   try {
@@ -353,6 +380,8 @@ router.get('/me', async (req: Request, res: Response) => {
     const result = await pool.query(
       `SELECT id, email, credits, is_admin, join_date,
               is_approved, subscription_expires_at, openai_api_key, refcode,
+              -- มีรหัสผ่านไหม (บัญชี Google ไม่มี) — ส่งแค่ boolean ห้ามส่ง hash ออกไป
+              (password_hash IS NOT NULL) AS has_password,
               COALESCE(is_super_admin, false) as is_super_admin,
               -- อ่านผ่าน to_jsonb: ถ้า 041_guide_admin_role ยังไม่ถูกรัน คอลัมน์นี้จะยังไม่มี
               -- การอ้างชื่อคอลัมน์ตรงๆ จะทำให้ login พังทั้งเว็บ แบบนี้ได้ NULL แล้วตกเป็น false แทน
@@ -377,6 +406,7 @@ router.get('/me', async (req: Request, res: Response) => {
       subscriptionExpiresAt: user.subscription_expires_at,
       ...(await membershipFields(user.id)),
       hasOpenAIKey: !!user.openai_api_key,
+      hasPassword: user.has_password === true,
       refcode: user.refcode,
       createdAt: user.join_date,
     });

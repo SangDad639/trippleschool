@@ -1,0 +1,15 @@
+*.pyc
+*.zip
+.account.json
+.env
+.venv/
+__pycache__/
+bin/
+build/
+library/
+projects/
+AGENTS.md
+GEMINI.md
+CLAUDE.md
+tools/auth-config.json
+.env.publish

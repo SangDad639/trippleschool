@@ -15,6 +15,7 @@ import StarRating from '@/components/StarRating';
 import ReviewList, { type Review } from '@/components/ReviewList';
 import WriteReviewForm from '@/components/WriteReviewForm';
 import PurchaseSurvey from '@/components/PurchaseSurvey';
+import CoursePurchaseDialog, { type PurchaseResult } from '@/components/CoursePurchaseDialog';
 import { MaterialHtmlFrame } from '@/components/MaterialHtmlFrame';
 import { hasMeaningfulMaterialHtml, sanitizeMaterialHtml } from '@/lib/sanitizeMaterialHtml';
 import { Button } from '@/components/ui/button';
@@ -177,7 +178,6 @@ const difficultyLabels: Record<string, string> = {
   advanced: 'ขั้นสูง',
 };
 
-const MAX_SLIP_BYTES = 10 * 1024 * 1024; // 10MB
 
 /** ให้ลิงก์ได้เฉพาะเมื่อค่าทั้งช่องเป็น URL http(s) เต็มรูปแบบเท่านั้น */
 const safeExternalToolUrl = (value: string): string | null => {
@@ -215,15 +215,6 @@ const CourseDetail = () => {
   const [buyDialogOpen, setBuyDialogOpen] = useState(false);
   // 079: แบบสอบถามหลังซื้อ — เด้งทันทีหลังส่งสลิปซื้อครั้งแรก (ไม่ถาม: resubmit, คอร์สฟรี)
   const [surveyOpen, setSurveyOpen] = useState(false);
-  const [slipFile, setSlipFile] = useState<File | null>(null);
-  const [slipPreview, setSlipPreview] = useState<string>('');
-  const [submitting, setSubmitting] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  // โค้ดผู้แนะนำตอน checkout — valid แล้วราคาลด % (ตรวจกับ server ก่อนใช้)
-  const [refCode, setRefCode] = useState('');
-  const [refCheck, setRefCheck] = useState<{ valid: boolean; pct: number; reason?: string; code: string } | null>(null);
-  const [refChecking, setRefChecking] = useState(false);
-
   // แชร์คอร์ส: ลิงก์สั้น /courses/{share_code} (คอร์สเก่าที่ยังไม่มีรหัสตกไปใช้ slug)
   const [shareDialogOpen, setShareDialogOpen] = useState(false);
   const [linkCopied, setLinkCopied] = useState(false);
@@ -367,6 +358,12 @@ const CourseDetail = () => {
         setHasAccess(false);
       }
     } catch (error) {
+      // 081: สินค้าโปรแกรม (เช่น MV Studio ตัวเต็ม) ไม่ใช่คอร์ส — server ตอบ 404 PROGRAM_PRODUCT → พาไปหน้าโปรแกรม
+      const errData = (error as any)?.data;
+      if (errData?.code === 'PROGRAM_PRODUCT' && typeof errData.program_slug === 'string') {
+        navigate(`/programs/${encodeURIComponent(errData.program_slug)}`, { replace: true });
+        return;
+      }
       console.error('Failed to load course:', error);
       const status = (error as any)?.status;
       // Fallback ไป public view เสมอ (รวม 401 = token ตาย) — คอร์สฟรี/บท preview
@@ -407,27 +404,6 @@ const CourseDetail = () => {
       navigate(`/app/courses/${course.slug}/learn/${enrollment.last_lesson_id}`);
     } else {
       handleStartLearning();
-    }
-  };
-
-  const validateCode = async (raw: string, silent = false) => {
-    const code = raw.trim();
-    if (!code) { setRefCheck(null); return null; }
-    try {
-      setRefChecking(true);
-      const r = await api.validateRefcode(code);
-      const state = { valid: r.valid, pct: r.discount_percent, reason: r.reason, code: code.toLowerCase() };
-      setRefCheck(state);
-      if (!silent) {
-        if (r.valid) toast.success(`ใช้โค้ดสำเร็จ 🎉 ลด ${r.discount_percent}%`);
-        else toast.error(r.reason === 'OWN_CODE' ? 'ใช้โค้ดของตัวเองไม่ได้' : r.reason === 'OWNER_INACTIVE' ? 'โค้ดนี้ใช้ไม่ได้ในขณะนี้ (เจ้าของโค้ดยังไม่ได้เป็นสมาชิก)' : r.reason === 'CODE_INACTIVE' ? 'โค้ดนี้ปิดใช้งานแล้ว' : 'ไม่พบโค้ดนี้');
-      }
-      return state;
-    } catch {
-      if (!silent) toast.error('ตรวจสอบโค้ดไม่สำเร็จ ลองใหม่อีกครั้ง');
-      return null;
-    } finally {
-      setRefChecking(false);
     }
   };
 
@@ -481,75 +457,19 @@ const CourseDetail = () => {
       navigate('/login');
       return;
     }
-    setSlipFile(null);
-    setSlipPreview('');
-    // prefill: โค้ดที่เคยใช้กับคำสั่งซื้อนี้ (resubmit) มาก่อนโค้ดจากลิงก์แนะนำ
-    const prefill = enrollment?.refcode || localStorage.getItem('ts_ref') || '';
-    setRefCode(prefill);
-    setRefCheck(null);
     setBuyDialogOpen(true);
-    // auto-validate โค้ดที่ prefill — ให้ยอดโอนบนจอถูกตั้งแต่แรก ไม่ต้องรอกดใช้โค้ดเอง
-    if (prefill.trim()) void validateCode(prefill, true);
   };
 
-  // ยอดโอนจริง: โค้ด valid → คำนวณลดสด; ยังไม่ valid แต่คำสั่งซื้อเดิมบันทึกยอดลดไว้
-  // (resubmit สลิป) → ใช้ยอดที่บันทึก (server คงค่าเดิมเมื่อไม่ส่งโค้ด) — สูตร round2 ตรงกับ server
-  const storedPaid = enrollment && (enrollment.status === 'pending' || enrollment.status === 'rejected') && enrollment.paid_amount != null
-    ? Number(enrollment.paid_amount)
-    : null;
-  const effectiveBuyAmount = refCheck?.valid
-    ? Math.round(buyAmount * (1 - refCheck.pct / 100) * 100) / 100
-    : (storedPaid ?? buyAmount);
-
-  const handleCheckRefCode = () => void validateCode(refCode);
-
-  const handleSlipChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    if (!file.type.startsWith('image/')) {
-      toast.error('กรุณาเลือกไฟล์รูปภาพ');
-      return;
-    }
-    if (file.size > MAX_SLIP_BYTES) {
-      toast.error('ไฟล์ใหญ่เกิน 10MB');
-      return;
-    }
-    setSlipFile(file);
-    setSlipPreview(URL.createObjectURL(file));
-  };
-
-  const handleConfirmBuy = async () => {
-    if (!course) return;
-    if (buyAmount > 0 && !slipFile) {
-      toast.error('กรุณาอัปโหลดสลิปการโอนเงิน');
-      return;
-    }
-    // มีโค้ดในช่องแต่ยังไม่ validate (หรือแก้ข้อความหลัง validate) → ห้ามส่งเงียบๆ
-    // ไม่ auto-apply เพราะยอดบนจอ/ยอดที่โอนไปแล้วอาจไม่ตรงกับยอดหลังลด
-    const typed = refCode.trim().toLowerCase();
-    if (typed && !(refCheck?.valid && refCheck.code === typed)) {
-      toast.error('กดปุ่ม "ใช้โค้ด" เพื่อตรวจสอบโค้ดก่อน หรือลบโค้ดออกจากช่อง');
-      return;
-    }
-    // ส่งสลิปซ้ำ (เคย pending/rejected) = ไม่ถามแบบสอบถามอีก
-    const wasResubmit = enrollment?.status === 'pending' || enrollment?.status === 'rejected';
-    try {
-      setSubmitting(true);
-      await api.enrollCourse(course.id, slipFile ?? undefined, refCheck?.valid ? refCheck.code : undefined);
+  // หลังส่งสลิป (components/CoursePurchaseDialog.tsx) — 080: คอร์สที่เปิดตรวจสลิปอัตโนมัติ (Thunder) ผ่านแล้วได้
+  // status 'approved' ทันที — loadCourse ปลดล็อกบทให้เอง · ส่งสลิปซ้ำ (เคย pending/rejected) = ไม่ถามแบบสอบถามอีก
+  const handlePurchased = async (result: PurchaseResult) => {
+    if (result.status === 'approved') {
+      toast.success('ตรวจสลิปผ่านแล้ว — ปลดล็อกคอร์สเรียบร้อย เริ่มเรียนได้เลย');
+    } else {
       toast.success('ส่งคำขอแล้ว รอแอดมินอนุมัติ');
-      setBuyDialogOpen(false);
-      await loadCourse();
-      if (buyAmount > 0 && !wasResubmit) setSurveyOpen(true);
-    } catch (error: any) {
-      console.error('Failed to enroll:', error);
-      // โค้ดใช้ไม่ได้/สลับโค้ดไม่ได้ → เคลียร์สถานะ ✅ ค้าง ไม่ให้ราคาลดโชว์ผิดๆ
-      if (error?.errorCode === 'INVALID_REFCODE' || error?.errorCode === 'REFCODE_LOCKED') {
-        setRefCheck(null);
-      }
-      toast.error(error?.message || 'ส่งคำขอไม่สำเร็จ');
-    } finally {
-      setSubmitting(false);
     }
+    await loadCourse();
+    if (result.paid && !result.wasResubmit) setSurveyOpen(true);
   };
 
   const formatDuration = (minutes: number) => {
@@ -1343,115 +1263,15 @@ const CourseDetail = () => {
         </Card>
       </div>
 
-      {/* Buy / slip-upload dialog */}
-      <Dialog open={buyDialogOpen} onOpenChange={(open) => { if (!submitting) setBuyDialogOpen(open); }}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <ShoppingCart className="h-5 w-5 text-purple-400" />
-              {isFree ? 'ลงทะเบียนเรียนฟรี' : 'ซื้อคอร์สนี้'}
-            </DialogTitle>
-          </DialogHeader>
-
-          <div className="space-y-4">
-            <div className="flex items-center justify-between rounded-md bg-gray-800/50 px-3 py-2.5">
-              <span className="text-white text-sm font-medium">{course.name}</span>
-              <CoursePrice price={course.price} discountPrice={course.discount_price} isFree={course.is_free === true} size="sm" />
-            </div>
-
-            {buyAmount > 0 && (
-              <>
-                {/* โค้ดส่วนลด: โค้ดผู้แนะนำ (เจ้าของได้ค่าคอม) หรือโค้ดส่วนลดของแอดมิน (069) — ช่องเดียวกัน ลด % เท่ากัน */}
-                <div className="space-y-1.5">
-                  <p className="text-gray-300 text-xs font-medium">🎟️ โค้ดส่วนลด / โค้ดผู้แนะนำ (ถ้ามี)</p>
-                  <div className="flex gap-2">
-                    <Input
-                      value={refCode}
-                      onChange={(e) => { setRefCode(e.target.value); setRefCheck(null); }}
-                      placeholder="กรอกโค้ดเพื่อรับส่วนลด"
-                      className="h-11 md:h-9 font-mono"
-                      maxLength={20}
-                      autoCapitalize="none"
-                      disabled={submitting}
-                    />
-                    <Button
-                      variant="outline"
-                      onClick={handleCheckRefCode}
-                      disabled={refChecking || !refCode.trim() || submitting}
-                      className="h-11 md:h-9 text-xs shrink-0 border-purple-500/40 text-purple-300 hover:bg-purple-500/10"
-                    >
-                      {refChecking ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : 'ใช้โค้ด'}
-                    </Button>
-                  </div>
-                  {refCheck?.valid && (
-                    <p className="text-green-400 text-xs">
-                      ✅ ใช้โค้ดแล้ว ลด {refCheck.pct}% (−฿{(buyAmount - effectiveBuyAmount).toLocaleString()})
-                    </p>
-                  )}
-                  {refCheck && !refCheck.valid && (
-                    <p className="text-red-400 text-xs">
-                      ❌ {refCheck.reason === 'OWN_CODE' ? 'ใช้โค้ดของตัวเองไม่ได้' : refCheck.reason === 'OWNER_INACTIVE' ? 'โค้ดนี้ใช้ไม่ได้ในขณะนี้ (เจ้าของโค้ดยังไม่ได้เป็นสมาชิก)' : refCheck.reason === 'CODE_INACTIVE' ? 'โค้ดนี้ปิดใช้งานแล้ว' : 'ไม่พบโค้ดนี้ ตรวจสอบอีกครั้ง'}
-                    </p>
-                  )}
-                </div>
-
-                <p className="text-gray-400 text-sm">
-                  โอนเงินจำนวน{' '}
-                  {effectiveBuyAmount !== buyAmount && (
-                    <span className="line-through text-gray-500 mr-1">฿{buyAmount.toLocaleString()}</span>
-                  )}
-                  <span className="text-purple-400 font-semibold">฿{effectiveBuyAmount.toLocaleString()}</span> แล้วอัปโหลดสลิปการโอนเงินเพื่อให้แอดมินตรวจสอบ
-                </p>
-                {storedPaid != null && !refCheck?.valid && enrollment?.refcode && (
-                  <p className="text-green-400/80 text-xs">
-                    🎟️ คำสั่งซื้อนี้ใช้โค้ด <span className="font-mono">{enrollment.refcode}</span> ไปแล้ว — ยอดโอนตามส่วนลดเดิม
-                  </p>
-                )}
-
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept="image/*"
-                  className="hidden"
-                  onChange={handleSlipChange}
-                />
-
-                {slipPreview ? (
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-center bg-gray-900 rounded-lg p-3">
-                      <img src={slipPreview} alt="สลิปการโอนเงิน" className="max-h-72 max-w-full object-contain rounded" />
-                    </div>
-                    <Button variant="outline" onClick={() => fileInputRef.current?.click()} className="w-full">
-                      <Upload className="h-4 w-4 mr-2" />
-                      เลือกรูปอื่น
-                    </Button>
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => fileInputRef.current?.click()}
-                    className="w-full flex flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed border-gray-700 hover:border-purple-500/50 bg-gray-800/30 py-8 transition-colors"
-                  >
-                    <Upload className="h-7 w-7 text-gray-400" />
-                    <span className="text-gray-300 text-sm">อัปโหลดสลิปการโอนเงิน</span>
-                    <span className="text-gray-500 text-xs">รูปภาพ ขนาดไม่เกิน 10MB</span>
-                  </button>
-                )}
-              </>
-            )}
-          </div>
-
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setBuyDialogOpen(false)} disabled={submitting}>
-              ยกเลิก
-            </Button>
-            <Button onClick={handleConfirmBuy} disabled={submitting} className="bg-purple-600 hover:bg-purple-700">
-              {submitting && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
-              ยืนยัน
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {/* Buy / slip-upload dialog — ใช้ร่วมกับการ์ดซื้อในหน้าโปรแกรม (components/CoursePurchaseDialog.tsx) */}
+      <CoursePurchaseDialog
+        open={buyDialogOpen}
+        onOpenChange={setBuyDialogOpen}
+        course={course}
+        enrollment={enrollment}
+        autoApprove={(course as { auto_approve_slip?: boolean }).auto_approve_slip === true}
+        onSubmitted={handlePurchased}
+      />
 
       {/* 079: แบบสอบถามหลังซื้อ — เด้งหลังส่งสลิปสำเร็จ · ปิดกล่องทางไหนก็ตาม = ข้าม (server ไม่ทับคำตอบที่ส่งแล้ว) */}
       <Dialog

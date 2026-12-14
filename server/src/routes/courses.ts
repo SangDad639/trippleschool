@@ -17,6 +17,7 @@ import {
   invalidateLessonSubtitle, type BuildReason,
 } from '../services/lessonChapters.js';
 import { mergeThumbs, queueChapterThumbs, CHAPTER_THUMB_PREFIX } from '../services/chapterThumbs.js';
+import { isProgramRow, notProgramSql, programNotCourseBody, PROGRAM_CONTENT_TYPE } from '../services/programProducts.js';
 import { healEnrollment, detachLessonRefs } from '../services/lessonRefs.js';
 
 const router = Router();
@@ -912,7 +913,7 @@ router.get('/resolve/:ref', async (req, res) => {
     const lesson = (
       await pool.query(
         `SELECT l.id AS lesson_id, c.slug FROM lessons l
-         JOIN courses c ON c.id = l.course_id AND c.is_active = true
+         JOIN courses c ON c.id = l.course_id AND c.is_active = true AND ${notProgramSql('c')}
          WHERE l.share_code = LOWER($1) AND l.is_active = true`,
         [ref]
       )
@@ -920,7 +921,7 @@ router.get('/resolve/:ref', async (req, res) => {
     if (lesson) return res.json({ type: 'lesson', slug: lesson.slug, lesson_id: lesson.lesson_id });
     const course = (
       await pool.query(
-        `SELECT slug FROM courses WHERE (slug = $1 OR share_code = LOWER($1)) AND is_active = true`,
+        `SELECT slug FROM courses c WHERE (slug = $1 OR share_code = LOWER($1)) AND is_active = true AND ${notProgramSql('c')}`,
         [ref]
       )
     ).rows[0];
@@ -982,6 +983,8 @@ router.get('/', async (req, res) => {
       LEFT JOIN course_enrollments e ON c.id = e.course_id
       LEFT JOIN course_reviews r ON c.id = r.course_id
       WHERE c.is_active = true
+        -- 081: สินค้าโปรแกรมขายที่หน้า /programs ไม่โผล่ในแคตตาล็อก/หน้าแรก/ค้นหา/ตัวเลือกคอร์ส
+        AND ${notProgramSql('c')}
     `;
     const params: any[] = [];
     let paramIndex = 1;
@@ -1109,14 +1112,16 @@ router.post('/', authenticate, async (req: AuthRequest, res) => {
       name, slug, description, short_description, thumbnail_url,
       instructor_name, instructor_avatar, difficulty, duration_hours,
       is_featured, display_order, price, discount_price, learning_outcomes, requirements,
-      content_type, tag_id, tip_tag_id, tools, samples, is_free, beginner_content_html,
+      content_type, tag_id, tip_tag_id, tools, samples, is_free, beginner_content_html, auto_approve_slip,
     } = req.body;
     if (!name || !slug) return res.status(400).json({ error: 'Name and slug are required' });
     const beginnerContent = normalizeBeginnerContentHtml(beginner_content_html);
     if (beginnerContent.ok === false) return res.status(400).json({ error: beginnerContent.error });
     const isTip = content_type === 'tip';
+    // 081: 'program' = สินค้าโปรแกรม (ขายที่หน้า /programs ไม่โผล่เป็นคอร์ส) → ไม่มี tag เมนู header
+    const isProgram = content_type === PROGRAM_CONTENT_TYPE;
     // tag ต้องมาจากถังที่ถูก · คอร์สไม่มี Tag Tip (มีแต่ทิป) จึงบังคับเป็น null
-    const tagId = await tagIdOfKind(tag_id, 'course');
+    const tagId = isProgram ? null : await tagIdOfKind(tag_id, 'course');
     if (tagId === false) return res.status(400).json({ error: 'Tag Course ไม่ถูกต้อง' });
     const tipTagId = isTip ? await tagIdOfKind(tip_tag_id, 'tip') : null;
     if (tipTagId === false) return res.status(400).json({ error: 'Tag Tip ไม่ถูกต้อง' });
@@ -1125,9 +1130,10 @@ router.post('/', authenticate, async (req: AuthRequest, res) => {
         name, slug, description, short_description, thumbnail_url,
         instructor_name, instructor_avatar, difficulty, duration_hours,
         is_featured, display_order, price, discount_price, learning_outcomes, requirements,
-        content_type, tag_id, tip_tag_id, tools, samples, is_free, beginner_content_html, share_code
+        content_type, tag_id, tip_tag_id, tools, samples, is_free, beginner_content_html, share_code,
+        auto_approve_slip
       )
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24)
       RETURNING *
     `, [
       name, slug, description || null, short_description || null, thumbnail_url || null,
@@ -1135,7 +1141,7 @@ router.post('/', authenticate, async (req: AuthRequest, res) => {
       is_featured || false, display_order || 0, price || 0, discount_price || null,
       JSON.stringify(Array.isArray(learning_outcomes) ? learning_outcomes : []),
       JSON.stringify(Array.isArray(requirements) ? requirements : []),
-      isTip ? 'tip' : 'course',
+      isTip ? 'tip' : isProgram ? PROGRAM_CONTENT_TYPE : 'course',
       tagId,
       tipTagId,
       JSON.stringify(sanitizeCourseTools(tools)),
@@ -1143,6 +1149,8 @@ router.post('/', authenticate, async (req: AuthRequest, res) => {
       is_free === true,
       beginnerContent.value,
       await uniqueShareCode(),
+      // 080: อนุมัติสลิปอัตโนมัติด้วย Thunder (opt-in ต่อคอร์ส · services/courseSlipAutoApprove.ts)
+      auto_approve_slip === true,
     ]);
     const created = result.rows[0];
     // ไม่ถอดปัก Billboard ตรงนี้แล้ว — คอร์สเพิ่งสร้างยังไม่มีบทเรียน (Coming Soon)
@@ -1165,23 +1173,27 @@ router.put('/:id', authenticate, async (req: AuthRequest, res) => {
       name, slug, description, short_description, thumbnail_url,
       instructor_name, instructor_avatar, difficulty, duration_hours,
       is_featured, is_active, display_order, price, discount_price, learning_outcomes, requirements,
-      content_type, tag_id, tip_tag_id, tools, samples, is_free, beginner_content_html,
+      content_type, tag_id, tip_tag_id, tools, samples, is_free, beginner_content_html, auto_approve_slip,
     } = req.body;
     // Optional fields below update only when sent. beginner_content_html accepts null/blank to clear.
     const extraSets: string[] = [];
     const extraParams: any[] = [];
-    if (tag_id !== undefined) {
-      const tagId = await tagIdOfKind(tag_id, 'course');
+    // 081: เปลี่ยนเป็นสินค้าโปรแกรม = ล้าง tag เมนู header ทิ้ง (โปรแกรมไม่อยู่ในเมนู Course)
+    const toProgram = content_type === PROGRAM_CONTENT_TYPE;
+    if (tag_id !== undefined || toProgram) {
+      const tagId = toProgram ? null : await tagIdOfKind(tag_id, 'course');
       if (tagId === false) return res.status(400).json({ error: 'Tag Course ไม่ถูกต้อง' });
       extraParams.push(tagId);
       extraSets.push(`tag_id = $${18 + extraParams.length}`);
     }
+    // 081: สินค้าโปรแกรมขึ้น Billboard หน้าแรกไม่ได้ — ถอดปักทิ้งถ้าเคยปักไว้ตอนเป็นคอร์ส
+    if (toProgram) extraSets.push(`is_billboard = false`);
     // ชนิดหลังอัปเดต — ไม่ได้ส่งมาก็ต้องไปดูของเดิม เพราะกฎ "คอร์สห้ามมี Tag Tip"
     // ต้องบังคับได้แม้แอดมินแค่สลับประเภทเฉยๆ โดยไม่ได้แตะช่อง tag
     if (content_type !== undefined || tip_tag_id !== undefined) {
       const cur = await pool.query(`SELECT content_type FROM courses WHERE id = $1`, [id]);
       if (cur.rows.length === 0) return res.status(404).json({ error: 'Course not found' });
-      const nextType = content_type === 'tip' || content_type === 'course'
+      const nextType = content_type === 'tip' || content_type === 'course' || content_type === PROGRAM_CONTENT_TYPE
         ? content_type : cur.rows[0].content_type;
       if (nextType !== 'tip') {
         extraParams.push(null);
@@ -1204,6 +1216,11 @@ router.put('/:id', authenticate, async (req: AuthRequest, res) => {
     if (is_free !== undefined) {
       extraParams.push(is_free === true);
       extraSets.push(`is_free = $${18 + extraParams.length}`);
+    }
+    if (auto_approve_slip !== undefined) {
+      // 080: อนุมัติสลิปอัตโนมัติด้วย Thunder (services/courseSlipAutoApprove.ts)
+      extraParams.push(auto_approve_slip === true);
+      extraSets.push(`auto_approve_slip = $${18 + extraParams.length}`);
     }
     if (beginner_content_html !== undefined) {
       const beginnerContent = normalizeBeginnerContentHtml(beginner_content_html);
@@ -1240,7 +1257,7 @@ router.put('/:id', authenticate, async (req: AuthRequest, res) => {
       is_featured, is_active, display_order, price, discount_price,
       learning_outcomes !== undefined ? JSON.stringify(learning_outcomes) : null,
       requirements !== undefined ? JSON.stringify(requirements) : null,
-      content_type === 'tip' || content_type === 'course' ? content_type : null,
+      content_type === 'tip' || content_type === 'course' || content_type === PROGRAM_CONTENT_TYPE ? content_type : null,
       id,
       ...extraParams,
     ]);
@@ -1267,8 +1284,9 @@ router.put('/:id/billboard', authenticate, async (req: AuthRequest, res) => {
     await client.query(`UPDATE courses SET is_billboard = false WHERE is_billboard = true`);
     let course = null;
     if (pinned) {
+      // 081: สินค้าโปรแกรมไม่ใช่คอร์ส — ปักขึ้น Billboard หน้าแรกไม่ได้
       const result = await client.query(
-        `UPDATE courses SET is_billboard = true, updated_at = CURRENT_TIMESTAMP WHERE id = $1 RETURNING *`,
+        `UPDATE courses SET is_billboard = true, updated_at = CURRENT_TIMESTAMP WHERE id = $1 AND ${notProgramSql('courses')} RETURNING *`,
         [id]
       );
       if (result.rows.length === 0) {
@@ -1902,6 +1920,8 @@ router.get('/:slug/full', authenticate, async (req: AuthRequest, res) => {
       FROM courses c WHERE (c.slug = $1 OR c.share_code = LOWER($1)) AND c.is_active = true`, [slug]);
     if (courseResult.rows.length === 0) return res.status(404).json({ error: 'Course not found' });
     const course = courseResult.rows[0];
+    // 081: สินค้าโปรแกรม (เช่น MV Studio ตัวเต็ม) ไม่ใช่คอร์ส — ให้หน้าเว็บพาไป /programs/<program_slug>
+    if (isProgramRow(course)) return res.status(404).json(programNotCourseBody(course.slug));
     // Access: admin, active subscription (unlocks ALL courses), or approved purchase.
     const isSubscriber = userId ? await hasActiveSubscription(userId) : false;
     const enrollmentResult = await pool.query(
@@ -1992,6 +2012,8 @@ router.get('/:slug', async (req, res) => {
       FROM courses c WHERE (c.slug = $1 OR c.share_code = LOWER($1)) AND c.is_active = true`, [slug]);
     if (courseResult.rows.length === 0) return res.status(404).json({ error: 'Course not found' });
     const course = courseResult.rows[0];
+    // 081: สินค้าโปรแกรม (เช่น MV Studio ตัวเต็ม) ไม่ใช่คอร์ส — ให้หน้าเว็บพาไป /programs/<program_slug>
+    if (isProgramRow(course)) return res.status(404).json(programNotCourseBody(course.slug));
     const sectionsResult = await pool.query(`
       SELECT s.id, s.title, s.description, s.section_order, s.mode, s.category_id,
              cat.name_en AS category_en, cat.name_th AS category_th

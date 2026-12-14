@@ -1,6 +1,8 @@
 // Course enrollments — PER-COURSE PURCHASE + admin approval.
 //   - User buys ONE course: uploads a payment slip → row status='pending'.
 //   - Admin approves → status='approved' → that course unlocks (per-course access).
+//   - 080: คอร์สที่ติ๊ก auto_approve_slip → ตรวจสลิปกับ Thunder แล้ว approved ทันทีเมื่อผ่าน
+//     (ตอบ {status:'approved', auto_approved:true, ...}) · ไม่ผ่าน = pending รอแอดมินเหมือนเดิม
 //   - Progress (completed_lessons / progress_percent) tracked on the same row.
 //   - Slips stored in S3; served via a public proxy (/api/enrollments/slips/*).
 //   - Mounted at /api/enrollments.
@@ -13,6 +15,9 @@ import { createAffiliateCommission } from '../services/stripeService.js';
 import { checkCheckoutCode, bindReferrerIfEmpty, applyRefDiscount } from '../services/refcode.js';
 import { cancelCommissionsBySource } from '../services/affiliateRules.js';
 import { healEnrollment, validLessonIds } from '../services/lessonRefs.js';
+import { notProgramSql } from '../services/programProducts.js';
+import { tryAutoApproveCourseSlip } from '../services/courseSlipAutoApprove.js';
+import { verifySlipImage } from '../utils/thunderApi.js';
 
 const router = Router();
 
@@ -77,6 +82,37 @@ async function settleAffiliateOnApprove(row: { id: number; user_id: number; cour
   await createCourseCommission(row);
 }
 
+/**
+ * 080: คอร์สที่ติ๊ก auto_approve_slip → ตรวจสลิปกับ Thunder ทันทีหลังบันทึก pending (services/courseSlipAutoApprove.ts)
+ * ผ่าน → approved + settleAffiliateOnApprove ตัวเดียวกับแอดมินกดอนุมัติ แล้วคืน body ที่ส่งให้ผู้ซื้อ
+ * ไม่ผ่าน/ไม่เข้าเงื่อนไข → null = route ตอบ pending แบบเดิม (แอดมินตรวจเอง)
+ */
+async function autoApproveIfEnabled(
+  course: { auto_approve_slip?: boolean | null; is_free?: boolean | null },
+  enrollment: { id: number; user_id: number; course_id: number; paid_amount: number | string | null } | undefined,
+  file: Express.Multer.File | undefined
+): Promise<Record<string, unknown> | null> {
+  if (course.auto_approve_slip !== true || !enrollment || !file) return null;
+  const result = await tryAutoApproveCourseSlip(
+    pool,
+    { enrollment, course, slip: { buffer: file.buffer, mimetype: file.mimetype } },
+    { verify: verifySlipImage }
+  );
+  if (!result.approved) {
+    console.log(`[CourseAutoApprove] enrollment #${enrollment.id} → pending (${result.reason})`);
+    return null;
+  }
+  await settleAffiliateOnApprove(result.enrollment);
+  console.log(`[CourseAutoApprove] enrollment #${enrollment.id} approved อัตโนมัติ (Thunder)`);
+  return {
+    message: 'ตรวจสลิปผ่านแล้ว — ปลดล็อกคอร์สเรียบร้อย',
+    status: 'approved',
+    auto_approved: true,
+    paid_amount: result.enrollment.paid_amount,
+    enrollment: result.enrollment,
+  };
+}
+
 const SLIP_MAX_BYTES = 5 * 1024 * 1024;
 const slipUpload = multer({
   storage: multer.memoryStorage(),
@@ -139,7 +175,7 @@ router.post('/:courseId/enroll', authenticate, uploadSlip, async (req: AuthReque
     const { courseId } = req.params;
     const userId = req.userId!;
 
-    const courseResult = await pool.query(`SELECT id, price, discount_price, is_free FROM courses WHERE id = $1 AND is_active = true`, [courseId]);
+    const courseResult = await pool.query(`SELECT id, price, discount_price, is_free, auto_approve_slip FROM courses WHERE id = $1 AND is_active = true`, [courseId]);
     if (courseResult.rows.length === 0) return res.status(404).json({ error: 'Course not found' });
     const courseRow = courseResult.rows[0];
     // คอร์สฟรี (flag is_free): ลงทะเบียน = เก็บ progress เท่านั้น — ไม่มีเงิน ไม่มีโค้ด ไม่มีฐานค่าคอม
@@ -205,13 +241,15 @@ router.post('/:courseId/enroll', authenticate, uploadSlip, async (req: AuthReque
       }
       // pending or rejected → (re)submit slip, back to pending
       // ราคา/โค้ด: อัปเดตเฉพาะเมื่อรอบนี้กรอกโค้ด (ไม่กรอก = คงของเดิม เผื่อโอนตามยอดลดไปแล้ว)
-      await pool.query(
+      const resubmitted = await pool.query(
         `UPDATE course_enrollments SET status='pending', rejection_reason=NULL, slip_url=COALESCE($2, slip_url),
            paid_amount=COALESCE($3, paid_amount, $5), refcode=COALESCE($4, refcode),
            referrer_user_id=COALESCE($6, referrer_user_id), admin_code_id=COALESCE($7, admin_code_id),
-           updated_at=CURRENT_TIMESTAMP WHERE id=$1`,
+           updated_at=CURRENT_TIMESTAMP WHERE id=$1 RETURNING *`,
         [row.id, slipUrl, appliedRef ? paidAmount : null, appliedRef, baseAmount, appliedReferrerId, appliedAdminCodeId]
       );
+      const auto = await autoApproveIfEnabled(courseRow, resubmitted.rows[0], req.file);
+      if (auto) return res.json(auto);
       return res.json({ message: 'ส่งคำขอแล้ว รอการอนุมัติ', status: 'pending', paid_amount: appliedRef ? paidAmount : (row.paid_amount ?? baseAmount) });
     }
 
@@ -220,7 +258,9 @@ router.post('/:courseId/enroll', authenticate, uploadSlip, async (req: AuthReque
        VALUES ($1, $2, 'pending', $3, $4, $5, $6, $7) RETURNING *`,
       [userId, courseId, slipUrl, paidAmount, appliedRef, appliedReferrerId, appliedAdminCodeId]
     );
-    res.json({ message: 'ส่งคำขอแล้ว รอการอนุมัติ', enrollment: result.rows[0] });
+    const auto = await autoApproveIfEnabled(courseRow, result.rows[0], req.file);
+    if (auto) return res.json(auto);
+    res.json({ message: 'ส่งคำขอแล้ว รอการอนุมัติ', status: 'pending', enrollment: result.rows[0] });
   } catch (error) {
     console.error('Error enrolling in course:', error);
     res.status(500).json({ error: 'Failed to enroll in course' });
@@ -245,6 +285,8 @@ router.get('/mine', authenticate, async (req: AuthRequest, res: Response) => {
       JOIN courses c ON e.course_id = c.id
       LEFT JOIN lessons ll ON ll.id = e.last_lesson_id AND ll.course_id = e.course_id AND ll.is_active = true
       WHERE e.user_id = $1
+        -- 081: สินค้าโปรแกรม (MV Studio ตัวเต็ม) ไม่ใช่คอร์ส — ไม่โผล่ใน "คอร์สของฉัน" / "เรียนต่อ"
+        AND ${notProgramSql('c')}
     `;
     const params: any[] = [userId];
     if (status) { query += ` AND e.status = $2`; params.push(status); }

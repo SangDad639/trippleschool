@@ -1,0 +1,121 @@
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { toast } from 'sonner';
+import { api, type MvStudioProduct } from '@/lib/api';
+import { useAuth } from '@/contexts/AuthContext';
+import { track } from '@/lib/track';
+import CoursePurchaseDialog, { type PurchaseResult } from '@/components/CoursePurchaseDialog';
+
+// สถานะการซื้อ MV Studio ตัวเต็ม ใช้ร่วมกันทั้งหน้า — ปุ่มซื้อหลายจุด (hero / การ์ดราคา / แถบล่างมือถือ)
+// เปิดกล่องซื้อกล่องเดียวกัน (CoursePurchaseDialog) ที่ render ไว้ที่นี่ที่เดียว
+//   สินค้า = แถว courses ชนิด 'program' (081) · GET /api/mvstudio/product คืนราคา/สถานะ/owned
+//   owned = ซื้อแล้ว / สมาชิกรายปี / แอดมิน (กติกาเดียวกับแอป) · หลังซื้อ ผู้ใช้กด "↻ ซื้อแล้ว? ตรวจสิทธิ์" ในแอป
+
+export type MvStudioBuyState = 'loading' | 'unavailable' | 'owned' | 'approved' | 'pending' | 'rejected' | 'buy';
+
+interface Ctx {
+  product: MvStudioProduct | null;
+  state: MvStudioBuyState;
+  /** ราคาที่ต้องจ่ายจริง (ส่วนลดถ้ามี) — null ตอนยังโหลด/ยังไม่เปิดขาย */
+  price: number | null;
+  loggedIn: boolean;
+  /** source = ปุ่มไหนถูกกด (hero / pricing / sticky / final) — ใช้วัดผล */
+  openBuy: (source: string) => void;
+}
+
+const MvStudioPurchaseContext = createContext<Ctx | null>(null);
+
+export function useMvStudioPurchase(): Ctx {
+  const ctx = useContext(MvStudioPurchaseContext);
+  if (!ctx) throw new Error('useMvStudioPurchase must be used inside <MvStudioPurchaseProvider>');
+  return ctx;
+}
+
+export function MvStudioPurchaseProvider({ children }: { children: ReactNode }) {
+  const navigate = useNavigate();
+  const location = useLocation();
+  const { user } = useAuth();
+  const [product, setProduct] = useState<MvStudioProduct | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [justApproved, setJustApproved] = useState(false);
+
+  const load = useCallback(async () => {
+    try {
+      setFailed(false);
+      setProduct(await api.getMvStudioProduct());
+    } catch (error) {
+      console.error('Failed to load MV Studio product:', error);
+      setFailed(true);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  // ล็อกอิน/ออกจากระบบแล้วสถานะเปลี่ยน → โหลดใหม่ (ครั้งเดียวต่อหน้า ไม่ใช่ต่อปุ่ม)
+  useEffect(() => {
+    void load();
+  }, [load, user?.id]);
+
+  const price = product ? Number(product.discountPrice ?? product.price) : null;
+
+  const openBuy = useCallback((source: string) => {
+    track('mvs_cta_click', { source, logged_in: !!user });
+    if (!user) {
+      track('mvs_login_redirect', { source });
+      navigate(`/login?redirect=${encodeURIComponent(location.pathname)}`);
+      return;
+    }
+    if (!product) return;
+    track('mvs_dialog_open', { source }, { event: 'InitiateCheckout' });
+    setDialogOpen(true);
+  }, [user, product, navigate, location.pathname]);
+
+  const handlePurchased = async (result: PurchaseResult) => {
+    track('mvs_slip_submit', { resubmit: result.wasResubmit }, { event: 'AddPaymentInfo' });
+    if (result.status === 'approved') {
+      setJustApproved(true);
+      track('mvs_auto_approved', { value: price ?? 0, currency: 'THB' }, { event: 'Purchase' });
+      toast.success('ชำระเงินสำเร็จ ปลดล็อกตัวเต็มแล้ว');
+    } else {
+      toast.success('ส่งสลิปแล้ว รอแอดมินตรวจสอบ');
+    }
+    await load();
+  };
+
+  const status = product?.enrollment?.status ?? null;
+  const state: MvStudioBuyState = loading ? 'loading'
+    : failed || !product ? 'unavailable'
+    : justApproved ? 'approved'
+    : product.owned ? 'owned'
+    : status === 'pending' ? 'pending'
+    : status === 'rejected' ? 'rejected'
+    : 'buy';
+
+  const value = useMemo<Ctx>(() => ({ product, state, price, loggedIn: !!user, openBuy }),
+    [product, state, price, user, openBuy]);
+
+  return (
+    <MvStudioPurchaseContext.Provider value={value}>
+      {children}
+      {user && product && (
+        <CoursePurchaseDialog
+          open={dialogOpen}
+          onOpenChange={setDialogOpen}
+          title="ปลดล็อก MV Studio ตัวเต็ม"
+          course={{
+            id: product.courseId,
+            name: product.name,
+            price: product.price,
+            discount_price: product.discountPrice,
+            is_free: product.isFree,
+          }}
+          enrollment={product.enrollment}
+          autoApprove={product.autoApprove}
+          onSubmitted={handlePurchased}
+        />
+      )}
+    </MvStudioPurchaseContext.Provider>
+  );
+}

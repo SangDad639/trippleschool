@@ -7,9 +7,14 @@
 //   ตาราง desktop_app_access (migration 078) เก็บเครื่องที่ถือเซสชัน + card_limit_override ของแอดมิน
 //
 //   ฟังก์ชันที่รับ `db` ทดสอบได้โดยไม่ต่อ DB (routes/__tests__/tripleidol.test.ts ยัด DB ปลอม)
-import crypto from 'crypto';
 import type { Pool } from 'pg';
 import { getMembership } from './membership.js';
+import { bindDesktopDevice, deviceMismatch, releaseDesktopDevice, type Db } from './desktopAppAccess.js';
+
+// การผูกเครื่องใช้ตัวกลางร่วมกับโปรแกรม desktop อื่น (services/desktopAppAccess.ts) — re-export ให้ import เดิมยังใช้ได้
+export { deviceMismatch, type Db };
+// ปุ่ม Google ย้ายไปใช้ร่วมกับ MV Studio (services/desktopGoogleAuth.ts) — re-export ให้ import เดิมยังใช้ได้
+export { ensureGoogleUser } from './desktopGoogleAuth.js';
 
 export const APP_KEY = 'tripleidol';
 export const FREE_CARD_LIMIT = 1;
@@ -21,11 +26,6 @@ export const FREE_ACCOUNTS_PER_PLATFORM = 1;
  * เมื่อสมาชิกหมด แต่ลดเหลือระดับฟรีแทน
  */
 export const ACCESS_NO_END = '2999-12-31T00:00:00.000Z';
-
-/** พอสำหรับ route/service นี้ — pg.Pool/PoolClient เข้าได้ และเทสต์เขียน DB ปลอมได้โดยไม่ต้องเลียน overload ของ pg */
-export interface Db {
-  query(text: string, values?: unknown[]): Promise<{ rows: any[] }>;
-}
 
 export type IdolTier = 'free' | 'member';
 
@@ -112,77 +112,15 @@ export async function loadIdolAccess(db: Db, userId: number): Promise<IdolAccess
 
 /**
  * ล็อกอินสำเร็จ: จดเครื่องที่ถือเซสชัน (เครื่องล่าสุดชนะ — เครื่องเก่าจะได้ DEVICE_CHANGED ที่ /me รอบถัดไป)
- * ไม่ส่ง device_id มา (เช่น ยิงจาก curl) = ไม่แตะการผูกเครื่องเดิม
+ * ไม่ส่ง device_id มา (เช่น ยิงจาก curl) = ไม่แตะการผูกเครื่องเดิม · SQL อยู่ที่ services/desktopAppAccess.ts
  */
 export async function bindIdolDevice(db: Db, userId: number, deviceId: string | null): Promise<void> {
-  const dev = deviceId && deviceId.length <= 64 ? deviceId : null;
-  await db.query(
-    `INSERT INTO desktop_app_access (user_id, app_key, device_id, device_bound_at, last_login_at)
-     VALUES ($1, $2, $3, CASE WHEN $3::varchar IS NULL THEN NULL ELSE NOW() END, NOW())
-     ON CONFLICT (user_id, app_key) DO UPDATE SET
-       device_id       = COALESCE(EXCLUDED.device_id, desktop_app_access.device_id),
-       device_bound_at = CASE WHEN EXCLUDED.device_id IS NULL
-                              THEN desktop_app_access.device_bound_at ELSE NOW() END,
-       last_login_at   = NOW(),
-       updated_at      = NOW()`,
-    [userId, APP_KEY, dev]
-  );
+  await bindDesktopDevice(db, APP_KEY, userId, deviceId);
 }
 
 /** ออกจากระบบ: ปล่อยเครื่องเฉพาะเมื่อเป็นเครื่องที่ถืออยู่ (หรือไม่บอกเครื่อง) — เครื่องอื่นสั่ง logout แทนกันไม่ได้ */
 export async function releaseIdolDevice(db: Db, userId: number, deviceId: string | undefined): Promise<void> {
-  await db.query(
-    `UPDATE desktop_app_access
-        SET device_id = NULL, device_bound_at = NULL, updated_at = NOW()
-      WHERE user_id = $1 AND app_key = $2
-        AND ($3::varchar IS NULL OR device_id IS NULL OR device_id = $3)`,
-    [userId, APP_KEY, deviceId ?? null]
-  );
-}
-
-/** เครื่องที่ถามมาไม่ใช่เครื่องที่ถือเซสชัน — เฉพาะเมื่อรู้ทั้งสองฝั่ง (คำขอที่ไม่ส่ง header ไม่ถูกเตะ) */
-export function deviceMismatch(bound: string | null | undefined, presented: string | undefined): boolean {
-  return !!bound && !!presented && bound !== presented;
-}
-
-/**
- * บัญชีจาก Google ID token (ปุ่ม "เข้าสู่ระบบด้วย Google" ในแอป): อีเมลมีอยู่แล้ว → ผูก google_id (ถ้ายังไม่มี)
- * + approve · ยังไม่มี → สร้างบัญชีแบบเดียวกับ POST /api/auth/google ของเว็บ (routes/auth.ts: เครดิตเริ่มต้นจาก
- * system_settings, commission จาก tier แรก, refcode สุ่ม 8 ตัว, ไม่มีรหัสผ่าน) — คืน users.id
- */
-export async function ensureGoogleUser(db: Db, email: string, googleId: string): Promise<number> {
-  const found = await db.query('SELECT id FROM users WHERE email = $1', [email]);
-  if (found.rows[0]) {
-    await db.query(
-      'UPDATE users SET google_id = COALESCE(google_id, $1), is_approved = true WHERE id = $2',
-      [googleId, found.rows[0].id]
-    );
-    return Number(found.rows[0].id);
-  }
-  const settings = await db.query(
-    `SELECT setting_value FROM system_settings WHERE setting_key = 'default_credits'`
-  );
-  const parsed = settings.rows[0] ? parseInt(settings.rows[0].setting_value, 10) : 100;
-  const credits = Number.isFinite(parsed) ? parsed : 100;
-  const tier = await db.query(
-    `SELECT commission_percent FROM affiliate_tiers WHERE is_active = true ORDER BY display_order ASC, id ASC LIMIT 1`
-  );
-  let commission: number;
-  if (tier.rows[0]?.commission_percent != null) {
-    commission = parseFloat(tier.rows[0].commission_percent);
-  } else {
-    const legacy = await db.query(`SELECT tier1_percent FROM affiliate_settings WHERE id = 1`);
-    commission = parseFloat(legacy.rows[0]?.tier1_percent) || 20;
-  }
-  const refcode = crypto.randomUUID().slice(0, 8).toLowerCase();
-  const inserted = await db.query(
-    `INSERT INTO users (email, password_hash, google_id, credits, is_approved, refcode, referrer_id,
-                        commission_rate, commission_percent)
-     VALUES ($1, NULL, $2, $3, true, $4, NULL, $5, $5)
-     RETURNING id`,
-    [email, googleId, credits, refcode, commission]
-  );
-  return Number(inserted.rows[0].id);
+  await releaseDesktopDevice(db, APP_KEY, userId, deviceId);
 }
 
 export async function buildIdolUser(db: Db, row: IdolUserRow, access?: IdolAccessRow | null) {
