@@ -361,12 +361,12 @@ export const PROGRAMS: Program[] = [
     ],
   },
   {
-    // MV Studio (programs/mv-studio) — แอป Windows ทำมิวสิกวิดีโอด้วย AI · เพิ่ม ธ.ค. 2026
+    // MV Studio (programs/mv-studio) — แอป Windows/Mac ทำมิวสิกวิดีโอด้วย AI · เพิ่ม ธ.ค. 2026
     // ตัวติดตั้งตัวเดียวแจกทุกคน (รุ่นฟรี) · ล็อกอินด้วยบัญชี Triple School · ตัวเต็มปลดล็อกเมื่อซื้อในหน้านี้ หรือเป็นสมาชิกรายปี
     // (server/src/services/mvstudioAccess.ts) — แอปโหลดส่วนเสริมรุ่นเต็มเองหลังซื้อ ไม่ต้องติดตั้งใหม่
     slug: 'mv-studio',
     name: 'MV Studio',
-    tagline: 'ทำมิวสิกวิดีโอทั้งเรื่องด้วย AI',
+    tagline: 'เพลงเดียว ได้ MV ทั้งเรื่องด้วย AI',
     version: 'v1.0.0',
     access: 'free',
     // ซื้อตัวเต็มได้ในหน้านี้เลย (สินค้า = คอร์สชนิด 'program' ที่ไม่โผล่ในแคตตาล็อก · migration 081)
@@ -382,26 +382,29 @@ export const PROGRAMS: Program[] = [
       { src: '/programs/mv-studio-result.jpg', alt: 'ผลงานมิวสิกวิดีโอที่ MV Studio ทำเสร็จแล้ว' },
     ],
     summary:
-      'ดาวน์โหลดแอปฟรี ล็อกอินด้วยบัญชี Triple School แล้วให้ AI แต่งเพลง สร้างนักแสดง และทำ MV ทั้งเรื่อง (ใช้ร่วมกับ AI ผู้ช่วยที่คุณมีอยู่แล้ว · ค่า AI เริ่มต้นราว 150 บาท/MV) ' +
-      'อยากได้ฟีเจอร์ครบ ซื้อตัวเต็มในหน้านี้ได้เลย ตัวเต็มจะปลดล็อกในแอปเองโดยไม่ต้องติดตั้งใหม่ · สมาชิกรายปีใช้ตัวเต็มได้เลย ไม่ต้องซื้อเพิ่ม',
+      'โหลดฟรี ล็อกอินด้วยบัญชี Triple School แล้วให้ AI แต่งเพลง สร้างนักแสดง และทำ MV ทั้งเรื่อง ใช้คู่กับ AI ผู้ช่วยที่ติดตั้งในเครื่องคุณ · ค่า AI เริ่มต้นราว 150 บาท/MV ' +
+      'อยากได้ครบทุกฟีเจอร์ ซื้อตัวเต็มในหน้านี้ แอปปลดล็อกให้เองไม่ต้องติดตั้งใหม่ · สมาชิกรายปีใช้ตัวเต็มได้เลย',
     features: [
-      { icon: Music, text: 'AI แต่งเพลง วางเรื่อง สร้างนักแสดงและฉาก จนออกมาเป็นมิวสิกวิดีโอ (ใช้เพลงของคุณเองได้ในตัวเต็ม)' },
-      { icon: Users, text: 'ล็อกอินด้วยบัญชี Triple School · ใช้ได้ 1 เครื่องต่อบัญชี (ล็อกอินเครื่องใหม่ เครื่องเดิมจะออกจากระบบ)' },
-      { icon: Sparkles, text: 'ตัวเต็ม: ซื้อครั้งเดียวในหน้านี้ (หรือเป็นสมาชิกรายปี) แล้วแอปปลดล็อกและโหลดส่วนเสริมให้เอง' },
+      { icon: Music, text: 'AI แต่งเพลง วางเรื่อง สร้างนักแสดงและฉาก จนได้ MV ทั้งเรื่อง (ตัวเต็มใช้เพลงของคุณเองได้)' },
+      { icon: Users, text: 'ล็อกอินด้วยบัญชี Triple School · ใช้ได้ทั้ง Windows และ Mac' },
+      { icon: Sparkles, text: 'ตัวเต็ม: ซื้อครั้งเดียว (หรือเป็นสมาชิกรายปี) แอปปลดล็อกให้เอง' },
     ],
     highlights: [
       { label: 'ดาวน์โหลดฟรี', sub: 'ทุกบัญชี Triple School' },
       { label: 'ตัวเต็ม', sub: 'ซื้อครั้งเดียว · สมาชิกรายปีใช้ได้เลย' },
-      { label: 'อัปเดตอัตโนมัติ', sub: 'ไม่ต้องโหลดตัวติดตั้งใหม่' },
-      { label: 'Windows', sub: 'Windows 10 / 11 64-bit' },
+      { label: 'อัปเดตอัตโนมัติ', sub: 'ไม่ต้องโหลดใหม่' },
+      { label: 'Windows และ Mac', sub: 'Windows 10/11 · macOS' },
     ],
-    requirements: ['Windows 10 / 11 แบบ 64-bit', 'macOS: ยังไม่รองรับ'],
-    downloadNote: MVSTUDIO_DOWNLOAD_URL ? 'มีเฉพาะ Windows' : 'ลิงก์ดาวน์โหลดจะเปิดเร็ว ๆ นี้',
+    requirements: [
+      'Windows 10/11 หรือ macOS + อินเทอร์เน็ต',
+      'AI ผู้ช่วยที่ติดตั้งในเครื่อง เช่น Claude Code, Codex (ChatGPT), Antigravity (Gemini) หรือ Copilot',
+    ],
+    downloadNote: MVSTUDIO_DOWNLOAD_URL ? 'ใช้ได้ทั้ง Windows และ Mac' : 'ลิงก์ดาวน์โหลดจะเปิดเร็ว ๆ นี้',
     downloads: [
       {
         key: 'windows',
-        label: 'ดาวน์โหลดฟรี (Windows)',
-        platform: 'Windows',
+        label: 'ดาวน์โหลดฟรี',
+        platform: 'Windows / Mac',
         icon: Monitor,
         // ลิงก์มาจาก env เท่านั้น (ดู MVSTUDIO_DOWNLOAD_URL ด้านบน)
         url: MVSTUDIO_DOWNLOAD_URL,

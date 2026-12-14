@@ -6,11 +6,11 @@ import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/
 import { getProgram } from '@/components/programs/programsData';
 import { MvStudioPurchaseProvider, useMvStudioPurchase } from '@/components/mvstudio/MvStudioPurchaseProvider';
 import {
-  COMPARE, DEMO_CAPTION, DISCLAIMER, FAQ, FINAL, FREE_PLAN, FULL_PLAN, GALLERY, HERO, MVS, OLD_WAYS, PROBLEMS,
-  REQUIREMENTS, RUNNING_COSTS, SOLUTIONS, STEPS, TRUST, YEARLY_PLAN,
+  COMPARE, DEMO_CAPTION, DISCLAIMER, FAQ, FINAL, FREE_PLAN, FULL_PLAN, GALLERY, HERO, MVS, OLD_WAYS, OLD_WAYS_SOURCE,
+  PROBLEMS, PROBLEMS_TITLE, REQUIREMENTS, RUNNING_COSTS, SOLUTION_HEAD, SOLUTION_NOTE, SOLUTIONS, STEPS, TRUST, YEARLY_PLAN,
 } from '@/components/mvstudio/mvStudioContent';
 import { track } from '@/lib/track';
-import { ArrowDown, ArrowLeft, Check, CheckCircle2, Clock, Crown, Download, Minus, Quote, ShieldCheck, Upload, X, XCircle } from 'lucide-react';
+import { ArrowDown, ArrowLeft, Check, CheckCircle2, Clock, Crown, Download, Minus, ShieldCheck, Upload, X, XCircle } from 'lucide-react';
 
 // หน้าขาย MV Studio (/programs/mv-studio) — ปัญหา → ขยี้ → ทางแก้ → พิสูจน์ → ราคา
 // สีในหน้า = ส้มของ MV Studio · ม่วงของ Triple School ใช้แค่การ์ดสมาชิกรายปี · เนื้อหาทั้งหมดอยู่ใน mvStudioContent.ts
@@ -74,7 +74,7 @@ const Words = ({ text }: { text: string }) => (
 
 function Section({ id, eyebrow, title, children, className = '' }: { id?: string; eyebrow?: string; title: string; children: ReactNode; className?: string }) {
   return (
-    <section id={id} className={`max-w-6xl mx-auto px-4 md:px-12 py-14 md:py-20 scroll-mt-20 ${className}`}>
+    <section id={id} className={`max-w-6xl mx-auto px-4 py-14 md:py-20 scroll-mt-20 ${className}`}>
       {eyebrow && <p className="text-[#ff9a1f] text-sm font-semibold mb-2">{eyebrow}</p>}
       <h2 className="text-2xl md:text-4xl font-bold text-white mb-8 leading-tight">{title}</h2>
       {children}
@@ -123,7 +123,7 @@ function Landing() {
           className="absolute inset-0 h-full w-full object-cover object-right" />
         <div className="absolute inset-0 bg-gradient-to-r from-black via-black/85 to-black/10" />
         <div className="absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-[#0b0b0b] to-transparent" />
-        <div className="relative max-w-6xl mx-auto px-4 md:px-12 pt-6 pb-16 md:pb-24 min-h-[600px] md:min-h-[660px] flex flex-col">
+        <div className="relative max-w-6xl mx-auto px-4 pt-6 pb-16 md:pb-24 min-h-[600px] md:min-h-[660px] flex flex-col">
           <Link to="/programs" className="inline-flex items-center gap-1.5 text-sm text-gray-400 hover:text-white w-fit">
             <ArrowLeft className="h-4 w-4" /> กลับไปหน้า Program
           </Link>
@@ -134,9 +134,9 @@ function Landing() {
             </div>
                         <h1 className="text-[34px] md:text-[54px] font-extrabold text-white leading-[1.15] mb-5">
               <span className="block md:whitespace-nowrap"><Words text={HERO.title} /></span>
-              <span className="block md:whitespace-nowrap text-[#ff9a1f]"><Words text={HERO.titleAccent} /></span>
+              <span className="block text-[#ff9a1f]"><Words text={HERO.titleAccent} /></span>
             </h1>
-            <p className="text-gray-200 text-base md:text-lg leading-relaxed mb-7 max-w-xl">{HERO.sub}</p>
+            <p className="text-gray-200 text-base md:text-lg leading-relaxed mb-7 max-w-xl"><Words text={HERO.sub} /></p>
             <div className="flex flex-col sm:flex-row gap-3 mb-4">
               <DownloadButton source="hero" className="px-6 text-base" />
               <Button variant="outline" onClick={() => scrollTo('compare')}
@@ -149,41 +149,47 @@ function Landing() {
         </div>
       </section>
 
-      {/* ปัญหา — คำพูดจริงของคนที่ลองทำเอง */}
-      <Section eyebrow="ถ้าเคยลองทำเอง น่าจะเจอแบบนี้" title="ทำ MV ด้วย AI ยากกว่าที่คิด">
-        <div className="grid md:grid-cols-3 gap-4">
+      {/* ปัญหา — ทำเองแล้วดูสมัครเล่น (หัวใหญ่ สั้น บรรทัดเดียว) */}
+      <Section eyebrow="ถ้าเคยลองทำเอง น่าจะเจอแบบนี้" title={PROBLEMS_TITLE}>
+        <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
           {PROBLEMS.map((p) => (
-            <div key={p.title} className="min-w-0 rounded-2xl border border-red-500/20 bg-red-500/[0.04] p-5">
-              <p className="text-white font-bold text-lg mb-3 flex gap-2"><X className="h-5 w-5 text-red-400 mt-1 shrink-0" />{p.title}</p>
-              <p className="text-gray-300 text-sm italic flex gap-2"><Quote className="h-4 w-4 text-gray-500 shrink-0 mt-0.5" />{p.quote}</p>
-              <p className="text-[11px] text-gray-500 mt-2">{p.source}</p>
+            <div key={p.title} className="min-w-0 rounded-2xl border border-red-500/25 bg-red-500/[0.05] p-4 md:p-5 last:col-span-2 lg:last:col-span-1">
+              <X className="h-7 w-7 text-red-400 mb-3" />
+              <p className="text-white font-extrabold text-lg md:text-xl leading-snug mb-2"><Words text={p.title} /></p>
+              <p className="text-gray-400 text-sm">{p.text}</p>
             </div>
           ))}
         </div>
-        {/* ขยี้ — ทางเลือกเดิมแพงหรือเหนื่อย */}
-        <div className="grid sm:grid-cols-2 gap-4 mt-6">
+        {/* ขยี้ — แถบเดียว จบที่คำตอบสีส้ม */}
+        <div className="grid md:grid-cols-3 mt-8 rounded-2xl border border-white/10 overflow-hidden">
           {OLD_WAYS.map((o) => (
-            <div key={o.label} className="min-w-0 rounded-2xl border border-white/10 bg-white/[0.02] p-5">
-              <p className="text-gray-400 text-sm">{o.label}</p>
-              <p className="text-white text-2xl font-extrabold my-1">{o.value}</p>
-              <p className="text-gray-500 text-xs">{o.note}</p>
+            <div key={o.label}
+              className={`min-w-0 p-5 border-white/10 border-b md:border-b-0 md:border-r last:border-0 ${o.answer ? 'bg-[#ff9a1f] text-black' : 'bg-white/[0.02]'}`}>
+              <p className={`text-sm ${o.answer ? 'font-bold' : 'text-gray-400'}`}>{o.label}</p>
+              <p className={`text-2xl font-extrabold my-1 ${o.answer ? '' : 'text-white'}`}>{o.value}</p>
+              <p className={`text-sm ${o.answer ? 'font-semibold' : 'text-gray-400'}`}>{o.note}</p>
             </div>
           ))}
         </div>
+        <p className="text-[11px] text-gray-500 mt-2">{OLD_WAYS_SOURCE}</p>
         <div className="flex justify-center mt-10"><ArrowDown className="h-7 w-7 text-[#ff9a1f] animate-bounce motion-reduce:animate-none" /></div>
       </Section>
 
-      {/* ทางแก้ — ตอบปัญหาด้านบนทีละข้อ */}
-      <Section eyebrow="MV Studio แก้ตรงนี้" title="ทีมทำ MV ที่คุณสั่งงานได้จากหน้าเดียว">
-        <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          {SOLUTIONS.map((s) => (
-            <div key={s.title} className="min-w-0 rounded-2xl border border-[#ff9a1f]/30 bg-[#ff9a1f]/[0.05] p-5">
-              <CheckCircle2 className="h-6 w-6 text-[#ff9a1f] mb-3" />
-              <p className="text-white font-bold mb-1">{s.title}</p>
-              <p className="text-gray-300 text-sm">{s.text}</p>
-            </div>
+      {/* ทางแก้ — ผู้กำกับ AI ของคุณ: 4 ขั้นต่อกัน (ป้าย "ตัวเต็ม" ตรงฟีเจอร์ตัวเต็ม) */}
+      <Section eyebrow={SOLUTION_HEAD.eyebrow} title={SOLUTION_HEAD.title}>
+        <ol className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          {SOLUTIONS.map((s, i) => (
+            <li key={s.title} className="relative min-w-0 rounded-2xl border border-[#ff9a1f]/30 bg-[#ff9a1f]/[0.05] p-5">
+              <div className="flex items-center justify-between mb-3">
+                <span className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-[#ff9a1f] text-black font-bold">{i + 1}</span>
+                {s.full && <span className="rounded-full border border-[#ff9a1f]/60 px-2 py-0.5 text-[11px] font-semibold text-[#ff9a1f]">ตัวเต็ม</span>}
+              </div>
+              <p className="text-white font-bold text-lg leading-snug mb-1"><Words text={s.title} /></p>
+              <p className="text-gray-300 text-sm"><Words text={s.text} /></p>
+            </li>
           ))}
-        </div>
+        </ol>
+        <p className="text-sm text-gray-300 mt-5"><CheckCircle2 className="inline h-4 w-4 mr-1.5 text-[#ff9a1f]" />{SOLUTION_NOTE}</p>
       </Section>
 
       {/* พิสูจน์ — MV จริง + เฟรม */}
@@ -244,7 +250,7 @@ function Landing() {
       </Section>
 
       {/* ราคา */}
-      <section id="pricing" ref={pricingRef} className="max-w-6xl mx-auto px-4 md:px-12 py-14 md:py-20 scroll-mt-20">
+      <section id="pricing" ref={pricingRef} className="max-w-6xl mx-auto px-4 py-14 md:py-20 scroll-mt-20">
         <p className="text-[#ff9a1f] text-sm font-semibold mb-2">ราคา</p>
         <h2 className="text-2xl md:text-4xl font-bold text-white mb-8">ลองฟรีก่อน ถูกใจค่อยปลดล็อก</h2>
         <div className="grid md:grid-cols-3 gap-5 items-stretch">
@@ -332,7 +338,7 @@ function Landing() {
         </div>
       </section>
 
-      <p className="max-w-6xl mx-auto px-4 md:px-12 py-8 text-[11px] text-gray-600 leading-relaxed pb-28 md:pb-8">{DISCLAIMER}</p>
+      <p className="max-w-6xl mx-auto px-4 py-8 text-[11px] text-gray-600 leading-relaxed pb-28 md:pb-8">{DISCLAIMER}</p>
 
       {/* แถบซื้อติดล่าง — มือถือ */}
       <div className={`md:hidden fixed inset-x-0 bottom-0 z-40 border-t border-white/10 bg-black/85 backdrop-blur px-4 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] transition-transform ${showSticky ? 'translate-y-0' : 'translate-y-full'}`}>
