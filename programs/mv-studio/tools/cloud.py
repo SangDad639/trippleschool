@@ -28,7 +28,7 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-API = os.environ.get("MVSTUDIO_API", "https://backend-production-0eef4.up.railway.app").rstrip("/") + "/api/mvstudio"
+API = os.environ.get("MVSTUDIO_API", "https://be-production-0eef4.up.railway.app").rstrip("/") + "/api/mvstudio"
 ACCOUNT_FILE = ROOT / ".account.json"
 APP_VERSION_FILE = ROOT / "VERSION"
 PRO_DIR = ROOT / "pro"
