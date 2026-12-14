@@ -35,7 +35,9 @@ function DownloadButton({ source, className = '' }: { source: string; className?
 }
 
 /** ปุ่มซื้อที่รู้สถานะ — ทุกจุดในหน้าเปิดกล่องซื้อกล่องเดียวกัน (ยังไม่ล็อกอิน → ไปหน้าเข้าสู่ระบบก่อน) */
-function BuyButton({ source, className = '' }: { source: string; className?: string }) {
+const RED_BTN = 'min-h-12 h-auto whitespace-normal bg-gradient-to-r from-red-600 via-red-500 to-red-600 hover:opacity-90 text-white font-extrabold shadow-[0_0_30px_-4px_rgba(239,68,68,0.8)] ring-2 ring-red-400/60';
+
+function BuyButton({ source, className = '', red = false }: { source: string; className?: string; red?: boolean }) {
   const { state, price, openBuy } = useMvStudioPurchase();
   if (state === 'owned' || state === 'approved') {
     return (
@@ -47,7 +49,7 @@ function BuyButton({ source, className = '' }: { source: string; className?: str
   if (state === 'unavailable') return <Button disabled variant="outline" className={className}>ตัวเต็มเปิดขายเร็ว ๆ นี้</Button>;
   const resend = state === 'pending' || state === 'rejected';
   return (
-    <Button disabled={state === 'loading'} onClick={() => openBuy(source)} className={`${ORANGE_BTN} ${className}`}>
+    <Button disabled={state === 'loading'} onClick={() => openBuy(source)} className={`${red ? RED_BTN : ORANGE_BTN} ${className}`}>
       {resend ? <Upload className="h-4 w-4 mr-2 shrink-0" /> : <Crown className="h-4 w-4 mr-2 shrink-0" />}
       {resend ? 'ส่งสลิปใหม่' : `ปลดล็อกตัวเต็ม${price != null ? ` ${price.toLocaleString()} บาท` : ''}`}
     </Button>
@@ -147,7 +149,8 @@ function Landing() {
                   </li>
                 ))}
               </ul>
-              <div className="flex flex-col sm:flex-row gap-3 mb-4">
+              <div className="flex flex-col sm:flex-row sm:flex-wrap gap-3 mb-4">
+                <BuyButton source="hero" red className="px-7 text-lg" />
                 <DownloadButton source="hero" className="px-6 text-base" />
                 <Button variant="outline" onClick={() => scrollTo('compare')}
                   className="min-h-11 h-auto px-6 text-base border-white/30 bg-black/30 text-white hover:bg-white/10">
