@@ -67,6 +67,11 @@ function BuyStatusNote() {
   return null;
 }
 
+/** หัวข้อใหญ่ภาษาไทย: ตัดบรรทัดได้แค่ตรงช่องว่าง (กัน "ทั้ง/เรื่อง" หลุดคนละบรรทัดบนมือถือ) */
+const Words = ({ text }: { text: string }) => (
+  <>{text.split(' ').map((w, i) => <span key={i} className="inline-block whitespace-nowrap">{w}{' '}</span>)}</>
+);
+
 function Section({ id, eyebrow, title, children, className = '' }: { id?: string; eyebrow?: string; title: string; children: ReactNode; className?: string }) {
   return (
     <section id={id} className={`max-w-6xl mx-auto px-4 md:px-12 py-14 md:py-20 scroll-mt-20 ${className}`}>
@@ -122,16 +127,16 @@ function Landing() {
           <Link to="/programs" className="inline-flex items-center gap-1.5 text-sm text-gray-400 hover:text-white w-fit">
             <ArrowLeft className="h-4 w-4" /> กลับไปหน้า Program
           </Link>
-          <div className="my-auto max-w-xl pt-8">
+          <div className="my-auto max-w-3xl pt-8">
             <div className="flex items-center gap-3 mb-5">
               <img src="/programs/mv-studio-mark.svg" alt="" className="h-11 w-11" />
               <span className="text-xl font-bold text-white">MV Studio</span>
             </div>
-            <p className="text-[#ff9a1f] text-sm font-semibold mb-3">{HERO.eyebrow}</p>
-            <h1 className="text-4xl md:text-6xl font-extrabold text-white leading-[1.12] mb-5">
-              {HERO.title}<br /><span className="text-[#ff9a1f]">{HERO.titleAccent}</span>
+                        <h1 className="text-[34px] md:text-[54px] font-extrabold text-white leading-[1.15] mb-5">
+              <span className="block md:whitespace-nowrap"><Words text={HERO.title} /></span>
+              <span className="block md:whitespace-nowrap text-[#ff9a1f]"><Words text={HERO.titleAccent} /></span>
             </h1>
-            <p className="text-gray-200 text-base md:text-lg leading-relaxed mb-7">{HERO.sub}</p>
+            <p className="text-gray-200 text-base md:text-lg leading-relaxed mb-7 max-w-xl">{HERO.sub}</p>
             <div className="flex flex-col sm:flex-row gap-3 mb-4">
               <DownloadButton source="hero" className="px-6 text-base" />
               <Button variant="outline" onClick={() => scrollTo('compare')}
