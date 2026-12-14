@@ -38,7 +38,7 @@ function Band() {
     return (
       <div className={band} data-testid="program-footer-purchase">
         <p className="flex-1 text-sm text-yellow-200/90 text-center sm:text-left">
-          <Clock className="inline h-4 w-4 mr-1.5 text-[#FFB300]" />ส่งสลิปแล้ว รอแอดมินตรวจสอบ — อนุมัติแล้วเปิด MV Studio กด ↻ ตรวจสิทธิ์
+          <Clock className="inline h-4 w-4 mr-1.5 text-[#FFB300]" />ส่งสลิปแล้ว รอแอดมินตรวจสอบ — อนุมัติแล้วเปิด MV Studio กด “↻ ซื้อแล้ว? ตรวจสิทธิ์”
         </p>
         <Button size="sm" variant="outline" onClick={() => openBuy('band')} className="shrink-0 border-yellow-500/40 text-yellow-400 hover:bg-yellow-500/10">
           <Upload className="h-4 w-4 mr-1.5" />ส่งสลิปใหม่
