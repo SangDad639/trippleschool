@@ -248,14 +248,22 @@ const CoursePurchaseDialog = ({ open, onOpenChange, course, enrollment, title, a
                 </div>
               </div>
 
-              <p className="text-gray-400 text-sm">
-                โอนเงินจำนวน{' '}
+              {/* สรุปยอด — แจงทีละบรรทัด จบที่ยอดโอนตัวใหญ่ */}
+              <div className="rounded-lg border border-white/10 bg-gray-800/40 px-4 py-3 text-sm">
+                <div className="flex justify-between text-gray-300"><span>ราคาสินค้า</span><span>฿{baht(buyAmount)}</span></div>
                 {effectiveBuyAmount !== buyAmount && (
-                  <span className="line-through text-gray-500 mr-1">฿{buyAmount.toLocaleString()}</span>
+                  <div className="flex justify-between text-green-400"><span>ส่วนลดจากโค้ด</span><span>−฿{baht(Math.round((buyAmount - effectiveBuyAmount) * 100) / 100)}</span></div>
                 )}
-                <span className="text-purple-400 font-semibold">฿{baht(transferAmount)}</span>
-                {addVat && <span className="text-gray-500"> (฿{baht(effectiveBuyAmount)} + VAT {VAT_RATE}% ฿{baht(vatAmount)})</span>}
-                {' '}แล้วอัปโหลดสลิปการโอนเงิน{autoApprove ? ' — ระบบตรวจสลิปอัตโนมัติ ผ่านแล้วใช้ได้ทันที' : ' เพื่อให้แอดมินตรวจสอบ'}
+                {addVat && (
+                  <div className="flex justify-between text-gray-300"><span>VAT {VAT_RATE}%</span><span>+฿{baht(vatAmount)}</span></div>
+                )}
+                <div className="flex justify-between items-baseline border-t border-white/10 mt-2 pt-2">
+                  <span className="text-white font-semibold">ยอดที่ต้องโอน</span>
+                  <span className="text-2xl font-extrabold text-[#ffb300]">฿{baht(transferAmount)}</span>
+                </div>
+              </div>
+              <p className="text-gray-400 text-xs">
+                โอนยอดนี้ แล้วอัปโหลดสลิปด้านล่าง{autoApprove ? ' — ระบบตรวจสลิปอัตโนมัติ ผ่านแล้วใช้ได้ทันที' : ' เพื่อให้แอดมินตรวจสอบ'}
               </p>
               {storedPaid != null && !refCheck?.valid && enrollment?.refcode && (
                 <p className="text-green-400/80 text-xs">
