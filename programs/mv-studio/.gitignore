@@ -11,3 +11,4 @@ projects/
 AGENTS.md
 GEMINI.md
 CLAUDE.md
+tools/auth-config.json
