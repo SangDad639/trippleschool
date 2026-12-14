@@ -10,7 +10,7 @@ import {
   PROBLEMS, PROBLEMS_TITLE, REQUIREMENTS, RUNNING_COSTS, SOLUTION_HEAD, SOLUTION_NOTE, SOLUTIONS, STEPS, TRUST, YEARLY_PLAN,
 } from '@/components/mvstudio/mvStudioContent';
 import { track } from '@/lib/track';
-import { ArrowDown, ArrowLeft, Check, CheckCircle2, Clock, Crown, Download, Minus, ShieldCheck, Upload, X, XCircle } from 'lucide-react';
+import { ArrowLeft, Check, CheckCircle2, Clock, Crown, Download, Minus, ShieldCheck, Upload, X, XCircle } from 'lucide-react';
 
 // หน้าขาย MV Studio (/programs/mv-studio) — ปัญหา → ขยี้ → ทางแก้ → พิสูจน์ → ราคา
 // สีในหน้า = ส้มของ MV Studio · ม่วงของ Triple School ใช้แค่การ์ดสมาชิกรายปี · เนื้อหาทั้งหมดอยู่ใน mvStudioContent.ts
@@ -74,7 +74,7 @@ const Words = ({ text }: { text: string }) => (
 
 function Section({ id, eyebrow, title, children, className = '' }: { id?: string; eyebrow?: string; title: string; children: ReactNode; className?: string }) {
   return (
-    <section id={id} className={`max-w-6xl mx-auto px-4 py-14 md:py-20 scroll-mt-20 ${className}`}>
+    <section id={id} className={`max-w-6xl mx-auto px-4 py-9 md:py-12 scroll-mt-20 ${className}`}>
       {eyebrow && <p className="text-[#ff9a1f] text-sm font-semibold mb-2">{eyebrow}</p>}
       <h2 className="text-2xl md:text-4xl font-bold text-white mb-8 leading-tight">{title}</h2>
       {children}
@@ -117,34 +117,37 @@ function Landing() {
     <div className="min-h-screen bg-[#0b0b0b] text-foreground overflow-x-hidden">
       <PublicHeader />
 
-      {/* HERO — ปัญหาก่อน แล้วบอกทางแก้ในบรรทัดเดียว */}
+      {/* HERO — 2 คอลัมน์ในกรอบเดียวกับหัวเว็บ: ข้อความซ้าย ภาพขวา */}
       <section ref={heroRef} className="relative overflow-hidden">
-        <img src={MVS.hero} alt="" width={1920} height={1080} fetchPriority="high"
-          className="absolute inset-0 h-full w-full object-cover object-right" />
-        <div className="absolute inset-0 bg-gradient-to-r from-black via-black/85 to-black/10" />
-        <div className="absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-[#0b0b0b] to-transparent" />
-        <div className="relative max-w-6xl mx-auto px-4 pt-6 pb-16 md:pb-24 min-h-[600px] md:min-h-[660px] flex flex-col">
+        <img src={MVS.hero} alt="" aria-hidden width={1920} height={1080}
+          className="absolute inset-0 h-full w-full object-cover opacity-25 blur-2xl scale-110" />
+        <div className="absolute inset-0 bg-gradient-to-b from-black/60 via-[#0b0b0b]/70 to-[#0b0b0b]" />
+        <div className="relative max-w-6xl mx-auto px-4 pt-5 pb-10 md:pb-14">
           <Link to="/programs" className="inline-flex items-center gap-1.5 text-sm text-gray-400 hover:text-white w-fit">
             <ArrowLeft className="h-4 w-4" /> กลับไปหน้า Program
           </Link>
-          <div className="my-auto max-w-3xl pt-8">
-            <div className="flex items-center gap-3 mb-5">
-              <img src="/programs/mv-studio-mark.svg" alt="" className="h-11 w-11" />
-              <span className="text-xl font-bold text-white">MV Studio</span>
+          <div className="grid lg:grid-cols-[1.05fr_1fr] gap-8 lg:gap-10 items-center pt-6 md:pt-8">
+            <div className="min-w-0">
+              <div className="flex items-center gap-3 mb-4">
+                <img src="/programs/mv-studio-mark.svg" alt="" className="h-10 w-10" />
+                <span className="text-lg font-bold text-white">MV Studio</span>
+              </div>
+              <h1 className="text-[32px] md:text-[46px] font-extrabold text-white leading-[1.15] mb-4">
+                <span className="block"><Words text={HERO.title} /></span>
+                <span className="block text-[#ff9a1f]"><Words text={HERO.titleAccent} /></span>
+              </h1>
+              <p className="text-gray-200 text-base md:text-lg leading-relaxed mb-6"><Words text={HERO.sub} /></p>
+              <div className="flex flex-col sm:flex-row gap-3 mb-4">
+                <DownloadButton source="hero" className="px-6 text-base" />
+                <Button variant="outline" onClick={() => scrollTo('compare')}
+                  className="min-h-11 h-auto px-6 text-base border-white/30 bg-black/30 text-white hover:bg-white/10">
+                  ตัวฟรี vs ตัวเต็ม
+                </Button>
+              </div>
+              <p className="text-xs text-gray-400">{HERO.facts.join(' · ')}</p>
             </div>
-                        <h1 className="text-[34px] md:text-[54px] font-extrabold text-white leading-[1.15] mb-5">
-              <span className="block md:whitespace-nowrap"><Words text={HERO.title} /></span>
-              <span className="block text-[#ff9a1f]"><Words text={HERO.titleAccent} /></span>
-            </h1>
-            <p className="text-gray-200 text-base md:text-lg leading-relaxed mb-7 max-w-xl"><Words text={HERO.sub} /></p>
-            <div className="flex flex-col sm:flex-row gap-3 mb-4">
-              <DownloadButton source="hero" className="px-6 text-base" />
-              <Button variant="outline" onClick={() => scrollTo('compare')}
-                className="min-h-11 h-auto px-6 text-base border-white/30 bg-black/30 text-white hover:bg-white/10">
-                ตัวฟรี vs ตัวเต็ม
-              </Button>
-            </div>
-            <p className="text-xs text-gray-400">{HERO.facts.join(' · ')}</p>
+            <img src={MVS.hero} alt="ตัวอย่างภาพจาก MV ที่ทำด้วย MV Studio" width={1920} height={1080} fetchPriority="high"
+              className="w-full aspect-video object-cover object-right rounded-2xl border border-white/10 shadow-[0_0_60px_-10px_rgba(255,154,31,0.45)]" />
           </div>
         </div>
       </section>
@@ -172,7 +175,6 @@ function Landing() {
           ))}
         </div>
         <p className="text-[11px] text-gray-500 mt-2">{OLD_WAYS_SOURCE}</p>
-        <div className="flex justify-center mt-10"><ArrowDown className="h-7 w-7 text-[#ff9a1f] animate-bounce motion-reduce:animate-none" /></div>
       </Section>
 
       {/* ทางแก้ — ผู้กำกับ AI ของคุณ: 4 ขั้นต่อกัน (ป้าย "ตัวเต็ม" ตรงฟีเจอร์ตัวเต็ม) */}
@@ -250,7 +252,7 @@ function Landing() {
       </Section>
 
       {/* ราคา */}
-      <section id="pricing" ref={pricingRef} className="max-w-6xl mx-auto px-4 py-14 md:py-20 scroll-mt-20">
+      <section id="pricing" ref={pricingRef} className="max-w-6xl mx-auto px-4 py-9 md:py-12 scroll-mt-20">
         <p className="text-[#ff9a1f] text-sm font-semibold mb-2">ราคา</p>
         <h2 className="text-2xl md:text-4xl font-bold text-white mb-8">ลองฟรีก่อน ถูกใจค่อยปลดล็อก</h2>
         <div className="grid md:grid-cols-3 gap-5 items-stretch">
