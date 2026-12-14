@@ -13,9 +13,21 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 OUT = ROOT / "build"
+ENV_FILE = ROOT / ".env.publish"  # S3_* lines copied from Railway (service be → Variables); gitignored
+
+
+def load_env_file():
+    """Read KEY=VALUE lines from .env.publish into the environment (values never printed)."""
+    if not ENV_FILE.exists():
+        return
+    for line in ENV_FILE.read_text(encoding="utf-8-sig").splitlines():
+        key, sep, value = line.strip().partition("=")
+        if sep and key and not key.startswith("#"):
+            os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
 
 
 def main():
+    load_env_file()
     go = "--go" in sys.argv
     plan = []
     for channel in ("app", "pro"):
