@@ -29,6 +29,7 @@ const {
   takeVerifySlot,
   tryAutoApproveCourseSlip,
   VERIFY_MAX_PER_WINDOW,
+  withVat,
 } = await import('../../services/courseSlipAutoApprove.js');
 
 const HASH = bcrypt.hashSync('442285', 4);
@@ -573,6 +574,23 @@ test('tryAutoApproveCourseSlip: สลิปดี → จด transRef + approve
   assert.deepEqual(p.calls, ['BEGIN', 'INSERT INTO verified_slips', 'UPDATE course_enrollments SET', 'COMMIT']);
   assert.deepEqual(p.params[1], ['TX-1', 42, 'course_9', 990]);
   assert.equal(p.releasedCount(), 1);
+});
+
+test('withVat: 990 → 1059.3 (ปัดสตางค์)', () => {
+  assert.equal(withVat(990), 1059.3);
+  assert.equal(withVat(891), 953.37);
+});
+
+test('tryAutoApproveCourseSlip: โปรแกรม (content_type program) ต้องโอนรวม VAT 7%', async () => {
+  const program = { ...COURSE_ON, content_type: 'program' };
+  const short = await tryAutoApproveCourseSlip(fakePool().pool, { enrollment: ENROLLMENT, course: program, slip: IMAGE },
+    { verify: verifyWith(slip({ amountInSlip: 990 })).verify, now: () => NOW, expectedAccounts: ACCOUNTS });
+  assert.deepEqual(short, { approved: false, reason: 'INVALID_AMOUNT' });
+  const p = fakePool();
+  const ok = await tryAutoApproveCourseSlip(p.pool, { enrollment: ENROLLMENT, course: program, slip: IMAGE },
+    { verify: verifyWith(slip({ amountInSlip: 1059.3 })).verify, now: () => NOW, expectedAccounts: ACCOUNTS });
+  assert.equal(ok.approved, true);
+  assert.deepEqual(p.params[1], ['TX-1', 42, 'course_9', 1059.3]);
 });
 
 test('tryAutoApproveCourseSlip: transRef เคยใช้แล้ว (UNIQUE ชน) → pending ไม่อนุมัติ', async () => {

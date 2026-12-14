@@ -113,6 +113,7 @@ export function MvStudioPurchaseProvider({ children }: { children: ReactNode }) 
           }}
           enrollment={product.enrollment}
           autoApprove={product.autoApprove}
+          addVat
           onSubmitted={handlePurchased}
         />
       )}

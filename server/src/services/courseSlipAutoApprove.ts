@@ -3,7 +3,8 @@
 //   กติกาเดียวกับสมาชิก (routes/subscription.ts POST /v2/verify-and-approve):
 //     - Thunder อ่านสลิปได้ และไม่ใช่สลิปซ้ำ (isDuplicate)
 //     - บัญชีผู้รับตรงกับ PAYMENT_BANK_ACCOUNT (คั่นด้วย , ได้หลายบัญชี · เทียบเฉพาะเลขบัญชี)
-//     - ยอดในสลิป ≥ ยอดที่ต้องจ่ายจริง (paid_amount หลังส่วนลดโค้ด) — โอนเกินไม่เป็นไร โอนขาดไม่ผ่าน
+//     - ยอดในสลิป ≥ ยอดที่ต้องจ่ายจริง (paid_amount หลังส่วนลดโค้ด · โปรแกรม content_type 'program' บวก VAT 7%)
+//       — paid_amount เก็บราคาก่อน VAT เสมอ (ฐานค่าคอม) · โอนเกินไม่เป็นไร โอนขาดไม่ผ่าน
 //     - สลิปอายุไม่เกิน 24 ชม.
 //     - transRef ไม่เคยถูกใช้ (ตาราง verified_slips UNIQUE(trans_ref) — ใช้ร่วมกับสมาชิก สลิปใบเดียวใช้ได้ครั้งเดียวทั้งระบบ)
 //   ผ่านครบ → course_enrollments เป็น approved ทันที (approved_by = NULL = ระบบอนุมัติ) แล้ว route เรียก
@@ -21,6 +22,18 @@ export const SLIP_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 /** กันเผาโควตา Thunder: ต่อบัญชี 10 ครั้ง / 10 นาที (เท่าสมาชิก) — เกินแล้วไม่ตรวจ แค่รอแอดมิน */
 export const VERIFY_WINDOW_MS = 10 * 60 * 1000;
 export const VERIFY_MAX_PER_WINDOW = 10;
+/** VAT ที่บวกตอนจ่าย — เฉพาะสินค้าประเภทโปรแกรม (ราคาที่ตั้งไว้เป็นราคาก่อน VAT) · เท่ากับ src/lib/pricing.ts */
+export const VAT_RATE = 7;
+
+/** ราคานี้ต้องบวก VAT ตอนจ่ายไหม — โปรแกรม (content_type 'program') ใช่ · คอร์สเดิมไม่ใช่ */
+export function chargesVat(course: { content_type?: string | null }): boolean {
+  return course.content_type === 'program';
+}
+
+/** ยอดรวม VAT ปัดเป็นสตางค์ — 990 → 1059.3 */
+export function withVat(amount: number, rate = VAT_RATE): number {
+  return Math.round(amount * (100 + rate)) / 100;
+}
 
 export interface TxClient {
   query(text: string, values?: unknown[]): Promise<{ rows: any[]; rowCount?: number | null }>;
@@ -143,13 +156,14 @@ export async function tryAutoApproveCourseSlip(
   pool: TxPool,
   args: {
     enrollment: PendingEnrollment;
-    course: { auto_approve_slip?: boolean | null; is_free?: boolean | null };
+    course: { auto_approve_slip?: boolean | null; is_free?: boolean | null; content_type?: string | null };
     slip?: { buffer: Buffer; mimetype: string } | null;
   },
   deps: AutoApproveDeps
 ): Promise<AutoApproveResult> {
   const { enrollment, course, slip } = args;
-  const expectedAmount = Number(enrollment.paid_amount);
+  const paid = Number(enrollment.paid_amount);
+  const expectedAmount = chargesVat(course) ? withVat(paid) : paid;
   if (!shouldTryAutoApprove({
     autoApproveSlip: course.auto_approve_slip,
     isFree: course.is_free,
