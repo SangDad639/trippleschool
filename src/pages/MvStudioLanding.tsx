@@ -7,7 +7,7 @@ import { getProgram } from '@/components/programs/programsData';
 import { MvStudioPurchaseProvider, useMvStudioPurchase } from '@/components/mvstudio/MvStudioPurchaseProvider';
 import {
   COMPARE, DEMO_CAPTION, DISCLAIMER, FAQ, FINAL, FREE_PLAN, FULL_PLAN, GALLERY, HERO, MVS, OLD_WAYS, OLD_WAYS_SOURCE,
-  HIGHLIGHTS, PROBLEMS, PROBLEMS_TITLE, REQUIREMENTS, RUNNING_COSTS, SOLUTION_HEAD, SOLUTION_NOTE, SOLUTIONS, STEPS, YEARLY_PLAN,
+  CLICK_LINE, HIGHLIGHTS, PROBLEMS, PROBLEMS_TITLE, REQUIREMENTS, RUNNING_COSTS, SOLUTION_HEAD, SOLUTION_NOTE, SOLUTIONS, STEPS, YEARLY_PLAN,
 } from '@/components/mvstudio/mvStudioContent';
 import { track } from '@/lib/track';
 import { ArrowLeft, Check, CheckCircle2, Clock, Crown, Download, Minus, Upload, X, XCircle } from 'lucide-react';
@@ -136,6 +136,9 @@ function Landing() {
                 <span className="block"><Words text={HERO.title} /></span>
                 <span className="block text-[#ff9a1f]"><Words text={HERO.titleAccent} /></span>
               </h1>
+              <p className="inline-block rounded-xl bg-white text-black font-extrabold text-xl md:text-3xl px-4 py-2 mb-5 -rotate-1 shadow-[0_0_30px_-5px_rgba(255,154,31,0.6)]">
+                👆 <Words text={CLICK_LINE} />
+              </p>
               <p className="text-gray-200 text-base md:text-lg leading-relaxed mb-5"><Words text={HERO.sub} /></p>
               <ul className="flex flex-wrap gap-2 mb-6">
                 {HIGHLIGHTS.map((h) => (
