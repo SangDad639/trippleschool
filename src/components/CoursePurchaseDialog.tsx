@@ -52,6 +52,8 @@ interface Props {
   enrollment: PurchaseEnrollment | null;
   /** หัวกล่อง (ค่าเริ่มต้น: ซื้อคอร์สนี้ / ลงทะเบียนเรียนฟรี) */
   title?: string;
+  /** คอร์ส/สินค้านี้เปิดตรวจสลิปอัตโนมัติ (080) — เปลี่ยนข้อความใต้ยอดโอนให้ตรงความจริง */
+  autoApprove?: boolean;
   onSubmitted: (result: PurchaseResult) => void | Promise<void>;
 }
 
@@ -61,7 +63,7 @@ const refReasonText = (reason?: string) =>
     : reason === 'CODE_INACTIVE' ? 'โค้ดนี้ปิดใช้งานแล้ว'
     : 'ไม่พบโค้ดนี้';
 
-const CoursePurchaseDialog = ({ open, onOpenChange, course, enrollment, title, onSubmitted }: Props) => {
+const CoursePurchaseDialog = ({ open, onOpenChange, course, enrollment, title, autoApprove, onSubmitted }: Props) => {
   const [slipFile, setSlipFile] = useState<File | null>(null);
   const [slipPreview, setSlipPreview] = useState<string>('');
   const [submitting, setSubmitting] = useState(false);
@@ -244,7 +246,7 @@ const CoursePurchaseDialog = ({ open, onOpenChange, course, enrollment, title, o
                 {effectiveBuyAmount !== buyAmount && (
                   <span className="line-through text-gray-500 mr-1">฿{buyAmount.toLocaleString()}</span>
                 )}
-                <span className="text-purple-400 font-semibold">฿{effectiveBuyAmount.toLocaleString()}</span> แล้วอัปโหลดสลิปการโอนเงินเพื่อให้แอดมินตรวจสอบ
+                <span className="text-purple-400 font-semibold">฿{effectiveBuyAmount.toLocaleString()}</span> แล้วอัปโหลดสลิปการโอนเงิน{autoApprove ? ' — ระบบตรวจสลิปอัตโนมัติ ผ่านแล้วใช้ได้ทันที' : ' เพื่อให้แอดมินตรวจสอบ'}
               </p>
               {storedPaid != null && !refCheck?.valid && enrollment?.refcode && (
                 <p className="text-green-400/80 text-xs">

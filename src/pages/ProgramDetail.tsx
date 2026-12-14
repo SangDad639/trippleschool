@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import ProgramVideoSection from '@/components/programs/ProgramVideoSection';
 import MvStudioPurchaseCard from '@/components/programs/MvStudioPurchaseCard';
+import MvStudioLanding from '@/pages/MvStudioLanding';
 import { getProgram, isDirectFileUrl } from '@/components/programs/programsData';
 import { useAuth } from '@/contexts/AuthContext';
 import { Crown, Gift, ArrowRight, ArrowLeft, CheckCircle2, Download, Pencil, Cpu, ListChecks, Info } from 'lucide-react';
@@ -20,6 +21,9 @@ const ProgramDetail = () => {
   useEffect(() => {
     window.scrollTo(0, 0);
   }, [slug]);
+
+  // MV Studio ขายตัวเต็ม → ใช้หน้าขายของตัวเอง (pages/MvStudioLanding.tsx) แทนแม่แบบโปรแกรมแจกฟรี
+  if (slug === 'mv-studio') return <MvStudioLanding />;
 
   if (!program) {
     return (

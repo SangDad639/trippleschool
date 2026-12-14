@@ -68,11 +68,49 @@ function courseOgTags(apiBase: string) {
   const esc = (s: string) =>
     String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
+  const siteUrl = process.env.VITE_SITE_URL || 'https://www.triple-school.com';
+
+  /** ส่ง dist/index.html ที่ถอด og: กลางออกแล้วแทรกชุดของหน้านี้ */
+  async function sendWithOg(res: import('http').ServerResponse, url: string, og: { title: string; description: string; image: string }) {
+    const fs = await import('node:fs/promises');
+    const pathMod = await import('node:path');
+    const raw = await fs.readFile(pathMod.resolve(__dirname, 'dist/index.html'), 'utf8');
+    // ถอด og:/twitter: ค่ากลางใน index.html ออกก่อน — ถ้าปล่อยไว้จะมีสองชุด
+    // แล้ว crawler ส่วนใหญ่หยิบ "ตัวแรก" ไปใช้ = ได้การ์ดกลางแทนการ์ดของหน้านี้
+    const html = raw.replace(/[ \t]*<meta\s+(?:property="og:[^"]*"|name="twitter:[^"]*")[^>]*>\s*\n?/gi, '');
+    const tags = [
+      `<meta property="og:type" content="website">`,
+      `<meta property="og:site_name" content="Triple School">`,
+      `<meta property="og:title" content="${esc(og.title)}">`,
+      `<meta property="og:description" content="${esc(og.description).slice(0, 200)}">`,
+      `<meta property="og:image" content="${og.image}">`,
+      `<meta property="og:url" content="${esc(`${siteUrl}${url}`)}">`,
+      `<meta name="twitter:card" content="summary_large_image">`,
+      `<meta name="twitter:title" content="${esc(og.title)}">`,
+      `<meta name="twitter:image" content="${og.image}">`,
+    ].join('\n    ');
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.end(html.replace('</head>', `  ${tags}\n  </head>`).replace(/<title>[^<]*<\/title>/, `<title>${esc(og.title)} | Triple School</title>`));
+  }
+
   return {
     name: 'course-og-tags',
     configurePreviewServer(server: PreviewServer) {
       server.middlewares.use(async (req, res, next) => {
         const url = (req.url || '').split('?')[0];
+        // หน้าขาย MV Studio — การ์ดแชร์ตายตัว ไม่ต้องถาม API (ภาพปกมีชื่อโปรแกรม)
+        if (req.method === 'GET' && /^\/programs\/mv-studio\/?$/.test(url)) {
+          try {
+            return await sendWithOg(res, url, {
+              title: 'MV Studio — ทำมิวสิกวิดีโอทั้งเรื่องด้วย AI',
+              description: 'AI แต่งเพลง สร้างนักแสดงหน้าเดิมทุกช็อต ถ่ายฉากทีละท่อน ตัดต่อใส่ซับให้ครบ · ดาวน์โหลดแอปฟรี ลองทำ MV แรกได้เลย',
+              image: `${siteUrl}/programs/mv-studio-cover.jpg`,
+            });
+          } catch {
+            return next();
+          }
+        }
         // รองรับ 4 ทรง: ลิงก์คอร์ส (/courses/:ref) · ลิงก์วิดีโอเต็ม (/app/courses/:ref/learn/:id)
         // · /app/courses/{ref} · ลิงก์สั้นแบบ bitly ที่ root (/{รหัส 6 ตัว} — จำกัดรูปแบบรหัส
         // แน่นๆ กันไปดัก path จริงอย่าง /update ที่บังเอิญหน้าตาเหมือนรหัส)
@@ -105,30 +143,11 @@ function courseOgTags(apiBase: string) {
           const ogImage = lessonId
             ? `${apiBase}/api/courses/lessons/${lessonId}/thumb`
             : `${apiBase}/api/courses/${c.id}/cover?v=hero`;
-          const fs = await import('node:fs/promises');
-          const pathMod = await import('node:path');
-          const raw = await fs.readFile(pathMod.resolve(__dirname, 'dist/index.html'), 'utf8');
-          // ถอด og:/twitter: ค่ากลางใน index.html ออกก่อน — ถ้าปล่อยไว้จะมีสองชุด
-          // แล้ว crawler ส่วนใหญ่หยิบ "ตัวแรก" ไปใช้ = ได้การ์ดกลางแทนการ์ดคอร์ส
-          const html = raw.replace(
-            /[ \t]*<meta\s+(?:property="og:[^"]*"|name="twitter:[^"]*")[^>]*>\s*\n?/gi,
-            ''
-          );
-          const pageUrl = `${process.env.VITE_SITE_URL || 'https://www.triple-school.com'}${url}`;
-          const tags = [
-            `<meta property="og:type" content="website">`,
-            `<meta property="og:site_name" content="Triple School">`,
-            `<meta property="og:title" content="${esc(c.name)}">`,
-            `<meta property="og:description" content="${esc(c.short_description || c.description || '').slice(0, 200)}">`,
-            `<meta property="og:image" content="${ogImage}">`,
-            `<meta property="og:url" content="${esc(pageUrl)}">`,
-            `<meta name="twitter:card" content="summary_large_image">`,
-            `<meta name="twitter:title" content="${esc(c.name)}">`,
-            `<meta name="twitter:image" content="${ogImage}">`,
-          ].join('\n    ');
-          res.setHeader('Content-Type', 'text/html; charset=utf-8');
-          res.setHeader('Cache-Control', 'no-cache');
-          res.end(html.replace('</head>', `  ${tags}\n  </head>`).replace(/<title>[^<]*<\/title>/, `<title>${esc(c.name)} | Triple School</title>`));
+          await sendWithOg(res, url, {
+            title: c.name,
+            description: c.short_description || c.description || '',
+            image: ogImage,
+          });
         } catch {
           next();
         }

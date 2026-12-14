@@ -1269,6 +1269,7 @@ const CourseDetail = () => {
         onOpenChange={setBuyDialogOpen}
         course={course}
         enrollment={enrollment}
+        autoApprove={(course as { auto_approve_slip?: boolean }).auto_approve_slip === true}
         onSubmitted={handlePurchased}
       />
 

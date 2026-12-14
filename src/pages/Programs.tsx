@@ -24,7 +24,7 @@ const Programs = () => {
           </p>
         </div>
         <Badge className="self-start sm:self-auto bg-[#FFB300]/15 text-[#FFB300] border border-[#FFB300]/30 shrink-0">
-          <Crown className="h-3.5 w-3.5 mr-1" /> สิทธิพิเศษสมาชิกรายเดือน / รายปี
+          <Crown className="h-3.5 w-3.5 mr-1" /> สมาชิกได้สิทธิ์พิเศษ · บางโปรแกรมแจกฟรี
         </Badge>
       </div>
 
