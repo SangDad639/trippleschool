@@ -372,7 +372,7 @@ export const PROGRAMS: Program[] = [
     // ซื้อตัวเต็มได้ในหน้านี้เลย (สินค้า = คอร์สชนิด 'program' ที่ไม่โผล่ในแคตตาล็อก · migration 081)
     footer: 'purchase',
     logo: '/programs/mv-studio-mark.svg',
-    thumbnail: '/programs/mv-studio-cover.png',
+    thumbnail: '/programs/mv-studio-cover.jpg',
     // คลิปคู่มือจัดการที่ /admin/programs — env var นี้เป็นแค่ลิงก์สำรอง
     videoUrl: import.meta.env.VITE_MVSTUDIO_VIDEO_URL || '',
     screenshots: [
