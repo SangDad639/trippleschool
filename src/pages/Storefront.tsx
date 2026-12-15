@@ -7,7 +7,7 @@ import HeroBillboard from '@/components/browse/HeroBillboard';
 import NetflixRow from '@/components/browse/NetflixRow';
 import NetflixCard from '@/components/browse/NetflixCard';
 import FeaturedRow from '@/components/browse/FeaturedRow';
-import ProgramPromoBanner from '@/components/browse/ProgramPromoBanner';
+import ProgramBillboard, { PROGRAM_BILLBOARD } from '@/components/browse/ProgramBillboard';
 import type { BrowseCourse } from '@/components/browse/browseRows';
 import { Badge } from '@/components/ui/badge';
 import { ChevronRight, Loader2 } from 'lucide-react';
@@ -84,6 +84,11 @@ const Storefront = () => {
       .sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime())[0] ||
     launched[0] ||
     null;
+  // อะไรใหม่สุดได้ billboard: โปรแกรม (MV Studio) ชนะเมื่อเปิดขายหลังคอร์สล่าสุด — แอดมินปักหมุดคอร์สไว้ = คอร์สชนะ
+  const showProgramBillboard =
+    !launched.some((c) => c.is_billboard) &&
+    new Date(PROGRAM_BILLBOARD.launchedAt).getTime() > new Date(billboard?.created_at || 0).getTime();
+  const hasBillboard = showProgramBillboard || !!billboard;
   // หน้า Home เหลือ 2 หมวดใหญ่ — หมวดย่อยอื่นๆ (Tip/ยอดนิยม/ตามระดับ) ดูได้ที่ /courses
   // "มาใหม่ล่าสุด" เอาคอร์สล่าสุด 5 ตัวเสมอ (ไม่จำกัดอายุ 30 วันแบบเดิม — กันหมวด
   // หายทั้งแถวช่วงไม่มีคอร์สใหม่) และไม่นับ Tip ให้ตรงกับหน้า /courses ที่ปุ่มพาไป
@@ -163,10 +168,10 @@ const Storefront = () => {
       <PublicHeader overlay search={{ query: searchQuery, onChange: setSearchQuery }} />
 
       <div key="browse" className="animate-in fade-in duration-300">
-      {billboard && <HeroBillboard course={billboard} />}
+      {showProgramBillboard ? <ProgramBillboard /> : billboard && <HeroBillboard course={billboard} />}
 
       {/* Rails overlap the billboard's bottom fade, Netflix-style */}
-      <div className={billboard ? 'relative z-10 -mt-12' : 'pt-20'}>
+      <div className={hasBillboard ? 'relative z-10 -mt-12' : 'pt-20'}>
         {continueItems.length > 0 && (
           <NetflixRow title="เรียนต่อของฉัน">
             {continueItems.map((item) => (
@@ -191,9 +196,6 @@ const Storefront = () => {
             ))}
           </NetflixRow>
         )}
-
-        {/* แบนเนอร์โปรแกรม (MV Studio) — ก่อนหมวดคอร์ส ให้เห็นทันทีที่เลื่อนลง */}
-        <ProgramPromoBanner />
 
         {/* หมวด 1: มาใหม่ล่าสุด — mosaic ใบใหม่สุดเป็นการ์ดใหญ่ซ้าย ที่เหลือกริดเล็กขวา
             ปกใช้กติกาพิเศษเฉพาะบล็อกนี้ (coverPick="lesson"): ภาพบทล่าสุด (ปกบท → YouTube) → ปกตั้งเอง → ปกสำรอง
