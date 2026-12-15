@@ -7,6 +7,7 @@ import HeroBillboard from '@/components/browse/HeroBillboard';
 import NetflixRow from '@/components/browse/NetflixRow';
 import NetflixCard from '@/components/browse/NetflixCard';
 import FeaturedRow from '@/components/browse/FeaturedRow';
+import ProgramPromoBanner from '@/components/browse/ProgramPromoBanner';
 import type { BrowseCourse } from '@/components/browse/browseRows';
 import { Badge } from '@/components/ui/badge';
 import { ChevronRight, Loader2 } from 'lucide-react';
@@ -190,6 +191,9 @@ const Storefront = () => {
             ))}
           </NetflixRow>
         )}
+
+        {/* แบนเนอร์โปรแกรม (MV Studio) — ก่อนหมวดคอร์ส ให้เห็นทันทีที่เลื่อนลง */}
+        <ProgramPromoBanner />
 
         {/* หมวด 1: มาใหม่ล่าสุด — mosaic ใบใหม่สุดเป็นการ์ดใหญ่ซ้าย ที่เหลือกริดเล็กขวา
             ปกใช้กติกาพิเศษเฉพาะบล็อกนี้ (coverPick="lesson"): ภาพบทล่าสุด (ปกบท → YouTube) → ปกตั้งเอง → ปกสำรอง
