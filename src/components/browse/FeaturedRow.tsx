@@ -10,6 +10,8 @@ interface FeaturedRowProps {
   action?: ReactNode;
   /** ส่งต่อให้การ์ดทุกใบ: 'lesson' = ภาพของบทล่าสุด (ปกบท → YouTube) มาก่อนปกตั้งเอง (Mosaic หน้า Home เท่านั้น) · ไม่ส่ง = กติกาเดิม */
   coverPick?: 'lesson';
+  /** การ์ดใบใหญ่ที่ไม่ใช่คอร์ส (เช่น โปรแกรมใหม่) — มี = ใบนี้กิน hero cell แล้วคอร์สเรียงใบเล็กทั้งหมด */
+  lead?: ReactNode;
 }
 
 /**
@@ -18,8 +20,8 @@ interface FeaturedRowProps {
  * remaining columns — the small cards' aspect ratio defines the row heights and
  * the hero cell stretches to match (NetflixCard fill).
  */
-const FeaturedRow = ({ title, courses, onOpen, action, coverPick }: FeaturedRowProps) => {
-  if (courses.length === 0) return null;
+const FeaturedRow = ({ title, courses, onOpen, action, coverPick, lead }: FeaturedRowProps) => {
+  if (courses.length === 0 && !lead) return null;
   return (
     <section className="mb-7 px-4 md:px-12">
       <div className="flex items-center justify-between gap-3 mb-2">
@@ -31,8 +33,9 @@ const FeaturedRow = ({ title, courses, onOpen, action, coverPick }: FeaturedRowP
           มือถือ (2 คอลัมน์): hero กินเต็มแถวบน — จำนวนใบเล็กที่เป็นเลขคู่ (เช่น 4)
           จะเรียง 2×2 พอดีไม่มีใบโดดแถวสุดท้าย */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 md:gap-3">
+        {lead && <div className="col-span-2 lg:row-span-2">{lead}</div>}
         {courses.map((course, i) => {
-          const isHero = i === 0 && courses.length > 1;
+          const isHero = !lead && i === 0 && courses.length > 1;
           return (
             <div key={course.id} className={isHero ? 'col-span-2 lg:row-span-2' : ''}>
               <NetflixCard

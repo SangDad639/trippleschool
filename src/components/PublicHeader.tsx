@@ -17,11 +17,11 @@ import { GraduationCap, User as UserIcon, Shield, LogOut, ChevronDown, Menu, Cro
 
 const NAV_ITEMS = [
   { to: '/', label: 'Home' },
+  { to: '/programs', label: 'Program' },
   { to: '/tips', label: 'Tip' },
   { to: '/courses', label: 'Course' },
   { to: '/content', label: 'Content' },
   { to: '/ebooks', label: 'Ebook' },
-  { to: '/programs', label: 'Program' },
   { to: '/pricing', label: 'Pricing' },
 ];
 
@@ -182,7 +182,7 @@ const PublicHeader = ({ overlay = false, search }: PublicHeaderProps = {}) => {
           </Link>
 
           {/* Desktop nav — Netflix-style: active item white + bold.
-              7 ลิงก์ (Home/Tip/Course/Content/Ebook/Program/Pricing) + ชิป/ปุ่มฝั่งขวา
+              7 ลิงก์ (Home/Program/Tip/Course/Content/Ebook/Pricing) + ชิป/ปุ่มฝั่งขวา
               เบียดกันเกินไปถ้าโชว์ตั้งแต่ md (768) จึงเลื่อนไปโชว์เต็มที่ lg (1024) ขึ้นไป
               และลดระยะห่าง/ขนาดตัวอักษรลงหนึ่งขั้นจากเดิม กันล้นชนชิป "เหลือ N วัน" ฝั่งขวา
               Tip/Course มีเมนูย่อยตอน hover: ลิสต์ทุกตัวด้วยชื่อย่อ (tag) */}
