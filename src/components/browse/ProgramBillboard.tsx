@@ -72,3 +72,26 @@ const ProgramBillboard = () => {
 };
 
 export default ProgramBillboard;
+
+/** การ์ดใบใหญ่ในแถว "มาใหม่ล่าสุด" (mosaic hero cell) — ใช้คู่กับ billboard เมื่อโปรแกรมใหม่สุด */
+export const ProgramNewestTile = () => {
+  const navigate = useNavigate();
+  return (
+    <button
+      type="button"
+      onClick={() => { track('mvs_home_newest_click'); navigate(PROGRAM_BILLBOARD.url); }}
+      className="aspect-video lg:aspect-auto lg:h-full lg:min-h-[200px] w-full dark-stage relative block rounded-md overflow-hidden bg-gray-800 text-left group/card transition-transform duration-300 hover:scale-105 hover:z-10 hover:shadow-2xl hover:shadow-black/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#ff9a1f]"
+    >
+      <img src="/programs/mv-studio-card.jpg" alt="MV Studio" loading="lazy" className="absolute inset-0 h-full w-full object-cover" />
+      <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/20 to-transparent" />
+      <div className="absolute left-2 top-2 flex flex-col gap-1">
+        <Badge className="w-fit bg-red-600 text-white text-[10px] px-1.5 py-0.5">ใหม่</Badge>
+        <Badge className="w-fit bg-[#ff9a1f] text-black text-[10px] px-1.5 py-0.5">โปรแกรม</Badge>
+      </div>
+      <div className="absolute inset-x-0 bottom-0 p-3">
+        <p className="text-white text-sm md:text-base font-bold">MV Studio : โปรแกรมทำ MV ด้วย AI</p>
+        <p className="text-gray-300 text-xs">กดไม่ถึง 10 คลิก ได้ MV เต็มเพลง · ดาวน์โหลดฟรี</p>
+      </div>
+    </button>
+  );
+};

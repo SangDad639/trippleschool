@@ -36,7 +36,8 @@ const Programs = () => {
 
         {/* Program cards */}
         <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
-          {PROGRAMS.map((program) => (
+          {/* PROGRAMS เรียงตามวันออก (เก่า → ใหม่) — หน้านี้โชว์ใหม่สุดก่อน */}
+          {[...PROGRAMS].reverse().map((program) => (
             <ProgramCard key={program.slug} program={program} />
           ))}
         </div>

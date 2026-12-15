@@ -7,7 +7,7 @@ import HeroBillboard from '@/components/browse/HeroBillboard';
 import NetflixRow from '@/components/browse/NetflixRow';
 import NetflixCard from '@/components/browse/NetflixCard';
 import FeaturedRow from '@/components/browse/FeaturedRow';
-import ProgramBillboard, { PROGRAM_BILLBOARD } from '@/components/browse/ProgramBillboard';
+import ProgramBillboard, { PROGRAM_BILLBOARD, ProgramNewestTile } from '@/components/browse/ProgramBillboard';
 import type { BrowseCourse } from '@/components/browse/browseRows';
 import { Badge } from '@/components/ui/badge';
 import { ChevronRight, Loader2 } from 'lucide-react';
@@ -204,7 +204,8 @@ const Storefront = () => {
         <FeaturedRow
           title="มาใหม่ล่าสุด"
           action={seeAllButton}
-          courses={newest5}
+          courses={showProgramBillboard ? newest5.slice(0, 4) : newest5}
+          lead={showProgramBillboard ? <ProgramNewestTile /> : undefined}
           coverPick="lesson"
           onOpen={(course) => navigate(`/courses/${course.slug}?ep=latest`)}
         />
