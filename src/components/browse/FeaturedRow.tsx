@@ -23,7 +23,7 @@ interface FeaturedRowProps {
 const FeaturedRow = ({ title, courses, onOpen, action, coverPick, lead }: FeaturedRowProps) => {
   if (courses.length === 0 && !lead) return null;
   return (
-    <section className="mb-7 px-4 md:px-12">
+    <section className="mb-7 px-4 md:px-12 xl:px-36">
       <div className="flex items-center justify-between gap-3 mb-2">
         <h2 className="text-white text-base md:text-lg font-semibold">{title}</h2>
         {action}

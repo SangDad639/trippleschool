@@ -135,7 +135,7 @@ const Storefront = () => {
     return (
       <div className="min-h-screen bg-background text-foreground overflow-x-clip">
         <PublicHeader overlay search={{ query: searchQuery, onChange: setSearchQuery }} />
-        <div key="results" className="pt-24 px-4 md:px-12 pb-16 animate-in fade-in slide-in-from-bottom-2 duration-300">
+        <div key="results" className="pt-24 px-4 md:px-12 xl:px-36 pb-16 animate-in fade-in slide-in-from-bottom-2 duration-300">
           <p className="text-gray-400 text-sm mb-4">
             ผลการค้นหา "{searchQuery.trim()}" — {searchResults.length} รายการ
           </p>
@@ -229,7 +229,7 @@ const Storefront = () => {
         )}
       </div>
 
-      <footer className="px-4 md:px-12 py-10 text-center text-gray-500 text-xs">
+      <footer className="px-4 md:px-12 xl:px-36 py-10 text-center text-gray-500 text-xs">
         Triple School — คอร์สเรียนออนไลน์
       </footer>
       </div>
