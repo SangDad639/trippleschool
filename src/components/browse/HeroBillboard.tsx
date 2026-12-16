@@ -41,7 +41,7 @@ const HeroBillboard = ({ course }: { course: BrowseCourse }) => {
       <div className="absolute inset-0 bg-gradient-to-r from-background via-background/60 to-transparent" />
       <div className="absolute inset-0 bg-gradient-to-t from-background via-transparent to-black/30" />
 
-      <div className="absolute inset-x-0 bottom-0 px-4 md:px-12 pb-14 max-w-3xl">
+      <div className="absolute inset-x-0 bottom-0 px-4 md:px-12 xl:px-36 pb-14 max-w-3xl xl:max-w-[57rem]">
         <Badge className="bg-purple-600 text-white text-xs mb-3">คอร์สแนะนำ</Badge>
         {/* ชื่อแบบ "English (คำแปลไทย)" แยกเป็นหัวใหญ่ + บรรทัดรอง — แต่ละบรรทัด
             เป็นภาษาเดียว การตัดคำไทยปนอังกฤษจึงไม่เกิด (แบบเดียวกับชื่อแปลบน Netflix);
