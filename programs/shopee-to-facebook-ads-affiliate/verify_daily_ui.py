@@ -1,0 +1,98 @@
+"""Exercise setup, the home cover and ad results with a local browser fixture."""
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Thread
+from unittest.mock import patch
+
+from playwright.sync_api import expect
+
+import ads_results
+import browser
+import core
+import start
+import studio
+
+
+def verify():
+    with TemporaryDirectory() as temp:
+        root = Path(temp)
+        accounts = {service: dict(connected=True, label="เชื่อมแล้ว") for service in browser.SERVICES}
+        accounts["ads"].update(pages=[dict(id="p1",name="Fixture Page")],accounts=["100001"])
+        campaign = dict(id="000000000001",name="ชุดทดสอบ 1",account="100001",meta_id="123",
+                        issue="",checked=None,rows=[dict(tag="asfixture01",name="สินค้าทดสอบ",
+                        state="off",spend=30,clicks=5,confirmation="ลบ #0001")])
+        with (
+            patch.object(core,"DATA",root/"projects"),
+            patch.object(studio,"DATA",root/"projects"),
+            patch.object(start,"ROOT",root),
+            patch.object(start.connections,"status",return_value=accounts),
+            patch.object(ads_results,"channel",return_value=[campaign]),
+            patch.object(ads_results,"delete_set") as deleted,
+            patch.object(start.cpc,"manage_set") as changed,
+            start.StudioServer(("127.0.0.1",0),start.Handler) as server,
+            browser.session() as page,
+        ):
+            Thread(target=server.serve_forever,daemon=True).start()
+            page.route("https://**/*",lambda route: route.abort())
+            errors=[]
+            page.on("pageerror",lambda error:errors.append(str(error)))
+
+            def click(action,scope=""):
+                page.locator(scope+f'[data-do="{action}"]').click()
+
+            try:
+                page.set_viewport_size(dict(width=1280,height=850))
+                page.goto(f"http://127.0.0.1:{server.server_port}/")
+                hero=page.locator(".affiliate-intro")
+                expect(hero).to_be_visible()
+                expect(hero.locator("img")).to_have_js_property("complete",True)
+                assert hero.locator("img").evaluate("(img) => img.naturalWidth > 0")
+                click("new")
+                expect(page.locator("main #projectName")).to_be_visible()
+                page.locator("#projectName").fill("Fixture Channel")
+                click("createChannel")
+                click("page:0")
+                page.locator('[data-field="account"]').select_option("100001")
+                click("go:9","footer ")
+                page.locator('[data-check="dailyRun"]').check()
+                page.locator('[data-field="dailyAt"]').fill("06:30")
+                click("go:2","footer ")
+                page.locator('[data-field="keyword"]').fill("gift")
+                for step in (3,4,5):
+                    click(f"go:{step}","footer ")
+                click("enableDaily")
+                expect(page.locator(".channel-metrics")).to_have_count(1)
+                config=core.read(next((root/"projects").glob("*/routine.json")))
+                assert config["publish"] and config["at"]=="06:30" and config["query"]["keyword"]=="gift"
+                assert not list((root/"projects").glob("*/candidates.json"))
+                page.locator("#resultChannel").select_option(index=1)
+                expect(page.locator(".ads-results-table")).to_contain_text("สินค้าทดสอบ")
+                page.locator("#resultRange").select_option("7")
+                expect(page.locator(".ads-results-table")).to_contain_text("฿30.00")
+                click("setOn:000000000001:asfixture01")
+                expect(page.locator(".ads-results-table")).to_be_visible()
+                assert changed.call_args.args[1:]==("asfixture01",True)
+                click("askDeleteSet:000000000001:asfixture01")
+                page.locator("#deleteAdSetText").fill("ลบ #0001")
+                click("confirmDeleteSet")
+                expect(page.locator("#deleteAdSetText")).to_have_count(0)
+                assert deleted.call_args.args[1:]==("asfixture01","ลบ #0001")
+                click("go:0","footer ")
+                expect(hero).to_be_visible()
+                click("new")
+                page.locator("#projectName").fill("Second Channel")
+                click("createChannel")
+                expect(page.locator(".page-list")).to_be_visible()
+                click("go:0","nav ")
+                expect(page.locator(".job-tile")).to_have_count(2)
+                expect(page.locator(".channel-metrics")).to_have_count(0)
+                page.set_viewport_size(dict(width=430,height=800))
+                assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+                assert not errors, errors
+            finally:
+                server.shutdown()
+    print("Home, scheduled setup and results browser checks passed")
+
+
+if __name__=="__main__":
+    verify()

@@ -78,6 +78,23 @@ class DailyProject(TestCase):
         self.assertEqual(start.view(child.name)["seriesInfo"]["id"],self.d.name)
         self.assertEqual(len([r for r in start.listing() if not r.get("series")]),1)
 
+    def test_unattended_prunes_only_the_incomplete_set(self):
+        self.enable(unattended=True)
+        child=self.tick()
+        job=read(child/"job.json")
+        job.update(keys=["one","two"],budget=800)
+        write(child/"job.json",job)
+        write(child/"campaign.json",dict(sets=[
+            dict(tag="a",key="one",budget=80,ready=True),
+            dict(tag="b",key="two",budget=80,ready=False)],initial=160))
+        with patch("post_review.snapshot",side_effect=[
+            dict(can_publish=False,posts=[dict(set_tag="b",issues=["missing image"])]),
+            dict(can_publish=True,digest="fixture")]), patch("post_review.approve"), patch(
+                "workflow.authorize_publish",return_value=dict(autopublish=True)):
+            self.assertTrue(routine.authorize(child,job))
+        self.assertEqual(read(child/"job.json")["keys"],["one"])
+        self.assertEqual(read(child/"campaign.json")["initial"],80)
+
     def test_capacity_and_duplicates(self):
         self.enable()
         src=read(self.d/"job.json")

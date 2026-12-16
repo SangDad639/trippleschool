@@ -635,9 +635,19 @@ def search(d, job):
         job.get("candidate_target") and job.get("wizard") and job["mode"] != "sample"
     )
     if expanded:
-        raw, pool = wizard_candidates(d, job)
-        blocked = (d/"partial.json").exists()
         fallback = (job.get("catalog_fallback") if job.get("series") else job["mode"] == "codex")
+        search_error = None
+        try:
+            raw, pool = wizard_candidates(d, job)
+        except (ValueError, subprocess.TimeoutExpired) as error:
+            if not job.get("unattended") or not fallback or (job.get("discovery_text") and not job.get("discovery_plan")):
+                raise
+            if pending_verification(d):
+                raise
+            raw, pool = [], []
+            search_error = error
+            write(d/"partial.json","unavailable")
+        blocked = (d/"partial.json").exists()
         if fallback and (job.get("catalog_only") or blocked or
                          (job.get("scheduled_search") and len(pool) < job["count"])):
             try:
@@ -647,6 +657,8 @@ def search(d, job):
                     raise
                 update(d, catalog_error=str(exc)[:200])
         cached_count = sum("catalog_at" in p for p in pool)
+        if search_error and not pool:
+            raise search_error
         update(d, catalog_count=cached_count)
         if cached_count and job.get("autobuild") and not blocked:
             write(d/"partial.json", "catalog")
@@ -805,14 +817,20 @@ def produce(d, job):
                 done = sum(bool(a.get("link")) for p in plan["sets"] for a in p["ads"])
                 update(d, message=f"สร้างลิงก์ Shopee แล้ว {done} / {total}")
 
-            workflow.link_products(
-                page,
-                plan,
-                save_links,
-                lambda tab, item: browser.custom_link(tab, item, d),
-            )
+            fetch = lambda tab, item: browser.custom_link(tab, item, d)
+            if job.get("unattended"):
+                for product in plan["sets"]:
+                    try:
+                        workflow.link_products(page,{"sets":[product]},save_links,fetch)
+                    except ValueError as error:
+                        if pending_verification(d) or page.is_closed():
+                            raise
+                        update(d,message=f"ข้ามลิงก์ที่ยังสร้างไม่ได้ · {product['name']}")
+            else:
+                workflow.link_products(page,plan,save_links,fetch)
     if not demo and workflow.finalize_captions(plan):
         write(d / "campaign.json",plan)
+    last_media_error = None
     with browser.session() if demo else nullcontext() as page:
         for i, p in enumerate(plan["sets"], 1):
             if job.get("series"):
@@ -822,19 +840,32 @@ def produce(d, job):
                 return
             if p["ready"]:
                 continue
+            if job.get("unattended") and any(not ad.get("link") for ad in p["ads"]):
+                continue
             update(d, message=f"สร้างชิ้นงาน {i}/{len(plan['sets'])} • {p['name']}")
             folder = d / p["tag"]
             folder.mkdir(exist_ok=True)
-            if not demo:
-                p["motion"] = False
-                write(folder / "product.json", p)
-                if not (folder / "reference.jpg").exists():
-                    media.reference(p, folder)
-                triple("render", folder)
-            media.render(folder, p, page)
+            try:
+                if not demo:
+                    p["motion"] = False
+                    write(folder / "product.json", p)
+                    if not (folder / "reference.jpg").exists():
+                        media.reference(p, folder)
+                    triple("render", folder)
+                media.render(folder, p, page)
+            except (OSError, ValueError, subprocess.TimeoutExpired) as error:
+                if not job.get("unattended") or isinstance(error,ServiceFailure):
+                    raise
+                last_media_error = error
+                update(d,message=f"ข้ามภาพที่ยังสร้างไม่ได้ · {p['name']}")
+                continue
             p["ready"] = True
             write(d / "campaign.json", plan)
-    update(d, state="ready", message="ชิ้นงานครบแล้ว • ยังไม่เผยแพร่")
+    if job.get("unattended") and not any(p["ready"] for p in plan["sets"]):
+        if last_media_error:
+            raise last_media_error
+        raise ValueError("ยังไม่มีชุดที่สร้างลิงก์และภาพครบ ระบบจะลองใหม่")
+    update(d, state="ready", message="เตรียมชิ้นงานแล้ว • ยังไม่เผยแพร่")
     if demo:
         ledger.demo_days(d, plan)
         monitor(d, job)
@@ -1179,6 +1210,9 @@ def run(d, stage):
             job = read(d / "job.json")
             if stage == "publish":
                 launch(d, job)
+            elif stage == "reconcile":
+                with ADS:
+                    cpc.reconcile(d,job)
             else:
                 {
                     "search": search,
@@ -1276,6 +1310,13 @@ def _tick():
             if d.name in ACTIVE:
                 continue
             status = read(d / "status.json")
+            if (d/"publishing.lock").exists() and not (d/"published.json").exists():
+                pending = read(file)
+                # Only recover real CPC submissions with a recorded, reviewed draft.
+                if cpc.enabled(pending) and (d/"ads-draft.json").exists() and (
+                        not status.get("reconcile_at") or status["reconcile_at"] <= now().isoformat()):
+                    enqueue(d,"reconcile")
+                continue
             if status.get("daily_retry") and status["state"] == "error":
                 if status["daily_retry"] <= now().isoformat():
                     child = read(file)

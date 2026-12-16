@@ -96,19 +96,22 @@ def apply(r, t, state, ui, save):
     state["rows"] = rows
     state["day"]=str(t.date())
     for tag in ui.tags:
+        if tag in state.get("deleted",{}) or tag in state.get("deleting",{}):
+            continue
         if tag in state.get("stopped",{}):
             rows[tag] = dict(result="เคยปิดตามกฎ")
             continue
         try:
             metrics = ui.metrics(tag)
             if metrics is False:
-                rows[tag] = dict(result="ปิดอยู่แล้ว")
+                rows[tag] = dict(result="ปิดอยู่แล้ว",state="off")
                 continue
             spend, clicks = metrics
             result = reason(r,spend,clicks)
-            rows[tag] = dict(spend=str(spend), clicks=clicks, result=result)
+            rows[tag] = dict(spend=str(spend), clicks=clicks, result=result,state="on")
             if result in ("ไม่มีคลิกลิงก์","CPC เกินเกณฑ์"):
                 ui.pause(tag)
+                rows[tag]["state"]="off"
                 state.setdefault("stopped",{})[tag] = dict(time=t.isoformat(), **rows[tag])
                 save()
         except ValueError as error:
@@ -146,6 +149,7 @@ def monitor(d, job):
     try:
         with Table(plan,record,job,t) as ui:
             message = apply(r,t,state,ui,save)
+            state["campaign_active"] = bool(ui.campaign_on())
     except Exception as exc:
         retry = True
         message = "รอตรวจรอบถัดไป · " + (str(exc)[:160] if isinstance(exc,ValueError) else "อ่าน Ads Manager ไม่สำเร็จ")
@@ -159,28 +163,23 @@ def monitor(d, job):
 
 
 def manage_set(d, tag, target):
-    import facebook_ads
+    from ads_results import scope
     from cpc_table import Table
-    job = read(d/"job.json")
-    plan = read(d/"campaign.json")
-    record = read(d/"ads-draft.json")
-    receipt = read(d/"published.json")
-    if (not enabled(job) or tag not in record["sets"] or type(target) is not bool
-            or receipt.get("driver")!="meta-ui" or receipt.get("id")!=record["campaign"]
-            or receipt.get("account")!=job["account"] or plan["account"]!=job["account"]
-            or plan["name"]!="AS-"+d.name):
+    job, plan, record, receipt = scope(d)
+    path = d/"cpc.json"
+    state = read(path) if path.exists() else dict(campaign=receipt["id"],account=job["account"])
+    if (not isinstance(tag,str) or tag not in record["sets"] or type(target) is not bool
+            or tag in state.get("deleted",{}) or tag in state.get("deleting",{})):
         raise ValueError("ไม่พบชุดโฆษณาที่ตรงกับบัญชีและแคมเปญนี้")
-    facebook_ads.validate_record(record,plan)
     t = now()
     with Table(plan,record,job,t) as ui:
         switch, active, _ = ui.row(tag)
         if active!=target:
             ui.set_switch(tag,switch,target)
-    path = d/"cpc.json"
-    state = read(path) if path.exists() else dict(campaign=receipt["id"],account=job["account"])
     if target:
         state.get("stopped",{}).pop(tag,None)
-    state.setdefault("rows",{})[tag]=dict(result="เปิดด้วยตนเอง" if target else "ปิดอยู่แล้ว")
+    state.setdefault("rows",{})[tag]=dict(result="เปิดด้วยตนเอง" if target else "ปิดอยู่แล้ว",
+                                        state="on" if target else "off")
     state.setdefault("manual",{})[tag]=dict(time=t.isoformat(),active=target)
     write(path,state)
 
@@ -206,7 +205,13 @@ def attach(d, rules, ident):
                 or receipt.get("account")!=job["account"] or receipt.get("campaign")!=plan["name"]):
             raise ValueError("ไม่พบผลเผยแพร่ที่ตรงกับแคมเปญ")
     elif (d/"publishing.lock").exists():
-        with Table(plan,record,job,now()) as ui:
+        moment = now()
+        try:
+            sent_day = datetime.fromisoformat((d/"publishing.lock").read_text()).astimezone(BKK).date()
+        except ValueError:
+            sent_day = moment.date()
+        since = min(sent_day,moment.date())
+        with Table(plan,record,job,moment,period=(since,moment.date())) as ui:
             _,_,lines = ui.row()
             if parse_metrics(lines)[0] <= 0:
                 raise ValueError("ยังไม่พบยอดใช้จ่ายของแคมเปญนี้วันนี้ จึงยังยืนยันการเผยแพร่ไม่ได้")
@@ -221,3 +226,16 @@ def attach(d, rules, ident):
     write(d/"job.json",job)
     update(d,state="ready",stage="monitor",phase="sent",watch=True,error_code=None,
            next=next_run(r,now(),job.get("start_at"),initial=True),message="เปิดกฎ CPC แล้ว")
+
+
+def reconcile(d, job):
+    """Recover a confirmed Meta submission without ever submitting again."""
+    try:
+        record = read(d/"ads-draft.json")
+        attach(d,job["rules"],record["campaign"])
+        update(d,reconcile_at=None,message="ยืนยันผลจาก Meta แล้ว · เปิดกฎ CPC")
+    except Exception as error:
+        note = str(error)[:140] if isinstance(error,ValueError) else "อ่าน Ads Manager ไม่สำเร็จ"
+        update(d,state="error",stage="publish",phase="submit",watch=False,
+               reconcile_at=(now()+timedelta(minutes=15)).isoformat(),
+               message="รอยืนยันผลจาก Meta · "+note)

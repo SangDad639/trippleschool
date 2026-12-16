@@ -1769,3 +1769,19 @@ html {
 }
 .channel-metrics{display:grid;gap:.45rem;padding:.25rem .85rem .8rem;font-variant-numeric:tabular-nums}
 .result-totals{display:grid;grid-template-columns:repeat(auto-fit,minmax(9rem,1fr));gap:1rem}
+#aff9 .hero.affiliate-intro {
+  height: auto;
+  min-height: clamp(210px, 27vw, 315px);
+  align-content: center;
+}
+#aff9 .channel-profile { padding: 14px; border: 1px solid #373737; border-radius: 12px; }
+#aff9 .channel-profile[open] summary { margin-bottom: 12px; }
+#aff9 .ads-results-table small { display: block; }
+#aff9 .ads-results-table th:first-child { min-width: 13rem; text-align: left; }
+#aff9 .ads-results-table td { text-align: left; }
+#aff9 .channel-metrics .pair { gap: .5rem; }
+#aff9 .spinner { display:inline-block; width:.9em; height:.9em; margin-inline-end:.5em; vertical-align:-.1em;
+  border:2px solid currentColor; border-right-color:transparent; border-radius:50%; }
+@media (prefers-reduced-motion: no-preference) {
+  #aff9 .spinner { animation:studio-spin .8s linear infinite; }
+}

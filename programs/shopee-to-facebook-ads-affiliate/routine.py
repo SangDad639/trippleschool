@@ -1,5 +1,6 @@
 """Recurring projects. Each refill gets its own immutable campaign and post files."""
 from datetime import datetime,timedelta
+from decimal import Decimal
 import re
 import uuid
 import base64
@@ -38,8 +39,8 @@ def rename(d,name):
 
 
 def channel(d,name,cover):
-    if not isinstance(name,str) or not 1<=len(name.strip())<=80:
-        raise ValueError("กรอกชื่อช่อง 1–80 ตัวอักษร")
+    if not isinstance(name,str) or len(name.strip())>80:
+        raise ValueError("ตั้งชื่อช่องได้ไม่เกิน 80 ตัวอักษร")
     info=dict(name=name.strip(),channel=True)
     if cover=="keep":
         info=get(d,"title") | info
@@ -91,6 +92,9 @@ def cards(items,pages):
         cfg=get(d,"routine")
         if cfg or (d/"published.json").exists():
             item["metrics"]=history(d)
+            if not cfg:
+                plan=get(d,"campaign")
+                item.update(limit=plan.get("initial"),target=len(plan.get("sets",[])))
         item["configured"]=bool(job.get("formats") and job.get("mode")=="codex" and cpc.enabled(job)
                                 and (job.get("schedule_template") or (d/"published.json").exists()))
         if cfg:
@@ -98,11 +102,18 @@ def cards(items,pages):
             status=get(project(latest),"status") if latest else {}
             active=0
             for rd in members(d):
-                if (rd/"published.json").exists():
-                    current=get(rd,"cpc")
-                    off=set(current.get("stopped",{}))
-                    off.update(k for k,v in current.get("rows",{}).items() if v["result"]=="ปิดอยู่แล้ว")
-                    active+=sum(p["tag"] not in off for p in get(rd,"campaign").get("sets",[]))
+                if not (rd/"published.json").exists():
+                    continue
+                current=get(rd,"cpc")
+                if current.get("campaign_active") is False:
+                    continue
+                rows=current.get("rows",{})
+                live_tags={p["tag"] for p in get(rd,"campaign").get("sets",[])}
+                remaining=live_tags - set(current.get("stopped",{})) - set(current.get("deleted",{}))
+                if current.get("deleting") or any(rows.get(tag,{}).get("state") not in ("on","off") for tag in remaining):
+                    active=None
+                    break
+                active+=sum(rows[tag]["state"]=="on" for tag in remaining)
             item.update(loop=cfg["enabled"],at=cfg["at"],latest=latest,
                         method="ตามกฎ AI" if cfg["query"]["kind"]=="rules" else cfg["query"]["keyword"],
                         target=cfg["count"],limit=cfg["budget"],last=cfg.get("last"),
@@ -261,8 +272,20 @@ def inventory(root,cfg,skip):
                 or plan["account"]!=cfg["account"] or not get(d,"status").get("watch")):
             raise ValueError("ต้องตรวจบัญชีและเปิดกฎของรอบเดิมก่อนเติมชุด")
         facebook_ads.validate_record(record,plan)
-        with Table(plan,record,job,now()) as ui:
+        instant = now()
+        state = get(d,"cpc")
+        deleted = state.get("deleted",{})
+        if state.get("deleting"):
+            raise ValueError("รอยืนยันการลบชุดจาก Meta ก่อนเติมชุด")
+        with Table(plan,record,job,instant) as ui:
             for p in plan["sets"]:
+                if p["tag"] in deleted:
+                    path = d/"cpc-days"/(str(instant.date())+".json")
+                    measured = read(path).get(p["tag"],{}) if path.exists() else {}
+                    if deleted[p["tag"]]["time"][:10] == str(instant.date()):
+                        spent = Decimal(str(measured.get("spend",0)))
+                        used += spent if deleted[p["tag"]].get("measured") else max(spent,p["budget"])
+                    continue
                 _,on,_=ui.row(p["tag"])
                 if cfg.get("unattended"):
                     spend,_=ui.metrics(p["tag"],include_inactive=True)
@@ -308,10 +331,29 @@ def authorize(d,job):
     import post_review
     _,cfg=policy(job)
     manual=job.get("discovery_plan",{}).get("manual",[])
+    if cfg.get("unattended") and manual:
+        update(d,state="skipped",stage="review",message="ข้ามรอบนี้ · กฎนี้ยังตรวจอัตโนมัติไม่ได้: "+" / ".join(manual))
+        return False
     if not cfg["publish"] or manual or ((d/"partial.json").exists() and not cfg.get("unattended")):
         update(d,state="ready",stage="review",message="รอตรวจโพสต์ · "+(" / ".join(manual) or ("ได้ผลค้นหาเพียงบางส่วน" if (d/"partial.json").exists() else "ตรวจภาพและลิงก์ก่อนเผยแพร่")))
         return False
     review=post_review.snapshot(d)
+    if cfg.get("unattended") and not review["can_publish"]:
+        plan = get(d,"campaign")
+        incomplete = {post["set_tag"] for post in review["posts"] if post["issues"]}
+        keep = [product for product in plan["sets"] if product["ready"] and product["tag"] not in incomplete]
+        if keep and len(keep)<len(plan["sets"]):
+            skipped = len(plan["sets"])-len(keep)
+            plan.update(sets=keep,initial=sum(product["budget"] for product in keep))
+            job["keys"]=[product["key"] for product in keep]
+            if job["recipe_config"]["budget_basis"]=="selected":
+                job["budget"]=plan["initial"]
+            with LOCK:
+                policy(job)
+                write(d/"job.json",job)
+                write(d/"campaign.json",plan)
+                update(d,message=f"ใช้เฉพาะ {len(keep)} ชุดที่พร้อม · ข้าม {skipped} ชุดที่ไม่ครบ")
+            review=post_review.snapshot(d)
     if not review["can_publish"]:
         update(d,state="ready",stage="review",message="รอตรวจโพสต์ · "+" / ".join(review["issues"]))
         return False

@@ -213,6 +213,7 @@ function flushDraft() {
   return saving
 }
 function store() {
+  if (s.creatingChannel) return
   if (s.n && !s.projectId) s.projectId = s.id || newId()
   const cursor = { id: s.projectId, home: !s.n }
   sessionStorage.setItem(cursorKey, JSON.stringify(cursor))
@@ -308,7 +309,7 @@ function projectTile(j, results = false) {
   const head='<span class="page-avatar"><span>'+esc(Array.from(label)[0])+'</span>'+avatar+'</span>'+
     '<span class="job-copy"><b>'+esc(label)+'</b>'+
     '<small class="orange">'+esc(text)+'</small></span>'
-  return '<article class="job-tile">'+btn(head,(results?"resultJob:":"open:")+(j.latest||j.id),"job")+
+  return '<article class="job-tile">'+btn(head,results?"resultJob:"+j.id:"open:"+(j.latest||j.id),"job")+
     '<button type="button" aria-label="จัดการ '+esc(label)+'" class="job-menu" data-do="manage:'+j.id+'">⋯</button>'+
     (!results?'':resultMetrics(j)+
     (j.searchSchedule?.enabled?'<div class="routine-strip"><small>ค้นสินค้า · '+esc(j.searchSchedule.at)+' น.</small>'+btn("หยุดค้น","stopChannel:"+j.id)+'</div>':"")+
@@ -334,6 +335,8 @@ function routinePanel(id,result) {
     '<small>เก็บชุดเดิมที่ยังเปิดอยู่ แล้วเติมเฉพาะที่ว่างตามงบของโปรเจกต์นี้ หากหาไม่ครบจะใช้เท่าที่ผ่านกฎ</small>'+
     grid('<label class="field">เริ่มค้นหา · เวลาไทย<input type="text" id="loopAt" maxlength="5" value="'+esc(c.at)+'"></label>'+
     '<label class="field">วิธีค้นหา<select id="loopMethod"><option value="keyword">คีย์เวิร์ด</option><option value="rules" '+(byRule?'selected':'')+'>กฎ AI</option></select></label>')+
+    (c.unattended ? '<label class="field">เริ่มยิง · เว้นว่างเพื่อยิงเมื่อพร้อม<input id="loopLaunch" type="text" maxlength="5" value="'+esc(c.launch_at||"")+'"></label>'+
+      '<label class="line"><input type="checkbox" id="loopFallback" '+(c.fallback?'checked':'')+'>ใช้คลังสำรอง</label>' : "")+
     (times.length?'<small class="orange" id="loopConflict" data-times="'+esc(times.join(","))+'" '+(times.includes(c.at)?'':'hidden')+'>มีรอบค้นหาอย่างเดียวเวลาเดียวกัน ระบบจะค้นสองรอบ หากต้องการรอบเดียวให้หยุดรอบค้นหาแยกในแท็บสินค้าหรือการค้นหาเดิมของเครื่อง</small>':'')+
     '<div id="loopKeyBox" '+(byRule?'hidden':'')+'><label class="field">คีย์เวิร์ด<input id="loopKey" maxlength="100" value="'+esc(q.keyword||c.keyword)+'"></label><small>ใช้ตัวกรองและการเรียงของงานเดิม · คอมขั้นต่ำ '+esc(c.min_rate)+'%'+(c.flash?' · Flash Sale':'')+(c.extra?' · Extra Comm':'')+'</small></div>'+
     '<div id="loopTextBox" '+(byRule?'':'hidden')+'><label class="field">กฎการเลือกสินค้า<textarea id="loopText" rows="4" maxlength="12000">'+esc(q.text||c.text||channelSearch(id).text||"")+'</textarea></label></div>'+
@@ -354,28 +357,34 @@ document.addEventListener("change",e=>{
   if (e.target.id==="loopDup") $("#loopPeriod").hidden=e.target.value!=="days"
 })
 
-function channelEditor(row) {
+function channelForm(row) {
   const cover=row?.cover
-  popup(row?"ตั้งค่าช่อง":"สร้างช่องใหม่",`<div class="channel-form">
-    <label class="field">ชื่อช่อง<input id="projectName" maxlength="80" placeholder="เช่น ของดีเข้าบ้าน" value="${esc(row?.name||"")}"></label>
+  const picture=cover || (s.pages.find(p=>p.id===s.page)?.picture)
+  return `<div class="channel-form">
+    <label class="field">ชื่อช่อง<input id="projectName" maxlength="80" placeholder="เว้นว่างเพื่อใช้ชื่อเพจ" value="${esc(row?.name||"")}"></label>
     <div class="cover-row">
-      <span id="channelPreview">${cover?'<img alt="" src="'+esc(cover)+'">':ic(3)}</span>
+      <span id="channelPreview">${picture?'<img alt="" referrerpolicy="no-referrer" src="'+esc(picture)+'">':ic(3)}</span>
       <div><b>ภาพปกช่อง</b>
       <label><input type="radio" name="coverType" value="page" ${cover?"":"checked"}> ใช้รูปโปรไฟล์เพจ</label>
       <label><input type="radio" name="coverType" value="file" ${cover?"checked":""}> อัปโหลดภาพเอง</label>
       <input id="channelFile" type="file" accept="image/jpeg,image/png,image/webp" ${cover?"":"hidden"}>
       </div>
     </div>
-    <small>${row?"เปลี่ยนชื่อหรือภาพของช่องนี้ได้ทุกเมื่อ":"เลือกเพจและบัญชีโฆษณาในขั้นถัดไป"}</small>
-    ${line((row?btn("ลบงาน","deleteProject:"+row.id,"danger"):"")+btn(row?"บันทึก":"สร้างช่องและเลือกบัญชี",row?"rename:"+row.id:"createChannel","hot"))}
-  </div>`)
+    ${line(btn(row?"บันทึกชื่อและรูป":"สร้างช่อง",row?"rename:"+row.id:"createChannel","hot"))}
+  </div>`
+}
+function bindChannelForm() {
   const file=$("#channelFile"), preview=$("#channelPreview")
+  if (!file || !preview) return
+  const cover=data.items.find(item=>item.id===s.projectId)?.cover
+  const picture=s.pages.find(p=>p.id===s.page)?.picture
   let image=cover
   function show(){
     file.hidden=$('input[name="coverType"]:checked').value==="page"
-    preview.innerHTML=!file.hidden && image ? '<img alt="" src="'+esc(image)+'">' : ic(3)
+    const source=file.hidden?picture:image
+    preview.innerHTML=source?'<img alt="" referrerpolicy="no-referrer" src="'+esc(source)+'">':ic(3)
   }
-  for(const radio of dialog.querySelectorAll('[name=coverType]')) radio.onchange=show
+  for(const radio of main.querySelectorAll('[name=coverType]')) radio.onchange=show
   file.onchange=async()=>{
     const f=file.files[0]
     if(!f) return
@@ -389,11 +398,9 @@ function channelEditor(row) {
     reader.onload=()=>{ if(file.files[0]===f){image=reader.result;show()} }
     reader.readAsDataURL(f)
   }
-  $("#projectName").focus()
 }
 async function channelValues(id){
   const name=$("#projectName").value.trim()
-  if(!name) throw Error("กรอกชื่อช่องก่อน")
   if($("#channelFile").hidden) return {name,cover:"page"}
   const file=$("#channelFile").files[0]
   if(!file){
@@ -412,8 +419,11 @@ function home() {
   const saved = data.discovery
   const latest = data.items.find(item => item.id === saved?.latest)
   return (
+    '<div class="hero affiliate-intro"><img alt="" class="spot" src="/hero.svg"><div class="intro">'+
+    '<h1>Shopee to Facebook<br><span class="orange">Ads Affiliate</span></h1>'+
+    '<p>ค้นสินค้าจาก Shopee สร้างโพสต์ และจัดการโฆษณา Facebook ตามแผนของแต่ละช่อง</p></div></div>'+
     pair(title("ช่องของฉัน","เลือกช่องเพื่อทำต่อจากขั้นเดิม"),btn(ic(11)+" สร้างช่องใหม่","new","hot")) +
-    grid(data.items.filter(j=>!j.series).map(projectTile).join(""),"work") +
+    grid(data.items.filter(j=>!j.series).map(j=>projectTile(j)).join(""),"work") +
     (saved?.enabled || latest || saved?.text ? '<details class="legacy-search"><summary>การค้นหาเดิมของเครื่อง</summary><div class="discovery-bar">'+
       (saved.enabled ? '<small>ค้นทุกวัน · '+esc(saved.at)+' น. · '+esc(loopLabel(saved.query))+'</small>'+btn("หยุดค้นรายวัน","stopDiscovery:legacy"):"")+
       (latest ? btn("เปิดผลล่าสุด","open:"+latest.id):"")+(saved.text?'<p>'+esc(saved.text)+'</p>':"")+'</div></details>' : "") +
@@ -442,6 +452,7 @@ function clockField(label, key, placeholder="00:00") {
   return `<label class="field">${label}<input type="text" inputmode="text" maxlength="5" pattern="(?:[01][0-9]|2[0-3]):[0-5][0-9]" data-field="${key}" value="${esc(s[key])}" placeholder="${esc(placeholder)}"></label>`
 }
 function accounts() {
+  const row=data.items.find(x=>x.id===s.projectId)
   return (
     pair(
       title(
@@ -450,6 +461,9 @@ function accounts() {
       ),
       modeSelect(),
     ) +
+    (s.creatingChannel ? box(channelForm()) :
+      row ? '<details class="channel-profile" '+(s.editingChannel?"open":"")+'><summary>ชื่อช่องและรูปโปรไฟล์</summary>'+channelForm(row)+'</details>' : "") +
+    (s.creatingChannel ? "" :
     grid(
       stack(box(
         "<h3>บัญชีของฉัน</h3>" +
@@ -490,7 +504,7 @@ function accounts() {
             "<small>เพจจะปรากฏอัตโนมัติหลังเชื่อม Facebook</small>",
         ),
       "grid account-layout",
-    )
+    ))
   )
 }
 const modeSelect = () =>
@@ -699,14 +713,10 @@ function searchControls(waiting, adding) {
     <div class="discovery-bar">
       <div class="loop-info"><b>${active ? "↻ ค้นทุกวัน "+esc(saved.at)+" น." : "รอบค้นหา"}</b>
         <small>${active ? esc(loopLabel(spec))+" · เวลาไทย" : "ค้นครั้งเดียว หรือตั้งให้ค้นทุกวันจากแท็บที่เลือก"}</small></div>
-      ${btn(active ? "จัดการลูป" : "ตั้งเวลาค้นหา", "toggleDiscoveryTime", "time-rule")}
+      ${active?btn("จัดการลูปเดิม", "toggleDiscoveryTime", "time-rule"):""}
       ${btn(ic(10)+(waiting ? "กำลังค้นหา…" : "หาเลย"), action, "hot", waiting)}
     </div>
     ${schedule}
-    ${catalog && s.mode === "codex" ? `<div class="discovery-bar catalog-local">
-      ${btn("ค้นจากสินค้าที่เคยเจอ", action+":catalog", "", waiting || !catalog.count)}
-      <small>ย้อนหลัง ${catalog.days} วัน · ${catalog.count.toLocaleString("th-TH")} รายการ · ราคาและโปรอาจเปลี่ยนไป</small>
-    </div>` : ""}
     ${active ? "<small>ถ้า Shopee จำกัดการค้นหา ระบบจะเก็บผล คัดจากคลัง และพักก่อนค้นต่อ หากพบ CAPTCHA ต้องยืนยันเอง</small>" : ""}
     ${active && !byRule ? "<small>“หาเลย” ทดสอบ"+selected+"ครั้งเดียว ไม่เปลี่ยนลูปรายวัน</small>" : ""}
     ${adding && !byRule ? "<small>หาเลยค้นคำเดิมในงานใหม่ · ใช้ช่องค้นเพิ่มเพื่อรวมสินค้าในงานนี้</small>" : ""}
@@ -1205,9 +1215,18 @@ function work() {
 }
 let resultRange = 1
 let resultChannel = ""
+let resultStart = bangkokDay(0), resultEnd = bangkokDay(0)
+let resultDetails = null, resultLoading = false, resultRequest = 0, deletingSet = null
+function resultPeriod() {
+  return resultRange===0?{from:resultStart,to:resultEnd}:{from:bangkokDay(1-resultRange),to:bangkokDay(0)}
+}
 function periodHistory(item) {
-  const to = bangkokDay(0)
-  const from = bangkokDay(1-resultRange)
+  const {from,to} = resultPeriod()
+  if (resultDetails?.id===item.id && resultDetails.from===from && resultDetails.to===to) {
+    const rows=resultDetails.campaigns.flatMap(c=>c.rows)
+    const found=rows.filter(row=>row.spend!=null && row.clicks!=null)
+    if (found.length) return found
+  }
   return (item.metrics?.days || []).filter(day => day.date >= from && day.date <= to)
 }
 function stats(days) {
@@ -1219,10 +1238,13 @@ function stats(days) {
 }
 function resultMetrics(item) {
   const m = stats(periodHistory(item))
+  const rows = resultDetails?.id===item.id ? resultDetails.campaigns.flatMap(c=>c.rows) : []
+  const known = rows.length && rows.every(row=>!["unknown","delete_pending"].includes(row.state))
+  const active = known ? rows.filter(row=>row.state==="on").length : item.active
   return '<div class="channel-metrics">'+
     pair("งบต่อวัน",item.limit==null?"—":money(item.limit)) +
     pair("ค่าโฆษณา",m.spent) + pair("คลิกลิงก์",m.clicks) +
-    pair("กำลังยิง",item.active==null?"—":item.active+" / "+(item.target||"—")+" ชุด") +
+    pair("ชุดที่เปิด",active==null?"—":active+" / "+(item.target||"—")+" ชุด") +
     pair("CPC เฉลี่ย",m.cpc) +
     (item.metrics?.checked?"<small>ตรวจล่าสุด "+esc(when(item.metrics.checked))+"</small>":"")+'</div>'
 }
@@ -1233,14 +1255,71 @@ function resultsOverview() {
   return pair(title("ผลลัพธ์โฆษณา"),line(
     '<select id="resultChannel" aria-label="เลือกช่อง"><option value="">ทุกช่อง</option>'+
     channels.map(item=>'<option value="'+item.id+'" '+(item.id===resultChannel?"selected":"")+'>'+esc(item.name)+'</option>').join("")+'</select>'+
-    '<select id="resultRange" aria-label="ช่วงเวลา">'+[[1,"วันนี้"],[7,"7 วัน"],[30,"30 วัน"],[90,"90 วัน"]].map(([n,label])=>
+    '<select id="resultRange" aria-label="ช่วงเวลา">'+[[1,"วันนี้"],[7,"7 วัน"],[30,"30 วัน"],[90,"90 วัน"],[0,"เลือกวันที่"]].map(([n,label])=>
       '<option value="'+n+'" '+(n===resultRange?"selected":"")+'>'+label+'</option>').join("")+'</select>'
-  ))+box(grid(pair("ค่าโฆษณารวม",t.spent)+pair("คลิกลิงก์",t.clicks)+pair("CPC เฉลี่ย",t.cpc),"result-totals"))+
-  (selected.length?grid(selected.map(item=>projectTile(item,true)).join(""),"work"):box("ยังไม่มีข้อมูลช่องในช่วงนี้"))
+  ))+(resultRange===0?'<div class="line"><label>จาก <input type="date" id="resultStart" value="'+esc(resultStart)+'"></label>'+
+      '<label>ถึง <input type="date" id="resultEnd" value="'+esc(resultEnd)+'"></label></div>':"")+
+  box(grid(pair("<span>ค่าโฆษณารวม</span>","<b>"+t.spent+"</b>")+pair("<span>คลิกลิงก์</span>","<b>"+t.clicks+"</b>")+
+    pair("<span>CPC เฉลี่ย</span>","<b>"+t.cpc+"</b>"),"result-totals"))+
+  (selected.length?grid(selected.map(item=>projectTile(item,true)).join(""),"work"):box("ยังไม่มีข้อมูลช่องในช่วงนี้"))+
+  (resultChannel?channelResults(selected[0]):"")
+}
+function channelResults(item) {
+  if (!item) return ""
+  const loadingLabel=resultLoading?'<span class="spinner" aria-hidden="true"></span>กำลังอ่าน Ads Manager…':"อัปเดตจาก Meta"
+  const heading=pair(title(esc(item.name),"แคมเปญและชุดโฆษณา"),line(
+    (item.latest?btn("ดูรอบล่าสุด","round:"+item.latest):"")+btn(loadingLabel,"refreshResults", "",resultLoading)))
+  const result=resultDetails?.id===item.id?resultDetails:null
+  if (!result) return heading+(resultLoading?"":box("ยังไม่มีรายงานในช่วงที่เลือก"))
+  const states={on:"เปิดอยู่",off:"ปิด",campaign_off:"พักที่แคมเปญ",deleted:"ลบแล้ว",delete_pending:"รอยืนยันการลบ",unknown:"รอข้อมูล"}
+  return heading+(result.campaigns.length?result.campaigns.map(campaign=>{
+    const link='<a href="https://adsmanager.facebook.com/adsmanager/manage/adsets?act='+esc(campaign.account)+
+      '&amp;selected_campaign_ids='+esc(campaign.meta_id)+'" target="_blank" rel="noopener noreferrer">Ads Manager ↗</a>'
+    return box(pair('<h3>'+esc(campaign.name)+'</h3>',link)+
+      (campaign.issue?'<small class="orange">'+esc(campaign.issue)+'</small>':"")+
+      (campaign.checked?'<small>ตรวจล่าสุด '+esc(when(campaign.checked))+'</small>':"")+
+      '<div class="daily-scroll"><table class="ads-results-table"><thead><tr><th>ชุดโฆษณา</th><th>สถานะ</th><th>ใช้ไป</th>'+
+      '<th>คลิกลิงก์</th><th>CPC</th><th>จัดการ</th></tr></thead><tbody>'+campaign.rows.map(row=>{
+        const key=campaign.id+":"+row.tag
+        const spent=row.spend==null?"—":"฿"+row.spend.toFixed(2)
+        const cpc=row.clicks?"฿"+(row.spend/row.clicks).toFixed(2):"—"
+        const event=row.stopped?'ปิดโดยกฎ '+when(row.stopped.time)+' · '+row.stopped.result:
+          row.deleted?'ลบเมื่อ '+when(row.deleted.time):row.manual?(row.manual.active?"เปิด":"ปิด")+"ด้วยตนเอง "+when(row.manual.time):""
+        const toggle=["on","off","campaign_off"].includes(row.state)
+          ? btn(row.state==="off"?"เปิด":"ปิด",(row.state==="off"?"setOn:":"setOff:")+key,"subtle",resultLoading):""
+        const remove=!["deleted","delete_pending"].includes(row.state)?btn("ลบ","askDeleteSet:"+key,"subtle",resultLoading):""
+        return '<tr><th>'+esc(row.name)+'</th><td>'+states[row.state]+(event?'<small>'+esc(event)+'</small>':"")+
+          '</td><td>'+spent+(row.cached && row.spend!=null?'<small>บันทึกไว้</small>':"")+'</td><td>'+(row.clicks??"—")+
+          '</td><td>'+cpc+'</td><td>'+line(toggle+remove)+'</td></tr>'
+      }).join("")+'</tbody></table></div>')
+  }).join(""):box("ยังไม่มีแคมเปญที่ยืนยันการเผยแพร่ในช่วงนี้"))
+}
+async function selectResults(id,live=false) {
+  resultChannel=id
+  const request=++resultRequest
+  const period=resultPeriod()
+  if (!live) resultDetails=null
+  resultLoading=!!id
+  render(false)
+  try {
+    if (id) {
+      const {campaigns}=await api("/action",{op:live?"refreshResults":"channelResults",id,...period})
+      if (request===resultRequest) resultDetails={id,...period,campaigns}
+    }
+  } finally {
+    if (request===resultRequest) {
+      resultLoading=false
+      if (s.n===8) render(false)
+    }
+  }
 }
 document.addEventListener("change",event=>{
-  if (event.target.id==="resultRange") { resultRange=Number(event.target.value); render(false) }
-  if (event.target.id==="resultChannel") { resultChannel=event.target.value; render(false) }
+  const id=event.target.id
+  if (id==="resultRange") resultRange=Number(event.target.value)
+  else if (id==="resultStart") resultStart=event.target.value
+  else if (id==="resultEnd") resultEnd=event.target.value
+  else if (id!=="resultChannel") return
+  selectResults(id==="resultChannel"?event.target.value:resultChannel).catch(error=>notify(error.message))
 })
 function dashboard() {
   if (!job || !s.id || s.resultsOverview) return resultsOverview()
@@ -1391,13 +1470,14 @@ function render(save = true) {
     if (viewer.open) viewer.close()
   }
   main.innerHTML = repairing ? repairPage() : k === 7 && s.review ? reviewPage() : [home, accounts, products, creative, captions, ads, rules, work, dashboard,dailySetup][k]()
+  if (k===1) bindChannelForm()
   if ($(".page-list")) $(".page-list").scrollTop = pageScroll
   if (historyOpen && $(".run-log")) {
     $(".run-log").open = true
     $(".run-log > div").scrollTop = historyScroll
   }
   const foot = $("footer")
-  foot.hidden = !k || (k === 7 && !s.review)
+  foot.hidden = !k || s.creatingChannel || (k === 7 && !s.review)
   foot.innerHTML = foot.hidden ? "" :
     btn("‹ ย้อนกลับ", "go:" + (k === 7 && job?.status.state !== "choosing" ? 0 : steps[steps.indexOf(k)-1] ?? 5)) +
     (k === 2 && !s.dailyRun ? '<span class="chosen-count">เลือกแล้ว ' + count() + ' / ' + selectionLimit() + '</span>' : "<small>ขั้นที่ " +
@@ -1425,6 +1505,11 @@ function render(save = true) {
   if (save) store()
 }
 function go(k) {
+  if (s.creatingChannel && k!==1 && k!==0) {
+    notify("ตั้งชื่อและบันทึกช่องก่อน")
+    return
+  }
+  if (k===0) s.creatingChannel=false
   if (k===6 && existingAds()) {
     if (busy()) return notify("รอให้ระบบตรวจรอบนี้เสร็จก่อน")
     s.n=6
@@ -1736,7 +1821,7 @@ async function openJob(id, legacy = null, initial = false) {
   return true
 }
 async function act(action) {
-  const [cmd, arg] = action.split(":")
+  const [cmd, arg, sub] = action.split(":")
   const i = Number(arg)
   if(cmd==="stopChannel"){
     await post("stopDiscovery",{channelId:arg})
@@ -1746,7 +1831,17 @@ async function act(action) {
   }
   if(cmd==="manage"){
     const row=data.items.find(x=>x.id===arg)
-    channelEditor(row)
+    if (!row) return
+    popup(esc(row.name),line(btn("แก้ชื่อและรูป","editChannel:"+arg)+btn("ลบงาน","deleteProject:"+arg,"danger")))
+    return
+  }
+  if(cmd==="editChannel"){
+    dialog.close()
+    if (await openJob(arg)) {
+      s.editingChannel=true
+      go(1)
+      $("#projectName")?.focus()
+    }
     return
   }
   if(cmd==="createChannel"){
@@ -1767,9 +1862,10 @@ async function act(action) {
   }
   if(cmd==="rename"){
     await api("/action",{op:"renameProject",id:arg,...await channelValues(arg)})
-    dialog.close()
+    s.editingChannel=false
     await refresh()
     render(false)
+    notify("บันทึกชื่อและรูปแล้ว")
     return
   }
   if(cmd==="round"){
@@ -1778,7 +1874,39 @@ async function act(action) {
     return
   }
   if(cmd==="resultJob"){
-    if(await openJob(arg) && job?.published) go(8)
+    await selectResults(arg)
+    return
+  }
+  if (cmd==="refreshResults") {
+    await selectResults(resultChannel,true)
+    return
+  }
+  if (["setOn","setOff","askDeleteSet"].includes(cmd)) {
+    const campaign=resultDetails?.campaigns.find(c=>c.id===arg)
+    const row=campaign?.rows.find(r=>r.tag===sub)
+    if (!row) return
+    if (cmd==="askDeleteSet") {
+      deletingSet={id:arg,tag:sub}
+      popup("ลบชุดโฆษณา",'<p>'+esc(row.name)+'</p><label class="field">พิมพ์ <b>'+
+        esc(row.confirmation)+'</b> เพื่อยืนยัน<input id="deleteAdSetText" autocomplete="off"></label>'+
+        btn("ลบชุดโฆษณา","confirmDeleteSet","danger"))
+      $("#deleteAdSetText").focus()
+    } else {
+      await api("/action",{op:"manageAdSet",id:arg,tag:sub,enabled:cmd==="setOn"})
+      await selectResults(resultChannel)
+    }
+    return
+  }
+  if(cmd==="confirmDeleteSet" && deletingSet){
+    const confirmation=$("#deleteAdSetText").value.trim()
+    try {
+      await api("/action",{op:"deleteAdSet",...deletingSet,confirmation})
+      notify("Meta ยืนยันว่าลบชุดแล้ว")
+    } finally {
+      dialog.close()
+      deletingSet=null
+      await selectResults(resultChannel)
+    }
     return
   }
   if (cmd==="manageSet" && job?.published) {
@@ -1805,11 +1933,13 @@ async function act(action) {
     const {id,confirm}=routineDraft
     await api("/action",{op:"saveRoutine",id,confirm,template:routineDraft.template,enabled:cmd==="saveRoutine",at:$("#loopAt").value,
       publish:$("#loopPublish").checked,kind:$("#loopMethod").value,keyword:$("#loopKey").value,
-      text:$("#loopText").value,days:$("#loopDup").value==="days"?+$("#loopDays").value:30,duplicates:$("#loopDup").value})
+      text:$("#loopText").value,days:$("#loopDup").value==="days"?+$("#loopDays").value:30,duplicates:$("#loopDup").value,
+      launch_at:$("#loopLaunch")?$("#loopLaunch").value||null:undefined,fallback:$("#loopFallback")?.checked})
     dialog.close()
     await flushDraft()
     await refresh()
-    go(0)
+    if (s.n===8) await selectResults(id)
+    else go(0)
     notify(cmd==="saveRoutine"?"บันทึกรอบรายวันแล้ว":"พักรอบใหม่แล้ว แอดเดิมยังทำงานตามกฎ")
     return
   }
@@ -1977,7 +2107,15 @@ async function act(action) {
     render(false)
     return
   }
-  if (cmd==="new" || (cmd==="go" && !s.n && i>0)) return channelEditor()
+  if (cmd==="new" || (cmd==="go" && !s.n && i>0)) {
+    await flushDraft()
+    reset("codex")
+    s.n=1
+    s.creatingChannel=true
+    render(false)
+    $("#projectName").focus()
+    return
+  }
   if (cmd === "go") {
     if (!i) {
       await flushDraft()
@@ -2465,7 +2603,7 @@ document.addEventListener("click", async (e) => {
   button.disabled = true
   const original = button.innerHTML
   const action = button.dataset.do
-  const pending = {saveDiscovery:"กำลังสรุปกฎ…", reloadPages:"กำลังโหลดเพจ…", login:"กำลังเปิด…", search:"กำลังค้นหา…", discoverNow:"กำลังค้นหา…"}[action.split(":")[0]]
+  const pending = {saveDiscovery:"กำลังสรุปกฎ…", reloadPages:"กำลังโหลดเพจ…", login:"กำลังเปิด…", search:"กำลังค้นหา…", discoverNow:"กำลังค้นหา…", refreshResults:"กำลังอ่าน Ads Manager…", confirmDeleteSet:"รอ Meta ยืนยัน…"}[action.split(":")[0]]
   if (pending || /^(scan|brand|extract|confirmPage|generateRecipe|generateScale|approveReview|openRepair|backToReview|repairRetry|focusShopee|confirmDeleteProject)/.test(action)) {
     button.setAttribute("aria-busy","true")
     button.textContent = pending || "กำลังดำเนินการ…"
@@ -2601,7 +2739,8 @@ async function syncConnections() {
       s.pages = []
       s.accounts = []
     }
-    if (changed && s.n === 1 && !loading && !dialog.open) render(false)
+    if (changed && s.n === 1 && !loading && !dialog.open && !s.creatingChannel &&
+        !$(".channel-profile")?.open) render(false)
   } catch {
     if (s.n === 1) notify("กำลังเชื่อมต่อกับโปรแกรมอีกครั้ง")
   } finally {

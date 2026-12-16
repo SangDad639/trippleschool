@@ -33,6 +33,7 @@ import project_delete
 import support
 import routine
 import cpc
+import ads_results
 import offer_store
 from core import LOCK, read, write, project, now, update, pending_verification, problem_service
 
@@ -178,6 +179,15 @@ def action(payload):
         with s.ADS:
             cpc.manage_set(d,payload.get("tag"),payload.get("enabled"))
         return {"ok":True}
+    if op in ("channelResults","refreshResults","deleteAdSet"):
+        d=project(payload["id"])
+        if op=="channelResults":
+            return {"campaigns":ads_results.channel(routine.parent(d),payload.get("from"),payload.get("to"))}
+        with s.ADS:
+            if op=="deleteAdSet":
+                ads_results.delete_set(d,payload.get("tag"),payload.get("confirmation"))
+                return {"ok":True}
+            return {"campaigns":ads_results.channel(routine.parent(d),payload.get("from"),payload.get("to"),live=True)}
     if op in ("renameProject","routineSettings","saveRoutine","skipRound","planRoutine","enableDaily"):
         with LOCK:
             d=project(payload["id"])
@@ -191,8 +201,11 @@ def action(payload):
                 if not routine.get(d, "draft") or d.name in s.ACTIVE or routine.get(d, "job").get("series"):
                     raise ValueError("เปิดช่องของคุณก่อนบันทึกงานรายวัน")
                 previous = routine.get(d, "routine")
-                if (d/"published.json").exists() or previous.get("runs"):
+                if (d/"published.json").exists() or (previous.get("runs") and
+                        not routine.get(d,"job").get("schedule_template")):
                     raise ValueError("ช่องนี้มีประวัติยิงแอดแล้ว จัดการรอบรายวันจากหน้าผลลัพธ์")
+                if any(rd.name in s.ACTIVE for rd in routine.members(d)):
+                    raise ValueError("รอให้ขั้นตอนที่กำลังทำงานเสร็จก่อนเปลี่ยนแผน")
                 query = discovery.query(payload["query"])
                 keyword = query.get("keyword", "ค้นหาตามกฎ")
                 channel = routine.get(d, "draft")
