@@ -362,35 +362,49 @@ function channelForm(row) {
   const cover = row?.cover
   return `<div class="channel-form" data-channel="${esc(s.projectId || "")}">
     <span id="channelPreview"></span>
-    <label class="field">ชื่อช่อง<input id="projectName" maxlength="80" value="${esc(row?.customName || "")}"></label>
-    <div class="cover-row" role="group" aria-label="รูปโปรไฟล์ช่อง">
-      <b>รูปโปรไฟล์ช่อง</b>
-      <label><input type="radio" name="coverType" value="page" ${cover?"":"checked"}> ใช้รูปโปรไฟล์เพจ</label>
+    <label class="field">ชื่อช่อง<input id="projectName" maxlength="80" autocomplete="off" placeholder="เว้นว่างเพื่อใช้ชื่อเพจ" value="${esc(row?.customName || "")}"></label>
+    <div class="cover-row" role="group" aria-label="ชื่อและรูปโปรไฟล์">
+      <b>ชื่อและรูปโปรไฟล์</b>
+      <label><input type="radio" name="coverType" value="page" ${cover?"":"checked"}> ดึงข้อมูลเพจ</label>
       <label><input type="radio" name="coverType" value="file" ${cover?"checked":""}> อัปโหลดภาพเอง</label>
       <input id="channelFile" aria-label="เลือกรูปโปรไฟล์ช่อง" type="file" accept="image/jpeg,image/png,image/webp" ${cover?"":"hidden"}>
     </div>
     ${row ? '<button type="button" data-do="saveProfile" class="profile-save" hidden>บันทึกชื่อและรูป</button>' : ""}
   </div>`
 }
+function customChannelName() {
+  const input = $("#projectName")
+  // Leave automatic names to the server so repeated pages keep their numbered suffixes.
+  return input.value === input.dataset.pageName ? "" : input.value.trim()
+}
 function updateProfileSave() {
   const button = $(".profile-save")
   if (!button) return
   const row = data.items.find(x=>x.id===s.projectId)
   const file = $("#channelFile")
-  button.hidden = $("#projectName").value.trim() === (row?.customName || "") &&
+  button.hidden = customChannelName() === (row?.customName || "") &&
     (file.hidden ? !row?.cover : Boolean(row?.cover && !file.files.length))
 }
-function updateChannelPreview() {
+function updateChannelPreview(pullPage = false) {
   const row = data.items.find(x=>x.id===s.projectId)
   const page = s.pages.find(p=>p.id===s.page)
   const file = $("#channelFile"), preview = $("#channelPreview")
-  $("#projectName").placeholder = page?.name || "เว้นว่างเพื่อใช้ชื่อเพจ"
+  const input = $("#projectName")
   file.hidden = $('input[name="coverType"]:checked').value === "page"
+  if (file.hidden && page && (pullPage || !customChannelName())) {
+    input.value = input.dataset.pageName = page.name
+  } else if (!s.page && input.value === input.dataset.pageName) {
+    input.value = input.dataset.pageName = ""
+  }
   const source = file.hidden ? pagePicture(page) : file.previewURL || row?.cover
   preview.innerHTML = (file.hidden && page?.name ? esc(Array.from(page.name)[0]) : ic(3)) +
     (source ? '<img alt="" referrerpolicy="no-referrer" src="'+esc(source)+'">' : "")
   updateProfileSave()
 }
+// A click also works when the default radio is already checked.
+main.addEventListener("click", event => {
+  if (event.target.matches('input[name="coverType"][value="page"]')) updateChannelPreview(true)
+})
 main.addEventListener("change", event => {
   const file = event.target
   if (file.name === "coverType") updateChannelPreview()
@@ -406,12 +420,12 @@ main.addEventListener("change", event => {
   updateChannelPreview()
 })
 async function channelValues(id){
-  const name=$("#projectName").value.trim()
+  const name=customChannelName()
   if($("#channelFile").hidden) return {name,cover:"page"}
   const file=$("#channelFile").files[0]
   if(!file){
     if(data.items.find(x=>x.id===id)?.cover) return {name,cover:"keep"}
-    throw Error("เลือกภาพปกก่อน หรือใช้รูปโปรไฟล์เพจ")
+    throw Error("เลือกรูปก่อน หรือกดดึงข้อมูลเพจ")
   }
   const cover=await new Promise((resolve,reject)=>{
     const reader=new FileReader()

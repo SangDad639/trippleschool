@@ -23,6 +23,14 @@ try:
             click("new")
             click("go:9")
             assert "เลือกเพจ" in p.locator("#toast").inner_text()
+            click("page:0")
+            assert p.locator("#projectName").input_value()=="Page A"
+            click("page:1")
+            assert p.locator("#projectName").input_value()=="Page B"
+            p.locator("[value=file]").check()
+            p.locator("#projectName").fill("ชื่อของฉัน")
+            p.get_by_text("ดึงข้อมูลเพจ",exact=True).click()
+            assert p.locator("#projectName").input_value()=="Page B"
             click("go:0")
             assert not list(core.DATA.glob("*/draft.json"))
             for i in (1,2):
