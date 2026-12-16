@@ -38,12 +38,14 @@ def rename(d,name):
     write(d/"title.json",get(d,"title") | dict(name=name.strip()))
 
 
-def channel(d,name,cover):
+def channel(d,name,cover,*,use_page_name=False):
     if not isinstance(name,str) or len(name.strip())>80:
         raise ValueError("ตั้งชื่อช่องได้ไม่เกิน 80 ตัวอักษร")
-    info=dict(name=name.strip(),channel=True)
+    # A page name is a fallback while disconnected, not a custom title.
+    info=dict(name="" if use_page_name else name.strip(),channel=True)
     if cover=="keep":
         info=get(d,"title") | info
+        info.pop("pageName",None)
     elif cover!="page":
         try:
             if not isinstance(cover,str) or len(cover)>15000000:
@@ -58,6 +60,8 @@ def channel(d,name,cover):
             info.update(image=base64.b64encode(buf.getvalue()).decode(),version=uuid.uuid4().hex[:12])
         except (ValueError,OSError,Image.DecompressionBombError) as exc:
             raise ValueError("ใช้ภาพ JPG, PNG หรือ WebP ขนาดไม่เกิน 10 MB และ 25 ล้านพิกเซล") from exc
+    if use_page_name and name.strip():
+        info["pageName"]=name.strip()
     write(d/"title.json",info)
 
 
@@ -72,13 +76,13 @@ def cards(items,pages):
         draft=get(d,"draft").get("state",{})
         page=next((p for p in pages if (p.get("name")==job["page"] if job.get("page")
                    else p.get("id")==draft.get("page"))),{})
-        label=job.get("page") or page.get("name")
+        title=get(d,"title")
+        label=job.get("page") or page.get("name") or title.get("pageName")
         item["pageId"]=page.get("id") or draft.get("page")
         if label:
             counts[label]=counts.get(label,0)+1
             item["pageName"]=label
             item["picture"]=page.get("picture")
-        title=get(d,"title")
         item["customName"]=title.get("name","")
         if title.get("image"):
             item["cover"]="/channel-cover/"+d.name+"/"+title["version"]+".jpg"

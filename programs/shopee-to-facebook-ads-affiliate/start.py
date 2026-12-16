@@ -58,7 +58,9 @@ def save_draft(payload):
         if "channel" in payload:
             if d.exists():
                 raise ValueError("รหัสช่องซ้ำ กรุณาสร้างใหม่")
-            routine.channel(d,payload["channel"].get("name"),payload["channel"].get("cover"))
+            channel = payload["channel"]
+            routine.channel(d, channel.get("name"), channel.get("cover"),
+                            use_page_name=channel.get("usePageName") is True)
         if old.get("modified", 0) < stamp:
             write(path, dict(id=d.name, state=state, modified=stamp,
                              created=old.get("created") or now().isoformat()))
@@ -193,7 +195,8 @@ def action(payload):
             d=project(payload["id"])
             if op=="renameProject":
                 if "cover" in payload and d.is_dir():
-                    routine.channel(d,payload.get("name"),payload["cover"])
+                    routine.channel(d, payload.get("name"), payload["cover"],
+                                    use_page_name=payload.get("usePageName") is True)
                 else:
                     routine.rename(d,payload.get("name"))
                 return {"ok":True}

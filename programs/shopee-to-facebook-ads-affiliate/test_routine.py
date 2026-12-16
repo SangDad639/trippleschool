@@ -147,6 +147,28 @@ class DailyProject(TestCase):
             produce.assert_not_called()
         self.assertEqual(read(child/"status.json")["state"],"empty")
 
+    def test_channel_page_name_survives_disconnect_and_keeps_numbering(self):
+        page = dict(id="p1", name="บอกโปร - โปรดีบอกต่อ")
+        keys = ["a00000000001", "a00000000002"]
+        profile = dict(name=page["name"], cover="page", usePageName=True)
+        def titles():
+            return {r["id"]:r["name"] for r in start.listing() if r["id"] in keys}
+        with patch.dict(start.connections.STATES, ads=dict(pages=[page])):
+            for key in keys:
+                start.action(dict(op="saveDraft", id=key, modified=1, channel=profile,
+                                  state=dict(mode="codex", n=1, keyword="", page=page["id"])))
+            expected = {keys[0]:page["name"], keys[1]:page["name"]+" 1"}
+            self.assertEqual(titles(), expected)
+            with patch.dict(start.connections.STATES, ads=dict(pages=[])):
+                self.assertEqual(titles(), expected)
+            start.action(dict(op="renameProject", id=keys[1], name="ชื่อที่ตั้งเอง", cover="page"))
+            self.assertEqual(titles()[keys[1]], "ชื่อที่ตั้งเอง")
+            start.action(dict(op="renameProject", id=keys[1], **profile))
+            self.assertEqual(titles(), expected)
+            # The already-open 0.2.2 form used an empty name to request the page default.
+            start.action(dict(op="renameProject", id=keys[1], name="", cover="page"))
+            self.assertEqual(titles(), expected)
+
     def test_page_titles_and_group_delete(self):
         self.enable()
         other=studio.create(dict(mode="codex",wizard=True,keyword="อื่น"))

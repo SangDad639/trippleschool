@@ -374,7 +374,6 @@ function channelForm(row) {
 }
 function customChannelName() {
   const input = $("#projectName")
-  // Leave automatic names to the server so repeated pages keep their numbered suffixes.
   return input.value === input.dataset.pageName ? "" : input.value.trim()
 }
 function updateProfileSave() {
@@ -391,7 +390,7 @@ function updateChannelPreview(pullPage = false) {
   const file = $("#channelFile"), preview = $("#channelPreview")
   const input = $("#projectName")
   file.hidden = $('input[name="coverType"]:checked').value === "page"
-  if (file.hidden && page && (pullPage || !customChannelName())) {
+  if (page && (pullPage || !customChannelName())) {
     input.value = input.dataset.pageName = page.name
   } else if (!s.page && input.value === input.dataset.pageName) {
     input.value = input.dataset.pageName = ""
@@ -420,11 +419,15 @@ main.addEventListener("change", event => {
   updateChannelPreview()
 })
 async function channelValues(id){
-  const name=customChannelName()
-  if($("#channelFile").hidden) return {name,cover:"page"}
+  const customName = customChannelName()
+  const page = s.pages.find(p=>p.id===s.page)
+  // A running server can predate usePageName and still require an actual name.
+  const name = customName || Array.from(page?.name?.trim() || "").slice(0,80).join("")
+  const profile = {name, usePageName: !customName}
+  if($("#channelFile").hidden) return {...profile,cover:"page"}
   const file=$("#channelFile").files[0]
   if(!file){
-    if(data.items.find(x=>x.id===id)?.cover) return {name,cover:"keep"}
+    if(data.items.find(x=>x.id===id)?.cover) return {...profile,cover:"keep"}
     throw Error("เลือกรูปก่อน หรือกดดึงข้อมูลเพจ")
   }
   const cover=await new Promise((resolve,reject)=>{
@@ -433,7 +436,7 @@ async function channelValues(id){
     reader.onerror=()=>reject(Error("อ่านไฟล์ไม่ได้"))
     reader.readAsDataURL(file)
   })
-  return {name,cover}
+  return {...profile,cover}
 }
 function accountProblem() {
   const missing = Object.keys(services).find(key=>!s.links[key])
@@ -454,7 +457,8 @@ async function saveChannel() {
     lastSaved = ""
   } else {
     const row = data.items.find(item=>item.id===s.projectId)
-    if (!row || (channel.name === (row.customName || "") && channel.cover === (row.cover ? "keep" : "page"))) return
+    const customName = channel.usePageName ? "" : channel.name
+    if (!row || (customName === (row.customName || "") && channel.cover === (row.cover ? "keep" : "page"))) return
     await api("/action",{op:"renameProject",id:s.projectId,...channel})
   }
   await refresh()

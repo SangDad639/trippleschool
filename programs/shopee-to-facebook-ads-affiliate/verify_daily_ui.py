@@ -97,7 +97,14 @@ def verify():
                 page.get_by_role("radio", name="ดึงข้อมูลเพจ").click()
                 expect(page.locator("#projectName")).to_have_value("Fixture Page")
                 page.locator('[data-field="account"]').select_option("100001")
-                click("go:9","footer ")
+                with page.expect_response(lambda r: r.url.endswith("/action") and
+                                          "channel" in (r.request.post_data_json or {})) as saved:
+                    click("go:9","footer ")
+                assert saved.value.ok
+                channel = saved.value.request.post_data_json["channel"]
+                # Servers already running before an update still require a nonempty name.
+                assert channel["name"] == "Fixture Page", channel
+                expect(page.locator('[data-check="dailyRun"]')).to_be_visible()
                 expect(page.locator('[data-check="dailyRun"]')).not_to_be_checked()
                 click("go:0","nav ")
                 expect(page.locator(".job-tile")).to_have_count(2)
