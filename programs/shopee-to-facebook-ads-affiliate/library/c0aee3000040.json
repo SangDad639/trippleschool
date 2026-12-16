@@ -1,0 +1,28 @@
+{
+  "id": "c0aee3000040",
+  "name": "โฮมคาเฟ่วันคริสต์มาส",
+  "description": "Candid high-quality Thai social-commerce photography. The scene must unmistakably show Christmas and New Year with a large decorated green Christmas tree, rich red ribbons, Santa decorations, gold baubles and warm fairy lights. These are real physical decorations in the room, not computer generated floating overlays. No fake showroom signs. Product large and clear. Natural warm skin, realistic hands, editorial lens, authentic everyday setting. Where a woman is shown, she is a fictional attractive adult Thai woman aged 25-30, fully clothed, warm genuine smile, natural beauty. Do not reproduce a reference person's face. An adult Thai woman wearing a tasteful red knit cardigan and white blouse naturally uses the product in a warm home cafe. Decorated tree and gingerbread house visible beside the kitchen counter. Her face visible, product forward in the composition.",
+  "palette": [
+    "#873e23",
+    "#ffdaa0"
+  ],
+  "season": "christmas",
+  "design": "cookie review",
+  "order": 4,
+  "preview": true,
+  "example": true,
+  "angle": 0,
+  "formats": [
+    "square"
+  ],
+  "referenceProduct": "642823387-45004996788",
+  "source": "Meta AI",
+  "scenes": [
+    "Woman shows product at festive home cafe",
+    "Closeup material and shape in her hands",
+    "Woman using product naturally",
+    "Warm wide cafe shot with tree and product"
+  ],
+  "previewTitle": "ดีลวันคริสต์มาส",
+  "previewAction": "รีบเก็บเข้าตะกร้า"
+}

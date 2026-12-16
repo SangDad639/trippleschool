@@ -1,0 +1,28 @@
+{
+  "id": "c0aee1000002",
+  "name": "สาวซานต้าชี้โปร",
+  "description": "Candid high-quality Thai social-commerce photography. The scene must unmistakably show Christmas and New Year with a large decorated green Christmas tree, rich red ribbons, Santa decorations, gold baubles and warm fairy lights. These are real physical decorations in the room, not computer generated floating overlays. No fake showroom signs. Product large and clear. Natural warm skin, realistic hands, editorial lens, authentic everyday setting. Where a woman is shown, she is a fictional attractive adult Thai woman aged 25-30, fully clothed, warm genuine smile, natural beauty. Do not reproduce a reference person's face. An adult Thai female presenter wearing an elegant red velvet Santa dress with white trim and a Santa hat holds the product forward at chest level. Medium waist-up shot. Her full face and both hands are visible, Christmas tree close beside her, gift boxes at her feet.",
+  "palette": [
+    "#25483b",
+    "#c52739"
+  ],
+  "season": "christmas",
+  "design": "vintage review",
+  "order": 0,
+  "preview": true,
+  "example": true,
+  "angle": 0,
+  "formats": [
+    "carousel"
+  ],
+  "referenceProduct": "663909047-52302771965",
+  "source": "Meta AI",
+  "scenes": [
+    "Same woman holding product toward camera",
+    "Macro of product held in her hands",
+    "Same woman naturally demonstrating the product",
+    "Same woman wrapping it as a Christmas gift"
+  ],
+  "previewTitle": "โปรแก้วซานต้า",
+  "previewAction": "เล็งไว้รีบคว้า"
+}

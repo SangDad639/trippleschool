@@ -1,0 +1,229 @@
+{
+  "approved": {},
+  "daily": {
+    "enabled": false,
+    "source": "",
+    "keyword": "",
+    "through": "",
+    "account": "",
+    "initial": 800,
+    "rules": null
+  },
+  "shopee": {
+    "url": "https://affiliate.shopee.co.th/",
+    "account": "REPLACE_SHOPEE_ACCOUNT",
+    "date": "#report-date",
+    "complete": "#all-rows-loaded",
+    "as_of": "#report-as-of",
+    "sub_id": "",
+    "row": ".conversion",
+    "columns": {
+      "tag": ".sub-id",
+      "day": ".day",
+      "line": ".order-line",
+      "state": ".status",
+      "quantity": ".units",
+      "commission": ".confirmed-commission"
+    },
+    "states": {
+      "ยืนยันแล้ว": "approved",
+      "สำเร็จ": "completed",
+      "ยกเลิก": "cancelled",
+      "คืนสินค้า": "returned",
+      "ถูกปฏิเสธ": "rejected"
+    }
+  },
+  "ads": {
+    "account_daily_limit": null,
+    "allow_unlimited_account": false,
+    "timezone": "Asia/Bangkok",
+    "immediate_label": "เริ่มทันที",
+    "url": "https://adsmanager.facebook.com/adsmanager/manage/adsets",
+    "account": "REPLACE_AD_ACCOUNT",
+    "date": "#report-date",
+    "complete": "#all-rows-loaded",
+    "row": ".adset",
+    "columns": {
+      "tag": ".name",
+      "budget": ".budget",
+      "spent": ".spent",
+      "active": ".status",
+      "currency": ".currency"
+    },
+    "on": "เปิด",
+    "off": "ปิด",
+    "edit": ".edit",
+    "budget_input": "#daily-budget",
+    "save": "#save-budget",
+    "toggle": ".toggle",
+    "create": {
+      "campaign": [
+        [
+          "click",
+          "#create-campaign"
+        ],
+        [
+          "fill",
+          "#campaign-name",
+          "campaign"
+        ],
+        [
+          "verify",
+          "#currency",
+          "currency"
+        ]
+      ],
+      "set": [
+        [
+          "click",
+          "#new-set"
+        ],
+        [
+          "fill",
+          "#set-name",
+          "tag"
+        ],
+        [
+          "fill",
+          "#daily-budget",
+          "budget"
+        ]
+      ],
+      "scheduled": [
+        ["click", "#choose-start-date"],
+        ["fill", "#start-date", "date"],
+        ["fill", "#start-time", "time"]
+      ],
+      "immediate": [
+        ["click", "#start-now"]
+      ],
+      "square": [
+        [
+          "click",
+          "#new-square"
+        ],
+        [
+          "fill",
+          "#ad-name",
+          "name"
+        ],
+        [
+          "files",
+          "#upload"
+        ],
+        [
+          "fill",
+          "#caption",
+          "caption"
+        ],
+        [
+          "fill",
+          "#link",
+          "link"
+        ],
+        [
+          "click",
+          "#add-ad"
+        ]
+      ],
+      "carousel": [
+        [
+          "click",
+          "#new-carousel"
+        ],
+        [
+          "fill",
+          "#ad-name",
+          "name"
+        ],
+        [
+          "files",
+          "#upload"
+        ],
+        [
+          "fill",
+          "#caption",
+          "caption"
+        ],
+        [
+          "fill",
+          "#link",
+          "link"
+        ],
+        [
+          "click",
+          "#add-ad"
+        ]
+      ],
+      "video": [
+        [
+          "click",
+          "#new-video"
+        ],
+        [
+          "fill",
+          "#ad-name",
+          "name"
+        ],
+        [
+          "files",
+          "#upload"
+        ],
+        [
+          "fill",
+          "#caption",
+          "caption"
+        ],
+        [
+          "fill",
+          "#link",
+          "link"
+        ],
+        [
+          "click",
+          "#add-ad"
+        ]
+      ],
+      "review": [
+        ["verify","#review-objective","objective"],
+        ["verify","#review-page","page"],
+        ["verify","#review-start-date","date"],
+        ["verify","#review-start-time","time"],
+        ["verify","#review-name","campaign"],
+        ["verify","#total","total"],
+        ["verify","#currency","currency"]
+      ],
+      "review_immediate": [
+        ["verify","#review-objective","objective"],
+        ["verify","#review-page","page"],
+        ["verify","#review-timing","timing"],
+        ["verify","#review-name","campaign"],
+        ["verify","#total","total"],
+        ["verify","#currency","currency"]
+      ],
+      "publish": [
+        [
+          "verify",
+          "#total",
+          "total"
+        ],
+        [
+          "verify",
+          "#review-name",
+          "campaign"
+        ],
+        [
+          "click",
+          "#publish"
+        ]
+      ],
+      "receipt": [
+        [
+          "verify",
+          "#published-name",
+          "campaign"
+        ]
+      ]
+    }
+  }
+}

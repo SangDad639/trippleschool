@@ -1,0 +1,28 @@
+{
+  "id": "c0aee3000050",
+  "name": "ปาร์ตี้เคานต์ดาวน์",
+  "description": "Candid high-quality Thai social-commerce photography. The scene must unmistakably show Christmas and New Year with a large decorated green Christmas tree, rich red ribbons, Santa decorations, gold baubles and warm fairy lights. These are real physical decorations in the room, not computer generated floating overlays. No fake showroom signs. Product large and clear. Natural warm skin, realistic hands, editorial lens, authentic everyday setting. Where a woman is shown, she is a fictional attractive adult Thai woman aged 25-30, fully clothed, warm genuine smile, natural beauty. Do not reproduce a reference person's face. A beautiful adult Thai female party host in a fully clothed red sequin dress with a tasteful neckline presents the product at an indoor New Year celebration. Physical gold star garlands, red ribbons, evergreen tree and warm lights. Tiny fireworks through window.",
+  "palette": [
+    "#231458",
+    "#68fcfa"
+  ],
+  "season": "newyear",
+  "design": "neon review",
+  "order": 5,
+  "preview": true,
+  "example": true,
+  "angle": 0,
+  "formats": [
+    "square"
+  ],
+  "referenceProduct": "1940719-29178531741",
+  "source": "Meta AI",
+  "scenes": [
+    "Party host presents product",
+    "Product detail with gold garland bokeh",
+    "Same woman demonstrates product",
+    "Wide countdown gathering with product and same woman"
+  ],
+  "previewTitle": "เรดาร์โปรข้ามปี",
+  "previewAction": "รีบกดดู"
+}
