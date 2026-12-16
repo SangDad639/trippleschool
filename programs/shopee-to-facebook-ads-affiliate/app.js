@@ -15,17 +15,16 @@ const names = [
   "เวลาทำงาน",
 ]
 const steps = [0, 1, 9, 2, 3, 4, 5, 7, 8]
-const hints = [
-  "",
-  "เลือกเพจ",
-  "คัด 10 ตัว",
-  "เลือกสไตล์",
-  "สุ่มข้อความ",
-  "ตั้งงบ",
-  "ตั้งกฎ",
-  "ดูขั้นตอน",
-  "เทียบยอด",
-]
+const hints = {
+  1: "เลือกเพจและบัญชี",
+  9: "ครั้งเดียวหรือทุกวัน",
+  2: "คัดสินค้าจาก Shopee",
+  3: "ภาพเดี่ยวหรือชุด 4 ภาพ",
+  4: "เลือกสไตล์การเขียน",
+  5: "ตั้งงบและกฎปิดแอด",
+  7: "ติดตามการสร้างโพสต์",
+  8: "ดูค่าแอดและยอดคลิก",
+}
 const formats = { square: "ภาพเดี่ยว", carousel: "ชุด 4 ภาพ", video: "วิดีโอ" }
 const imageFormats = ["square", "carousel"]
 function enabledFormats(saved) {
@@ -91,15 +90,17 @@ const grid = (a, cl = "grid") => `<div class="${cl}">${a}</div>`
 const title = (a, b = "") => `<div><h2>${a}</h2><small>${b}</small></div>`
 const chip = (a) => `<span class="tag">${a}</span>`
 const pick = (on) => (on ? '<span class="orange">✓ </span>' : "")
+const pagePicture = p => /^(?:https:\/\/(?:[a-z0-9-]+\.)*(?:fbcdn\.net|facebook\.com)\/|\/page-avatar\/[a-f0-9]{20}\.jpg$)/i.test(p?.picture || "") ? p.picture : ""
 const pageOption = (p, i) => {
   const selected = p.id === s.page
-  const picture = /^(?:https:\/\/(?:[a-z0-9-]+\.)*(?:fbcdn\.net|facebook\.com)\/|\/page-avatar\/[a-f0-9]{20}\.jpg$)/i.test(p.picture || "")
+  const picture = pagePicture(p)
     ? `<img src="${esc(p.picture)}" alt="" loading="lazy" referrerpolicy="no-referrer">`
     : ""
   return `<button type="button" class="${selected ? "on" : ""}" data-do="page:${i}" aria-pressed="${selected}"><span class="page-avatar" aria-hidden="true"><span>${esc(Array.from(p.name || "?")[0])}</span>${picture}</span><span class="page-name">${esc(p.name)}</span><span class="page-check orange" aria-hidden="true">${selected ? "✓" : ""}</span></button>`
 }
 main.addEventListener("error", (event) => {
   if (event.target.matches?.(".page-avatar img")) event.target.hidden = true
+  if (event.target.matches?.("#channelPreview img")) event.target.remove()
 }, true)
 const field = (text, key, placeholder = "", type = "text", cl = "") =>
   `<label class="field">${text}<input class="${cl}" type="${type}" data-field="${key}" value="${esc(s[key])}" placeholder="${esc(placeholder)}" ${type === "number" ? 'min="1" step="1"' : ""}></label>`
@@ -358,47 +359,52 @@ document.addEventListener("change",e=>{
 })
 
 function channelForm(row) {
-  const cover=row?.cover
-  const picture=cover || (s.pages.find(p=>p.id===s.page)?.picture)
-  return `<div class="channel-form">
-    <label class="field">ชื่อช่อง<input id="projectName" maxlength="80" placeholder="เว้นว่างเพื่อใช้ชื่อเพจ" value="${esc(row?.name||"")}"></label>
-    <div class="cover-row">
-      <span id="channelPreview">${picture?'<img alt="" referrerpolicy="no-referrer" src="'+esc(picture)+'">':ic(3)}</span>
-      <div><b>ภาพปกช่อง</b>
+  const cover = row?.cover
+  return `<div class="channel-form" data-channel="${esc(s.projectId || "")}">
+    <span id="channelPreview"></span>
+    <label class="field">ชื่อช่อง<input id="projectName" maxlength="80" value="${esc(row?.customName || "")}"></label>
+    <div class="cover-row" role="group" aria-label="รูปโปรไฟล์ช่อง">
+      <b>รูปโปรไฟล์ช่อง</b>
       <label><input type="radio" name="coverType" value="page" ${cover?"":"checked"}> ใช้รูปโปรไฟล์เพจ</label>
       <label><input type="radio" name="coverType" value="file" ${cover?"checked":""}> อัปโหลดภาพเอง</label>
-      <input id="channelFile" type="file" accept="image/jpeg,image/png,image/webp" ${cover?"":"hidden"}>
-      </div>
+      <input id="channelFile" aria-label="เลือกรูปโปรไฟล์ช่อง" type="file" accept="image/jpeg,image/png,image/webp" ${cover?"":"hidden"}>
     </div>
-    ${line(btn(row?"บันทึกชื่อและรูป":"สร้างช่อง",row?"rename:"+row.id:"createChannel","hot"))}
+    ${row ? '<button type="button" data-do="saveProfile" class="profile-save" hidden>บันทึกชื่อและรูป</button>' : ""}
   </div>`
 }
-function bindChannelForm() {
-  const file=$("#channelFile"), preview=$("#channelPreview")
-  if (!file || !preview) return
-  const cover=data.items.find(item=>item.id===s.projectId)?.cover
-  const picture=s.pages.find(p=>p.id===s.page)?.picture
-  let image=cover
-  function show(){
-    file.hidden=$('input[name="coverType"]:checked').value==="page"
-    const source=file.hidden?picture:image
-    preview.innerHTML=source?'<img alt="" referrerpolicy="no-referrer" src="'+esc(source)+'">':ic(3)
-  }
-  for(const radio of main.querySelectorAll('[name=coverType]')) radio.onchange=show
-  file.onchange=async()=>{
-    const f=file.files[0]
-    if(!f) return
-    if(f.size>10485760 || !["image/png","image/jpeg","image/webp"].includes(f.type)){
-      file.value=""
-      image=cover
-      show()
-      return notify("เลือก JPG, PNG หรือ WebP ไม่เกิน 10 MB")
-    }
-    const reader=new FileReader()
-    reader.onload=()=>{ if(file.files[0]===f){image=reader.result;show()} }
-    reader.readAsDataURL(f)
-  }
+function updateProfileSave() {
+  const button = $(".profile-save")
+  if (!button) return
+  const row = data.items.find(x=>x.id===s.projectId)
+  const file = $("#channelFile")
+  button.hidden = $("#projectName").value.trim() === (row?.customName || "") &&
+    (file.hidden ? !row?.cover : Boolean(row?.cover && !file.files.length))
 }
+function updateChannelPreview() {
+  const row = data.items.find(x=>x.id===s.projectId)
+  const page = s.pages.find(p=>p.id===s.page)
+  const file = $("#channelFile"), preview = $("#channelPreview")
+  $("#projectName").placeholder = page?.name || "เว้นว่างเพื่อใช้ชื่อเพจ"
+  file.hidden = $('input[name="coverType"]:checked').value === "page"
+  const source = file.hidden ? pagePicture(page) : file.previewURL || row?.cover
+  preview.innerHTML = (file.hidden && page?.name ? esc(Array.from(page.name)[0]) : ic(3)) +
+    (source ? '<img alt="" referrerpolicy="no-referrer" src="'+esc(source)+'">' : "")
+  updateProfileSave()
+}
+main.addEventListener("change", event => {
+  const file = event.target
+  if (file.name === "coverType") updateChannelPreview()
+  if (file.id !== "channelFile") return
+  const image = file.files[0]
+  if (!image) return
+  if (file.previewURL) URL.revokeObjectURL(file.previewURL)
+  file.previewURL = ""
+  if (image.size > 10485760 || !["image/png","image/jpeg","image/webp"].includes(image.type)) {
+    file.value = ""
+    notify("เลือก JPG, PNG หรือ WebP ไม่เกิน 10 MB")
+  } else file.previewURL = URL.createObjectURL(image)
+  updateChannelPreview()
+})
 async function channelValues(id){
   const name=$("#projectName").value.trim()
   if($("#channelFile").hidden) return {name,cover:"page"}
@@ -415,15 +421,67 @@ async function channelValues(id){
   })
   return {name,cover}
 }
+function accountProblem() {
+  const missing = Object.keys(services).find(key=>!s.links[key])
+  if (missing) return "เชื่อมต่อ " + services[missing] + " ก่อน"
+  if (!s.pages.some(page=>page.id===s.page)) return "เลือกเพจ Facebook ก่อน"
+  if (!s.account.trim() || (s.accounts.length && !s.accounts.includes(s.account))) return "เลือกบัญชีโฆษณาก่อน"
+  return ""
+}
+async function saveChannel() {
+  const channel = await channelValues(s.projectId)
+  if (s.creatingChannel) {
+    const {links, pages, accounts, creatingChannel, ...state} = s
+    state.projectId = newId()
+    lastStamp = Math.max(Date.now(),lastStamp+1)
+    await api("/action",{op:"saveDraft",id:state.projectId,state,modified:lastStamp,channel})
+    s.projectId = state.projectId
+    delete s.creatingChannel
+    lastSaved = ""
+  } else {
+    const row = data.items.find(item=>item.id===s.projectId)
+    if (!row || (channel.name === (row.customName || "") && channel.cover === (row.cover ? "keep" : "page"))) return
+    await api("/action",{op:"renameProject",id:s.projectId,...channel})
+  }
+  await refresh()
+}
+// Keep the square and four-photo examples together in the preview gallery.
+const homeExamples = [
+  ["c0aee3000020","c0aee3000021"],
+  ["c0aee3000050","c0aee3000051"],
+  ["c0aee3000080","c0aee3000081"],
+  ["c0aee3000040","c0aee3000041"],
+]
+function exampleStyles() {
+  return homeExamples.flat().map(id=>data.styles.find(style=>style.id===id && style.preview)).filter(Boolean)
+}
+function homeHero() {
+  const examples = exampleStyles()
+  const photos = examples.filter(style=>style.formats?.includes("square"))
+  const slides = photos.map((style,index)=>
+    `<img alt="" class="${index===0?"visible":""}" src="/reference/${style.id}.jpg">`).join("")
+  const map = steps.slice(1).map((step,index)=>btn(
+    `<span class="num">${String(index+1).padStart(2,"0")}</span><b>${names[step]}</b><small>${hints[step]}</small>`,
+    "go:"+step)).join("")
+  return `<section class="hero affiliate-intro" aria-label="Shopee to Facebook Ads Affiliate">
+    <div class="hero-bg">${slides || '<img class="visible fallback" src="/hero.svg" alt="">'}</div>
+    <div class="hero-in">
+      <span class="badge">ใหม่ · Shopee to Facebook Ads Affiliate</span>
+      <h1>ตั้งค่าครั้งเดียว<br>ยิง<span class="orange">แอด</span>ได้ทุกวัน</h1>
+      <p>เลือกสินค้าจาก Shopee ด้วยคีย์เวิร์ดหรือกฎของคุณ ให้ AI สร้างภาพและแคปชัน แล้วลงโฆษณา Facebook ตามเวลาและงบที่ตั้งไว้</p>
+      <div class="line">${btn("→ เริ่มสร้างช่อง","new","hot")}${examples.length?btn("▶ ดูตัวอย่างโพสต์","examples","glass"):""}</div>
+    </div>
+    <div class="hero-steps">${map}</div>
+  </section>`
+}
 function home() {
   const saved = data.discovery
   const latest = data.items.find(item => item.id === saved?.latest)
+  const channels = data.items.filter(j=>!j.series)
   return (
-    '<div class="hero affiliate-intro"><img alt="" class="spot" src="/hero.svg"><div class="intro">'+
-    '<h1>Shopee to Facebook<br><span class="orange">Ads Affiliate</span></h1>'+
-    '<p>ค้นสินค้าจาก Shopee สร้างโพสต์ และจัดการโฆษณา Facebook ตามแผนของแต่ละช่อง</p></div></div>'+
-    pair(title("ช่องของฉัน","เลือกช่องเพื่อทำต่อจากขั้นเดิม"),btn(ic(11)+" สร้างช่องใหม่","new","hot")) +
-    grid(data.items.filter(j=>!j.series).map(j=>projectTile(j)).join(""),"work") +
+    homeHero() +
+    '<div class="pair channels-head">'+title("ช่องของฉัน",channels.length?"เลือกช่องเพื่อทำต่อจากขั้นเดิม":"ยังไม่มีช่อง")+btn("＋ สร้างช่องใหม่","addChannel","outline")+'</div>' +
+    grid(channels.map(j=>projectTile(j)).join(""),"work") +
     (saved?.enabled || latest || saved?.text ? '<details class="legacy-search"><summary>การค้นหาเดิมของเครื่อง</summary><div class="discovery-bar">'+
       (saved.enabled ? '<small>ค้นทุกวัน · '+esc(saved.at)+' น. · '+esc(loopLabel(saved.query))+'</small>'+btn("หยุดค้นรายวัน","stopDiscovery:legacy"):"")+
       (latest ? btn("เปิดผลล่าสุด","open:"+latest.id):"")+(saved.text?'<p>'+esc(saved.text)+'</p>':"")+'</div></details>' : "") +
@@ -454,16 +512,12 @@ function clockField(label, key, placeholder="00:00") {
 function accounts() {
   const row=data.items.find(x=>x.id===s.projectId)
   return (
-    pair(
+    '<div class="pair account-heading">'+
       title(
-        esc(data.items.find(x=>x.id===s.projectId)?.name || "เชื่อมบัญชีและเลือกเพจ"),
-        "เลือกเพจและบัญชีโฆษณาสำหรับช่องนี้ · สถานะเข้าสู่ระบบใช้ร่วมกันในเครื่อง",
-      ),
-      modeSelect(),
-    ) +
-    (s.creatingChannel ? box(channelForm()) :
-      row ? '<details class="channel-profile" '+(s.editingChannel?"open":"")+'><summary>ชื่อช่องและรูปโปรไฟล์</summary>'+channelForm(row)+'</details>' : "") +
-    (s.creatingChannel ? "" :
+        esc(row?.name || "สร้างช่องใหม่"),
+        "เลือกเพจและบัญชีโฆษณาสำหรับช่องนี้",
+      ) + modeSelect() + '</div>' +
+    channelForm(row) +
     grid(
       stack(box(
         "<h3>บัญชีของฉัน</h3>" +
@@ -498,13 +552,12 @@ function accounts() {
               ? '<div class="page-list" role="group" aria-label="เพจที่คุณดูแล">' + s.pages.map(pageOption).join("") + '</div>'
               : "<small>" +
                 (accountState.ads?.connected
-                  ? accountState.ads.note || "ยังไม่พบเพจที่คุณดูแล"
+                  ? esc(accountState.ads.note || "ยังไม่พบเพจที่คุณดูแล")
                   : "รอเชื่อม Facebook เพื่อดึงเพจที่ดูแล") +
-                "</small>") +
-            "<small>เพจจะปรากฏอัตโนมัติหลังเชื่อม Facebook</small>",
+                "</small>"),
         ),
       "grid account-layout",
-    ))
+    )
   )
 }
 const modeSelect = () =>
@@ -1446,8 +1499,11 @@ function dashboard() {
       : "")
   )
 }
-function render(save = true) {
+function render(save = true, reuseProfile = true) {
   const k = s.n
+  const profile = main.querySelector(".channel-form")
+  const focusName = document.activeElement?.id === "projectName"
+  const selection = focusName && [document.activeElement.selectionStart,document.activeElement.selectionEnd]
   const historyOpen = $(".run-log")?.open
   const historyScroll = $(".run-log > div")?.scrollTop || 0
   if (k === 7 && (job?.status.state === "error" || job?.published ||
@@ -1455,7 +1511,7 @@ function render(save = true) {
   const pageScroll = $(".page-list")?.scrollTop || 0
   $("header").innerHTML =
     btn('<span class="logo">SF</span><h3>Shopee to Facebook Ads Affiliate</h3>', "go:0", "brand") +
-    (!k?"":line(
+    (!k || k===1?"":line(
       chip(s.mode === "codex" ? "Shopee + Codex" : "เอเจนต์ภายนอก") +
         chip('งบต่อวัน <b class="orange" id="budget">' + money(s.budget) + "</b>"),
     ))
@@ -1463,21 +1519,36 @@ function render(save = true) {
     .map(i => btn(ic(i===9?6:i) + names[i], "go:" + i, i === k || (i===5 && k===6) ? "active" :
       steps.indexOf(i) < steps.indexOf(k) ? "past" : ""))
     .join("")
-  $("nav .active")?.setAttribute("aria-current", "step")
+  const rail = $("nav"), active = $("nav .active")
+  active?.setAttribute("aria-current", "step")
+  if (active && rail.scrollWidth>rail.clientWidth)
+    rail.scrollLeft = active.offsetLeft-rail.offsetLeft-(rail.clientWidth-active.offsetWidth)/2
   const repairing = showRepair()
   if (repairing || (k === 7 && job?.status.state === "error")) {
     if (dialog.open) dialog.close()
     if (viewer.open) viewer.close()
   }
   main.innerHTML = repairing ? repairPage() : k === 7 && s.review ? reviewPage() : [home, accounts, products, creative, captions, ads, rules, work, dashboard,dailySetup][k]()
-  if (k===1) bindChannelForm()
+  // Reuse the form so account polling, page clicks and selects never discard a chosen file.
+  const nextProfile = main.querySelector(".channel-form")
+  if (reuseProfile && profile && profile.dataset.channel === nextProfile?.dataset.channel) {
+    nextProfile.replaceWith(profile)
+    if (focusName) {
+      $("#projectName").focus({preventScroll:true})
+      $("#projectName").setSelectionRange(...selection)
+    }
+  } else if (profile) {
+    const url = profile.querySelector("#channelFile").previewURL
+    if (url) URL.revokeObjectURL(url)
+  }
+  if (nextProfile) updateChannelPreview()
   if ($(".page-list")) $(".page-list").scrollTop = pageScroll
   if (historyOpen && $(".run-log")) {
     $(".run-log").open = true
     $(".run-log > div").scrollTop = historyScroll
   }
   const foot = $("footer")
-  foot.hidden = !k || s.creatingChannel || (k === 7 && !s.review)
+  foot.hidden = !k || (k === 7 && !s.review)
   foot.innerHTML = foot.hidden ? "" :
     btn("‹ ย้อนกลับ", "go:" + (k === 7 && job?.status.state !== "choosing" ? 0 : steps[steps.indexOf(k)-1] ?? 5)) +
     (k === 2 && !s.dailyRun ? '<span class="chosen-count">เลือกแล้ว ' + count() + ' / ' + selectionLimit() + '</span>' : "<small>ขั้นที่ " +
@@ -1492,6 +1563,8 @@ function render(save = true) {
         : btn(k === 7 ? "ดูผลลัพธ์ ›" : "ถัดไป ›", "go:" + steps[steps.indexOf(k)+1], "hot",
           (k === 7 && busy()) || (!s.dailyRun && k === 2 && (newSearch || !count() || job?.status.state !== "choosing"))))
   if (repairing) foot.innerHTML = btn("กลับหน้าแรก", "go:0") + btn("ดูสถานะงาน", "dismissRepair")
+  if (k===1 && s.creatingChannel) foot.innerHTML = btn("‹ ย้อนกลับ","go:0") +
+    '<small>ขั้นที่ 1 จาก 8 · บัญชี</small>' + btn("สร้างช่องและถัดไป ›","go:9","hot")
   if (k === 8) foot.innerHTML = (job && !s.resultsOverview?btn("‹ ดูสถานะงาน","go:7"):"") + btn("กลับหน้าแรก","go:0")
   if (k === 5 && !existingAds()) foot.innerHTML = btn("‹ ย้อนกลับ","go:4") +
     (s.dailyRun?btn("บันทึกและเปิดระบบอัตโนมัติ","enableDaily","hot"):btn("เริ่มสร้างโพสต์","start","hot"))
@@ -1505,11 +1578,7 @@ function render(save = true) {
   if (save) store()
 }
 function go(k) {
-  if (s.creatingChannel && k!==1 && k!==0) {
-    notify("ตั้งชื่อและบันทึกช่องก่อน")
-    return
-  }
-  if (k===0) s.creatingChannel=false
+  if (k===0) delete s.creatingChannel
   if (k===6 && existingAds()) {
     if (busy()) return notify("รอให้ระบบตรวจรอบนี้เสร็จก่อน")
     s.n=6
@@ -1521,9 +1590,9 @@ function go(k) {
   if (k === 8) s.resultsOverview = !job?.published && !job?.days?.length
   if (k !== 7) s.review = false
   if (newSearch && k !== 2) restoreSearch()
-  if ((k === 9 || k >= 2 && k <= 6) && !(s.page && s.account.trim() && s.links.shopee && s.links.ads && s.links.meta)) {
+  if ((k === 9 || k >= 2 && k <= 6) && accountProblem()) {
     k = 1
-    notify("เชื่อมบัญชีและเลือกหนึ่งเพจก่อน")
+    notify(accountProblem())
   }
   if (!s.dailyRun && k >= 3 && k <= 6 && (!count() || !job || job.status.state !== "choosing")) {
     k = 2
@@ -1565,7 +1634,7 @@ function showPreview(index) {
   img.src = style.src || "/reference/" + style.id + ".jpg"
   img.alt = style.name
   $("#previewTitle").textContent = style.name
-  $("#previewCount").textContent = formats[kind] + " · " + (previewIndex + 1) + " / " + previewList.length
+  $("#previewCount").textContent = formats[style.formats?.[0] || kind] + " · " + (previewIndex + 1) + " / " + previewList.length
   if (!viewer.open) viewer.showModal()
   zoomPreview(false)
 }
@@ -1838,33 +1907,19 @@ async function act(action) {
   if(cmd==="editChannel"){
     dialog.close()
     if (await openJob(arg)) {
-      s.editingChannel=true
       go(1)
       $("#projectName")?.focus()
     }
     return
   }
-  if(cmd==="createChannel"){
-    const channel=await channelValues()
-    await flushDraft()
-    const id=newId()
-    const {links,pages,accounts,...state}=defaults()
-    Object.assign(state,{projectId:id,n:1,keyword:""})
-    lastStamp=Math.max(Date.now(),lastStamp+1)
-    await api("/action",{op:"saveDraft",id,state,modified:lastStamp,channel})
-    dialog.close()
-    reset(state.mode)
-    Object.assign(s,state)
-    lastSaved=""
-    await refresh()
-    go(1)
+  if(cmd==="examples"){
+    previewList=exampleStyles()
+    showPreview(0)
     return
   }
-  if(cmd==="rename"){
-    await api("/action",{op:"renameProject",id:arg,...await channelValues(arg)})
-    s.editingChannel=false
-    await refresh()
-    render(false)
+  if (cmd==="saveProfile") {
+    await saveChannel()
+    render(true,false)
     notify("บันทึกชื่อและรูปแล้ว")
     return
   }
@@ -2105,18 +2160,36 @@ async function act(action) {
     s.resultsOverview=true
     s.n=8
     render(false)
+    window.scrollTo(0,0)
     return
   }
-  if (cmd==="new" || (cmd==="go" && !s.n && i>0)) {
+  if (cmd==="go" && !s.n && i>0 && $(".work .job")) {
+    // A shortcut must keep the chosen channel instead of starting another draft.
+    const heading = $(".channels-head")
+    heading.dataset.target = i
+    heading.querySelector("small").textContent = "เลือกช่องเพื่อเปิดหน้า" + names[i]
+    heading.scrollIntoView({block:"start"})
+    $(".work .job").focus({preventScroll:true})
+    return
+  }
+  if (cmd==="new" || cmd==="addChannel" || (cmd==="go" && !s.n && i>0)) {
     await flushDraft()
     reset("codex")
     s.n=1
+    s.keyword=""
     s.creatingChannel=true
     render(false)
-    $("#projectName").focus()
+    window.scrollTo(0,0)
+    $("#projectName").focus({preventScroll:true})
     return
   }
   if (cmd === "go") {
+    if (s.n===8 && !s.projectId && i!==0 && i!==8) return act("new")
+    if (s.n===1 && i!==1 && $(".channel-form")) {
+      if (s.creatingChannel && i!==0 && (i===7 || i===8)) return notify("สร้างช่องก่อนเปิดดูงานของช่องนี้")
+      if (i!==0 && i!==7 && i!==8 && accountProblem()) return notify(accountProblem())
+      if (!s.creatingChannel || i!==0) await saveChannel()
+    }
     if (!i) {
       await flushDraft()
       await refresh()
@@ -2125,7 +2198,13 @@ async function act(action) {
     return
   }
   if (cmd === "open") {
-    if (await openJob(arg) && data.items.some(x=>x.id===arg && x.configured)) go(8)
+    const target = Number($(".channels-head")?.dataset.target)
+    const channel = data.items.find(item=>item.id===arg || item.latest===arg)
+    const id = target && target!==7 && channel ? channel.id : arg
+    if (await openJob(id)) {
+      if (target) go(target)
+      else if (data.items.some(x=>x.id===arg && x.configured)) go(8)
+    }
     return
   }
   if (cmd === "close") {
@@ -2622,6 +2701,7 @@ document.addEventListener("click", async (e) => {
   }
 })
 document.addEventListener("input", (e) => {
+  if (e.target.id==="projectName") updateProfileSave()
   if (e.target.id === "deleteConfirmation") {
     $('[data-do="confirmDeleteProject"]').disabled = !deleteTarget || deleteTarget.busy ||
       e.target.value.trim() !== deleteTarget.confirmation
@@ -2690,6 +2770,11 @@ document.addEventListener("change", (e) => {
   const k = e.target.dataset.field,
     c = e.target.dataset.check
   if (k === "mode") {
+    if (s.n===1 && !s.id) {
+      s.mode=e.target.value
+      render()
+      return
+    }
     const id = !s.id && s.projectId
     reset(e.target.value)
     if (id) s.projectId = id
@@ -2739,8 +2824,7 @@ async function syncConnections() {
       s.pages = []
       s.accounts = []
     }
-    if (changed && s.n === 1 && !loading && !dialog.open && !s.creatingChannel &&
-        !$(".channel-profile")?.open) render(false)
+    if (changed && s.n === 1 && !loading && !dialog.open) render(false)
   } catch {
     if (s.n === 1) notify("กำลังเชื่อมต่อกับโปรแกรมอีกครั้ง")
   } finally {
@@ -2777,6 +2861,16 @@ async function init() {
       }
     }
   }
+  const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)")
+  setInterval(() => {
+    if (s.n || document.hidden || viewer.open || dialog.open || reduceMotion.matches) return
+    const current = $(".hero-bg .visible")
+    if (!current) return
+    const next = current.nextElementSibling || current.parentElement.firstElementChild
+    if (next === current || !next.naturalWidth) return
+    current.classList.remove("visible")
+    next.classList.add("visible")
+  }, 5000)
   setInterval(syncConnections, 3000)
   setInterval(async () => {
     if ((s.n && !(s.n===8 && s.resultsOverview)) || (!s.n && !data.discovery?.enabled && !data.items.some(x=>x.loop || x.searchSchedule?.enabled)) || loading || dialog.open) return

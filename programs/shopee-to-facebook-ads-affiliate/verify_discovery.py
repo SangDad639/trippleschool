@@ -21,6 +21,8 @@ def verify():
         with (
             patch.object(core, "DATA", root/"projects"),
             patch.object(studio, "DATA", root/"projects"),
+            patch.object(start, "ROOT", root),
+            patch.object(studio, "ROOT", root),
             patch.object(start.connections, "status", return_value=accounts),
             patch.object(studio, "agent", side_effect=fake_agent),
             patch.object(studio, "triple", side_effect=fake_feed),
@@ -35,7 +37,6 @@ def verify():
                 page.goto(f"http://127.0.0.1:{server.server_port}/")
                 page.locator('[data-do="new"]').first.click()
                 page.locator("#projectName").fill("ทดสอบกฎ")
-                page.locator('[data-do="createChannel"]').click()
                 page.locator('[data-do="page:0"]').click()
                 page.locator('[data-field="account"]').select_option("test")
                 page.locator('[data-do="go:2"]').first.click()
@@ -49,7 +50,12 @@ def verify():
                 save.click()
                 expect(page.locator("#toast")).to_contain_text("กรอกกฎการเลือกสินค้าก่อน")
                 assert not list((root/"projects").glob("*/job.json"))
-                editor.fill(BRIEF)
+                # Only existing search-only schedules expose the legacy time editor.
+                expect(page.locator('[data-do="toggleDiscoveryTime"]')).to_have_count(0)
+                key = page.evaluate("s.projectId")
+                discovery.save(core.project(key), dict(text=BRIEF, enabled=True, at="07:00"), core.now())
+                page.reload()
+                expect(editor).to_have_value(BRIEF)
                 page.locator('[data-do="toggleDiscoveryTime"]').click()
                 page.locator('[data-field="discoveryTime"]').fill("23:50")
                 page.locator('[data-do="scheduleDiscovery"]').click()
@@ -91,7 +97,7 @@ def verify():
                 page.reload()
                 expect(editor).to_have_value(BRIEF + " ของใช้ประจำ")
                 expect(run).to_be_visible()
-                page.screenshot(path=core.ROOT/"check"/"rules-simple.png", full_page=True)
+                page.screenshot(path=root/"rules-simple.png", full_page=True)
                 page.set_viewport_size(dict(width=390, height=850))
                 expect(editor).to_be_visible()
                 expect(run).to_be_visible()

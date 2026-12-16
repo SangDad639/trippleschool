@@ -79,6 +79,7 @@ def cards(items,pages):
             item["pageName"]=label
             item["picture"]=page.get("picture")
         title=get(d,"title")
+        item["customName"]=title.get("name","")
         if title.get("image"):
             item["cover"]="/channel-cover/"+d.name+"/"+title["version"]+".jpg"
         if title.get("channel"):

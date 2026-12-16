@@ -26,6 +26,7 @@ def verify():
             patch.object(studio,"DATA",root/"projects"),
             patch.object(start,"ROOT",root),
             patch.object(start.connections,"status",return_value=accounts),
+            patch.object(start.connections,"STATES",accounts),
             patch.object(ads_results,"channel",return_value=[campaign]),
             patch.object(ads_results,"delete_set") as deleted,
             patch.object(start.cpc,"manage_set") as changed,
@@ -41,18 +42,26 @@ def verify():
                 page.locator(scope+f'[data-do="{action}"]').click()
 
             try:
-                page.set_viewport_size(dict(width=1280,height=850))
+                page.set_viewport_size(dict(width=1366,height=768))
                 page.goto(f"http://127.0.0.1:{server.server_port}/")
                 hero=page.locator(".affiliate-intro")
                 expect(hero).to_be_visible()
-                expect(hero.locator("img")).to_have_js_property("complete",True)
-                assert hero.locator("img").evaluate("(img) => img.naturalWidth > 0")
+                expect(hero.locator(".hero-bg img")).to_have_count(4)
+                expect(hero.locator(".hero-steps button")).to_have_count(8)
+                hero.evaluate("el => Promise.all([...el.querySelectorAll('img')].map(img=>img.decode()))")
+                click("examples")
+                expect(page.locator("#viewer")).to_be_visible()
+                page.locator('[data-view="next"]').click()
+                expect(page.locator("#previewCount")).to_contain_text("ชุด 4 ภาพ")
+                page.locator('[data-view="close"]').click()
                 click("new")
                 expect(page.locator("main #projectName")).to_be_visible()
+                expect(page.locator(".page-list")).to_be_visible()
+                expect(page.locator('[data-do="createChannel"]')).to_have_count(0)
                 page.locator("#projectName").fill("Fixture Channel")
-                click("createChannel")
                 click("page:0")
                 page.locator('[data-field="account"]').select_option("100001")
+                expect(page.locator("#projectName")).to_have_value("Fixture Channel")
                 click("go:9","footer ")
                 page.locator('[data-check="dailyRun"]').check()
                 page.locator('[data-field="dailyAt"]').fill("06:30")
@@ -80,14 +89,28 @@ def verify():
                 click("go:0","footer ")
                 expect(hero).to_be_visible()
                 click("new")
-                page.locator("#projectName").fill("Second Channel")
-                click("createChannel")
-                expect(page.locator(".page-list")).to_be_visible()
+                expect(page.locator("#projectName")).to_have_value("")
+                expect(page.locator('[data-field="account"]')).to_have_value("")
+                click("page:0")
+                expect(page.locator("#projectName")).to_have_attribute("placeholder","Fixture Page")
+                page.locator('[data-field="account"]').select_option("100001")
+                click("go:9","footer ")
+                expect(page.locator('[data-check="dailyRun"]')).not_to_be_checked()
                 click("go:0","nav ")
                 expect(page.locator(".job-tile")).to_have_count(2)
+                expect(page.locator(".work")).to_contain_text("Fixture Page")
                 expect(page.locator(".channel-metrics")).to_have_count(0)
+                click("go:1",".hero-steps ")
+                page.locator(".job",has_text="Fixture Page").click()
+                expect(page.locator("#projectName")).to_have_value("")
+                expect(page.locator('[data-do="page:0"]')).to_have_attribute("aria-pressed","true")
+                expect(page.locator('[data-field="account"]')).to_have_value("100001")
                 page.set_viewport_size(dict(width=430,height=800))
                 assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+                click("go:0","nav ")
+                expect(hero).to_be_visible()
+                assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+                assert len(list((root/"projects").glob("*/draft.json")))==2
                 assert not errors, errors
             finally:
                 server.shutdown()
