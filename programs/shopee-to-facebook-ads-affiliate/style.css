@@ -1083,8 +1083,44 @@ html {
 #aff9 .schedule-switch [aria-pressed=true] { background: #392919; color: var(--gold); border-color: #9c692f; }
 #aff9 .schedule-fields { display: grid; grid-template-columns: 1.2fr 1fr; gap: 8px 12px; }
 #aff9 .schedule-fields input { width: 100%; height: 44px; background: #151515; }
+#aff9 .clock-input { display: block; position: relative; width: 100%; }
+#aff9 .clock-input input[data-clock] {
+  width:100%; padding-right:38px; cursor:pointer; font-variant-numeric:tabular-nums;
+}
+#aff9 .clock-input input:hover, #aff9 .clock-input input[aria-expanded=true] { border-color:var(--gold); }
+#aff9 .clock-input svg { position:absolute; right:13px; top:50%; transform:translateY(-50%); color:#bbb; pointer-events:none; }
+#aff9 .clock-input input[aria-expanded=true] + svg { color:var(--gold); }
+#aff9 .clock-pop {
+  --row:34px; position:fixed; inset:auto; margin:0; width:min(242px,96vw);
+  max-height:calc(100dvh - 12px); padding:12px; border:1px solid #484848;
+  border-radius:14px; background:#212121; color:#f4f4f4; box-shadow:0 14px 36px #0009;
+}
+#aff9 .clock-wheels { display:grid; grid-template-columns:1fr 1fr; text-align:center; gap:10px; }
+#aff9 .clock-wheel {
+  margin-top:6px; height:calc(var(--row)*5); padding-block:calc(var(--row)*2);
+  overflow-y:auto; overscroll-behavior:contain; scroll-snap-type:y mandatory;
+  border-radius:9px; background:#151515; scrollbar-width:thin; scrollbar-color:#494949 transparent;
+}
+#aff9 .clock-wheel:focus-visible { outline:1px solid var(--gold); outline-offset:2px; }
+#aff9 .clock-wheel span {
+  display:block; height:var(--row); line-height:var(--row); color:#c8c8c8; font-size:16px;
+  scroll-snap-align:center; cursor:pointer; user-select:none; font-variant-numeric:tabular-nums;
+}
+#aff9 .clock-wheel span:hover { background:#303030; }
+#aff9 .clock-wheel span.current { border-radius:6px; color:var(--gold); background:#392919; font-weight:600; }
+#aff9 .clock-actions { display:flex; gap:8px; margin-top:12px; }
+#aff9 .clock-actions button { flex:1; padding:8px 5px; }
+#aff9 .ad-settings .schedule-switch button { padding-inline:14px; }
+#aff9 .cpc-fields { align-items:end; }
+#aff9 .spend-limit .pair { gap:4px; }
+#aff9 .spend-limit .line { gap:2px; cursor:pointer; font-size:13px; }
+#aff9 .spend-limit input:disabled { background:#242424; cursor:default; }
+#aff9 #minSpend:disabled::placeholder { color:#999; }
+#aff9 .ad-settings .field { display:grid; gap:6px; }
+#aff9 .cpc-fields .field input:not([type=checkbox]) { height:44px; }
+@media (max-height:350px) { #aff9 .clock-pop { --row:28px; } }
 #aff9 #schedule-error { grid-column: 1 / -1; color: #ff9c8b; }
-#aff9 #schedule-error:empty { display: none; }
+#aff9 #schedule-error:empty, #aff9 #hoursError:empty { display: none; }
 @container (max-width: 790px) {
   #aff9 .ad-settings, #aff9 .ad-schedule { grid-template-columns: 1fr; gap: 12px; }
   #aff9 .schedule-fields { gap: 7px; }

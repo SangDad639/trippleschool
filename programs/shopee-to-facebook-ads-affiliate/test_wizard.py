@@ -276,6 +276,14 @@ class Wizard(unittest.TestCase):
         self.assertEqual(plan["start_mode"], "immediate")
         self.assertIsNone(workflow.daily_start(plan))
 
+    def test_per_product_daily_budget(self):
+        for size in (1,3,10):
+            plan=self.build(keys=self.settings["keys"][:size],budget=80*size,budget_per_item=80)
+            self.assertEqual(plan["initial"],80*size)
+            self.assertEqual([item["budget"] for item in plan["sets"]],[80]*size)
+        with self.assertRaises(ValueError):
+            self.build(keys=self.settings["keys"][:3],budget=800,budget_per_item=80)
+
     def test_recipe_and_unique_links(self):
         with patch.object(workflow, "RECIPES", self.root / "recipes"):
             recipe = workflow.save_recipe(dict(name="แบ่งตามสินค้า", description="แบ่งงบให้ครบ", budget_basis="selected"))

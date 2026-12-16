@@ -131,14 +131,14 @@ const defaults = () => ({
   captions: [0, 4],
   custom: "",
   fixed: false,
-  budget: 800,
+  unitBudget: 80,
   recipe: "traffic",
   start_mode: "scheduled",
   start_date: bangkokDay(1),
   start_time: "00:00",
   scale_recipe: "daily",
   campaignHours: false, campaignOpen: "00:00", campaignClose: "20:00",
-  cpcStart: "10:00", cpcInterval: 15, cpcMin: 20, cpcMax: 3,
+  cpcStart: "10:00", cpcInterval: 15, cpcMin: 20, cpcNoMin: false, cpcMax: 3,
   dailyRun: false, dailyAt: "00:00", dailyLaunch: "", dailyFallback: true,
   dailyDuplicates: "days", dailyDays: 30, dailyToday: false,
   compare: true,
@@ -179,10 +179,19 @@ function sortedProducts() {
   return rows.sort((a, b) => (Number(a[key]) - Number(b[key])) * (s.sort === "price_asc" ? 1 : -1))
 }
 const numAds = () => adSetGoal() * s.formats.length
-const currentRecipe = () => data.recipes?.find(r => r.id === s.recipe) || {id:"traffic", name:"ทดสอบ 10 สินค้า", description:"แบ่งงบสำหรับ 10 สินค้า", budget_basis:"ten"}
+const currentRecipe = () => data.recipes?.find(r => r.id === s.recipe) || {id:"traffic", budget_basis:"ten"}
 const adSetGoal = () => s.dailyRun ? selectionLimit() : count()
-const budgetDivisor = () => currentRecipe().budget_basis === "selected" ? (adSetGoal() || 1) : 10
-const planned = () => Math.floor(+s.budget / budgetDivisor()) * adSetGoal() + Math.min(+s.budget % budgetDivisor(), adSetGoal())
+const planned = () => +s.unitBudget * adSetGoal()
+function budgetError() {
+  if (!Number.isInteger(+s.unitBudget) || +s.unitBudget <= 0) return "กรอกงบต่อสินค้าเป็นจำนวนเต็มบวก"
+  if (planned() < 10 || planned() > 100000) return "งบรวมต่อวันต้องอยู่ระหว่าง 10–100,000 บาท"
+  return ""
+}
+function restoreUnitBudget(total, basis, size) {
+  const unit = +total / (basis === "selected" ? size : 10)
+  // Never round an older uneven split into a different daily spend.
+  return Number.isInteger(unit) && unit > 0 ? unit : ""
+}
 const stylesFor = (k) => data.styles.filter(x => !x.formats || x.formats.includes(k))
 function selectedStyles(k) {
   const available = stylesFor(k)
@@ -334,9 +343,9 @@ function routinePanel(id,result) {
   popup("งานรายวัน · "+esc(c.page),'<div class="routine-panel">'+
     pair('<b>บัญชี '+esc(c.account)+'</b>',chip(c.count+' ชุด · '+money(c.unit)+'/ชุด · '+money(c.budget)+'/วัน'))+
     '<small>เก็บชุดเดิมที่ยังเปิดอยู่ แล้วเติมเฉพาะที่ว่างตามงบของโปรเจกต์นี้ หากหาไม่ครบจะใช้เท่าที่ผ่านกฎ</small>'+
-    grid('<label class="field">เริ่มค้นหา · เวลาไทย<input type="text" id="loopAt" maxlength="5" value="'+esc(c.at)+'"></label>'+
+    grid(clockField("เริ่มค้นหา · เวลาไทย","loopAt",{id:true,value:c.at})+
     '<label class="field">วิธีค้นหา<select id="loopMethod"><option value="keyword">คีย์เวิร์ด</option><option value="rules" '+(byRule?'selected':'')+'>กฎ AI</option></select></label>')+
-    (c.unattended ? '<label class="field">เริ่มยิง · เว้นว่างเพื่อยิงเมื่อพร้อม<input id="loopLaunch" type="text" maxlength="5" value="'+esc(c.launch_at||"")+'"></label>'+
+    (c.unattended ? clockField("เริ่มยิง","loopLaunch",{id:true,value:c.launch_at||"",optional:true})+
       '<label class="line"><input type="checkbox" id="loopFallback" '+(c.fallback?'checked':'')+'>ใช้คลังสำรอง</label>' : "")+
     (times.length?'<small class="orange" id="loopConflict" data-times="'+esc(times.join(","))+'" '+(times.includes(c.at)?'':'hidden')+'>มีรอบค้นหาอย่างเดียวเวลาเดียวกัน ระบบจะค้นสองรอบ หากต้องการรอบเดียวให้หยุดรอบค้นหาแยกในแท็บสินค้าหรือการค้นหาเดิมของเครื่อง</small>':'')+
     '<div id="loopKeyBox" '+(byRule?'hidden':'')+'><label class="field">คีย์เวิร์ด<input id="loopKey" maxlength="100" value="'+esc(q.keyword||c.keyword)+'"></label><small>ใช้ตัวกรองและการเรียงของงานเดิม · คอมขั้นต่ำ '+esc(c.min_rate)+'%'+(c.flash?' · Flash Sale':'')+(c.extra?' · Extra Comm':'')+'</small></div>'+
@@ -515,7 +524,7 @@ function dailySetup() {
   return title("เวลาทำงาน") + box(
     check("ทำงานทุกวัน", "dailyRun") + (s.dailyRun ? stack(
       grid(clockField("เริ่มหาสินค้า · เวลาไทย", "dailyAt") +
-        clockField("เริ่มยิง · เว้นว่างเพื่อยิงเมื่อพร้อม", "dailyLaunch", "เช่น 06:00")) +
+        clockField("เริ่มยิง · เวลาไทย", "dailyLaunch", {optional:true})) +
       select("สินค้าเคยยิงในช่องนี้", "dailyDuplicates",
         [["days","เว้นตามจำนวนวัน"],["never","ไม่ใช้ซ้ำ"],["allow","ใช้ซ้ำได้"]]) +
       (s.dailyDuplicates === "days" ? field("เว้น (วัน)", "dailyDays", "30", "number") : "") +
@@ -524,9 +533,100 @@ function dailySetup() {
     ) : "")
   )
 }
-function clockField(label, key, placeholder="00:00") {
-  return `<label class="field">${label}<input type="text" inputmode="text" maxlength="5" pattern="(?:[01][0-9]|2[0-3]):[0-5][0-9]" data-field="${key}" value="${esc(s[key])}" placeholder="${esc(placeholder)}"></label>`
+const validTime = value => /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value)
+const twoDigits = n => String(n).padStart(2,"0")
+function clockField(label, key, {value=s[key], optional=false, id=false, scale=false}={}) {
+  const attribute = id ? "id" : scale ? "data-scale" : "data-field"
+  return `<label class="field">${label}<span class="clock-input">
+    <input type="text" maxlength="5" ${attribute}="${key}" data-clock aria-haspopup="dialog"
+      autocomplete="off" aria-label="${esc(label)}" value="${esc(value)}" ${optional?'data-optional placeholder="เมื่อพร้อม"':'placeholder="00:00"'}>
+    <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></svg>
+  </span></label>`
 }
+function openClock(input) {
+  const pop = document.createElement("div")
+  pop.className = "clock-pop"
+  pop.popover = "auto"
+  pop.setAttribute("role","dialog")
+  pop.setAttribute("aria-label",input.getAttribute("aria-label"))
+  const column = (label,size) => `<div><small>${label}</small>
+    <div class="clock-wheel" role="spinbutton" tabindex="0" aria-label="${label}" aria-valuemin="0" aria-valuemax="${size-1}">
+      ${Array.from({length:size},(_,n)=>'<span aria-hidden="true">'+twoDigits(n)+'</span>').join("")}
+    </div></div>`
+  pop.innerHTML = `<div class="clock-wheels">${column("ชั่วโมง",24)}${column("นาที",60)}</div>
+    <div class="clock-actions">${input.hasAttribute("data-optional")?'<button type="button" data-clear>เมื่อพร้อม</button>':""}
+    <button type="button" class="hot" data-accept>ตกลง</button></div>`
+  const parent = input.closest("dialog") || $("#aff9")
+  parent.append(pop)
+  pop.addEventListener("beforetoggle",event=>{
+    if(event.newState==="closed") {
+      input.setAttribute("aria-expanded","false")
+      queueMicrotask(()=>pop.remove())
+    }
+  })
+  pop.showPopover()
+  input.setAttribute("aria-expanded","true")
+  const rect=input.getBoundingClientRect()
+  const top=rect.bottom+pop.offsetHeight+12 <= innerHeight ? rect.bottom+6 : rect.top-pop.offsetHeight-6
+  pop.style.top=Math.max(6,Math.min(top,innerHeight-pop.offsetHeight-6))+"px"
+  pop.style.left=Math.max(6,Math.min(rect.left,innerWidth-pop.offsetWidth-6))+"px"
+  const wheels=[...pop.querySelectorAll(".clock-wheel")]
+  const initial=(validTime(input.value) ? input.value : "00:00").split(":").map(Number)
+  const index=wheel=>Math.max(0,Math.min(wheel.children.length-1,Math.round(wheel.scrollTop/wheel.firstElementChild.offsetHeight)))
+  function finish(value) {
+    pop.hidePopover()
+    input.value=value
+    input.focus({preventScroll:true})
+    for (const type of ["input","change"]) input.dispatchEvent(new Event(type,{bubbles:true}))
+  }
+  const accept=()=>finish(wheels.map(w=>twoDigits(index(w))).join(":"))
+  wheels.forEach((wheel,i)=>{
+    function highlight() {
+      const position=index(wheel)
+      wheel.setAttribute("aria-valuenow",position)
+      wheel.querySelector(".current")?.classList.remove("current")
+      wheel.children[position].classList.add("current")
+    }
+    function selectRow(n) {
+      wheel.scrollTop=n*wheel.firstElementChild.offsetHeight
+      highlight()
+    }
+    selectRow(initial[i])
+    wheel.onscroll=highlight
+    wheel.onclick=e=>{if(e.target.tagName==="SPAN") selectRow(+e.target.textContent)}
+    wheel.onkeydown=e=>{
+      const n=index(wheel)
+      const positions={ArrowUp:n-1,ArrowDown:n+1,Home:0,End:wheel.children.length-1,PageUp:n-5,PageDown:n+5}
+      if (Object.hasOwn(positions,e.key)) selectRow(positions[e.key])
+      else if (e.key==="ArrowLeft" || e.key==="ArrowRight") wheels[1-i].focus({preventScroll:true})
+      else if (e.key==="Enter") accept()
+      else return
+      e.preventDefault()
+    }
+  })
+  pop.querySelector("[data-accept]").onclick=accept
+  const clear=pop.querySelector("[data-clear]")
+  if(clear) clear.onclick=()=>finish("")
+  wheels[0].focus({preventScroll:true})
+}
+document.addEventListener("click",e=>{
+  if (e.target.matches("input[data-clock]")) openClock(e.target)
+})
+document.addEventListener("keydown",e=>{
+  if(e.target.matches("input[data-clock]") && ["ArrowDown","Enter"].includes(e.key)){
+    e.preventDefault()
+    openClock(e.target)
+  }
+})
+document.addEventListener("change",e=>{
+  if(e.target.matches("input[data-clock]") && /^\d{1,2}[.:]\d\d$/.test(e.target.value)){
+    const value=e.target.value.replace(".",":").padStart(5,"0")
+    if (e.target.value!==value) {
+      e.target.value=value
+      e.target.dispatchEvent(new Event("input",{bubbles:true}))
+    }
+  }
+},true)
 function accounts() {
   const row=data.items.find(x=>x.id===s.projectId)
   return (
@@ -773,7 +873,7 @@ function searchControls(waiting, adding) {
     ${spec ? `<details><summary>${active ? "ลูปที่ใช้อยู่" : "ลูปล่าสุด"} · ${esc(loopLabel(spec))} · ${esc(saved.at)} น.</summary>
       <p>เลือก ${esc(spec.count)} ตัว · ${esc(savedFilters)}</p></details>` : ""}
     <div class="discovery-bar">
-      <label>ทุกวัน <input type="time" data-field="discoveryTime" value="${esc(s.discoveryTime ?? saved.at ?? "08:00")}" aria-label="เวลาค้นหาทุกวัน"> เวลาไทย</label>
+      ${clockField("เวลาค้นหาทุกวัน","discoveryTime",{value:s.discoveryTime ?? saved.at ?? "08:00"})}
       ${active ? btn("เปลี่ยนเฉพาะเวลา", "rescheduleDiscovery") : ""}
       ${btn(active ? "อัปเดตลูปจากแท็บนี้" : "เริ่มลูปรายวัน", "scheduleDiscovery", "", waiting)}
       ${active ? btn("หยุดค้นรายวัน", "stopDiscovery", "subtle") : ""}
@@ -983,6 +1083,7 @@ function startValue() {
 }
 function startError() {
   if (s.start_mode === "immediate") return ""
+  if (!validTime(s.start_time)) return "เลือกเวลาเริ่มยิงแบบ 24 ชั่วโมง"
   const value = Date.parse(startValue() + ":00+07:00")
   if (!Number.isFinite(value)) return "ระบุวันที่และเวลาเริ่มยิงแอดให้ครบ"
   return value <= Date.now() ? "เลือกวันและเวลาหลังเวลาปัจจุบันตามเวลาไทย" : ""
@@ -997,12 +1098,13 @@ function startLabel(mode, at) {
   }) + " น. (ไทย)"
 }
 function recipeCard(recipe = currentRecipe(), inPicker = false) {
-  const numbers = [[1, "แคมเปญ"], [count(), "ชุดโฆษณา"], [numAds(), "โฆษณา"]]
+  const numbers = [[1, "แคมเปญ"], [adSetGoal(), "ชุดโฆษณา"], [numAds(), "โฆษณา"]]
+  const standard = recipe.id === "traffic"
   return btn(
-    `<span class="recipe-title"><span>${ic(5)} ${esc(recipe.name)}</span>${inPicker ? (recipe.id === s.recipe ? "✓ เลือกอยู่" : "เลือก") : ic(13)}</span>
+    `<span class="recipe-title"><span>${ic(5)} ${standard ? "ทดสอบสินค้า" : esc(recipe.name)}</span>${inPicker ? (recipe.id === s.recipe ? "✓ เลือกอยู่" : "เลือก") : ic(13)}</span>
      <span class="recipe-diagram">${numbers.map(([number, label]) =>
        `<span><b>${number}</b>${label}</span>`).join(ic(9))}</span>
-     <span class="recipe-note">${esc(recipe.description)} · 1 ชุดต่อสินค้า · ${s.formats.length} คอนเทนต์ต่อชุด</span>`,
+     <span class="recipe-note">${standard ? "จำนวนผู้เข้าชม" : esc(recipe.description)} · 1 ชุดต่อสินค้า · ${s.formats.length} คอนเทนต์ต่อชุด</span>`,
     inPicker ? "recipe:" + recipe.id : "adrecipe", "recipe-card" + (inPicker && recipe.id === s.recipe ? " on" : ""),
   )
 }
@@ -1025,7 +1127,7 @@ function schedulePanel() {
 }
 function ads() {
   return (
-    title("สูตรยิงแอดและงบประมาณ", "เลือกสูตร ตั้งงบต่อวัน แล้วระบุเวลาเริ่มยิงแอด") +
+    title("สูตรยิงแอดและงบประมาณ", "เลือกสูตรและตั้งงบต่อสินค้า") +
     grid(
       box(
         pair("<h3>สูตรการยิง</h3>", btn("เลือกสูตร", "adrecipe")) +
@@ -1033,9 +1135,9 @@ function ads() {
         '<small>✓ แยก Sub ID ตามชิ้นงานอัตโนมัติ</small>',
       ) +
       box(
-        field(currentRecipe().budget_basis === "selected" ? "งบต่อวันสำหรับสินค้าที่เลือก (บาท)" : "งบตั้งต้นต่อวันสำหรับ 10 สินค้า (บาท)", "budget", "800", "number", "big") +
-        "<small>Meta อาจใช้จ่ายบางวันสูงกว่างบรายวัน ควรตรวจยอดสูงสุดใน Ads Manager</small>" +
-        '<div id="allocation">' + allocation() + "</div>" +
+        field("งบต่อสินค้า / วัน (บาท)", "unitBudget", "ระบุงบต่อสินค้า", "number", "big") +
+        '<div id="allocation" aria-live="polite">' + allocation() + "</div>" +
+        "<small>ยอดใช้จริงใน Meta อาจสูงหรือต่ำกว่างบรายวัน</small>" +
         btn("ตรวจงบชุดที่เปิดอยู่ใน Ads Manager", "exposure"),
       ), "grid ad-settings",
     ) +
@@ -1045,14 +1147,10 @@ function ads() {
   )
 }
 function allocation() {
-  const b = Math.floor(+s.budget / budgetDivisor())
+  if (budgetError()) return '<small class="error">'+budgetError()+'</small>'
   return stack(
-    pair(
-      "งบต่อชุด",
-      '<b class="numbers orange">' + money(b) + (+s.budget % budgetDivisor() ? " – " + money(b + 1) : "") + "</b>",
-    ) +
-      pair("งบรอบนี้", "<b>" + money(planned()) + "</b>") +
-      pair("งบเหลือ", "<b>" + money(s.budget - planned()) + "</b>") +
+    pair("งบรวมต่อวัน", '<b class="numbers orange">' + money(planned()) + '</b>') +
+      '<small>'+adSetGoal()+' สินค้า × '+money(s.unitBudget)+' ต่อสินค้า · ทุกรูปแบบโพสต์ใช้งบชุดเดียวกัน</small>' +
       (exposure?.account === s.account
         ? pair("งบเดิมที่เปิด · " + when(exposure.stamp), "<b>" + money(exposure.total) + "</b>") +
           pair("รวมหลังเพิ่มรอบนี้", "<b>" + money(exposure.total + planned()) + "</b>") +
@@ -1080,37 +1178,60 @@ function scaleCard(r, picker = false) {
 }
 function cpcRules() {
   const r = {kind:"cpc", scheduled:!!s.campaignHours, open:s.campaignOpen, close:s.campaignClose,
-    start_time:s.cpcStart, interval_minutes:+s.cpcInterval, minimum:+s.cpcMin, maximum:+s.cpcMax}
-  if (!r.start_time || (r.scheduled && (!r.open || !r.close || r.open===r.close)))
+    start_time:s.cpcStart, interval_minutes:+s.cpcInterval, minimum:s.cpcNoMin ? null : +s.cpcMin, maximum:+s.cpcMax}
+  if (!validTime(r.start_time) || (r.scheduled && (!validTime(r.open) || !validTime(r.close) || r.open===r.close)))
     throw Error("กรอกเวลาให้ครบและตั้งเวลาเปิดกับปิดให้ต่างกัน")
   if (!r.scheduled) Object.assign(r,{open:"00:00",close:"20:00"})
   if (!Number.isInteger(r.interval_minutes) || r.interval_minutes<1 || r.interval_minutes>1440)
     throw Error("ระบุรอบตรวจ 1–1,440 นาที")
-  if (![r.minimum,r.maximum].every(n=>n>0 && n<=1000000 && +n.toFixed(2)===n))
+  if (![r.minimum,r.maximum].every(n=>n===null || (n>0 && n<=1000000 && +n.toFixed(2)===n)))
     throw Error("กรอกจำนวนเงินบาทมากกว่า 0 ทศนิยมไม่เกิน 2 ตำแหน่ง")
   return r
 }
 function ruleSummary(r) {
   if (r?.kind !== "cpc") return ""
-  return '<small>แคมเปญ '+(r.scheduled ? esc(r.open)+"–"+esc(r.close)+" น." : "ต่อเนื่อง 24 ชม.")+
-    ' · ตรวจทุก '+esc(r.interval_minutes)+' นาที ตั้งแต่ '+esc(r.start_time)+' น. · ใช้ครบ ฿'+esc(r.minimum)+
-    ' ปิดชุดที่ไม่มีคลิกลิงก์หรือ CPC เกิน ฿'+esc(r.maximum)+'</small>'
+  return '<small>แคมเปญ '+(r.scheduled ? "พัก "+esc(r.close)+" น. เปิดกลับ "+esc(r.open)+" น." : "ไม่พัก")+
+    ' · ตรวจทุก '+esc(r.interval_minutes)+' นาที ตั้งแต่ '+esc(r.start_time)+' น. · '+
+    (r.minimum === null ? "เริ่มตรวจเมื่อมีคลิก ปิดชุดที่ " : "ใช้ครบ ฿"+esc(r.minimum)+" ปิดชุดที่ไม่มีคลิกลิงก์หรือ ")+
+    'CPC เกิน ฿'+esc(r.maximum)+'</small>'
+}
+function launchConflict() {
+  if (!s.campaignHours || existingAds()) return ""
+  const launch=s.dailyRun ? s.dailyLaunch : s.start_mode==="scheduled" ? s.start_time : ""
+  const {campaignOpen:open,campaignClose:close}=s
+  if (!validTime(launch) || !validTime(open) || !validTime(close) || open===close) return ""
+  const active=open<close ? open<=launch && launch<close : launch>=open || launch<close
+  return active ? "" : "เวลาเริ่มยิง "+launch+" น. อยู่ในช่วงพัก เลือกเวลาในช่วง "+open+" น. ถึงก่อน "+close+" น."
+}
+function hoursNote() {
+  if (!s.campaignHours) return "แคมเปญทำงานข้ามวัน กฎปิดรายชุดยังทำงานตามปกติ"
+  if (!validTime(s.campaignOpen) || !validTime(s.campaignClose)) return "เลือกเวลาพักและเวลาเปิดอีกครั้ง"
+  if (s.campaignOpen === s.campaignClose) return "เลือกเวลาเปิดและเวลาพักให้ต่างกัน"
+  const day = s.campaignOpen < s.campaignClose ? "วันถัดไป" : "วันเดียวกัน"
+  return "พัก "+s.campaignClose+" น. เปิดกลับอัตโนมัติ"+day+" "+s.campaignOpen+" น. เฉพาะแคมเปญที่ระบบพักไว้"
 }
 const existingAds = () => !!(job?.ads_draft?.campaign && (job.published || job.publish_pending))
 function rules() {
-  const amount = (label,k) => '<label class="field">'+label+'<input type="number" step="0.01" min="0.01" data-field="'+k+'" value="'+esc(s[k])+'"></label>'
+  const hours = '<div class="schedule-switch" role="group" aria-label="การพักแคมเปญ">'+
+    '<button type="button" data-do="hours:off" aria-pressed="'+!s.campaignHours+'">ไม่พัก</button>'+
+    '<button type="button" data-do="hours:on" aria-pressed="'+!!s.campaignHours+'">พักตามเวลา</button></div>'
+  const minimum = '<div class="field spend-limit"><div class="pair"><label for="minSpend">ใช้ครบ (บาท/ชุด)</label>'+
+    check("ไม่กำหนด","cpcNoMin")+'</div><input type="number" step="0.01" min="0.01" id="minSpend" data-field="cpcMin" '+
+    (s.cpcNoMin ? 'disabled placeholder="ไม่กำหนด"' : 'value="'+esc(s.cpcMin)+'"')+'></div>'
+  const launch = s.dailyRun ? (s.dailyLaunch ? esc(s.dailyLaunch)+" น." : "เมื่อพร้อม") : esc(startLabel(s.start_mode,startValue()))
   return title("เวลาแคมเปญและกฎปิดแอด","ทำงานทุกวันตามเวลาไทย · เปิด Studio ทิ้งไว้เพื่อให้กฎทำงาน") +
-    grid(box(pair("<h3>เวลาแคมเปญ</h3>",check("เปิด–ปิดตามเวลา","campaignHours")) +
-      (s.campaignHours ? grid(clockField("เวลาเปิด","campaignOpen")+clockField("เวลาพัก","campaignClose"))+
-        "<small>เปิดกลับเฉพาะแคมเปญที่ระบบพักตามเวลา ชุดที่ปิดอยู่จะยังปิดเหมือนเดิม</small>"
-        : '<b class="orange">ทำงานต่อเนื่อง 24 ชั่วโมง</b><small>แคมเปญและชุดที่ผ่านเกณฑ์จะวิ่งข้ามวัน</small>')+
-      pair("งบตั้งต้นต่อวัน",chip(money(existingAds() ? job.campaign.initial : planned())))+
-      (existingAds() ? pair("แคมเปญเดิม",chip(esc(job.ads_draft.campaign))) : pair("เริ่มยิงครั้งแรก",chip(esc(startLabel(s.start_mode,startValue()))))))+
+    grid(box(pair("<h3>เวลาแคมเปญ</h3>",hours) +
+      (s.campaignHours ? grid(clockField("เวลาพัก","campaignClose")+clockField("เปิดอีกครั้ง","campaignOpen")) : "")+
+      '<small id="hoursNote" aria-live="polite">'+hoursNote()+'</small>'+
+      '<small id="hoursError" role="alert" class="error">'+launchConflict()+'</small>'+
+      pair("งบรวมต่อวัน",existingAds()?chip(money(job.campaign.initial)):'<span id="campaignBudget" class="tag">'+money(budgetError()?null:planned())+'</span>')+
+      (existingAds() ? pair("แคมเปญเดิม",chip(esc(job.ads_draft.campaign))) : pair(s.dailyRun?"เริ่มยิงแต่ละรอบ":"เริ่มยิงครั้งแรก",'<span class="tag" id="firstLaunch">'+launch+'</span>')))+
     box(pair("<h3>ปิดรายชุดโฆษณา</h3>",chip("CPC ลิงก์"))+
       grid(clockField("เริ่มตรวจทุกวัน","cpcStart")+field("ตรวจทุก (นาที)","cpcInterval","","number")+
-      amount("ใช้ครบ (บาท/ชุด)","cpcMin")+amount("ปิดเมื่อเกิน (บาท/คลิก)","cpcMax"))+
-      "<small>เมื่อใช้ครบงบขั้นต่ำ ปิดเฉพาะชุดที่ไม่มีคลิกลิงก์หรือค่าคลิกเกินเกณฑ์ ถ้าอ่านข้อมูลไม่ได้จะรอรอบถัดไป</small>"),"grid ad-settings")+
-    box(pair("แผนโฆษณา",chip(count()+" ชุด · "+numAds()+" โฆษณา"))+
+      minimum+'<label class="field">ปิดเมื่อเกิน (บาท/คลิก)<input type="number" step="0.01" min="0.01" data-field="cpcMax" value="'+esc(s.cpcMax)+'"></label>',"grid cpc-fields")+
+      "<small>"+(s.cpcNoMin ? "เริ่มตรวจ CPC เมื่อมีคลิกแรก หากไม่มีคลิกให้รอข้อมูล" :
+      "เมื่อใช้ครบงบขั้นต่ำ ปิดเฉพาะชุดที่ไม่มีคลิกลิงก์หรือค่าคลิกเกินเกณฑ์")+" ถ้าอ่านข้อมูลไม่ได้จะรอรอบถัดไป</small>"),"grid ad-settings")+
+    box(pair("แผนโฆษณา",chip(adSetGoal()+" ชุด · "+numAds()+" โฆษณา"))+
       "<small>เที่ยงคืนเริ่มนับยอดใช้และคลิกของวันใหม่ ชุดที่ปิดแล้วจะไม่เปิดกลับอัตโนมัติ กฎเริ่มหลังยืนยันการเผยแพร่</small>"+
       (existingAds() ? '<small class="orange">เมื่อเปิดกฎ ระบบจะตรวจแคมเปญนี้และอาจพักแคมเปญหรือปิดชุดทันทีตามเกณฑ์ โดยไม่สร้างแอดใหม่</small>' : ""))
 }
@@ -1531,7 +1652,7 @@ function render(save = true, reuseProfile = true) {
     btn('<span class="logo">SF</span><h3>Shopee to Facebook Ads Affiliate</h3>', "go:0", "brand") +
     (!k || k===1?"":line(
       chip(s.mode === "codex" ? "Shopee + Codex" : "เอเจนต์ภายนอก") +
-        chip('งบต่อวัน <b class="orange" id="budget">' + money(s.budget) + "</b>"),
+        chip('งบต่อวัน <b class="orange" id="budget">' + money(job?.campaign?.initial ?? (budgetError() ? null : planned())) + "</b>"),
     ))
   $("nav").innerHTML = steps
     .map(i => btn(ic(i===9?6:i) + names[i], "go:" + i, i === k || (i===5 && k===6) ? "active" :
@@ -1620,9 +1741,9 @@ function go(k) {
     k = 4
     notify("เลือกแคปชันอย่างน้อยหนึ่งแบบ")
   }
-  if (k === 6 && (!Number.isInteger(+s.budget) || +s.budget < 10 || s.budget > 100000)) {
+  if (k === 6 && !existingAds() && budgetError()) {
     k = 5
-    notify("ใช้งบเต็มบาท 10–100,000 บาท")
+    notify(budgetError())
   }
   if (k === 6 && startError()) {
     k = 5
@@ -1755,7 +1876,7 @@ function openModal(type) {
     popup(
       "เพิ่มสูตรด้วย AI",
       '<small>อธิบายสูตรที่ต้องการ AI จะสรุปให้ตรวจก่อนบันทึก</small>' +
-      '<label>รายละเอียดสูตร<textarea id="recipePrompt" rows="4" maxlength="1600" placeholder="เช่น แบ่งงบทั้งหมดเท่ากันตามจำนวนสินค้าที่เลือก"></textarea></label>' +
+      '<label>รายละเอียดสูตร<textarea id="recipePrompt" rows="4" maxlength="1600" placeholder="เช่น จัดสินค้าแยกชุด ใช้งบต่อสินค้าเท่ากัน"></textarea></label>' +
       '<small>รองรับ 1 แคมเปญ และ 1 ชุดต่อสินค้า แต่ละชุดใช้คอนเทนต์ตามรูปแบบที่เลือก</small>' +
       btn("สร้างสูตร", "generateRecipe", "hot") + btn("กลับไปเลือกสูตร", "adrecipe"),
     )
@@ -1764,7 +1885,7 @@ function openModal(type) {
       "ตรวจสูตรก่อนบันทึก",
       '<label>ชื่อสูตร<input id="recipeName" maxlength="60" value="' + esc(recipeDraft.name) + '"></label>' +
       '<label>คำอธิบาย<textarea id="recipeDescription" rows="3" maxlength="200">' + esc(recipeDraft.description) + '</textarea></label>' +
-      '<label>วิธีแบ่งงบ<select id="recipeBudget"><option value="ten" ' + (recipeDraft.budget_basis === "ten" ? "selected" : "") + '>แบ่งงบเป็น 10 ส่วน ใช้ตามจำนวนสินค้า</option><option value="selected" ' + (recipeDraft.budget_basis === "selected" ? "selected" : "") + '>แบ่งงบทั้งหมดตามจำนวนสินค้าที่เลือก</option></select></label>' +
+      '<small>ใช้จำนวนเงินต่อสินค้าที่ตั้งไว้ในหน้า Ads</small>' +
       '<small>1 แคมเปญ · 1 ชุดต่อสินค้า · 1 โฆษณาต่อรูปแบบโพสต์ · วัตถุประสงค์จำนวนผู้เข้าชม</small>' +
       btn("บันทึกและใช้สูตร", "saveRecipe", "hot") + btn("กลับไปแก้คำสั่ง", "newRecipe"),
     )
@@ -1786,7 +1907,8 @@ function openModal(type) {
     ]
     popup("ตรวจสูตรสเกลก่อนบันทึก",
       '<label>ชื่อสูตร<input id="scaleName" maxlength="60" value="' + esc(scaleDraft.name) + '"></label>' +
-      grid(fields.map(([key,label]) => `<label class="field">${label}<input data-scale="${key}" type="${key === "start_time" ? "time" : "number"}" ${key === "start_time" ? "" : 'min="1" step="1"'} placeholder="${key === "limit" ? "ไม่จำกัด" : ""}" value="${esc(scaleDraft[key])}"></label>`).join("")) +
+      grid(fields.map(([key,label]) => key === "start_time" ? clockField(label,key,{scale:true,value:scaleDraft[key]}) :
+        `<label class="field">${label}<input data-scale="${key}" type="number" min="1" step="1" placeholder="${key === "limit" ? "ไม่จำกัด" : ""}" value="${esc(scaleDraft[key])}"></label>`).join("")) +
       "<small>เริ่มนับยอดใหม่และคืนงบตั้งต้นทุกวันตอน 00:00 น. เปิดเฉพาะชุดที่สูตรปิดไว้</small>" +
       btn("บันทึกและใช้สูตร", "saveScale", "hot") + btn("กลับไปแก้คำสั่ง", "newScale"))
   }
@@ -1795,7 +1917,7 @@ function openModal(type) {
       "ตั้งเวลาทุกวัน",
       "<small>" + (job.job.start_mode === "immediate" ? "เริ่มยิงทันทีเมื่อเผยแพร่" :
         "เริ่มยิงรอบถัดไปเวลา " + esc(job.job.start_at?.slice(11,16) || "00:00") + " น. ตามเวลาไทย") + "</small>" +
-      '<label>เวลาเตรียมสื่อ เริ่มพรุ่งนี้ตามเวลาไทย<input type="time" id="at" value="18:00"></label><small>ต้องเปิดโปรแกรมค้างไว้ ใช้คีย์เวิร์ดและสูตรเดิม คัดใหม่สูงสุด 10 สินค้า และใช้โควตา Meta AI แทนกำหนดการเดิม</small>' +
+      clockField("เวลาเตรียมสื่อ เริ่มพรุ่งนี้ตามเวลาไทย","at",{id:true,value:"18:00"})+'<small>ต้องเปิดโปรแกรมค้างไว้ ใช้คีย์เวิร์ดและสูตรเดิม คัดใหม่สูงสุด 10 สินค้า และใช้โควตา Meta AI แทนกำหนดการเดิม</small>' +
         (job.allowDaily
           ? '<label><input id="publish" type="checkbox">สร้างแคมเปญจริงทุกวันตามสิทธิ์ที่ตั้งไว้ ใช้งบเพิ่มจากแคมเปญเก่า</label>'
           : "<small>ยังไม่อนุมัติการเผยแพร่รายวัน จะสร้างเฉพาะสื่อ</small>") +
@@ -1847,13 +1969,13 @@ async function openJob(id, legacy = null, initial = false) {
       keyword: j.keyword, extra: !!j.extra, flash: !!j.flash, min_rate: j.min_rate || "",
       sort: j.sort || (j.by_rate ? "rate" : "estimate"),
       selection_count: j.selection_count || Math.min(j.count || 10, 10),
-      budget: j.budget || result.campaign?.initial || 800,
+      unitBudget: j.budget ? restoreUnitBudget(j.budget, j.recipe_config?.budget_basis, j.keys?.length || j.selection_count) : 80,
       keys: j.keys || [],
     })
     if (j.formats) {
       const r=j.rules
       if(r?.kind==="cpc") Object.assign(s,{campaignHours:r.scheduled,campaignOpen:r.open,campaignClose:r.close,
-        cpcStart:r.start_time,cpcInterval:r.interval_minutes,cpcMin:r.minimum,cpcMax:r.maximum})
+        cpcStart:r.start_time,cpcInterval:r.interval_minutes,cpcMin:r.minimum ?? 20,cpcNoMin:r.minimum === null,cpcMax:r.maximum})
       Object.assign(s, {
         start_mode: j.start_mode || "scheduled",
         start_date: j.start_at?.slice(0, 10) || s.start_date,
@@ -1875,6 +1997,13 @@ async function openJob(id, legacy = null, initial = false) {
   if (draft) {
     const { links, pages, accounts, ...fields } = draft
     Object.assign(s, fields)
+    if (draft.unitBudget == null && draft.budget != null) {
+      s.unitBudget = restoreUnitBudget(draft.budget, currentRecipe().budget_basis, adSetGoal() || selectionLimit())
+    }
+    delete s.budget
+    for (const key of ["dailyAt","dailyLaunch","start_time","campaignOpen","campaignClose","cpcStart"]) {
+      if (typeof s[key]==="string") s[key]=s[key].replace(/^(\d{1,2})\.(\d{2})$/,(_,h,m)=>twoDigits(+h)+":"+m)
+    }
     productScope = draft.productScope || "all"
     newSearch = !!draft.newSearch && !!j
   }
@@ -2306,11 +2435,17 @@ async function act(action) {
     const recipe = await post("saveRecipe", {recipe: {
       name: $("#recipeName").value.trim(),
       description: $("#recipeDescription").value.trim(),
-      budget_basis: $("#recipeBudget").value,
+      budget_basis: "selected",
     }})
     data.recipes.push(recipe)
     s.recipe = recipe.id
     dialog.close()
+  }
+  if (cmd === "hours") {
+    s.campaignHours = arg === "on"
+    render()
+    $('[data-do="hours:' + arg + '"]').focus({preventScroll:true})
+    return
   }
   if (cmd === "timing") {
     s.start_mode = arg
@@ -2612,6 +2747,8 @@ async function act(action) {
   if (cmd === "start" || cmd==="planRoutine" || cmd==="enableDaily") {
     const recurring=cmd==="planRoutine"
     const daily=cmd==="enableDaily"
+    if (budgetError()) throw Error(budgetError())
+    if (!recurring && launchConflict()) throw Error(launchConflict())
     if (!recurring && !daily && startError()) {
       go(5)
       throw Error(startError())
@@ -2628,7 +2765,7 @@ async function act(action) {
       throw Error("เงื่อนไขเปลี่ยนไป กรุณาค้นหาสินค้าใหม่")
     const template={
       keys: s.keys,
-      selection_count: selectionLimit(),
+      selection_count: adSetGoal(),
       sort: s.sort,
       formats: s.formats,
       styles: s.styles,
@@ -2637,7 +2774,8 @@ async function act(action) {
       captions: s.captions,
       page: page.name,
       account: s.account,
-      budget: +s.budget,
+      budget: planned(),
+      budget_per_item: +s.unitBudget,
       recipe: s.recipe,
       start_mode: recurring||daily?"immediate":s.start_mode,
       start_at: recurring||daily?null:startValue(),
@@ -2648,7 +2786,6 @@ async function act(action) {
       const query=s.searchTab==="rules"
         ? {kind:"rules",text:discoveryText(),count:selectionLimit(),filters:ruleFilters(true)}
         : {kind:"keyword",...keywordQuery()}
-      const validTime=value=>/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value)
       if (!validTime(s.dailyAt) || (s.dailyLaunch && !validTime(s.dailyLaunch)))
         throw Error("กรอกเวลาแบบ 24 ชั่วโมง เช่น 06:00")
       await flushDraft()
@@ -2741,10 +2878,14 @@ document.addEventListener("input", (e) => {
     const error = startError()
     $("#schedule-error").textContent = error
     $("#start-summary").textContent = error ? "เวลาไทย" : startLabel(s.start_mode, startValue())
+    if ($("#firstLaunch")) $("#firstLaunch").textContent = error || startLabel(s.start_mode, startValue())
   }
-  if (k === "budget") {
+  if (k === "campaignOpen" || k === "campaignClose") $("#hoursNote").textContent = hoursNote()
+  if (["start_time","campaignOpen","campaignClose"].includes(k) && $("#hoursError")) $("#hoursError").textContent = launchConflict()
+  if (k === "unitBudget") {
     $("#allocation").innerHTML = allocation()
-    $("#budget").textContent = money(s.budget)
+    $("#budget").textContent = money(budgetError() ? null : planned())
+    if ($("#campaignBudget")) $("#campaignBudget").textContent = $("#budget").textContent
   }
   store()
 })
@@ -2805,7 +2946,11 @@ document.addEventListener("change", (e) => {
   if (k === "selection_count") {
     s.selection_count = Math.round(selectionLimit())
     s.keys = s.keys.slice(0, s.selection_count)
-    render()
+    // Replacing the footer during blur would swallow the user's Next click.
+    if (s.dailyRun) {
+      e.target.value = s.selection_count
+      $("#budget").textContent = money(budgetError() ? null : planned())
+    } else render()
   }
   if (c || e.target.tagName === "SELECT" || ["from", "to"].includes(k)) render()
   store()

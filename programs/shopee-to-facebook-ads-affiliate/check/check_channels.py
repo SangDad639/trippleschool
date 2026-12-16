@@ -37,7 +37,7 @@ try:
                 click("new")
                 p.locator('[data-field=account]').wait_for()
                 assert p.locator('[data-field=account]').input_value()==""
-                assert p.evaluate("!s.page && !s.keyword && !s.keys.length && s.budget===800 && !channelSearch().text")
+                assert p.evaluate("!s.page && !s.keyword && !s.keys.length && s.unitBudget===80 && !channelSearch().text")
                 p.locator("#projectName").fill("ช่อง "+str(i))
                 if i==1:
                     f=io.BytesIO()

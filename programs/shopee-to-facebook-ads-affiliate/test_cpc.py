@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 from unittest import TestCase
 from unittest.mock import Mock
@@ -34,6 +34,40 @@ class Rules(TestCase):
         self.assertEqual(parse_metrics(["฿1,234.00","—"]),(1234,0))
         with self.assertRaises(ValueError):
             parse_metrics(["฿20.00",""])
+
+    def test_no_spend_threshold_requires_a_real_click(self):
+        rule=cpc.validate(dict(R,minimum=None))
+        self.assertIsNone(rule["minimum"])
+        self.assertEqual(cpc.reason(rule,0,0),"รอคลิกแรก")
+        self.assertEqual(cpc.reason(rule,20,0),"รอคลิกแรก")
+        self.assertEqual(cpc.reason(rule,3,1),"ผ่านเกณฑ์")
+        self.assertEqual(cpc.reason(rule,Decimal("3.01"),1),"CPC เกินเกณฑ์")
+        self.assertEqual(cpc.reason(rule,None,1),"รอข้อมูล")
+        ui=Mock(tags=["no-click","over","ok"])
+        ui.metrics.side_effect=[(30,0),(4,1),(3,1)]
+        cpc.apply(rule,when("10:00"),{},ui,Mock())
+        ui.pause.assert_called_once_with("over")
+        with self.assertRaises(ValueError):
+            cpc.validate({k:v for k,v in R.items() if k!="minimum"})
+
+    def test_next_day_only_resumes_a_scheduled_campaign(self):
+        rule=cpc.validate(dict(R,open="06:30",close="20:00"))
+        ui=Mock(tags=["stopped","manual","running"])
+        ui.campaign_on.side_effect=[True,False]
+        state={"stopped":{"stopped":{"state":"off"}}}
+        cpc.apply(rule,when("20:00"),state,ui,Mock())
+        tomorrow=when("06:30")+timedelta(days=1)
+        self.assertEqual(datetime.fromisoformat(cpc.next_run(rule,when("20:00"))),tomorrow)
+        ui.campaign.assert_called_once_with(False)
+        cpc.apply(rule,tomorrow,state,ui,Mock())
+        ui.campaign.assert_called_with(True)
+        self.assertFalse(state["paused_by_schedule"])
+        ui.metrics.side_effect=[False,(30,10)]
+        cpc.apply(rule,tomorrow+timedelta(hours=4),state,ui,Mock())
+        self.assertEqual([a.args[0] for a in ui.metrics.call_args_list],["manual","running"])
+        self.assertIn("stopped",state["stopped"])
+        self.assertEqual(state["rows"]["manual"]["state"],"off")
+        ui.pause.assert_not_called()
 
     def test_daily(self):
         state={}

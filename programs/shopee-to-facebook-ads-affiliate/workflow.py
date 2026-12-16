@@ -143,6 +143,13 @@ def configure(d, data, *, preview=False, daily_source=None):
     recipe = find_recipe(data.get("recipe", "traffic"))
     if recipe is None:
         raise ValueError("ไม่พบสูตรยิงแอด")
+    if "budget_per_item" in data:
+        unit = data["budget_per_item"]
+        count = len(keys) or selection_count
+        if type(unit) is not int or unit <= 0 or budget != unit * count:
+            raise ValueError("งบรวมไม่ตรงกับงบต่อสินค้าและจำนวนชุด")
+        # New plans contain the actual total. Older drafts retain their original divisor.
+        recipe = dict(recipe, budget_basis="selected")
     scale_recipe = None
     if "scale_recipe" in data:
         scale_recipe, rules = scaling.resolve(data["scale_recipe"])

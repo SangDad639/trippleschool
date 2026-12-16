@@ -21,6 +21,8 @@ def validate(r):
     if type(r.get("interval_minutes")) is not int or not 1 <= r["interval_minutes"] <= 1440:
         raise ValueError("ระบุรอบตรวจ 1–1,440 นาที")
     for key in ("minimum", "maximum"):
+        if key=="minimum" and key in r and r[key] is None:
+            continue
         n = r.get(key)
         if type(n) not in (int, float) or not 0 < n <= 1000000 or Decimal(str(n)).as_tuple().exponent < -2:
             raise ValueError("ระบุจำนวนเงินบาทมากกว่า 0 ทศนิยมไม่เกิน 2 ตำแหน่ง")
@@ -69,7 +71,9 @@ def next_run(r, t, launch=None, initial=False):
 def reason(r, spend, clicks):
     if spend is None or type(clicks) is not int or clicks < 0:
         return "รอข้อมูล"
-    if spend < Decimal(str(r["minimum"])):
+    if r["minimum"] is None and clicks == 0:
+        return "รอคลิกแรก"
+    if r["minimum"] is not None and spend < Decimal(str(r["minimum"])):
         return "รอถึงงบขั้นต่ำ"
     if clicks == 0:
         return "ไม่มีคลิกลิงก์"
@@ -116,7 +120,7 @@ def apply(r, t, state, ui, save):
                 save()
         except ValueError as error:
             rows[tag] = dict(result="รอข้อมูล", note=str(error)[:120])
-    missing = sum(x["result"]=="รอข้อมูล" for x in rows.values())
+    missing = sum(x["result"] in ("รอข้อมูล","รอคลิกแรก") for x in rows.values())
     return f"ปิดตามกฎสะสม {len(state.get('stopped',{}))}/{len(ui.tags)} ชุด · รอข้อมูล {missing} ชุด"
 
 
