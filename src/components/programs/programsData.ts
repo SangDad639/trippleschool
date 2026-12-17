@@ -411,6 +411,36 @@ export const PROGRAMS: Program[] = [
       },
     ],
   },
+  {
+    slug: 'vdo-eng-post',
+    name: 'VDO ENG Post',
+    tagline: 'ตั้งช่องครั้งเดียว ให้ AI สร้างคลิปและโพสต์ตามเวลา',
+    version: '0.2.7',
+    logo: '/programs/vdo-eng-post-mark.png',
+    thumbnail: '/programs/vdo-eng-post-home.png',
+    screenshots: [
+      { src: '/programs/vdo-eng-post-home.png', alt: 'หน้าแรกและรายการช่องของ VDO ENG Post' },
+      { src: '/programs/vdo-eng-post-schedule.png', alt: 'หน้าตั้งวันและเวลาโพสต์ของ VDO ENG Post' },
+    ],
+    summary: 'สร้างคลิปเล่าเรื่องแนวตั้งด้วย Motion Toon จาก Triple Viral ตั้งวันและเวลาโพสต์รายสัปดาห์ ตรวจหัวข้อชุดแรก แล้วเปิดให้ระบบผลิตล่วงหน้า 2 ชั่วโมงและโพสต์อัตโนมัติ',
+    features: [
+      { icon: Users, text: 'แยกบัญชี ตาราง และคิวตามช่อง' },
+      { icon: Sparkles, text: 'เลือกเทมเพลต เสียงพากย์ และความยาวคลิป' },
+      { icon: CalendarClock, text: 'ตั้งเวลาโพสต์รายสัปดาห์และวนต่อเนื่อง' },
+      { icon: Share2, text: 'เข้าสู่ระบบผ่าน Chrome และโพสต์ Reels ลงเพจ Facebook' },
+    ],
+    highlights: [{ label: '2 ชม.', sub: 'เริ่มผลิตก่อนเวลาโพสต์' }],
+    requirements: ['Windows พร้อม Python 3.13, FFmpeg และ Chrome', 'KIE API Key และบัญชี Facebook ที่จัดการเพจได้'],
+    downloads: [
+      {
+        key: 'windows',
+        label: 'ดาวน์โหลดสำหรับ Windows',
+        platform: 'Windows',
+        icon: Monitor,
+        url: import.meta.env.VITE_VDO_ENG_POST_WIN_URL || '',
+      },
+    ],
+  },
 ];
 
 export const getProgram = (slug?: string): Program | undefined =>
