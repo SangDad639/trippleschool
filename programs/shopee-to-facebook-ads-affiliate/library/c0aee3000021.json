@@ -1,0 +1,28 @@
+{
+  "id": "c0aee3000021",
+  "name": "รีวิวหน้าต้นคริสต์มาส",
+  "description": "Candid high-quality Thai social-commerce photography. The scene must unmistakably show Christmas and New Year with a large decorated green Christmas tree, rich red ribbons, Santa decorations, gold baubles and warm fairy lights. These are real physical decorations in the room, not computer generated floating overlays. No fake showroom signs. Product large and clear. Natural warm skin, realistic hands, editorial lens, authentic everyday setting. Where a woman is shown, she is a fictional attractive adult Thai woman aged 25-30, fully clothed, warm genuine smile, natural beauty. Do not reproduce a reference person's face. A beautiful adult Thai woman in a cream cable knit sweater and red Santa hat sits beside a large decorated tree and stone fireplace. She presents the product to the camera with a delighted natural smile, medium portrait, product in sharp focus.",
+  "palette": [
+    "#093826",
+    "#ffd77c"
+  ],
+  "season": "christmas",
+  "design": "pine review",
+  "order": 2,
+  "preview": true,
+  "example": true,
+  "angle": 0,
+  "formats": [
+    "carousel"
+  ],
+  "referenceProduct": "470365511-56152268952",
+  "source": "Meta AI",
+  "scenes": [
+    "Woman presents product beside tree",
+    "Hands show a clear product detail",
+    "Woman demonstrates it in the same room",
+    "Wide cozy holiday scene with woman and product"
+  ],
+  "previewTitle": "ดีลสายดริป",
+  "previewAction": "รีบเช็กราคา"
+}

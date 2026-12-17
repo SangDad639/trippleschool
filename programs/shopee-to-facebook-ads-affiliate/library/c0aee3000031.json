@@ -1,0 +1,28 @@
+{
+  "id": "c0aee3000031",
+  "name": "ชี้เป้าร้านของขวัญ",
+  "description": "Candid high-quality Thai social-commerce photography. The scene must unmistakably show Christmas and New Year with a large decorated green Christmas tree, rich red ribbons, Santa decorations, gold baubles and warm fairy lights. These are real physical decorations in the room, not computer generated floating overlays. No fake showroom signs. Product large and clear. Natural warm skin, realistic hands, editorial lens, authentic everyday setting. Where a woman is shown, she is a fictional attractive adult Thai woman aged 25-30, fully clothed, warm genuine smile, natural beauty. Do not reproduce a reference person's face. First-person shopper's hands holding the exact product close to camera in a real boutique filled with Christmas garlands, red bows, miniature trees and gift boxes. Slight handheld perspective. No price tags or fake labels.",
+  "palette": [
+    "#1c537f",
+    "#ccf2ff"
+  ],
+  "season": "christmas",
+  "design": "ice review",
+  "order": 3,
+  "preview": true,
+  "example": true,
+  "angle": 0,
+  "formats": [
+    "carousel"
+  ],
+  "referenceProduct": "32105993-42650436750",
+  "source": "Meta AI",
+  "scenes": [
+    "First-person holding product in gift boutique",
+    "Closeup authentic product detail",
+    "Hands demonstrate it on the shop counter",
+    "Product gift-wrapped beside miniature trees"
+  ],
+  "previewTitle": "ของฝากมีโปรไหม",
+  "previewAction": "รีบเลือกสี"
+}

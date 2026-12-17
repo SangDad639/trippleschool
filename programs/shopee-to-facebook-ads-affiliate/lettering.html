@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="th">
+<meta charset="utf-8">
+<title>ปกเทศกาล</title>
+<style>
+@font-face{font-family:Charm;src:url(fonts/Charm-Bold.ttf)}
+@font-face{font-family:Mitr;src:url(fonts/Mitr-Bold.ttf)}
+@font-face{font-family:Prompt;src:url(fonts/Prompt-BlackItalic.ttf)}
+@font-face{font-family:Kod;src:url(fonts/Kodchasan-Bold.ttf)}
+@font-face{font-family:Itim;src:url(fonts/Itim-Regular.ttf)}
+@font-face{font-family:Chakra;src:url(fonts/ChakraPetch-BoldItalic.ttf)}
+@font-face{font-family:Sarabun;src:url(fonts/Sarabun-Bold.ttf)}
+@font-face{font-family:Kanit;src:url(fonts/Kanit-Black.ttf)}
+@font-face{font-family:Mali;src:url(fonts/Mali-Bold.ttf)}
+@font-face{font-family:Sriracha;src:url(fonts/Sriracha-Regular.ttf)}
+*{margin:0;box-sizing:border-box}
+body{width:1080px;height:1080px;overflow:hidden;position:relative;background:#fff}
+img{width:100%;height:100%;object-fit:contain}
+main{position:absolute;left:50%;top:18%;transform:translate(-50%,-50%);width:max-content}
+.set main{top:50%}
+section{display:flex;align-items:center;flex-direction:column;isolation:isolate;position:relative;width:max-content;transform:rotate(var(--angle,-4deg))}
+h1,aside{position:relative;white-space:nowrap;text-align:center;line-height:1.38;font-weight:400;
+  font-family:var(--font);font-size:158px;paint-order:stroke fill; -webkit-text-stroke:var(--stroke,0) var(--ink);
+  color:var(--paper);text-shadow:0 9px 0 var(--ink),0 13px 15px #11051766}
+aside{font-size:76px;line-height:1.36;padding:0 32px;letter-spacing:.01em;
+  background:var(--ink);color:var(--accent,#fff);-webkit-text-stroke:0;text-shadow:none;margin-top:-5px}
+section:before,section:after{content:"";position:absolute;pointer-events:none;z-index:-1}
+.vintage{--font:Charm;--paper:#fff6cd;--ink:#98102c;--stroke:22px;--angle:-5deg}
+.vintage h1{padding-top:48px}
+.vintage:not(.set) main{top:20%}
+.vintage aside{font-family:Sriracha;color:#ffe5a2;border-radius:70% 12% 55% 20% / 24%;padding:0 56px;transform:rotate(3deg)}
+.vintage section:after,.gold section:after{content:"✦";font:92px Georgia;color:#ffdf79;right:-98px;top:0;text-shadow:0 3px 7px #743500}
+.candy{--font:Mitr;--paper:#ff3578;--ink:#92204d;--stroke:26px}
+.candy h1{-webkit-text-stroke-color:#fff9de;text-shadow:0 16px 0 #9b104c,0 23px 10px #80123555;filter:drop-shadow(0 6px 0 #a91e54)}
+.candy aside{border-radius:70px;border:8px solid white;color:#992042;background:#ffde66;transform:rotate(7deg);box-shadow:0 8px 0 #af315a;font-size:64px}
+.candy section:before{content:"♥";font:110px Arial;color:#ff3363;-webkit-text-stroke:7px white;left:-94px;top:40px;transform:rotate(-20deg)}
+.pine{--font:Prompt;--paper:#fff4d9;--ink:#072d23;--stroke:25px;--angle:-6deg}
+.pine h1{text-shadow:0 11px 0 #ef6416,0 20px 0 #072d23;filter:drop-shadow(4px 6px 0 #072d23)}
+.pine aside{background:#ff9924;color:#092d22;transform:skew(-10deg);padding:0 45px;margin-left:12%;border-bottom:10px solid #0e3c2f}
+.pine section:before{inset:40% -11% 29%;background:repeating-linear-gradient(#ffd84b 0 7px,transparent 7px 16px);transform:skew(-40deg)}
+.ice{--font:Kod;--paper:white;--ink:#124584;--stroke:17px;--angle:0deg}
+.ice h1{text-shadow:0 9px 0 #3295cb,0 17px 0 #124584,0 0 31px #fff}
+.ice aside{background:#e5ffff;color:#0a4078;border-radius:10px;box-shadow:0 7px 0 #409dd4;transform:rotate(-3deg);margin-left:18%}
+.ice section:before{content:"❄";font:120px "Segoe UI Symbol";left:-105px;top:-30px;color:white;text-shadow:0 0 15px #1a7cc2}
+.cookie{--font:Itim;--paper:#fff5d9;--ink:#874120;--stroke:13px;--angle:4deg}
+.cookie section{background:#aa5528;padding:0 54px 24px;border:11px solid #fff3d8;outline:8px solid #803216;border-radius:65px;box-shadow:0 24px 0 #712515}
+.cookie section:before{inset:11px;border:6px dashed #ffcb92;border-radius:40px}
+.cookie aside{background:transparent;color:#fff1a1;margin-top:-13px;text-shadow:0 4px 0 #7d2514}
+.neon{--font:Chakra;--paper:#eaffff;--ink:#111451;--angle:-3deg;--stroke:13px}
+.neon h1{text-shadow:0 7px 0 #007cc3,0 0 13px cyan,0 0 33px #0ff,0 0 48px blue;filter:drop-shadow(4px 8px 0 #7e23dc)}
+.neon aside{color:#64ffff;box-shadow:0 0 18px #fe38ff,inset 0 0 10px #3ff;border:4px solid #e980ff;transform:skew(-10deg);letter-spacing:.07em}
+.gold{--font:Sarabun;--paper:#fff5bf;--ink:#381800;--angle:0deg;--stroke:7px}
+.gold main{background:radial-gradient(ellipse,#130704cc 10%,transparent 70%);padding:50px 160px}
+.gold h1{text-shadow:0 7px 0 #98560a,0 11px 10px #160800;letter-spacing:.02em}
+.gold aside{color:#ffe2a1;background:#201006ed;padding:0 68px;border-block:4px solid #ecbe62;font-size:68px}
+.gold section:before{content:"✦";color:#ffe6a5;left:-80px;top:27%;font:75px Georgia}
+.comic{--font:Kanit;--paper:#ffed29;--ink:#191431;--stroke:24px;--angle:-7deg}
+.comic section:before{inset:-15% -17%;background:#f72c3b;clip-path:polygon(3% 41%,17% 40%,9% 7%,29% 30%,34% 0,43% 26%,64% 4%,60% 23%,91% 1%,84% 34%,100% 32%,86% 52%,100% 87%,76% 71%,79% 98%,60% 77%,47% 100%,37% 76%,12% 98%,18% 70%,0 72%,13% 57%)}
+.comic h1{transform:skew(-8deg);text-shadow:8px 13px 0 var(--ink)}
+.comic aside{transform:rotate(10deg);background:#fff;color:#151329;border:7px solid #191431;box-shadow:8px 9px #191431}
+.paper{--font:Mali;--paper:#5b2886;--ink:white;--stroke:30px;--angle:-4deg}
+.paper h1{filter:drop-shadow(0 9px 0 #371561);text-shadow:none}
+.paper aside{background:#ffea66;color:#471968;transform:rotate(7deg);box-shadow:2px 7px #62328b;line-height:1.6}
+.paper section:before{content:"✩";font:125px Arial;top:-54px;right:-107px;color:#ffde20;-webkit-text-stroke:4px #571b88}
+.sunrise{--font:Sriracha;--paper:#a92e1b;--ink:#ffefcd;--angle:-5deg}
+.sunrise h1{text-shadow:none;padding:4px 55px;background:#fff2d6;clip-path:polygon(1% 12%,99% 2%,96% 19%,100% 26%,97% 50%,99% 89%,7% 97%,0 82%,3% 63%,0 42%,4% 30%)}
+.sunrise aside{padding:0 46px;background:#ac2819;color:white;transform:rotate(3deg);margin-top:-15px;border-radius:6px 33px 6px 33px}
+.review:not(.set) main{top:12%}
+.review:not(.set) h1{font-size:140px}
+.review:not(.set) aside{font-size:66px}
+.review.foot:not(.set) main{top:84%}
+</style>
+<img alt=""><main><section><h1></h1><aside></aside></section></main>
+<script>
+async function layout({url,design,title,cta,grid}) {
+  document.body.className = design + (grid ? " set" : "")
+  const img = document.querySelector("img")
+  img.src = url
+  const panel = document.querySelector("section")
+  const heading = document.querySelector("h1")
+  const action = document.querySelector("aside")
+  heading.textContent = title
+  action.textContent = cta
+  panel.style.scale = ""
+  heading.style.fontSize = ""
+  action.style.fontSize = ""
+  await img.decode()
+  await Promise.all([heading,action].map(node => document.fonts.load(getComputedStyle(node).font, node.textContent)))
+  for (const [node,max] of [[heading,810],[action,610]]) {
+    if (node.offsetWidth > max)
+      node.style.fontSize = Math.floor(parseFloat(getComputedStyle(node).fontSize)*max/node.offsetWidth)+"px"
+  }
+  const bounds = panel.getBoundingClientRect()
+  const portrait = design.includes("review") && !grid
+  panel.style.scale = Math.min(1,(grid?800:860)/bounds.width,(portrait?220:grid?290:346)/bounds.height)
+  return [panel.offsetWidth, panel.offsetHeight]
+}
+</script>
+</html>

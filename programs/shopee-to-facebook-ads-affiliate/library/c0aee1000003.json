@@ -1,0 +1,28 @@
+{
+  "id": "c0aee1000003",
+  "name": "แกะของขวัญคริสต์มาส",
+  "description": "Candid high-quality Thai social-commerce photography. The scene must unmistakably show Christmas and New Year with a large decorated green Christmas tree, rich red ribbons, Santa decorations, gold baubles and warm fairy lights. These are real physical decorations in the room, not computer generated floating overlays. No fake showroom signs. Product large and clear. Natural warm skin, realistic hands, editorial lens, authentic everyday setting. Where a woman is shown, she is a fictional attractive adult Thai woman aged 25-30, fully clothed, warm genuine smile, natural beauty. Do not reproduce a reference person's face. First-person cream knit sleeves opening a large red gift box on a wooden table. The actual product emerges from white tissue and green ribbon. Tree and Santa plush behind.",
+  "palette": [
+    "#ac2342",
+    "#ffc8ce"
+  ],
+  "season": "christmas",
+  "design": "candy review",
+  "order": 1,
+  "preview": true,
+  "example": true,
+  "angle": 0,
+  "formats": [
+    "square"
+  ],
+  "referenceProduct": "202800341-18001304878",
+  "source": "Meta AI",
+  "scenes": [
+    "First-person opening ribbon box",
+    "Removing wrapping to show the product detail",
+    "Hands demonstrating the product on table",
+    "Finished Christmas gift arrangement"
+  ],
+  "previewTitle": "โปรของขวัญคริสต์มาส",
+  "previewAction": "รีบเลือกเลย"
+}

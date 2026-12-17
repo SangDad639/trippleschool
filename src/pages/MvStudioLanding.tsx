@@ -7,7 +7,7 @@ import { getProgram } from '@/components/programs/programsData';
 import { MvStudioPurchaseProvider, useMvStudioPurchase } from '@/components/mvstudio/MvStudioPurchaseProvider';
 import {
   COMPARE, DEMO_CAPTION, DISCLAIMER, FAQ, FINAL, FREE_PLAN, FULL_PLAN, GALLERY, HERO, MVS, OLD_WAYS, OLD_WAYS_SOURCE,
-  CLICK_LINE, HIGHLIGHTS, PROBLEMS, PROBLEMS_TITLE, REQUIREMENTS, RUNNING_COSTS, SOLUTION_HEAD, SOLUTION_NOTE, SOLUTIONS, STEPS, YEARLY_PLAN,
+  CLICK_LINE, HIGHLIGHTS, KPOP_CAPTION, TUTORIALS, PROBLEMS, PROBLEMS_TITLE, REQUIREMENTS, RUNNING_COSTS, SOLUTION_HEAD, SOLUTION_NOTE, SOLUTIONS, STEPS, YEARLY_PLAN,
 } from '@/components/mvstudio/mvStudioContent';
 import { track } from '@/lib/track';
 import { ArrowLeft, Check, CheckCircle2, Clock, Crown, Download, Minus, Upload, X, XCircle } from 'lucide-react';
@@ -209,16 +209,50 @@ function Landing() {
 
       {/* พิสูจน์ — MV จริง + เฟรม */}
       <Section eyebrow="ผลงานจริง" title="ดูของจริงก่อนตัดสินใจ">
-        <div className="rounded-2xl overflow-hidden border border-white/10 bg-black aspect-video">
-          <video controls preload="none" playsInline poster={MVS.demoPoster} className="h-full w-full" onPlay={() => track('mvs_demo_play')}>
-            <source src={MVS.demoVideo} type="video/mp4" />
-          </video>
+        <div className="grid md:grid-cols-2 gap-5">
+          <div className="min-w-0">
+            <div className="relative rounded-2xl overflow-hidden border border-[#ff9a1f]/50 bg-black aspect-video">
+              <span className="absolute left-3 top-3 z-10 rounded-full bg-red-600 px-2 py-0.5 text-xs font-bold text-white">ใหม่ · MV เกาหลี</span>
+              <video controls preload="none" playsInline poster={MVS.kpopPoster} className="h-full w-full" onPlay={() => track('mvs_kpop_play')}>
+                <source src={MVS.kpopVideo} type="video/mp4" />
+              </video>
+            </div>
+            <p className="text-xs text-gray-400 mt-3">{KPOP_CAPTION}</p>
+          </div>
+          <div className="min-w-0">
+            <div className="rounded-2xl overflow-hidden border border-white/10 bg-black aspect-video">
+              <video controls preload="none" playsInline poster={MVS.demoPoster} className="h-full w-full" onPlay={() => track('mvs_demo_play')}>
+                <source src={MVS.demoVideo} type="video/mp4" />
+              </video>
+            </div>
+            <p className="text-xs text-gray-500 mt-3">{DEMO_CAPTION}</p>
+          </div>
         </div>
-        <p className="text-xs text-gray-500 mt-3">{DEMO_CAPTION}</p>
         <div className="grid grid-cols-2 md:grid-cols-3 gap-3 mt-8">
           {GALLERY.map((g, i) => (
             <img key={g.src} src={g.src} alt={g.alt} loading="lazy" width={640} height={360}
               className={`w-full rounded-xl border border-white/10 object-cover aspect-video ${i === 0 ? 'md:col-span-2 md:row-span-2 md:aspect-auto md:h-full' : ''}`} />
+          ))}
+        </div>
+      </Section>
+
+      {/* คลิปสอนใช้ (YouTube) — โหลดเมื่อเลื่อนถึง */}
+      <Section eyebrow="ตัวอย่างการใช้งาน" title="ดูวิธีใช้ทีละขั้น">
+        <div className="grid md:grid-cols-2 gap-5">
+          {TUTORIALS.map((v) => (
+            <div key={v.id} className="min-w-0">
+              <div className="rounded-2xl overflow-hidden border border-white/10 bg-black aspect-video">
+                <iframe
+                  src={`https://www.youtube-nocookie.com/embed/${v.id}?rel=0`}
+                  title={v.title}
+                  loading="lazy"
+                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                  allowFullScreen
+                  className="h-full w-full"
+                />
+              </div>
+              <p className="text-sm text-white font-semibold mt-3">{v.title}</p>
+            </div>
           ))}
         </div>
       </Section>

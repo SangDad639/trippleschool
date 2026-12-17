@@ -1,0 +1,28 @@
+{
+  "id": "c0aee3000071",
+  "name": "ช้อปโปรโกดังเทศกาล",
+  "description": "Candid high-quality Thai social-commerce photography. The scene must unmistakably show Christmas and New Year with a large decorated green Christmas tree, rich red ribbons, Santa decorations, gold baubles and warm fairy lights. These are real physical decorations in the room, not computer generated floating overlays. No fake showroom signs. Product large and clear. Natural warm skin, realistic hands, editorial lens, authentic everyday setting. Where a woman is shown, she is a fictional attractive adult Thai woman aged 25-30, fully clothed, warm genuine smile, natural beauty. Do not reproduce a reference person's face. First-person hands inspecting the product in a tidy festive warehouse store. Tall racks of actual Christmas wreaths, wrapped gifts, red bows and Santa inflatables behind. Natural documentary photography. No price tags, no signage.",
+  "palette": [
+    "#075ba5",
+    "#ffe15a"
+  ],
+  "season": "newyear",
+  "design": "comic review",
+  "order": 7,
+  "preview": true,
+  "example": true,
+  "angle": 0,
+  "formats": [
+    "carousel"
+  ],
+  "referenceProduct": "459537115-46606302545",
+  "source": "Meta AI",
+  "scenes": [
+    "Product held forward in festive warehouse",
+    "Close-up product edge and texture",
+    "Hands demonstrate product at the counter",
+    "Product on a stack of holiday gift boxes"
+  ],
+  "previewTitle": "โปรรับปีใหม่",
+  "previewAction": "กดดูไวเลย"
+}
