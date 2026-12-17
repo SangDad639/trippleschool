@@ -6,7 +6,6 @@ import PublicHeader from '@/components/PublicHeader';
 import AutoMotionHome, { AutoMotionNewestTile } from '@/components/browse/AutoMotionHome';
 import NetflixRow from '@/components/browse/NetflixRow';
 import NetflixCard from '@/components/browse/NetflixCard';
-import FeaturedRow from '@/components/browse/FeaturedRow';
 import { ProgramNewestTile } from '@/components/browse/ProgramBillboard';
 import type { BrowseCourse } from '@/components/browse/browseRows';
 import { Badge } from '@/components/ui/badge';
@@ -153,7 +152,7 @@ const Storefront = () => {
       <AutoMotionHome />
 
       {/* Rails overlap the billboard's bottom fade, Netflix-style */}
-      <div className="relative z-10 -mt-12">
+      <div className="relative z-10 -mt-12 max-w-[1536px] mx-auto">
         {continueItems.length > 0 && (
           <NetflixRow title="เรียนต่อของฉัน">
             {continueItems.map((item) => (
@@ -193,13 +192,14 @@ const Storefront = () => {
           </div>
         </section>
 
-        <FeaturedRow
-          title="คอร์สใหม่"
-          action={seeAllButton}
-          courses={newestCourses}
-          coverPick="lesson"
-          onOpen={(course) => navigate(`/courses/${course.slug}?ep=latest`)}
-        />
+        {newestCourses.length > 0 && (
+          <NetflixRow title="คอร์สใหม่" action={seeAllButton}>
+            {newestCourses.map(course => (
+              <NetflixCard key={course.id} course={course} variant="grid" coverPick="lesson"
+                onClick={() => navigate(`/courses/${course.slug}?ep=latest`)} />
+            ))}
+          </NetflixRow>
+        )}
 
         {/* Featured courses keep the existing backend order. */}
         {featured.length > 0 && (

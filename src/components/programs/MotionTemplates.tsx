@@ -18,7 +18,7 @@ type Template = (typeof sets)[number][number];
 const src = (id: number) => `/programs/vdo-eng-post/templates/${id}.mp4`;
 const poster = (id: number) => `/programs/vdo-eng-post/templates/${id}.jpg`;
 
-export default function MotionTemplates() {
+export default function MotionTemplates({ home = false }: { home?: boolean }) {
   const [index, setIndex] = useState(0);
   const [expanded, setExpanded] = useState<Template | null>(null);
   const [paused, setPaused] = useState(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches);
@@ -40,7 +40,9 @@ export default function MotionTemplates() {
   }, [index, paused, expanded]);
 
   return (
-    <div className="amp-gallery mx-auto w-full max-w-xl min-w-0 lg:col-start-2 lg:row-start-1 lg:row-span-2 lg:self-center">
+    <div className={`amp-gallery mx-auto w-full min-w-0 ${home
+      ? 'max-w-[380px] min-[900px]:max-w-[460px] min-[900px]:col-start-2 min-[900px]:row-start-1 min-[900px]:row-span-2 min-[900px]:self-center'
+      : 'max-w-xl lg:col-start-2 lg:row-start-1 lg:row-span-2 lg:self-center'}`}>
       <h2 className="sr-only">ตัวอย่างเทมเพลตในโปรแกรม</h2>
       <div ref={grid} className="amp-stage">
         {sets[index].map(item => (

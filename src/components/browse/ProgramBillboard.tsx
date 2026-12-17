@@ -86,9 +86,9 @@ export const ProgramNewestTile = ({ compact = false }: { compact?: boolean }) =>
       tabIndex={0}
       onClick={() => open('tile')}
       onKeyDown={(e) => { if (e.key === 'Enter') open('tile'); }}
-      className={`${compact ? 'min-h-full' : 'min-h-[300px] lg:h-full'} w-full dark-stage relative rounded-md overflow-hidden bg-gray-800 cursor-pointer group/card transition-transform duration-300 hover:scale-[1.02] hover:z-10 hover:shadow-2xl hover:shadow-black/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#ff9a1f]`}
+      className={`${compact ? 'min-h-full' : 'min-h-[300px] aspect-video'} w-full dark-stage relative rounded-md overflow-hidden bg-gray-800 cursor-pointer group/card transition-transform duration-300 hover:scale-[1.02] hover:z-10 hover:shadow-2xl hover:shadow-black/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#ff9a1f]`}
     >
-      <img src="/programs/mv-studio-hero.jpg" alt="MV Studio" loading="lazy" className="absolute inset-0 h-full w-full object-cover object-right" />
+      <img src="/programs/mv-studio-hero.jpg" alt="MV Studio" loading="lazy" className="absolute inset-0 h-full w-full object-contain" />
       <div className="absolute inset-0 bg-gradient-to-r from-black/95 via-black/70 to-transparent" />
       <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent" />
       <div className={`relative flex flex-col justify-end ${compact ? 'min-h-full gap-1 p-2.5' : 'h-full min-h-[300px] gap-2 p-4 md:p-6'}`}>
