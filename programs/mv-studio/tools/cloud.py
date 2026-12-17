@@ -17,7 +17,7 @@ import os
 import re
 import secrets
 import shutil
-import subprocess
+import processutil as subprocess
 import sys
 import tempfile
 import urllib.error

@@ -14,11 +14,13 @@ folder (and with --update by the updater).
    --update: steps 1 + 3 only, quiet — used after an automatic update.
 """
 import shutil
-import subprocess
 import sys
 import time
 import venv
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
+import processutil as subprocess
 
 ROOT = Path(__file__).resolve().parent
 VENV = ROOT / ".venv"

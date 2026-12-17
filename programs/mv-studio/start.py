@@ -42,7 +42,6 @@ import os
 import re
 import shutil
 import socket
-import subprocess
 import sys
 import threading
 import time
@@ -53,6 +52,9 @@ import urllib.request
 import uuid
 import webbrowser
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
+import processutil as subprocess
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "tools"))
@@ -760,7 +762,8 @@ def launch_session(d, title):
     else:  # cmd.exe re-parses its command line: no user text at all here
         plain = [a for a in args if a not in ("-n", f"MV · {name}")]
         cmd = ["cmd.exe", "/c", "start", "", "/D", str(cwd), "cmd.exe", "/k", *plain]
-    subprocess.Popen(cmd, cwd=str(cwd))
+    import subprocess as interactive_process
+    interactive_process.Popen(cmd, cwd=str(cwd))
 
     def mark(s):
         s.update(session=sid, sessionOpened=now(), cwd=str(cwd), watchLock=True)

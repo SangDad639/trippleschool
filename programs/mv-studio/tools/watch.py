@@ -15,7 +15,7 @@ Runs forever; poll interval 2 s.
 """
 import argparse
 import re
-import subprocess
+import processutil as subprocess
 import json
 import os
 import sys
