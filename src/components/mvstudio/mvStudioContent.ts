@@ -8,6 +8,8 @@ export const MVS = {
   hero: '/programs/mv-studio-hero.jpg',
   demoVideo: '/programs/mv-studio-demo.mp4',
   demoPoster: '/programs/mv-studio-demo-poster.jpg',
+  kpopVideo: '/programs/mv-studio-kpop.mp4',
+  kpopPoster: '/programs/mv-studio-kpop-poster.jpg',
   finalBg: '/programs/mv-studio-frame5.jpg',
 };
 
@@ -54,6 +56,12 @@ export const SOLUTIONS: { title: string; text: string; full?: boolean }[] = [
 ];
 export const SOLUTION_NOTE = 'ลองฟรีก่อน: ตัวฟรีให้ AI แต่งเพลง วางเรื่อง และทำ MV พร้อมซับได้เลย';
 
+export const KPOP_CAPTION = 'ใหม่ล่าสุด · MV เพลงเกาหลี 3 นาที ทำด้วย MV Studio ตัวเต็ม ใช้ MV ต้นแบบเป็นแนวทางสไตล์ · เพลง นักเต้น ฉาก สร้างด้วย AI ทั้งหมด';
+/** คลิปสอนใช้บน YouTube (ช่อง Triple Next) */
+export const TUTORIALS = [
+  { id: 'T6RVdE5jNVE', title: 'สอนใช้ MV Studio ทีละขั้น · เพลงก็แต่งให้ MV ก็ทำให้' },
+  { id: 'muZYH9jtgC8', title: 'ทำ MV เพลงลูกทุ่ง ทีละขั้น · ไม่ต้องตัดต่อ' },
+];
 export const DEMO_CAPTION = 'MV เต็มเพลง 3 นาที ทำด้วยขั้นตอนเดียวกับตัวเต็ม ก่อนจะมีหน้าโปรแกรม · เพลง นักแสดง ฉาก สร้างด้วย AI ทั้งหมด ไม่มีการถ่ายจริง';
 
 export const GALLERY = [1, 2, 3, 4, 5, 6].map((n) => ({
