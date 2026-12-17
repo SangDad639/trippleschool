@@ -66,7 +66,7 @@ export type Program = {
    * ใครโหลดได้: ไม่ใส่ = 'member' (แจกเฉพาะสมาชิก ป้าย 👑) · 'free' = ทุกคนโหลดได้ (ป้าย 🎁 แจกฟรี)
    * มีผลกับป้ายบนการ์ด/หน้ารายละเอียด บรรทัดรอง (เติม "ฟรี") และแถบล่างเริ่มต้น
    */
-  access?: 'member' | 'free';
+  access?: 'member' | 'free' | 'paid';
   /**
    * แถบล่างของหน้ารายละเอียด: ไม่ใส่ = member→'member' (ชวนสมัครสมาชิก → /pricing), free→'course'
    * 'course' = ชวนดูคอร์ส (ข้อความ/ปุ่มจาก footerText/footerCta) · 'specs' = ชวนเช็กสเปก (ปุ่มเลื่อนไปส่วน #specs)
@@ -413,14 +413,15 @@ export const PROGRAMS: Program[] = [
   },
   {
     slug: 'vdo-eng-post',
-    name: 'VDO ENG Post',
-    tagline: 'ตั้งช่องครั้งเดียว ให้ AI สร้างคลิปและโพสต์ตามเวลา',
+    name: 'Auto Motion Post',
+    access: 'paid',
+    tagline: 'ทำเพจเล่าความรู้ด้วยโมชั่นกราฟิก ตั้งเวลาโพสต์ Reels ได้ทุกวัน',
     version: '0.2.7',
     logo: '/programs/vdo-eng-post-mark.png',
-    thumbnail: '/programs/vdo-eng-post-home.png',
+    thumbnail: '/programs/vdo-eng-post/hero.jpg',
     screenshots: [
-      { src: '/programs/vdo-eng-post-home.png', alt: 'หน้าแรกและรายการช่องของ VDO ENG Post' },
-      { src: '/programs/vdo-eng-post-schedule.png', alt: 'หน้าตั้งวันและเวลาโพสต์ของ VDO ENG Post' },
+      { src: '/programs/vdo-eng-post-home.png', alt: 'หน้าแรกและรายการช่องของ Auto Motion Post' },
+      { src: '/programs/vdo-eng-post-schedule.png', alt: 'หน้าตั้งวันและเวลาโพสต์ของ Auto Motion Post' },
     ],
     summary: 'สร้างคลิปเล่าเรื่องแนวตั้งด้วย Motion Toon จาก Triple Viral ตั้งวันและเวลาโพสต์รายสัปดาห์ ตรวจหัวข้อชุดแรก แล้วเปิดให้ระบบผลิตล่วงหน้า 2 ชั่วโมงและโพสต์อัตโนมัติ',
     features: [
@@ -437,7 +438,8 @@ export const PROGRAMS: Program[] = [
         label: 'ดาวน์โหลดสำหรับ Windows',
         platform: 'Windows',
         icon: Monitor,
-        url: import.meta.env.VITE_VDO_ENG_POST_WIN_URL || '',
+        // The server checks purchase access before issuing a download link.
+        url: '',
       },
     ],
   },

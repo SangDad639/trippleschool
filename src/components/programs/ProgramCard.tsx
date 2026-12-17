@@ -61,7 +61,7 @@ const ProgramCard = ({ program }: ProgramCardProps) => (
       </Badge>
     ) : (
       <Badge className="absolute top-2 left-2 bg-black/60 backdrop-blur text-[#FFB300] border border-[#FFB300]/40 text-[10px] px-1.5 py-0.5">
-        <Crown className="h-2.5 w-2.5 mr-1" /> สมาชิก
+        <Crown className="h-2.5 w-2.5 mr-1" /> {program.access === 'paid' ? 'ซื้อครั้งเดียว' : 'สมาชิก'}
       </Badge>
     )}
   </Link>

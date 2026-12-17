@@ -15,6 +15,7 @@ process.env.DATABASE_URL = 'postgres://nobody:nobody@127.0.0.1:1/none';
 delete process.env.MVSTUDIO_COURSE_SLUG;
 
 const { mvstudioHandlers } = await import('../mvstudio.js');
+const { motionProduct, motionDownload } = await import('../../services/autoMotionPost.js');
 const {
   DEFAULT_MVSTUDIO_COURSE_SLUG,
   mvstudioCourseSlug,
@@ -124,6 +125,44 @@ const GOOGLE_OK = async (credential: string) => {
   if (credential !== 'good-id-token') throw new Error('bad token');
   return { email: 'aet@example.com', googleId: 'sub-1' };
 };
+
+test('Auto Motion Post uses its own product, order and paid download access', async () => {
+  const slug = 'vdo-eng-post';
+  const state: State = {
+    user: user(),
+    product: { id: 74, name: 'Auto Motion Post', slug, price: 990, is_free: false },
+    enrollments: [{ user_id: 42, slug: 'mv-studio', status: 'approved' }],
+    order: { status: 'pending', paid_amount: 990 },
+  };
+  const { db } = fakeDb(state);
+  const guest = await motionProduct(db);
+  assert.equal(guest?.owned, false);
+  assert.equal(guest?.enrollment, null);
+  const item = await motionProduct(db, 42);
+  assert.equal(item?.courseId, 74);
+  assert.equal(item?.enrollment?.status, 'pending');
+  assert.equal(item?.owned, false);
+  assert.equal(withVat(item!.price), 1059.30);
+  let signed = 0;
+  const download = (size: number | null = 80) => motionDownload(db, 42, 'private.zip', async (key, ttl) => {
+    signed++;
+    assert.equal(ttl, 600);
+    return 'signed/' + key;
+  }, async () => size);
+  assert.equal((await download()).status, 403);
+  state.membership = { expires: '2099-01-01', plan_type: 'monthly', plan_days: 30 };
+  assert.equal((await download()).status, 403);
+  state.membership = { expires: '2099-01-01', plan_type: 'yearly', plan_days: 365 };
+  assert.equal((await motionProduct(db, 42))?.owned, true);
+  assert.equal((await download(null)).status, 404);
+  assert.equal(signed, 0);
+  assert.equal((await download()).status, 200);
+  state.membership.expires = '2020-01-01';
+  assert.equal((await download()).status, 403);
+  state.enrollments = [{ user_id: 42, slug, status: 'approved' }];
+  assert.deepEqual(await download(), { status: 200, body: { url: 'signed/private.zip' } });
+  assert.equal(signed, 2);
+});
 
 function handlers(state: State) {
   const { db, calls } = fakeDb(state);

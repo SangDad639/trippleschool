@@ -6,6 +6,7 @@ import type { AutoChaptersResult, LessonChaptersStatus } from '@/types/lesson';
 
 /** GET /api/mvstudio/product — server/src/services/mvstudioAccess.ts shapeMvStudioProduct */
 export interface MvStudioProduct {
+  downloadReady?: boolean;
   courseId: number;
   slug: string;
   name: string;
@@ -261,6 +262,14 @@ class ApiClient {
   /** การ์ดซื้อ MV Studio ตัวเต็มในหน้า /programs/mv-studio — ราคา + สถานะของคนที่ดูอยู่ (ไม่ล็อกอินก็เรียกได้) */
   async getMvStudioProduct(): Promise<MvStudioProduct> {
     return this.request('/api/mvstudio/product', {}, 1);
+  }
+
+  async getAutoMotionPostProduct(): Promise<MvStudioProduct> {
+    return this.request('/api/programs/vdo-eng-post/product', {}, 1);
+  }
+
+  async getAutoMotionPostDownload(): Promise<{ url: string }> {
+    return this.request('/api/programs/vdo-eng-post/download', {}, 1);
   }
 
   /**
