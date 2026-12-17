@@ -46,6 +46,8 @@ export type Program = {
   logo: string;
   /** ภาพหน้าปกบนการ์ดในหน้า /programs */
   thumbnail: string;
+  /** แสดงสถานะรอเปิดตัวแทนปุ่มซื้อและดาวน์โหลด */
+  comingSoon?: boolean;
   /**
    * ลิงก์วิดีโอสำรอง — คลิปคู่มือตัวจริงแอดมินใส่ที่ /admin/programs (ตาราง program_videos)
    * ค่านี้ใช้เฉพาะตอนที่ยังไม่มีคลิปใน DB หรือโหลด API ไม่ได้
@@ -415,10 +417,11 @@ export const PROGRAMS: Program[] = [
     slug: 'vdo-eng-post',
     name: 'Auto Motion Post',
     access: 'paid',
-    tagline: 'ทำเพจเล่าความรู้ด้วยโมชั่นกราฟิก ตั้งเวลาโพสต์ Reels ได้ทุกวัน',
+    tagline: 'จาก 1 คน สู่กองทัพ 100 เพจ',
     version: '0.2.7',
     logo: '/programs/vdo-eng-post-mark.png',
-    thumbnail: '/programs/vdo-eng-post/hero.jpg',
+    thumbnail: '/programs/vdo-eng-post/templates/cover.jpg',
+    comingSoon: true,
     screenshots: [
       { src: '/programs/vdo-eng-post-home.png', alt: 'หน้าแรกและรายการช่องของ Auto Motion Post' },
       { src: '/programs/vdo-eng-post-schedule.png', alt: 'หน้าตั้งวันและเวลาโพสต์ของ Auto Motion Post' },

@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom';
 import { Badge } from '@/components/ui/badge';
-import { Crown, Gift, ArrowRight, Download } from 'lucide-react';
+import { Clock, Crown, Gift, ArrowRight, Download } from 'lucide-react';
 import type { Program } from './programsData';
 
 interface ProgramCardProps {
@@ -50,12 +50,18 @@ const ProgramCard = ({ program }: ProgramCardProps) => (
     </div>
 
     {/* Hover download glyph — คู่ขนานกับปุ่ม play บนการ์ดคอร์ส */}
-    <div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover/card:opacity-100 transition-opacity duration-300 pointer-events-none">
-      <Download className="h-10 w-10 text-white/90 drop-shadow-lg -translate-y-4" />
-    </div>
+    {!program.comingSoon && (
+      <div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover/card:opacity-100 transition-opacity duration-300 pointer-events-none">
+        <Download className="h-10 w-10 text-white/90 drop-shadow-lg -translate-y-4" />
+      </div>
+    )}
 
     {/* ป้ายมุมการ์ด: แจกฟรี (เขียว) แยกจากสมาชิก (ทอง) ให้เห็นตั้งแต่ในตะแกรง */}
-    {program.access === 'free' ? (
+    {program.comingSoon ? (
+      <Badge className="absolute top-2 left-2 bg-[#ff9a1f] text-black text-[10px] px-1.5 py-0.5">
+        <Clock className="h-2.5 w-2.5 mr-1" /> Coming Soon
+      </Badge>
+    ) : program.access === 'free' ? (
       <Badge className="absolute top-2 left-2 bg-black/60 backdrop-blur text-emerald-400 border border-emerald-400/50 text-[10px] px-1.5 py-0.5">
         <Gift className="h-2.5 w-2.5 mr-1" /> แจกฟรี
       </Badge>

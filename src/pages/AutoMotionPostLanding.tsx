@@ -7,14 +7,15 @@ import { api } from '@/lib/api';
 import { toast } from 'sonner';
 import { getProgram } from '@/components/programs/programsData';
 import ProgramVideoSection from '@/components/programs/ProgramVideoSection';
+import MotionTemplates from '@/components/programs/MotionTemplates';
 import { MvStudioPurchaseProvider, useMvStudioPurchase } from '@/components/mvstudio/MvStudioPurchaseProvider';
 import {
-  CLICK_LINE, COVERS, EXAMPLES, FAQ, FINAL, FULL_PLAN, HERO, HIGHLIGHTS, STEPS, YEARLY_PLAN,
+  EXAMPLES, FAQ, FINAL, FULL_PLAN, HERO, HIGHLIGHTS, STEPS, YEARLY_PLAN,
 } from '@/components/programs/autoMotionPostContent';
 import { track } from '@/lib/track';
 import { useAuth } from '@/contexts/AuthContext';
 import { VAT_RATE, perMonthOfYearly, yearlySavings } from '@/lib/pricing';
-import { ArrowLeft, ArrowRight, Check, Clock, Crown, Download, Upload, XCircle } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Check, Clapperboard, Clock, Crown, Download, Upload, XCircle } from 'lucide-react';
 
 // Clone of MvStudioLanding with a paid-only Windows download.
 const program = getProgram('vdo-eng-post')!;
@@ -50,6 +51,13 @@ function DownloadButton({ source, className }: { source: string; className: stri
 function BuyButton({ source, className = '' }: { source: string; className?: string }) {
   const style = `min-h-12 h-auto whitespace-normal border border-white/30 bg-white/5 text-white hover:bg-white/10 font-semibold ${className}`;
   const { state, price, product, openBuy } = useMvStudioPurchase();
+  if (program.comingSoon) {
+    return (
+      <span className={`inline-flex items-center justify-center gap-2 rounded-xl bg-[#ff9a1f] text-black font-bold min-h-12 ${className}`}>
+        <Clock className="h-4 w-4" /> Coming Soon
+      </span>
+    );
+  }
   if (state === 'owned' || state === 'approved') {
     return <DownloadButton source={source} className={className} />;
   }
@@ -101,7 +109,7 @@ const withVat = (amount: number) => (amount + Math.round(amount * VAT_RATE) / 10
 
 function ExampleSchedule() {
   return (
-    <Section eyebrow="ตัวอย่างแผนโพสต์สำหรับคนดูแลหลายเพจ" title="วางคิว 100 คลิปต่อวัน กระจายลง 100 เพจ">
+    <Section eyebrow="ตัวอย่างแผนโพสต์สำหรับคนดูแลหลายเพจ" title={program.tagline}>
       <div className="rounded-2xl border border-[#ff9a1f]/30 bg-[#ff9a1f]/[0.04] p-5 md:p-7">
         <p className="text-lg text-white font-semibold mb-5">เพจละ 1 คลิปต่อวัน เลือกเรื่องและเวลาให้ต่างกันได้ทุกเพจ</p>
         <div className="grid gap-5 md:grid-cols-3">
@@ -178,7 +186,7 @@ function Landing() {
 
   useEffect(() => {
     window.scrollTo(0, 0);
-    document.title = 'Auto Motion Post — ปั้นเพจด้วยคลิปโมชั่นกราฟิก | Triple School';
+    document.title = `Auto Motion Post${program.comingSoon ? ' · Coming Soon' : ''} — ปั้นเพจด้วยคลิปโมชั่นกราฟิก | Triple School`;
     track('amp_view', {}, { event: 'ViewContent' });
   }, []);
 
@@ -201,57 +209,50 @@ function Landing() {
 
       {/* HERO — 2 คอลัมน์ในกรอบเดียวกับหัวเว็บ: ข้อความซ้าย ภาพขวา */}
       <section ref={heroRef} className="relative overflow-hidden">
-        <img src={COVERS[1].src} alt="" aria-hidden width={1920} height={1080}
-          className="absolute inset-0 h-full w-full object-cover opacity-25 blur-2xl scale-110" />
-        <div className="absolute inset-0 bg-gradient-to-b from-black/60 via-[#0b0b0b]/70 to-[#0b0b0b]" />
+        <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_73%_40%,#361d12,transparent_55%)]" />
         <div className="relative max-w-6xl mx-auto px-4 pt-5 pb-10 md:pb-14">
           <Link to="/programs" className="inline-flex items-center gap-1.5 text-sm text-gray-400 hover:text-white w-fit">
             <ArrowLeft className="h-4 w-4" /> กลับไปหน้า Program
           </Link>
-          <div className="grid lg:grid-cols-[1.05fr_1fr] gap-8 lg:gap-10 items-center pt-6 md:pt-8">
-            <div className="min-w-0">
-              <div className="flex items-center gap-3 mb-4">
-                <span aria-hidden className="grid h-10 w-10 place-items-center rounded-xl bg-[#ff9a1f] text-black font-extrabold">AM</span>
-                <span className="text-lg font-bold text-white">Auto Motion Post</span>
+          <div className="grid lg:grid-cols-[1.05fr_1fr] gap-x-10 pt-4 md:pt-10">
+            <div className="min-w-0 lg:self-end">
+              <div className="flex items-center gap-2 sm:gap-3 mb-3 md:mb-5">
+                <span aria-hidden className="grid h-9 w-9 place-items-center rounded-[10px] bg-[#ff9a1f] text-black"><Clapperboard className="h-6 w-6" /></span>
+                <span className="text-base sm:text-lg font-bold text-white">Auto Motion Post</span>
+                {program.comingSoon && (
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-400/10 border border-amber-400/30 px-2.5 py-1 text-xs font-medium text-amber-300">
+                    <span className="size-1.5 rounded-full bg-amber-400 shadow-[0_0_8px_#ffa324]" />Coming Soon
+                  </span>
+                )}
               </div>
-              <h1 className="text-[32px] md:text-[46px] font-extrabold text-white leading-[1.15] mb-4">
-                <span className="block"><Words text={HERO.title} /></span>
-                <span className="block text-[#ff9a1f]"><Words text={HERO.titleAccent} /></span>
+              <h1 className="text-[min(8.9vw,52px)] lg:text-[min(4.6vw,52px)] font-extrabold text-white leading-[1.18] mb-3 md:mb-5">
+                <span className="block">{HERO.title}</span>
+                <span className="block bg-gradient-to-r from-[#ffca54] via-[#ffa424] to-[#ff7626] text-transparent bg-clip-text">{HERO.titleAccent}</span>
               </h1>
-              <p className="inline-block rounded-xl bg-white text-black font-extrabold text-xl md:text-3xl px-4 py-2 mb-5 -rotate-1 shadow-[0_0_30px_-5px_rgba(255,154,31,0.6)]">
-                👆 <Words text={CLICK_LINE} />
+              <p className="inline-block rounded-xl bg-white text-black font-extrabold text-[min(5.7vw,29px)] px-4 py-2 mb-3 md:mb-6 -rotate-1 shadow-[0_0_30px_-8px_rgba(255,154,31,0.55)]">
+                {program.tagline}
               </p>
-              <p className="text-gray-200 text-base md:text-lg leading-relaxed mb-5"><Words text={HERO.sub} /></p>
-              <ul className="flex flex-wrap gap-2 mb-6">
+            </div>
+            <MotionTemplates />
+            <div className="min-w-0 mt-5 lg:mt-0 flex flex-col">
+              <p className="text-gray-200 text-base md:text-lg leading-relaxed mb-4">{HERO.sub}</p>
+              <ul className="flex flex-wrap gap-x-4 gap-y-2 mb-7 max-lg:order-last">
                 {HIGHLIGHTS.map((h) => (
-                  <li key={h} className="inline-flex items-center gap-1.5 rounded-full border border-[#ff9a1f]/50 bg-[#ff9a1f]/10 px-3 py-1.5 text-sm font-semibold text-white">
+                  <li key={h} className="inline-flex items-center gap-1.5 text-sm font-medium text-white">
                     <Check className="h-4 w-4 text-[#ff9a1f]" />{h}
                   </li>
                 ))}
               </ul>
               <div className="flex flex-col sm:flex-row sm:flex-wrap gap-3 mb-4">
-                {showOffer && (
-                  <Button onClick={() => scrollTo('pricing')} className={`${YEARLY_BUTTON} px-6 text-base`}>
+                {showOffer && !program.comingSoon && (
+                  <Button onClick={() => scrollTo('pricing')} className={`${YEARLY_BUTTON} px-4 py-3 text-base min-[380px]:px-5 min-[380px]:text-lg`}>
                     <Crown className="h-5 w-5 mr-2" />รายปี ใช้ทุกโปรแกรมแบบบุฟเฟต์
                   </Button>
                 )}
                 <BuyButton source="hero" className="px-6 text-base" />
               </div>
-              <p className="text-sm text-gray-300">สมัครรายปี ใช้ได้ทุกโปรแกรม เรียนได้ทุกคอร์ส</p>
+              <p className="text-xs text-gray-400">Windows · {program.comingSoon ? 'สมาชิกรายปีใช้ได้ทันทีที่เปิดตัว' : 'สมัครรายปี ใช้ได้ทุกโปรแกรม เรียนได้ทุกคอร์ส'}</p>
               <BuyStatusNote />
-            </div>
-            <div>
-              <div id="motion-covers" className="grid grid-cols-3 gap-1.5 md:gap-2 rounded-2xl bg-[#100f18] shadow-[0_0_60px_-10px_rgba(255,154,31,0.25)] overflow-hidden">
-                {COVERS.map(({ src, line1, line2 }) => (
-                  <div key={src} className="relative aspect-[9/16] flex items-center justify-center">
-                    <img src={src} alt="" width={360} height={640} fetchPriority="high" className="absolute inset-0 w-full h-full" />
-                    <p className="relative w-full text-center py-2 bg-[#0b0b18] text-white font-bold text-[clamp(11px,3.2vw,20px)] lg:text-[clamp(14px,1.38vw,18px)] leading-snug">
-                      {line1}<span className="block text-amber-300">{line2}</span>
-                    </p>
-                  </div>
-                ))}
-              </div>
-              <p className="text-center text-xs text-gray-400 mt-3">ตัวอย่างไอเดียคลิปเล่าความรู้</p>
             </div>
           </div>
         </div>
@@ -264,7 +265,7 @@ function Landing() {
       </div>
 
       {/* ทำงานยังไง */}
-      <Section eyebrow="ใช้งานง่าย" title="3 ขั้นตอน จากไอเดียถึงหน้าเพจ">
+      <Section id="steps" eyebrow="ใช้งานง่าย" title="3 ขั้นตอน จากไอเดียถึงหน้าเพจ">
         <div className="grid md:grid-cols-3 gap-6">
           {STEPS.map((s, i) => (
             <div key={s.title} className="min-w-0">
@@ -338,13 +339,13 @@ function Landing() {
 
       {/* ปิดท้าย */}
       <section className="relative overflow-hidden">
-        <img src={COVERS[0].src} alt="" loading="lazy" className="absolute inset-0 h-full w-full object-cover" />
+        <img src={program.thumbnail} alt="" loading="lazy" className="absolute inset-0 h-full w-full object-cover" />
         <div className="absolute inset-0 bg-black/80 backdrop-blur-xl" />
         <div className="relative max-w-3xl mx-auto px-4 py-20 text-center">
           <h2 className="text-3xl md:text-5xl font-extrabold text-white mb-4">{FINAL.title}</h2>
           <p className="text-gray-300 mb-8">{FINAL.sub}</p>
           <div className="flex flex-col sm:flex-row gap-3 justify-center items-stretch sm:items-center max-w-md sm:max-w-none mx-auto">
-            {showOffer && <Button className={`${YEARLY_BUTTON} px-7 text-base`} onClick={() => scrollTo('pricing')}><Crown className="h-5 w-5 mr-2" />ดูสิทธิ์สมาชิกรายปี</Button>}
+            {showOffer && !program.comingSoon && <Button className={`${YEARLY_BUTTON} px-7 text-base`} onClick={() => scrollTo('pricing')}><Crown className="h-5 w-5 mr-2" />ดูสิทธิ์สมาชิกรายปี</Button>}
             <BuyButton source="final" className="px-6" />
           </div>
         </div>
@@ -355,12 +356,14 @@ function Landing() {
       {/* แถบซื้อติดล่าง — มือถือ */}
       <div className={`md:hidden fixed inset-x-0 bottom-0 z-40 border-t border-white/10 bg-black/85 backdrop-blur px-4 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] transition-transform ${showSticky ? 'translate-y-0' : 'translate-y-full'}`}>
         <div className="flex items-center gap-3">
-          <span aria-hidden className="grid h-9 w-9 place-items-center rounded-xl bg-[#ff9a1f] text-black font-extrabold">AM</span>
+          <span aria-hidden className="grid h-9 w-9 place-items-center rounded-[10px] bg-[#ff9a1f] text-black"><Clapperboard className="h-6 w-6" /></span>
           <div className="flex-1 min-w-0">
-            <p className="text-white text-sm font-semibold leading-tight">รายปีแบบบุฟเฟต์</p>
-            <p className="text-gray-400 text-xs">ใช้ทุกโปรแกรมและเรียนทุกคอร์ส</p>
+            <p className="text-white text-sm font-semibold leading-tight">{program.comingSoon ? 'Auto Motion Post' : 'รายปีแบบบุฟเฟต์'}</p>
+            <p className="text-gray-400 text-xs">{program.comingSoon ? 'เตรียมเปิดตัวเร็ว ๆ นี้' : 'ใช้ทุกโปรแกรมและเรียนทุกคอร์ส'}</p>
           </div>
-          <Button size="sm" onClick={() => scrollTo('pricing')} className="bg-[#ff9a1f] hover:bg-[#ffad4a] text-black font-semibold">ดูแพ็กเกจ</Button>
+          {program.comingSoon ? <BuyButton source="sticky" className="px-4 text-sm" /> : (
+            <Button size="sm" onClick={() => scrollTo('pricing')} className="bg-[#ff9a1f] hover:bg-[#ffad4a] text-black font-semibold">ดูแพ็กเกจ</Button>
+          )}
         </div>
       </div>
     </div>
