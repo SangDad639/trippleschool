@@ -75,7 +75,7 @@ class Config(BaseModel):
     narrationName: str = Field(default="", max_length=100)
     tone: str = Field(default="", max_length=1200)
     channelIdea: str = Field(default="", max_length=1200)
-    ideaCardsVersion: int = Field(default=0, ge=0, le=2)
+    ideaCardsVersion: int = Field(default=0, ge=0, le=3)
     directionSource: str = Field(default="idea", pattern="^(idea|clip|manual)$")
     referenceIds: list[str] = Field(default_factory=list, max_length=5)
     directions: list[dict[str, str]] = Field(default_factory=list, max_length=10)
@@ -219,21 +219,10 @@ async def discover_page(cfg, c):
 
 
 def preview_topics(cfg, previous, count):
-    selected = cfg.get("selectedDirections") or [cfg["theme"]]
-    cards = {r.get("name", "") + " · " + r.get("scope", ""): r for r in cfg.get("directions", [])}
-    seen = set(previous)
-    topics = []
-    for index in range(count):
-        direction = selected[index % len(selected)]
-        card = cards.get(direction, {})
-        title = next((v for v in (card.get("example"), card.get("second")) if v and v[:120] not in seen), None)
-        if not title:
-            title = direction.split(" · ")[0][:100]
-            if title in seen:
-                title += f" · ตอนที่ {len(previous)+index+1}"
-        seen.add(title[:120])
-        topics.append(dict(title=title[:120], story=(card.get("scope") or direction)[:1200], direction=direction))
-    return topics
+    # The UI displays placeholders while the writer creates episodes. Never seed it with a sample plot.
+    return [dict(title="กำลังคิดตอนใหม่ · " + (angle or direction.split(" · ")[0])[:90],
+                 story="", direction=direction, angle=angle)
+            for direction, angle in api.episode_slots(cfg, count)]
 
 
 @app.post("/action/{action}")
@@ -542,10 +531,12 @@ async def handle(action: str, request: Request):
             count = sum(1 for at in db.slots(cfg, start) if at < start + db.WEEK)
             topics = []
             previous = [t["title"] for t in c["tasks"]]
+            same_series = cfg.get("selectedDirections") and cfg["selectedDirections"] == c.get("config", {}).get("selectedDirections")
+            offset = c.get("directionOffset", 0) if same_series else 0
             if quick:
-                topics = preview_topics(cfg, previous, count)
+                topics = preview_topics(dict(cfg, directionOffset=offset), previous, count)
             while not quick and len(topics) < count:
-                batch = await api.topics(kie, dict(cfg, directionOffset=len(topics)), previous + [t["title"] for t in topics],
+                batch = await api.topics(kie, dict(cfg, directionOffset=offset + len(topics), history=c["tasks"] + topics), previous + [t["title"] for t in topics],
                                          min(12, count - len(topics)))
                 topics.extend(batch[:count - len(topics)])
             if c["active"] or revision != c["revision"]:
@@ -561,7 +552,7 @@ async def handle(action: str, request: Request):
                         fb.remember(previous_folder, {**previous_account, "owner": ""})
                 c.update(shared=cfg["shared"], person=cfg["facebook_person"], pages=pages)
             c["verifyBeforeRun"] = quick
-            c.update(config=cfg, directionOffset=len(topics), kie=api.secret(kie), social=api.secret(social) if social else None, warning="",
+            c.update(config=cfg, directionOffset=offset + len(topics), kie=api.secret(kie), social=api.secret(social) if social else None, warning="",
                      balance=credit, creditFloor=2 * api.estimate(cfg["high"]), ideas=[], revision=revision+1)
             c.pop("draftStep", None)
             start = max(time.time() + db.LEAD, max((t["at"] for t in c["tasks"]

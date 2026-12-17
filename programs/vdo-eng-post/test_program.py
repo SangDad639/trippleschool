@@ -499,6 +499,11 @@ class Tests(unittest.TestCase):
             (style.JOBS / job / "reply.json").write_text('{"system_prompt":"motion"}', encoding="utf8")
             self.assertEqual(poll(job).json(), {"text": "motion", "cover": "cover"})
 
+    @staticmethod
+    def concepts():
+        return [dict(name=f"มุมคู่รัก {i}", scope="ชวนคนดูสวมบทตัดสินใจในสถานการณ์ที่พูดลำบาก",
+                     angles=[f"ความมั่นใจ {i}", "พื้นที่ส่วนตัว", "คำพูด", "ความต่าง"]) for i in range(10)]
+
     def test_idea_only_handoff(self):
         style = api.reference_style
         with patch.object(style, "JOBS", db.ROOT / "jobs"), patch.object(
@@ -508,32 +513,56 @@ class Tests(unittest.TestCase):
             self.assertNotIn("sheet-", result["message"])
             folder = style.JOBS / result["job"]
             self.assertIn("แมวบ้าน", (folder / "request.txt").read_text(encoding="utf8"))
-            rows = [dict(name=str(i), scope="scope", example=f"one {i}", second=f"two {i}") for i in range(10)]
-            (folder / "reply.json").write_text(style.json.dumps({"directions": rows}), encoding="utf8")
-            self.assertEqual(style.read_job(result["job"])["directions"], rows)
+            rows = self.concepts()
+            (folder / "reply.json").write_text(style.json.dumps({"concepts": rows}), encoding="utf8")
+            self.assertEqual(style.read_job(result["job"])["directions"], style.direction_batch({"concepts": rows}))
 
     def test_idea_request_excludes_old_topics_and_retries(self):
         idea = "เรื่องชวนเขิน ถ้าเป็นคุณจะพูดอะไร เช่น แฟนตดตรงหน้า หรือ เรียกชื่อแฟนผิด"
-        rows = [dict(name=f"จังหวะ {i}", scope="บทพูด", example=f"คุณจะตอบอะไร {i}", second=f"ทำยังไง {i}") for i in range(10)]
-        rows[0]["name"] = "ตอนแฟนตด"
-        rows[1]["name"] = "เรียกชื่อแฟนผิด"
+        rows = self.concepts()
         old = "เรื่องบนเตียง ฉบับวิทยาศาสตร์"
         stale = [dict(rows[0], name=old), *rows[1:]]
-        with patch.object(api.chat_agent, "ask_json", side_effect=[{"directions": stale}, {"directions": rows}]) as ask:
+        with patch.object(api.chat_agent, "ask_json", side_effect=[{"directions": stale}, {"concepts": rows}]) as ask:
             response = self.client.post("/action/directions", json=dict(idea=idea, previous=[old],
                 context=old, tone="เพื่อนเมาท์", references=["old"]))
-        self.assertEqual(response.json()["directions"], rows)
+        self.assertEqual(response.json()["directions"][0]["angles"], "|".join(rows[0]["angles"]))
+        self.assertNotIn("example", response.json()["directions"][0])
         self.assertEqual(ask.await_count, 2)
         prompt, brief = ask.await_args_list[0].args
-        self.assertIn("จังหวะ", prompt)
+        self.assertIn("คอนเซปต์", prompt)
         self.assertNotIn(old, brief)
         self.assertIn("เพื่อนเมาท์", brief)
         self.assertIn(idea, brief)
-        for invalid in [rows[:-1], stale, rows[:-1]+[rows[0]]]:
+        for invalid in [rows[:-1], stale, rows[:-1]+[rows[0]], [dict(r, angles=["เหตุเดียว"]*4) for r in rows]]:
             with self.assertRaises(ValueError):
-                api.reference_style.direction_batch({"directions": invalid}, [], idea)
+                api.reference_style.direction_batch({"concepts": invalid}, [old])
         for source in ("manual", "clip"):
             self.assertEqual(api.chat_agent.idea_brief(dict(directionSource=source, channelIdea=idea)), "")
+
+    def test_channel_concepts_rotate_and_episodes_stay_separate(self):
+        from start import preview_topics
+        cards = api.reference_style.direction_batch({"concepts": self.concepts()})[:2]
+        choices = [row["name"] + " · " + row["scope"] for row in cards]
+        cfg = config(dict(CFG, directionSource="idea", theme="\n".join(choices), selectedDirections=choices,
+                          channelIdea="เรื่องชวนเขิน ให้คนดูตอบแทน เช่น เรียกชื่อแฟนผิด",
+                          directions=cards, ideaCardsVersion=3))
+        first = preview_topics(cfg, [], 7)
+        self.assertEqual([r["direction"] for r in first], (choices*4)[:7])
+        self.assertEqual([r["angle"] for r in first[::2]], cards[0]["angles"].split("|"))
+        self.assertFalse(any(r["story"] for r in first))
+        self.assertNotIn("เรียกชื่อแฟนผิด", api.chat_agent.idea_brief(cfg))
+        old = dict(title="เผลอเรียกชื่อผิด", story="แฟนเรียกชื่อใครบางคนที่ไม่ใช่คุณ")
+        new = dict(title="ขอกอดตอนนี้ได้ไหม", story="คุณเพิ่งทะเลาะกัน แฟนเดินมาขอกอด")
+        with patch.object(api.chat_agent, "ask_json", return_value={"ideas": [new]}) as ask:
+            refill = asyncio.run(api.topics(None, dict(cfg, directionOffset=7, history=[old]), [], 1))
+        self.assertIn(old["story"], ask.await_args.args[1])
+        self.assertEqual(refill[0]["angle"], "ความต่าง")
+        self.assertEqual(refill[0]["direction"], choices[1])
+        self.assertEqual(refill[0]["title"], new["title"])
+        history = api.EpisodeHistory([old])
+        self.assertTrue(history.repeated("เผลอเรียกชื่อผิด?", "อื่น"))
+        self.assertTrue(history.repeated("เปลี่ยนแต่ชื่อ", old["story"]))
+        self.assertFalse(history.repeated(new["title"], new["story"]))
 
     def test_thinking_requires_real_inserts_and_backgrounds(self):
         from types import SimpleNamespace as Obj
@@ -722,9 +751,9 @@ class Tests(unittest.TestCase):
             folder = db.ROOT / "desk"
             db.story_queue(folder)
             self.assertEqual(len(plan["tasks"]), 4)
-            for task in plan["tasks"]:
+            for i, task in enumerate(plan["tasks"]):
                 reply = folder / (task["editor"]["job"] + ".json")
-                reply.write_text('{"title":"cats","story":"A story about cats"}')
+                reply.write_text(db.json.dumps(dict(title=f"cats {i}", story="A story about cats")))
             db.story_queue(folder)
             plan = db.public(db.channels[plan["id"]])
             self.assertEqual(plan["tasks"][0]["story"], "A story about cats")

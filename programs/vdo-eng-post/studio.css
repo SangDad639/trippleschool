@@ -400,3 +400,7 @@ body{background:#101113}
 
 #aff9 #direction-results[hidden],#aff9 #direction-results:empty{display:none}
 #aff9 #direction-results .direction-actions{justify-content:flex-end;margin-bottom:12px}
+
+#aff9 .direction-grid .direction .channel-angles{display:flex;flex-wrap:wrap;gap:6px;color:#cbd0d9}
+#aff9 .channel-angles em{font-size:12px;line-height:1.5;font-style:normal;padding:3px 8px;background:#ffffff0b;border-radius:6px}
+#aff9 .direction.on .channel-angles em{background:#ffab3214;color:#ffd297}

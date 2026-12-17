@@ -246,11 +246,11 @@ async def suggest_directions(body):
             except chat_agent.ThreadInUse:
                 return reference_style.queue_job("ideas", brief, [], None, False, idea=idea, previous=previous)
             try:
-                return {"directions": reference_style.direction_batch(result, previous, idea)}
+                return {"directions": reference_style.direction_batch(result, previous)}
             except ValueError as exc:
                 if attempt:
                     raise
-                brief += f"\n{exc} คิดใหม่ให้ครบ 10 แนว คำถามแรกและชื่อแต่ละใบต้องต่างกัน ห้ามใช้ชื่อซ้ำกับ " + json.dumps(previous, ensure_ascii=False)
+                brief += f"\n{exc} คิดใหม่ให้ครบ 10 คอนเซปต์ ส่ง concepts และ angles ตามโครงที่กำหนด ห้ามใช้ชื่อซ้ำกับ " + json.dumps(previous, ensure_ascii=False)
 
     brief = "\n".join(rows[key]["theme"].split("\n\nวิธีเล่า")[0][:1800] for key in ids)
     brief += "\nแนวทางเดิมและข้อเสนอที่ไม่ต้องซ้ำ: " + str(body.get("context", ""))[:3500]
@@ -261,29 +261,66 @@ async def suggest_directions(body):
     return {"directions": reference_style.choices(result)}
 
 
-async def topics(key, config, previous, count=3):
+def episode_slots(config, count):
     selected = config.get("selectedDirections") or [config["theme"]]
-    order = [selected[(config.get("directionOffset", 0) + i) % len(selected)] for i in range(count)]
-    schedule = "\n".join(f"{i}. {value}" for i, value in enumerate(order, 1))
+    cards = {r.get("name", "") + " · " + r.get("scope", ""): r for r in config.get("directions", [])}
+    offset = config.get("directionOffset", 0)
+    for index in range(offset, offset + count):
+        cycle, slot = divmod(index, len(selected))
+        direction = selected[slot]
+        angles = cards.get(direction, {}).get("angles", "").split("|")
+        yield direction, angles[cycle % len(angles)]
+
+
+def episode_key(text):
+    return "".join(c for c in text.casefold() if c.isalnum() or "\u0e31" <= c <= "\u0e4e")
+
+
+class EpisodeHistory:
+    def __init__(self, tasks, previous=()):
+        self.titles = {episode_key(title) for title in previous}
+        self.stories = set()
+        self.recent = []
+        for task in tasks:
+            if task.get("editor", {}).get("mode") != "draft":
+                self.remember(task.get("title", ""), task.get("story", ""))
+
+    def remember(self, title, story):
+        self.titles.add(episode_key(title))
+        self.stories.add(episode_key(story))
+        self.recent.append((title, story[:140]))
+
+    def repeated(self, title, story):
+        return episode_key(title) in self.titles or (len(story) >= 24 and episode_key(story) in self.stories)
+
+    def brief(self):
+        return self.recent[-30:]
+
+
+async def topics(key, config, previous, count=3):
+    slots = list(episode_slots(config, count))
+    order = [direction for direction, _ in slots]
+    schedule = "\n".join(f"{i}. direction={direction} angle={angle}" for i, (direction, angle) in enumerate(slots, 1))
+    history = EpisodeHistory(config.get("history", []), previous)
     prompt = (chat_agent.idea_brief(config) + f"แนวทางตามลำดับตอน ห้ามสลับหรือรวมกัน\n{schedule}\nวิธีเล่า {config.get('narration', '')}"
-              f"\nโทนภาษา บทสนทนา และแคปชัน {config.get('tone', '')}\nหลีกเลี่ยงเรื่องเดิม {previous[-60:]}")
-    ideas = await chat_agent.ask_json(f'คิดเรื่องคลิปสั้นภาษาไทย {count} เรื่องต่างกัน ชวนคนดูคอมเมนต์ '
+              f"\nโทนภาษา บทสนทนา และแคปชัน {config.get('tone', '')}\nหลีกเลี่ยงเรื่องเดิม {previous[-60:]}\nเหตุการณ์ที่ผ่านมา {history.brief()}")
+    ideas = await chat_agent.ask_json(chat_agent.EPISODE_RULES + f'คิดเรื่องคลิปสั้นภาษาไทย {count} เรื่องต่างกัน ชวนคนดูคอมเมนต์ '
                       'ทุกเรื่องต้องอยู่ในขอบเขตหัวข้อช่อง ใช้คลิปต้นฉบับเป็นตัวอย่างเฉพาะเมื่อมีคลิปอ้างอิง ห้ามเล่าเรื่องเดิมซ้ำ '
                       'เปลี่ยนประเด็นย่อยในแต่ละตอนและใช้วิธีเล่าที่กำหนด '
                       + chat_agent.story_guide("\n".join(order)) +
                       'แต่ละเรื่องย่อให้เห็นเหตุเปิด สิ่งที่ทำ ข้อมูลใหม่กลางเรื่องที่มีผลต่อคำตอบ และตอนจบที่รับกับตอนเปิด '
                       'ใช้ประโยคสั้นตามจำเป็น ไม่เกิน 1200 ตัวอักษร ไม่ต้องเขียนบทเต็ม '
                       'ตอบ JSON {"ideas":[{"title":"ชื่อ","story":"เรื่องย่อที่เล่าถึงตอนจบ","caption":"แคปชันไทยพร้อมแฮชแท็กที่ตรงเรื่อง 3 คำ"}]}', prompt)
-    seen = {title.casefold().strip() for title in previous}
     result = []
     for item in ideas.get("ideas", [])[:count]:
         if not isinstance(item, dict):
             break
         title = " ".join(str(item.get("title") or "").split())[:120]
         story = str(item.get("story") or "").strip()[:1200]
-        if title and story and title.casefold() not in seen:
-            seen.add(title.casefold())
-            result.append(dict(title=title, story=story, caption=item.get("caption",""), direction=order[len(result)] if config.get("selectedDirections") else ""))
+        if title and story and not history.repeated(title, story):
+            history.remember(title, story)
+            result.append(dict(title=title, story=story, caption=item.get("caption",""), angle=slots[len(result)][1],
+                               direction=order[len(result)] if config.get("selectedDirections") else ""))
         else:
             break
     if not result:

@@ -316,7 +316,7 @@ async def make_clip(key, config, task, folder, checkpoint, balance):
             "รูปแบบ {plan: Plan, caption: string} ใช้ Plan schema นี้: " + schema
         )
         brief = json.dumps({
-            "โจทย์ของผู้ใช้": chat_agent.idea_brief(config),
+            "โจทย์ของผู้ใช้": chat_agent.idea_brief(config), "มุมของตอนนี้": task.get("angle", ""),
             "แนวทางช่อง": task.get("direction") or config["theme"], "วิธีเล่า": config.get("narration", ""),
             "โทนการเล่า": config.get("tone", ""),
             "จังหวะเปลี่ยนมุม": config.get("cutStyle", "classic"), "สไตล์ Motion Graphic": template, "ชื่อ": task["title"],

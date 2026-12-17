@@ -714,7 +714,7 @@ function applyReference(field,result,sourceLabel){
       if(field==='ideas'){
         if(cfg.directionSource==='idea'){
           cfg.priorNames=priorIdeaNames()
-          cfg.ideaCardsVersion=2
+          cfg.ideaCardsVersion=3
           cfg.selectedDirections=[]
           cfg.theme=''
         }
@@ -742,7 +742,7 @@ function updateReferenceStatus(){
   if(!current?.active)analyzeButtons.forEach(button=>button.disabled=!!pending)
   if(!pending){box.replaceChildren();return}
   const title=pending.field==='ideas'?'แนวทางช่อง':pending.field==='theme'?'เนื้อเรื่อง':'Motion Graphic'
-  const status=pending.field==='ideas'?(pending.ready?'แนวทางพร้อมแล้ว':'กำลังคิดแนวทาง…'):pending.ready?'แกะ'+title+'เสร็จแล้ว':'กำลังแกะ'+title+'…'
+  const status=pending.field==='ideas'?(pending.ready?'แนวทางพร้อมแล้ว':'กำลังคิดคอนเซปต์…'):pending.ready?'แกะ'+title+'เสร็จแล้ว':'กำลังแกะ'+title+'…'
   box.innerHTML=`<div class="block line" role="status" style="flex-wrap:wrap">
     <strong style="flex:1;min-width:180px">${pending.ready?'':'<i class="spinner orange" aria-hidden="true"></i> '}${status}</strong>
     ${pending.ready?'<button class="hot" data-act="useReference">ใช้ผลลัพธ์</button>':pending.job?'<button data-act="copyReference">คัดลอกคำขอ</button>':''}
@@ -1240,7 +1240,7 @@ function tasks(){
   <div class="orange">${esc(cfg.profile)} · ${cfg.platforms.map(p=>names[p]+' '+esc(cfg.accounts?.[p]||'')).join(' / ')}</div>
   <small>${current.balance==null?'ตรวจเครดิตก่อน Run':'เครดิตล่าสุด '+num(current.balance)+' KIE'} · ${cfg.times.map(esc).join(' / ')} น. · ถ้าเหลือไม่ถึง 2 ชม. งานที่ยังไม่เริ่มสร้างจะเลื่อนไปรอบถัดไป</small>
   <div class="task-list">${q.map(t=>`<div class="task task-row"><div class="task-time"><b>${when(t.at)}</b><small class="task-duration">${t.seconds} วินาที</small>${taskPoster(t)}</div><div class="task-body"><div class="pair"><b>${when(t.at)} · ${t.seconds} วิ</b><small>เสียงพากย์ ≈ ${(Math.round(t.seconds*1.5)/10).toFixed(1)} เครดิต KIE</small>${taskBadge(t)}</div>${t.state==='queued'&&!previewBusy(t)?`<small>สร้างอัตโนมัติ ${when(t.at-7200)}</small>`:''}
-  ${t.direction?`<small class="orange">${esc(t.direction.split(' · ')[0])}</small>`:''}
+  ${t.direction?`<small class="orange">${esc([t.direction.split(' · ')[0],t.angle].filter(Boolean).join(' · '))}</small>`:''}
   ${storyCard(t)}</div></div>`).join('')}</div></div>
   `
 }
@@ -1369,7 +1369,9 @@ function sample(){
       const direction=selected[i%selected.length]
       const card=cards.find(row=>directionValue(row)===direction)
       task.direction=direction
-      task.title=(i>=selected.length&&card?.second)||card?.example||card?.name||direction
+      const angles=card?.angles?.split('|')
+      if(angles)task.angle=angles[Math.floor(i/selected.length)%angles.length]
+      task.title=(task.angle&&'ตัวอย่างมุมเล่า · '+task.angle)||(i>=selected.length&&card?.second)||card?.example||card?.name||direction
       task.story=card?.scope||direction
     })
   }
@@ -1862,7 +1864,7 @@ async function suggest(){
   const idea=cfg.directionSource==='clip'?'':cfg.channelIdea?.trim()
   if(!idea&&cfg.directionSource!=='clip')return say('พิมพ์ไอเดียช่องก่อน')
   if(!idea&&!cfg.referenceIds?.length)return say('เลือกคลิปก่อน')
-  const pending={field:'ideas',idea:cfg.channelIdea,mode:cfg.directionSource,clips:JSON.stringify(cfg.referenceIds||[])}
+  const pending={field:'ideas',version:3,idea:cfg.channelIdea,mode:cfg.directionSource,clips:JSON.stringify(cfg.referenceIds||[])}
   pendingReference=pending;updateReferenceStatus()
   try{
     const result=await request('action/directions',idea
@@ -1918,7 +1920,8 @@ function migrateStory(){
 
   if(cfg.theme&&!cfg.selectedDirections?.length)cfg.selectedDirections=[cfg.theme]
   if(!cfg.directionSource)cfg.directionSource=cfg.referenceIds?.length?'clip':'idea'
-  if(cfg.directionSource==='idea'&&cfg.channelIdea&&cfg.directions?.length&&!cfg.ideaCardsVersion&&!cfg.selectedDirections?.length){
+  if(pendingReference?.field==='ideas'&&pendingReference.mode==='idea'&&pendingReference.version!==3)pendingReference=null
+  if(cfg.directionSource==='idea'&&cfg.channelIdea&&cfg.directions?.length&&cfg.ideaCardsVersion!==3&&!cfg.selectedDirections?.length){
     cfg.priorNames=priorIdeaNames()
     cfg.directions=[]
     dirty=true
@@ -1962,7 +1965,7 @@ function channelSource(){
   const ids=cfg.referenceIds||[]
   const manual=templates('theme').filter(t=>t.manual)
   return `<div class="source-tabs">${[['idea','✦ จากไอเดีย'],['clip','▷ จากคลิป'],['manual','✎ พิมพ์เอง']].map(([key,label])=>`<button class="${mode===key?'on':''}" aria-pressed="${mode===key}" data-source="${key}">${label}</button>`).join('')}</div>
-    ${mode==='idea'?`<div class="idea-entry"><input data-key="channelIdea" aria-label="ไอเดียช่อง" maxlength="1200" placeholder="เช่น โมเมนต์เดตที่ต่างคนต่างเขิน ถ้าเป็นคุณจะพูดอะไร" value="${esc(cfg.channelIdea)}"><button class="hot" data-act="suggest">เสนอ 10 แนว</button></div>`:
+    ${mode==='idea'?`<div class="idea-entry"><input data-key="channelIdea" aria-label="ไอเดียช่อง" maxlength="1200" placeholder="เช่น โมเมนต์เดตที่ต่างคนต่างเขิน ถ้าเป็นคุณจะพูดอะไร" value="${esc(cfg.channelIdea)}"><button class="hot" data-act="suggest">เสนอ 10 คอนเซปต์</button></div>`:
       mode==='manual'?`<div class="idea-entry"><textarea data-key="manualDirection" rows="2" maxlength="1000" aria-label="แนวทางของฉัน" placeholder="พิมพ์แนวทางที่ต้องการใช้ เช่น ไขความเชื่อเรื่องความสัมพันธ์">${esc(cfg.manualDirection)}</textarea><button class="hot" data-act="addManual">＋ เพิ่มแนวทาง</button></div>
       ${manual.map((t,i)=>`<button data-manual="${i}">${esc(t.name)}</button>`).join('')}`:
       `${referenceHistory.length?referencePicker('theme'):''}<div class="line"><button data-act="sameDirection">ใช้แนวเดียวกับคลิป</button><button data-act="suggest">แตกเป็น 10 แนวทาง</button></div>
@@ -1978,12 +1981,13 @@ function themeEditor(){
   const selected=cfg.selectedDirections||[]
   return `${stylePanel()}
     <section class="block story-ui">
-    <h2>④ แนวทางช่อง <small class="direction-count" aria-live="polite">เลือกแล้ว ${selected.length}/10</small></h2>
+    <h2>④ คอนเซปต์ช่อง <small class="direction-count" aria-live="polite">เลือกแล้ว ${selected.length}/10</small></h2>
     ${channelSource()}
+    ${cfg.directionSource==='idea'&&cfg.channelIdea&&cfg.ideaCardsVersion!==3&&selected.length?'<small>ชุดเดิมเป็นหัวข้อตอน กด “เสนอ 10 คอนเซปต์” เพื่อขยายแนวช่อง งานเดิมจะยังอยู่ใน Task</small>':''}
     <div id="direction-results">${choices.length?`    <div class="line direction-actions"><span></span><div><button data-act="allDirections">${choices.length>10?'เลือก 10 แนวแรก':'เลือกทั้งหมด'}</button> ${selected.length?'<button data-act="clearDirections">ล้างที่เลือก</button>':''}</div></div>
     <div class="direction-grid">${choices.map((r,i)=>`<button class="choice direction ${selected.includes(directionValue(r))?'on':''}" data-direction="${i}" aria-pressed="${!!(selected.includes(directionValue(r)))}">
       <strong><b aria-hidden="true">${selected.indexOf(directionValue(r))+1||''}</b> ${esc(r.name)}</strong>
-      <small>${esc(r.scope)}</small>${r.example?`<span>${esc(r.example)}</span>`:''}</button>`).join('')}</div>
+      <small>${esc(r.scope)}</small>${r.angles?`<span class="channel-angles">${r.angles.split('|').map(a=>`<em>${esc(a)}</em>`).join('')}</span>`:r.example?`<span>${esc(r.example)}</span>`:''}</button>`).join('')}</div>
 
 `:''}</div>
     </section>`

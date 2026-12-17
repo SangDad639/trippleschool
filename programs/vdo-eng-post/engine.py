@@ -136,7 +136,8 @@ def new_tasks(config, topics, start, skipped=()):
     # Leave a deleted slot empty even when it was the last item in the queue.
     available = (at for at in slots(config, start, 22 + 7 * len(skipped)) if at not in skipped)
     return [dict(id=uid(), at=at, seconds=random.randint(config["low"], config["high"]),
-                 title=item["title"], story=item["story"], postText=post_text(item), direction=item.get("direction", ""), state="queued", results={},
+                 title=item["title"], story=item["story"], postText=post_text(item), direction=item.get("direction", ""),
+                 angle=item.get("angle", ""), state="queued", results={},
                  config=copy.deepcopy(config),
                  platforms=config["platforms"], profile=config["profile"], accounts=config.get("accounts"))
             for at, item in zip(available, topics)]
@@ -273,7 +274,7 @@ async def refill(c):
         if c["balance"] <= 0:
             raise ValueError("เครดิต KIE หมด")
         offset = c.get("directionOffset", 0)
-        c["ideas"] = await api.topics(key, dict(config, directionOffset=offset), [t["title"] for t in c["tasks"]], 6)
+        c["ideas"] = await api.topics(key, dict(config, directionOffset=offset, history=c["tasks"]), [t["title"] for t in c["tasks"]], 6)
         c["directionOffset"] = offset + len(c["ideas"])
     # Recount after awaiting AI because another post could have finished.
     append_ideas(c)
@@ -504,6 +505,7 @@ def story_queue(folder):
     for c in channels.values():
         if c["active"]:
             continue
+        history = None
         for t in c["tasks"]:
             edit = t.get("editor")
             if edit and edit["mode"] == "resize":
@@ -527,6 +529,12 @@ def story_queue(folder):
                     if edit["mode"] == "discuss" and isinstance(data.get("changes"), str) and data["changes"].strip():
                         result["changes"] = data["changes"].strip()[:2000]
                     if edit["mode"] == "draft":
+                        history = history or api.EpisodeHistory(c["tasks"])
+                        if history.repeated(result["title"], result["story"]):
+                            reply.unlink(missing_ok=True)
+                            edit["retryAt"] = 0
+                            continue
+                        history.remember(result["title"], result["story"])
                         t.update(result)
                         t["postText"] = post_text({**result,"caption":data.get("caption"),"direction":t.get("direction")})
                         t.pop("editor")
@@ -538,7 +546,7 @@ def story_queue(folder):
             pending.append(dict(job=job, mode=edit["mode"], step=edit.get("step", "เรื่อง"), task=t["id"], channelId=c["id"], channel=c["config"]["name"],
                                 narration=task_config(c, t).get("narration", ""), tone=task_config(c, t).get("tone", ""),
                                 direction=t.get("direction") or task_config(c, t).get("theme", ""),
-                                idea=chat_agent.idea_brief(task_config(c, t)),
+                                idea=chat_agent.idea_brief(task_config(c, t)), angle=t.get("angle", ""),
                                 title=t["title"], story=t["story"], seconds=t["seconds"]))
     inbox = folder / "inbox.json"
     if not pending and not inbox.exists():
@@ -556,7 +564,9 @@ draft_jobs = {}
 
 async def draft_stories(c, batch):
     try:
-        rows = [dict(job=t["editor"]["job"], title=t["title"],
+        history = api.EpisodeHistory(c["tasks"])
+        rows = [dict(job=t["editor"]["job"], title=t["title"] if t["editor"]["mode"] == "resize" else "",
+                     angle=t.get("angle", ""),
                      direction=t.get("direction") or task_config(c, t).get("theme", ""),
                      idea=chat_agent.idea_brief(task_config(c, t)),
                      narration=task_config(c, t).get("narration", ""),
@@ -566,17 +576,18 @@ async def draft_stories(c, batch):
                      originalSeconds=t["editor"].get("originalSeconds"),
                      originalStory=t["editor"].get("originalStory"),
                      originalScript=t["editor"].get("originalScript"),
-                     story=t["story"]) for t in batch]
+                     story=t["story"] if t["editor"]["mode"] == "resize" else "") for t in batch]
         answer = await chat_agent.ask_json(
             'เขียนเรื่องย่อไทยไม่เกิน 1200 ตัวอักษรต่อคลิป ให้เห็นเหตุเปิด สิ่งที่ทำ ข้อมูลใหม่กลางเรื่องที่มีผลต่อคำตอบ และตอนจบที่รับกับตอนเปิด '
             + chat_agent.story_guide("\n".join(row["direction"] for row in rows)) +
-            'ยึดโจทย์ idea ในแต่ละงาน ใช้ direction เป็นตอนย่อยกับวิธีเล่า narration ของแต่ละงาน ใช้ tone ของงานนั้นกำหนดคำพูด จังหวะ มุก และแคปชัน สรุปให้เห็นคำตอบจริง เว้นแต่โจทย์ให้คนดูตอบเอง ไม่ต้องเขียนบทเต็ม '
+            chat_agent.EPISODE_RULES +
+            'ยึดโจทย์ idea กับวิธีเล่า narration ของแต่ละงาน ใช้ tone ของงานนั้นกำหนดคำพูด จังหวะ มุก และแคปชัน สรุปให้เห็นคำตอบจริง เว้นแต่โจทย์ให้คนดูตอบเอง ไม่ต้องเขียนบทเต็ม '
             'สำหรับรายการ resize=true ให้ปรับเรื่องเดิมตาม originalStory และ originalScript รักษาหัวข้อ ตัวละคร เหตุการณ์หลัก คำตอบและมุก '
             'ห้ามเปลี่ยนเรื่องใหม่ ให้ย่อหรือขยายตาม seconds และวิธีเล่า narration ใช้ชื่อเดิม '
             'เพิ่มช่อง script เฉพาะรายการ resize เป็นบทพากย์เต็มที่อ่านต่อเนื่องเข้าใจทันที ไม่มีคำกำกับภาพ '
             'ความยาวประมาณ (seconds-6)*11 ตัวอักษรรวมเว้นวรรค เผื่อการ์ดจบ 6 วินาที ไม่ใส่คำชวนติดตามท้าย '
             'แต่ละเรื่องแตกต่างกัน ห้ามแต่งแหล่งข้อมูล ตอบ {"stories":[{"job":"รหัสเดิม","title":"ชื่อ","story":"เรื่องย่อ","script":"บทพากย์สำหรับ resize เท่านั้น","caption":"แคปชันไทยชวนคุยพร้อมแฮชแท็กเฉพาะเรื่อง 3 คำ"}]}',
-            json.dumps(dict(tasks=rows), ensure_ascii=False))
+            json.dumps(dict(tasks=rows, recentEpisodes=history.brief()), ensure_ascii=False))
         results = {r["job"]: r for r in answer["stories"]}
         if c.get("deletedAt"):
             return
@@ -588,6 +599,12 @@ async def draft_stories(c, batch):
             if resizing and not (isinstance(item.get("script"), str) and 10 <= len(item["script"].strip()) <= 6000):
                 continue
             if all(isinstance(item.get(k), str) and item[k].strip() for k in ("title","story")):
+                if not resizing:
+                    title, story = item["title"].strip()[:120], item["story"].strip()[:1200]
+                    if history.repeated(title, story):
+                        task["editor"]["retryAt"] = time.time() + 15
+                        continue
+                    history.remember(title, story)
                 publish_after = task["editor"].get("postAfterResize", False)
                 task.update(title=row["title"] if resizing else item["title"].strip()[:120], story=item["story"].strip()[:1200])
                 if resizing:
