@@ -3,11 +3,11 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '@/lib/api';
 import { useAuth } from '@/contexts/AuthContext';
 import PublicHeader from '@/components/PublicHeader';
-import HeroBillboard from '@/components/browse/HeroBillboard';
+import AutoMotionHome, { AutoMotionNewestTile } from '@/components/browse/AutoMotionHome';
 import NetflixRow from '@/components/browse/NetflixRow';
 import NetflixCard from '@/components/browse/NetflixCard';
 import FeaturedRow from '@/components/browse/FeaturedRow';
-import ProgramBillboard, { PROGRAM_BILLBOARD, ProgramNewestTile } from '@/components/browse/ProgramBillboard';
+import { ProgramNewestTile } from '@/components/browse/ProgramBillboard';
 import type { BrowseCourse } from '@/components/browse/browseRows';
 import { Badge } from '@/components/ui/badge';
 import { ChevronRight, Loader2 } from 'lucide-react';
@@ -74,26 +74,8 @@ const Storefront = () => {
   // (Coming Soon) ยังอยู่ใน /courses ตามปกติ แต่ไม่ถูกเอามาขึ้น Billboard/rail ใดๆ
   const launched = courses.filter((c) => Number(c.lesson_count) > 0);
 
-  // Billboard: an admin-pinned course wins; otherwise the newest course
-  // (created_at DESC). Tips are single-episode extras — they never take the
-  // billboard automatically, but an admin may still pin one deliberately.
-  const billboard =
-    launched.find((c) => c.is_billboard) ||
-    [...launched]
-      .filter((c) => c.content_type !== 'tip')
-      .sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime())[0] ||
-    launched[0] ||
-    null;
-  // อะไรใหม่สุดได้ billboard: โปรแกรม (MV Studio) ชนะเมื่อเปิดขายหลังคอร์สล่าสุด — แอดมินปักหมุดคอร์สไว้ = คอร์สชนะ
-  const showProgramBillboard =
-    !launched.some((c) => c.is_billboard) &&
-    new Date(PROGRAM_BILLBOARD.launchedAt).getTime() > new Date(billboard?.created_at || 0).getTime();
-  const hasBillboard = showProgramBillboard || !!billboard;
-  // หน้า Home เหลือ 2 หมวดใหญ่ — หมวดย่อยอื่นๆ (Tip/ยอดนิยม/ตามระดับ) ดูได้ที่ /courses
-  // "มาใหม่ล่าสุด" เอาคอร์สล่าสุด 5 ตัวเสมอ (ไม่จำกัดอายุ 30 วันแบบเดิม — กันหมวด
-  // หายทั้งแถวช่วงไม่มีคอร์สใหม่) และไม่นับ Tip ให้ตรงกับหน้า /courses ที่ปุ่มพาไป
-  // 5 ใบทำให้โมเสกเต็มพอดีทั้งสองจอ: desktop hero 2×2 + เล็ก 4 / มือถือ hero เต็มแถว + 2×2
-  const newest5 = [...launched]
+  // Latest launched courses, excluding single-episode tips.
+  const newestCourses = [...launched]
     .filter((c) => c.content_type !== 'tip')
     .sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime())
     .slice(0, 5);
@@ -168,10 +150,10 @@ const Storefront = () => {
       <PublicHeader overlay search={{ query: searchQuery, onChange: setSearchQuery }} />
 
       <div key="browse" className="animate-in fade-in duration-300">
-      {showProgramBillboard ? <ProgramBillboard /> : billboard && <HeroBillboard course={billboard} />}
+      <AutoMotionHome />
 
       {/* Rails overlap the billboard's bottom fade, Netflix-style */}
-      <div className={hasBillboard ? 'relative z-10 -mt-12' : 'pt-20'}>
+      <div className="relative z-10 -mt-12">
         {continueItems.length > 0 && (
           <NetflixRow title="เรียนต่อของฉัน">
             {continueItems.map((item) => (
@@ -197,20 +179,29 @@ const Storefront = () => {
           </NetflixRow>
         )}
 
-        {/* หมวด 1: มาใหม่ล่าสุด — mosaic ใบใหม่สุดเป็นการ์ดใหญ่ซ้าย ที่เหลือกริดเล็กขวา
-            ปกใช้กติกาพิเศษเฉพาะบล็อกนี้ (coverPick="lesson"): ภาพบทล่าสุด (ปกบท → YouTube) → ปกตั้งเอง → ปกสำรอง
-            คือการ์ดโชว์ "สถานะจริง" ของคอร์ส ปกตั้งเองใช้แค่ตอนเริ่มแรกที่ยังไม่มีบทที่มีภาพ
-            หน้า /courses และการ์ดอื่นทั้งเว็บไม่ส่ง coverPick จึงยังใช้กติกาเดิม */}
+        <section className="mb-7 px-4 md:px-12 xl:px-36">
+          <div className="flex items-center justify-between gap-3 mb-2">
+            <h2 className="text-white text-base md:text-lg font-semibold">โปรแกรมใหม่</h2>
+            <button onClick={() => navigate('/programs')}
+              className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[#FFB300]/40 px-3 py-1 text-xs md:text-sm font-semibold text-[#FFB300] transition-colors hover:bg-[#FFB300]/10">
+              ดูทั้งหมด <ChevronRight className="h-3.5 w-3.5" />
+            </button>
+          </div>
+          <div className="grid md:grid-cols-2 gap-2 md:gap-3">
+            <AutoMotionNewestTile />
+            <ProgramNewestTile />
+          </div>
+        </section>
+
         <FeaturedRow
-          title="มาใหม่ล่าสุด"
+          title="คอร์สใหม่"
           action={seeAllButton}
-          courses={showProgramBillboard ? newest5.slice(0, 4) : newest5}
-          lead={showProgramBillboard ? <ProgramNewestTile /> : undefined}
+          courses={newestCourses}
           coverPick="lesson"
           onOpen={(course) => navigate(`/courses/${course.slug}?ep=latest`)}
         />
 
-        {/* หมวด 2: คอร์สแนะนำ — เหมือนเดิม เพิ่มแค่ปุ่มดูทั้งหมด */}
+        {/* Featured courses keep the existing backend order. */}
         {featured.length > 0 && (
           <NetflixRow title="คอร์สแนะนำ" action={seeAllButton}>
             {featured.map((course) => (
