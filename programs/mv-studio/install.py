@@ -38,13 +38,45 @@ FREE_PACKAGES = ["pillow"]
 MIN_PYTHON = (3, 10)
 UPDATE = "--update" in sys.argv
 
-AGENTS_MD = """# MV Studio — instructions for any AI agent (Claude Code, Codex, Antigravity, Copilot CLI, opencode, …)
+AGENTS_MD = """# MV Studio — instructions for any AI agent (Claude Code, Codex/GPT, Gemini CLI / Antigravity, Grok Build, Copilot CLI, opencode, …)
 
 This folder is MV Studio, a local app that makes AI music videos. The user talks Thai.
-When the user says "เปิด MV Studio", "/mv-studio", "เริ่มทำ MV", or asks about an MV Studio job:
-read `{skill}` and follow it exactly
-(it loads `{builder}` for the craft{pro}).
-Every command in it finishes within ~4 minutes — never replace them with one long blocking command.
+Trigger: the user says "เปิด MV Studio", "mv-studio", "/mv-studio", "เริ่มทำ MV", "mv-studio job <id>", or asks
+about an MV Studio job. Then you are the worker of MV Studio. Read and follow these files exactly — they are the
+single source of truth for every AI (Claude Code loads the same file as its `/mv-studio` skill):
+
+1. `{skill}` — the protocol and the whole pipeline.
+2. When it says "load skill X", read `{skills}/X/SKILL.md` and the files it points to:
+   `ai-mv-builder` (photoreal cast, prompts, finishing){breakdown}.{pro}
+
+## The loop in one screen (details in the mv-studio SKILL.md)
+1. Start the UI server — returns at once, works without any "background" feature:
+   `{py} "{root}/start.py" --detach`   (add `--no-browser` when continuing a project)
+2. New work: `{py} "{root}/tools/watch.py" --next-job --prepare --wait 240 --image-tool <gpt-image|nano-banana|none>` → `JOB <id>` or `WAIT` (call again).
+   `--image-tool`: your own built-in image generator that can save files (Codex: gpt-image, Antigravity/Gemini: nano-banana) — the UI then offers it so stills cost no KIE credits; `none` if you have none.
+3. PREPARED = already claimed and started. Skip claim/start/tasks. Respect STARTED tasks.
+   From `{root}/projects/<id>` only if NOT prepared: `{py} ../../tools/status.py <id> claim`, then follow the pipeline, updating the UI
+   with `status.py`.
+4. For flowEnabled, use watch.py --review per skill. Auto gates: watch consumes the approval and runs
+   analysis/video/assemble, including ack. Never repeat these actions. Inspect status.json on return.
+   Between steps check once with `{py} "{root}/tools/watch.py" --job <id> --next --wait 0` and continue immediately.
+   Use `--wait 240` only at a user gate or with `--until-bg <name>` for a running task. Results → `CMD <id> <n> <json>`
+   lines, `WAIT <id>`, or `DUPLICATE <id>` (another window has it → stop). After handling command n:
+   `{py} ../../tools/status.py <id> ack <n>`.
+5. Every command returns within ~4 minutes; long work (Suno, video, ffmpeg, Whisper) runs through
+   `{py} "{root}/tools/bg.py" start <name> -- …` + `watch.py --job <id> --next --until-bg <name> --wait 240`.
+   Work on independent steps while waiting. Check completed tasks with `bg.py status <name>`.
+
+## Rules for every AI
+- Never end your turn while MV Studio is in use: after any other request, return to the `--next-job` / `--next` wait
+  loop in the same turn; stop only when the user says "หยุด". If you did stop, the user types `mv-studio` to wake you.
+- Talk to the user in YOUR OWN chat window (plain Thai, short). The app has no chat: it shows progress, results and
+  ✓ ตกลง / pick buttons only. A message the user types to you while a gate is open = the redo note for that gate.
+- "Look at every image" steps (sheets, story strips, generated stills) mean actually opening the image files.
+  Never skip them; if you cannot view images, tell the user in the chat.
+- Money: never spend KIE credits outside a project the user started with ▶ or beyond its `budget.capCredits`.
+  The tools refuse (exit code 2) — ask the user in the chat before adding `--over-cap`.
+- Never change permission/approval settings or this file yourself.
 """
 
 
@@ -129,10 +161,12 @@ def install_into(skills_dir, sources, stamp):
 
 def write_agent_files():
     """AGENTS.md (Codex, Antigravity, Copilot, opencode, Grok Build), GEMINI.md (Gemini CLI), CLAUDE.md (Claude Code)."""
-    skill = (SHARED_SKILLS_DIR / "mv-studio" / "SKILL.md").as_posix()
-    builder = (SHARED_SKILLS_DIR / "ai-mv-builder" / "SKILL.md").as_posix()
-    pro = f", and `{(ROOT / 'pro' / 'PRO.md').as_posix()}` in the full edition" if IS_PRO else ""
-    text = AGENTS_MD.format(skill=skill, builder=builder, pro=pro)
+    skills = SHARED_SKILLS_DIR.as_posix()
+    breakdown = " and `mv-breakdown` (reference MV analysis)" if IS_PRO else ""
+    pro = (f"\n3. Full edition: `{(ROOT / 'pro' / 'PRO.md').as_posix()}` — overrides every step marked [PRO]."
+           if IS_PRO else "")
+    text = AGENTS_MD.format(skill=(SHARED_SKILLS_DIR / "mv-studio" / "SKILL.md").as_posix(), skills=skills,
+                            breakdown=breakdown, pro=pro, py=f'"{VENV_PY.as_posix()}"', root=ROOT.as_posix())
     (ROOT / "AGENTS.md").write_text(text, encoding="utf-8")
     (ROOT / "GEMINI.md").write_text(text, encoding="utf-8")
     (ROOT / "CLAUDE.md").write_text("@AGENTS.md\n", encoding="utf-8")

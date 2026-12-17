@@ -1,5 +1,10 @@
 """Wait for the next UI event, then exit — works with ANY agent CLI (no long-running watcher needed).
 
+Kept for agents still following 1.0.x instructions. Since 1.1 the skill uses tools/watch.py instead:
+  --next-job --wait 240            a new unclaimed project (JOB <id> | WAIT)
+  --job <id> --next --wait 240     that project's unhandled commands (CMD <id> <n> <json> | WAIT | DUPLICATE),
+                                   each acknowledged with `status.py <id> ack <n>` once handled.
+
   py tools/wait_event.py [--timeout 240] [--state <file>]
 Prints every new event and exits as soon as there is at least one:
   JOB <id>                 a job was created in the UI (status queued)

@@ -127,11 +127,21 @@
   .img-opt .tx { padding: 7px 10px 8px; }
   .img-opt.on::after { content: "✓"; position: absolute; top: 6px; right: 6px; width: 20px; height: 20px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); font-size: 11px; font-weight: 700; display: grid; place-items: center; }
   .theme-grid { grid-template-columns: repeat(3, 1fr); grid-auto-rows: 1fr; flex: 1; min-height: 0; }
+  /* colour-grade cards shrink with the screen (fixed 16:8 images overflowed into the cards below at 1366x768) */
+  .card:has(> #grades) { display: flex; flex-direction: column; min-height: 0; }
+  #grades { flex: 1; min-height: 0; grid-auto-rows: 1fr; }
+  #grades .img-opt img, #grades .img-opt .ph { aspect-ratio: auto; flex: 1; min-height: 0; height: 0; }
   .theme-grid .img-opt img, .theme-grid .img-opt .ph { aspect-ratio: auto; flex: 1; min-height: 0; height: 0; }
 
   .model-col { display: flex; flex-direction: column; gap: 8px; min-height: 0; }
   .model-col .opts { grid-template-columns: 1fr; }
+  #mVideo { flex: 1; min-height: 0; overflow: auto; }  /* the video-mode choice stays visible under the list */
+  .vmode { flex-shrink: 0; display: flex; flex-direction: column; gap: 5px; padding-top: 8px; border-top: 1px solid var(--line); }
+  .vmode .row1 { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .vmode .lbl { margin: 0; }
+  .vmode .hint { font-size: 11.5px; line-height: 1.4; }
   .model-col .opt { padding: 11px 12px; align-items: flex-start; }
+  .opt.agent-off { opacity: .4; cursor: not-allowed; }  /* own-AI image option: that AI isn't waiting for jobs */
   .res-seg { margin-top: 6px; align-self: flex-start; }
   .res-seg button { padding: 3px 10px; font-size: 11.5px; }
 
@@ -196,6 +206,14 @@
   /* modal */
   .modal { position: fixed; inset: 0; z-index: 50; background: rgba(0,0,0,.7); backdrop-filter: blur(4px); display: none; place-items: center; padding: 24px; }
   .modal.on { display: grid; }
+  .zoom { position: relative; }
+  .zoom-x { position: absolute; top: -14px; right: -14px; z-index: 2; width: 32px; height: 32px; border-radius: 50%; border: 1px solid var(--line-2); background: var(--card-2); color: var(--ink); cursor: pointer; font-size: 14px; }
+  .zoom-x:hover { border-color: var(--accent); color: var(--accent); }
+  .drop.over { border-color: var(--accent); background: var(--accent-soft); color: var(--ink); }
+  .chat-off { flex: 1; display: grid; place-items: center; text-align: center; color: var(--ink-2); font-size: 13px; padding: 16px; line-height: 1.6; }
+  .chat.off .msgs, .chat.off .gatebar, .chat.off .att { display: none; }
+  .chat:not(.off) .chat-off { display: none; }
+  .st.paused { color: var(--ink-2); } .st.err { color: #ff9890; }
   .sheet { width: min(860px, 100%); max-height: 86vh; background: var(--panel); border: 1px solid var(--line-2); border-radius: 16px; display: flex; flex-direction: column; overflow: hidden; }
   .sheet-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 14px 16px; border-bottom: 1px solid var(--line); }
   .sheet-head h3 { margin: 0; font-size: 15px; font-weight: 600; }
@@ -239,9 +257,9 @@
   .big-bar { height: 8px; border-radius: 4px; background: var(--card-2); overflow: hidden; }
   .big-bar b { display: block; height: 100%; width: 0; background: var(--accent); transition: width .6s; }
   .preview { flex: 1; min-height: 0; border-radius: 10px; overflow: hidden; background: var(--card); display: grid; place-items: center; color: var(--ink-3); position: relative; }
-  .preview img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .preview img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #0b0b0b; }  /* show the whole sheet/grid — never crop labels */
   .preview video { position: absolute; inset: 0; width: 100%; height: 100%; background: #000; }
-  .gate { display: flex; flex-direction: column; gap: 8px; width: 100%; height: 100%; padding: 10px; }
+  .gate { display: flex; flex-direction: column; gap: 8px; position: absolute; inset: 0; padding: 10px; }  /* pinned to the preview box so long text scrolls inside */
   .gate-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
   .gate-head b { font-size: 15px; color: var(--accent); }
   .gate-text { flex: 1; min-height: 0; overflow: auto; padding: 14px 16px; border-radius: 10px; background: var(--card); border: 1px solid var(--line-2); font-size: 13.5px; line-height: 1.7; }
@@ -263,7 +281,24 @@
   .msg { font-size: 12.5px; color: var(--ink-2); }
   .task.wait .dot { background: var(--accent); color: var(--accent-ink); }
   .task.error .dot { background: var(--err); color: #fff; }
-  .side { padding: 10px; }
+  .side { padding: 10px; display: flex; flex-direction: column; gap: 10px; min-height: 0; }
+  .side-tabs { grid-template-columns: repeat(2, 1fr) !important; }
+  /* status card: what the AI is doing right now (no chat in the app — talk to the AI in its own window) */
+  .side-status { padding: 12px 14px; border-radius: 12px; background: var(--card); border: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px; }
+  .side-status .st-row { display: flex; align-items: flex-start; gap: 10px; }
+  .side-status .st-tx { flex: 1; min-width: 0; font-size: 13.5px; line-height: 1.55; color: var(--ink); }
+  .side-status .st-tx b { font-weight: 600; }
+  .side-status .st-ic { flex-shrink: 0; width: 10px; height: 10px; margin-top: 6px; border-radius: 50%; background: var(--ink-3); }
+  .side-status .spin { flex-shrink: 0; margin-top: 3px; }
+  .side-status .sess { display: block; margin-top: 2px; font-size: 11.5px; color: var(--ink-3); }
+  .side-status .sess.on { color: var(--ok); }
+  .side-status .st-hint { font-size: 11.5px; color: var(--ink-3); border-top: 1px solid var(--line); padding-top: 6px; }
+  .side-status.wait .st-ic { background: var(--accent); }
+  .side-status.done .st-ic { background: var(--ok); }
+  .side-status.alert { border-color: var(--accent); background: var(--accent-soft); animation: glow 1.6s ease-in-out infinite; }
+  .side-status.alert .st-ic { background: var(--accent); }
+  .side-status code { font-family: ui-monospace, Consolas, monospace; font-size: 12px; padding: 1px 6px; border-radius: 6px; background: var(--panel); color: var(--accent); }
+
   .side-tabs { align-self: stretch; display: grid; grid-template-columns: repeat(3, 1fr); }
   .side-tabs button { position: relative; }
   #chatDot { position: absolute; top: 4px; right: 8px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); display: none; }
@@ -277,12 +312,19 @@
   .msg.typing { color: var(--ink-2); }
   .msg.typing .dots::after { content: ""; animation: dots 1.2s steps(4) infinite; }
   @keyframes dots { 0% { content: ""; } 25% { content: "."; } 50% { content: ".."; } 75% { content: "..."; } }
-  .now { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--ink-2); padding: 6px 10px; border-radius: 8px; background: var(--card); }
-  .now:empty { display: none; }
+  .msg.act { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--ink-2); border: 1px dashed var(--line); background: transparent; }
+  .msg.act b { color: var(--ink); font-weight: 500; }
+  .msg.act .dots::after { content: ""; animation: dots 1.2s steps(4) infinite; }
+  .msg.act.alert { border: 1px solid var(--accent); background: var(--accent-soft); color: var(--ink); animation: glow 1.6s ease-in-out infinite; }
+  @keyframes glow { 50% { box-shadow: 0 0 0 4px var(--accent-soft), 0 0 18px var(--accent-soft); } }
+  .msg code { font-family: ui-monospace, Consolas, monospace; font-size: 12px; padding: 1px 6px; border-radius: 6px; background: var(--card); color: var(--accent); }
+  .msg.act.idle { border-style: solid; border-color: var(--accent); color: var(--ink); }
+  .sess { display: block; width: 100%; font-size: 11px; color: var(--ink-3); }
+  .sess.on { color: var(--ok); }
   .timeline { display: none; margin-top: 8px; }
   .timeline.on { display: block; }
   .tl-sec, .tl-row { display: flex; gap: 2px; }
-  .tl-sec span { flex-basis: 0; font-size: 10.5px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 2px 3px; border-left: 1px solid var(--line, #333); }
+  .tl-sec span { flex-basis: 0; min-width: 0; font-size: 10.5px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: clip; padding: 0 2px 3px; border-left: 1px solid var(--line, #333); min-height: 16px; }
   .tl-c { flex-basis: 0; min-width: 5px; height: 26px; border: 0; border-radius: 4px; cursor: pointer; background: var(--card); box-shadow: inset 0 0 0 1px var(--ink-3); transition: transform var(--duration-fast, .15s); }
   .tl-c:hover { transform: translateY(-2px); }
   .tl-c.done { background: var(--ok); box-shadow: none; }
@@ -295,6 +337,8 @@
   .tl-info .ln { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .gatebar { display: none; flex-direction: column; gap: 8px; padding: 10px; border-radius: 12px; border: 1px solid var(--accent); background: var(--accent-soft); }
   .gatebar.on { display: flex; }
+  .gatebar .sent { display: flex; align-items: center; gap: 8px; color: var(--ink-2); font-size: 12.5px; }
+  .pick.picked { cursor: default; }
   .gatebar b { color: var(--accent); font-size: 13.5px; }
   .gatebar span { font-size: 12px; color: var(--ink-2); }
   .gatebar .row .btn { flex: 1; }
@@ -307,6 +351,7 @@
   .file-row .tx { cursor: pointer; }
   .file-row audio { width: 100%; height: 34px; margin-top: 6px; }
   .file-thumb { width: 44px; height: 30px; border-radius: 6px; object-fit: cover; flex: none; cursor: zoom-in; }
+  .file-group { font-size: 12px; font-weight: 700; color: var(--muted, #9aa); margin: 10px 2px 2px; letter-spacing: .02em; }
   .msg .md p { margin: 0 0 4px; } .msg .md ul { margin: 2px 0 4px; padding-left: 18px; } .msg .md h1, .msg .md h2, .msg .md h3 { font-size: 13.5px; margin: 6px 0 2px; color: var(--accent); }
   .msg.claude { white-space: normal; }
   .att { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -359,6 +404,32 @@
   .proj-body .m { font-size: 11.5px; color: var(--ink-2); }
   .proj-btns { display: flex; gap: 6px; margin-top: 2px; }
   .proj-btns .btn { flex: 1; padding: 6px; font-size: 12px; }
+  .proj { position: relative; }
+  .proj-x { position: absolute; top: 8px; right: 8px; z-index: 2; width: 30px; height: 30px; border-radius: 8px; border: 0; background: rgba(0,0,0,.6); color: #fff; cursor: pointer; opacity: 0; transition: opacity .15s, background .15s; }
+  .proj:hover .proj-x { opacity: 1; }
+  .proj-x:hover { background: var(--err); }
+  .proj-x:focus-visible { opacity: 1; outline: 2px solid var(--accent); }
+  .proj-chk { position: absolute; top: 8px; right: 8px; z-index: 2; width: 26px; height: 26px; border-radius: 7px; border: 2px solid #fff; background: rgba(0,0,0,.5); display: none; place-items: center; color: var(--accent-ink); font-weight: 700; }
+  .selecting .proj-chk { display: grid; }
+  .selecting .proj-x, .selecting .proj.new { display: none; }
+  .selecting .proj-btns { visibility: hidden; }
+  .proj.sel { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+  .proj.sel .proj-chk { background: var(--accent); border-color: var(--accent); }
+  .sel-bar { display: none; position: sticky; top: 8px; z-index: 5; align-items: center; gap: 8px; padding: 8px 12px; margin-bottom: 10px; border-radius: 12px; border: 1px solid var(--accent); background: var(--panel); box-shadow: 0 8px 24px rgba(0,0,0,.4); }
+  .sel-bar.on { display: flex; }
+  .btn-danger { background: var(--err); color: #fff; border-color: var(--err); }
+  .btn-danger:hover { filter: brightness(1.1); }
+  .btn-danger:disabled { opacity: .4; cursor: not-allowed; }
+  .trash-n { margin-left: 6px; padding: 0 6px; border-radius: 9px; background: var(--card); font-size: 11.5px; }
+  .trash-n:empty { display: none; }
+  .trash-list { display: grid; gap: 6px; margin-top: 10px; max-height: 50vh; overflow: auto; }
+  .trash-row { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-radius: 10px; background: var(--card); cursor: pointer; }
+  .trash-row:hover { box-shadow: inset 0 0 0 1px var(--accent); }
+  .trash-row .tx { flex: 1; min-width: 0; }
+  .trash-row b { display: block; font-size: 13.5px; font-weight: 500; }
+  .trash-row span { font-size: 11.5px; color: var(--ink-2); }
+  .chk { display: inline-flex; gap: 6px; align-items: center; font-size: 12.5px; cursor: pointer; }
+  .chk input, .trash-row input { accent-color: var(--accent); width: 16px; height: 16px; }
   .proj.new { border-style: dashed; justify-content: center; align-items: center; min-height: 230px; color: var(--ink-2); gap: 4px; }
   .proj.new b { font-size: 28px; font-weight: 300; }
   .proj.new:hover { color: var(--ink); background: var(--accent-soft); }
@@ -374,6 +445,56 @@
     .body { grid-template-columns: 1fr !important; }
     .slots { min-height: 200px; }
     .hero-steps { grid-template-columns: repeat(2, 1fr); }
+    .preview { min-height: 230px; flex: none; }
+    .preview:has(.gate) { min-height: 70vh; }
+    #s8 .body > .card:first-child { flex: none; }
+    .side { min-height: 520px; }
+    .msgs { min-height: 300px; }
+    .page { height: auto; }
+  }
+  @media (max-width: 640px) {
+    html, body { overflow-x: hidden; max-width: 100%; }
+    body { grid-template-columns: minmax(0, 1fr); }
+    main, .page, .card, .body > * { min-width: 0; }
+    .body { grid-template-columns: minmax(0, 1fr) !important; }
+    body { font-size: 13px; }
+    .top { flex-wrap: wrap; gap: 8px; padding: 10px 16px; }
+    .top .sp { display: none; }
+    .brand { flex: 1 0 100%; }
+    .pill { font-size: 11.5px; padding: 5px 9px; white-space: normal; }
+    .tabs { display: flex; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; margin: 10px 16px 0; }
+    .tabs::-webkit-scrollbar { display: none; }
+    .tab { flex: none; padding: 8px 12px; }
+    main { padding: 10px 16px 0; }
+    .foot { padding: 10px 16px; }
+    .head { flex-direction: column; align-items: stretch; }
+    .head > .row, .head > .seg { align-self: flex-start; flex-wrap: wrap; }
+    .cast, .guide, .guide2, .theme-grid { grid-template-columns: 1fr !important; }
+    .opts { grid-template-columns: 1fr 1fr !important; }
+    #mMusic, #mImage, #mVideo, #sceneMode { grid-template-columns: 1fr !important; }
+    .g-big { min-height: 200px; }
+    .projects { grid-template-columns: 1fr; }
+    .projects-head { flex-direction: column; align-items: stretch; gap: 8px; }
+    .projects-head .row { flex-wrap: wrap; }
+    .hero { height: auto; min-height: 0; }
+    .hero-in { padding: 24px 18px 0; }
+    .hero-in h1 { font-size: 32px; }
+    .hero-in p { font-size: 14px; }
+    .hero-steps { padding: 18px; gap: 10px; }
+    .row { flex-wrap: wrap; }
+    .row .field { min-width: 0; flex: 1 1 160px; }
+    #s8 .chat .row { flex-wrap: nowrap; }
+    #s8 .chat .row .field { flex-basis: 0; }
+    .sheet-head { flex-wrap: wrap; }
+    .sheet-head .field { max-width: none !important; flex: 1 1 100%; order: 3; }
+    .modal { padding: 12px; }
+    .zoom-x { top: 4px; right: 4px; }
+    .gate-items { grid-template-columns: 1fr 1fr; grid-auto-rows: 170px; }
+    .gate-items:has(audio) { grid-template-columns: 1fr; }
+    .tl-info { flex-wrap: wrap; }
+    .est td { font-size: 12.5px; }
+    .rf span { max-width: 160px; }
+    .proj-x { opacity: 1; }
   }
   /* free edition: full-edition options stay visible but locked — a click opens the buy page */
   .locked { position: relative; }
@@ -397,17 +518,18 @@
   .login-or::before, .login-or::after { content: ""; flex: 1; height: 1px; background: var(--line-2); }
   .google-btn { background: #fff; border-color: #fff; color: #1f1f1f; }
   .google-btn:hover { background: #f1f1f1; }
+  #paneChat > .row, #attList { display: none; }
 </style>
 </head>
 <body>
 
 <header class="top">
-  <span class="brand" onclick="go(0)"><i>▶</i>MV Studio</span>
+  <span class="brand" onclick="go(0)"><i>▶</i>MV Studio <small id="release" class="hint"></small></span>
   <span class="sp"></span>
   <span class="pill buy" onclick="openBuy()">🔒 ตัวฟรี · ปลดล็อกตัวเต็ม</span>
   <span class="pill buy" id="recheckPill" onclick="recheck()" title="ซื้อคอร์สตัวเต็มแล้ว กดเพื่อปลดล็อกในเครื่องนี้">↻ ซื้อแล้ว? ตรวจสิทธิ์</span>
   <span class="pill acct" id="acctPill" onclick="logout()" title="กดเพื่อออกจากระบบ" style="display:none"></span>
-  <span class="pill">💰 ใช้ไปแล้ว <b id="usedTxt">0</b> บาท</span>
+  <span class="pill">💰 ใช้ไปแล้ว <b id="usedTxt">0 เครดิต</b><span id="usedBaht">(~฿0)</span></span>
   <span class="pill" id="creditPill">🔑 <b>ยังไม่เชื่อมต่อ KIE</b></span>
 </header>
 
@@ -427,7 +549,10 @@
     </div>
     <div class="hero-steps" id="homeSteps"></div>
   </div>
-  <div class="projects-head"><div><h2>งานของฉัน</h2><p>กดที่งานเพื่อเปิดแก้ไขต่อ</p></div><button class="btn btn-o" onclick="newProject()">＋ สร้างเรื่องใหม่</button></div>
+  <div class="projects-head"><div><h2>งานของฉัน</h2><p id="projHint">กดที่งานเพื่อเปิดแก้ไขต่อ</p></div>
+    <div class="row"><button class="btn" id="selBtn" onclick="toggleSelect()">☑ เลือก</button><button class="btn" onclick="openTrash()">🗑 ถังขยะ<span class="trash-n" id="trashN"></span></button><button class="btn btn-o" onclick="newProject()">＋ สร้างเรื่องใหม่</button></div></div>
+  <div class="sel-bar" id="selBar"><b id="selCount">เลือก 0 งาน</b><button class="btn btn-sm" onclick="selectAll()">เลือกทั้งหมด</button><span style="flex:1"></span>
+    <button class="btn btn-sm btn-danger" id="selTrash" onclick="trashSelected()">🗑 ย้ายไปถังขยะ</button><button class="btn btn-sm" onclick="toggleSelect(false)">ยกเลิก</button></div>
   <div class="projects" id="projects"></div>
 </section>
 
@@ -467,7 +592,9 @@
   <div class="body" style="grid-template-columns: repeat(3, 1fr)">
     <div class="card model-col"><h3>🎵 ทำเพลงด้วย</h3><div class="opts" id="mMusic"></div></div>
     <div class="card model-col"><h3>🖼️ ทำภาพด้วย</h3><p class="sub">นักแสดงและฉาก</p><div class="opts" id="mImage"></div></div>
-    <div class="card model-col"><h3>🎬 ทำคลิปด้วย</h3><div class="opts" id="mVideo"></div></div>
+    <div class="card model-col"><h3>🎬 ทำคลิปด้วย</h3><div class="opts" id="mVideo"></div>
+      <div class="vmode"><div class="row1"><span class="lbl">วิธีสร้างวิดีโอ</span><div class="seg" data-k="vmode" id="vmodeSeg"><button class="on" data-v="parts45" data-pro>ช่วงละ 45 วิ</button><button data-v="clips">ทีละท่อน</button></div></div>
+        <span class="hint" id="vmodeHint"></span></div></div>
   </div>
 </section>
 
@@ -485,15 +612,16 @@
       <span class="lbl">เพลงเล่าเรื่องอะไร</span>
       <textarea class="field" id="songStory" rows="2" placeholder="เช่น ราชินีน้ำแข็งที่แอบหลงรักคู่ปรับสายไฟ ปากแข็งไม่ยอมรับ"></textarea>
       <div class="row" style="flex-wrap:wrap;gap:12px;align-items:flex-end">
-        <div><div class="lbl">ภาษา</div><div class="seg" data-k="lang"><button class="on">ไทย</button><button>อังกฤษ</button><button>ญี่ปุ่น</button></div></div>
+        <div><div class="lbl">ภาษา</div><div class="seg" data-k="lang"><button class="on">ไทย</button><button>อังกฤษ</button><button>ญี่ปุ่น</button><button>เกาหลี</button></div></div>
         <div><div class="lbl">เสียงร้อง</div><div class="seg" data-k="voice"><button class="on">หญิง</button><button>ชาย</button><button>คู่</button></div></div>
-        <div><div class="lbl">ความยาว</div><div class="row" style="gap:6px"><div class="seg" id="lenSeg"><button data-s="60">1 นาที</button><button data-s="120">2 นาที</button><button class="on" data-s="180">3 นาที</button><button data-s="custom">กำหนดเอง</button></div>
-          <input class="field" id="lenCustom" type="number" min="30" max="480" step="5" placeholder="วินาที" style="width:84px;display:none"></div></div>
+        <div><div class="lbl">ความยาว</div><div class="row" style="gap:6px;flex-wrap:wrap"><div class="seg" id="lenSeg" style="flex-wrap:wrap"><button data-s="reference" hidden>ตามต้นฉบับ</button><button data-s="60">1 นาที</button><button data-s="120" data-pro>2 นาที</button><button class="on" data-s="180" data-pro>3 นาที</button><button data-s="custom" data-pro>กำหนดเอง</button></div>
+          <input class="field" id="lenCustom" type="number" min="30" max="480" step="1" placeholder="วินาที" style="width:84px;display:none"></div></div>
       </div>
       <div class="pro-wrap" data-pro>
-      <span class="lbl">เพลงอ้างอิงแนว <span class="hint">· ไม่บังคับ</span></span>
+      <span class="lbl">เพลงหรือ MV ต้นฉบับ <span class="hint">· ไม่บังคับ</span></span>
       <div class="row"><input class="field" id="refLink" placeholder="วางลิงก์ YouTube / TikTok / Facebook / Spotify · ใส่อย่างเดียวก็ได้"><button class="btn btn-sm" onclick="openPicker('ref')" title="ใช้ไฟล์เพลงหรือ MV ในเครื่องเป็นอ้างอิง">🎬 ไฟล์</button><input type="file" id="refFile" accept="audio/*,video/*" hidden></div>
-      <span class="hint" id="refInfo">ระบบอ่านชื่อเพลงจากลิงก์ แล้วแต่งเพลงใหม่แนวเดียวกัน · ทำนองและเนื้อเป็นของใหม่</span>
+      <span class="hint" id="refInfo">วัดความยาวจากต้นฉบับ · แต่งทำนองและเนื้อใหม่</span>
+      <div class="hint" id="refPlan" hidden>วิเคราะห์ท่อนซ้ำจากเพลงอ้างอิง ความยาวเริ่มต้น 3 นาที เลือก “ยาวเท่าไฟล์” ถ้าต้องการรวมเวลาเล่าเรื่องของ MV ด้วย</div>
       </div>
       <span class="lbl">เนื้อเพลงเขียนเอง <span class="hint">· เว้นว่างให้ AI แต่ง</span></span>
       <textarea class="field" id="songLyrics" rows="3" style="flex:1;min-height:52px" placeholder="วางเนื้อเพลงที่นี่"></textarea>
@@ -508,7 +636,7 @@
     </div>
     <div class="card">
       <h3>หรืออัปโหลดไฟล์</h3>
-      <label class="drop" for="songFile">🎵 ลากไฟล์เพลงมาวาง หรือกดเลือก<br><span class="hint">mp3 · wav · m4a</span></label>
+      <label class="drop" id="songDrop" for="songFile">🎵 ลากไฟล์เพลงมาวาง หรือกดเลือก<br><span class="hint">mp3 · wav · m4a</span></label>
       <input type="file" id="songFile" accept="audio/*" hidden>
       <button class="btn btn-sm" onclick="openPicker('song')">📂 เลือกจาก Downloads</button>
       <span class="hint">ระบบถอดเนื้อร้อง วัดจังหวะ และแยกเสียงร้องให้อัตโนมัติ</span>
@@ -535,7 +663,7 @@
     </div>
     <div class="card" id="sceneAuto">
       <h3>🤖 AI เลือกฉากตามเรื่อง</h3>
-      <p class="sub">ระบบอ่านเนื้อเพลงกับเรื่องที่ใส่ไว้ แล้วออกแบบฉาก 4–6 ฉากให้เข้ากันทั้งเรื่อง</p>
+      <p class="sub">ถ้ามี MV จะใช้สถานที่ตามช็อตต้นฉบับ ถ้ามีเฉพาะเพลงจะออกแบบฉากจากเนื้อเพลงและเรื่องที่ใส่ไว้</p>
       <div class="preview"><img src="assets/loc2.jpg" alt=""></div>
       <span class="hint">ตัวอย่าง: เพลงราชินีน้ำแข็ง → ปราสาทกลางพายุ · หอสมุดเทียน · ลานเวทีกลางฝน · หลังคากลางฟ้าผ่า</span>
     </div>
@@ -551,10 +679,10 @@
 
 <!-- 6 STYLE -->
 <section class="page" id="s6">
-  <div class="head"><div><h2>สไตล์ตัดต่อ</h2><p>ตั้งค่าที่นิยมไว้ให้แล้ว<span class="pro-only"> · ทุกคัตลงตรงจังหวะกลอง</span></p></div></div>
+  <div class="head"><div><h2>สไตล์ตัดต่อ</h2><p>ความเร็วด้านล่างใช้กับงานที่ไม่มี MV อ้างอิง<span class="pro-only"> · ถ้ามี MV จะใช้จังหวะตัดและการเปลี่ยนภาพตามต้นฉบับ</span></p></div></div>
   <div class="body" style="grid-template-rows: auto 1fr auto">
     <div class="card"><h3>ความเร็วการตัด</h3><div class="opts" id="cuts" style="grid-template-columns: repeat(3, 1fr)"></div></div>
-    <div class="card"><h3>โทนสี</h3><div class="opts" id="grades" style="grid-template-columns: repeat(4, 1fr)"></div></div>
+    <div class="card"><h3>โทนสี <label class="hint" id="refGradeOption" hidden><input type="checkbox" id="refGrade" checked> ใช้แสงและสีตาม MV ต้นฉบับ</label></h3><div class="opts" id="grades" style="grid-template-columns: repeat(4, 1fr)"></div></div>
     <div class="body" style="grid-template-columns: 1fr 1fr">
       <div class="card"><span class="lbl" style="margin:0">ซับไตเติล</span><div class="seg" data-k="subs"><button class="on">อังกฤษ</button><button>ไทย</button><button>สองภาษา</button><button>ไม่ใส่</button></div></div>
       <div class="card"><span class="lbl" style="margin:0">สัดส่วนภาพ</span><div class="seg" data-k="aspect"><button class="on">16:9 YouTube</button><button>9:16 TikTok / Reels</button><button>1:1</button></div></div>
@@ -564,22 +692,23 @@
 
 <!-- 7 BUDGET -->
 <section class="page" id="s7">
-  <div class="head"><div><h2>คุณภาพและงบ</h2><p>ตรวจราคาก่อนเริ่ม · ระบบไม่ใช้เครดิตเกินเพดาน</p></div></div>
+  <div class="head"><div><h2>คุณภาพและงบ</h2><p>ตรวจราคาก่อนเริ่ม · ระบบจะถามก่อนสร้างเพลงหรือคลิปที่ประเมินว่าเกินเพดาน</p></div></div>
   <div class="body" style="grid-template-columns: 1fr 1fr; align-content: start">
     <div class="body" style="align-content:start">
       <div class="card"><h3>สรุปการตั้งค่า</h3><input class="field" id="jobTitle" placeholder="ชื่อเรื่อง (ไม่ใส่ก็ได้ AI ตั้งให้)"><table class="est" id="summary"></table></div>
       <div class="card">
-        <h3>จุดหยุดให้ตรวจ</h3><p class="sub">ระบบรอให้คุณกดผ่านก่อนทำขั้นที่แพงกว่า</p>
+        <h3>จุดหยุดให้ตรวจ</h3><p class="sub">รอกดยืนยันทีละขั้น · ตรวจเรื่องราวและยืนยันก่อนสร้างวิดีโอทุกครั้ง</p>
         <div class="toggle on" data-key="stopSong">ฟังเพลงก่อนทำภาพ<span class="sw"></span></div>
         <div class="toggle on" data-key="stopCast"><span>ดูนักแสดงก่อนทำฉาก <span class="hint">· แนะนำ</span></span><span class="sw"></span></div>
         <div class="toggle on" data-key="stopScene"><span>ดูฉากก่อนทำวิดีโอ <span class="hint">· แนะนำ</span></span><span class="sw"></span></div>
-        <div class="toggle on" data-key="stopEach"><span>ทำวิดีโอทีละช่วง ดูก่อนทำช่วงถัดไป <span class="hint">· แนะนำ</span></span><span class="sw"></span></div>
+        <div class="toggle on" data-key="stopEach"><span>ดูคลิปทั้งหมดก่อนประกอบเป็น MV <span class="hint">· แนะนำ · ส่งสร้างรวดเดียวหลังกดยืนยัน</span></span><span class="sw"></span></div>
       </div>
     </div>
     <div class="card">
       <h3>ประเมินราคา</h3>
       <table class="est" id="est"></table>
-      <div class="row"><span class="lbl" style="margin:0;white-space:nowrap">เพดานเครดิต</span><input class="field" id="cap" type="number" value="3000" min="0" step="100"></div>
+      <span class="hint" id="estNote"></span>
+      <div class="row"><span class="lbl" style="margin:0;white-space:nowrap">เพดานเครดิต</span><input class="field" id="cap" type="number" value="3000" min="1" step="1"></div>
       <div class="over" id="over">⚠️ เกินเพดาน · เพิ่มเพดานหรือลดความละเอียด</div>
       <button class="btn btn-y go" id="goBtn" onclick="startRun()">▶ เริ่มสร้าง MV</button>
       <span class="hint" style="text-align:center">ราคาเป็นค่าประมาณ · ระหว่างทำงานแสดงเครดิตที่ใช้จริง</span>
@@ -590,7 +719,7 @@
 <!-- 8 RESULT -->
 <section class="page" id="s8">
   <div class="head"><div><h2 id="runTitle">ผลลัพธ์</h2><p id="runSub">ยังไม่ได้เริ่มสร้าง · ไปที่ขั้นงบแล้วกด "เริ่มสร้าง MV"</p></div>
-    <div class="row"><b id="runPct" style="font-size:15px">0%</b><span class="pill">ใช้ไป <b id="runCredits">0</b>&nbsp;เครดิต</span></div></div>
+    <div class="row"><b id="runPct" style="font-size:15px">0%</b><span class="pill">ใช้ไป <b id="runCredits">0 เครดิต</b><span id="runBaht">(~฿0)</span></span></div></div>
   <div class="big-bar"><b id="runBar"></b></div>
   <div class="body" style="grid-template-columns: 1.6fr 1fr">
     <div class="card">
@@ -598,16 +727,12 @@
       <div class="timeline" id="timeline"></div>
     </div>
     <div class="card side">
-      <div class="seg side-tabs" id="sideTabs"><button class="on" data-t="chat">💬 แชท<i id="chatDot"></i></button><button data-t="steps">📋 ขั้นตอน</button><button data-t="files">📁 ไฟล์</button></div>
-      <div class="pane chat" id="paneChat">
-        <div class="now" id="nowDoing"></div>
-        <div class="msgs" id="msgs"><div class="msg claude">สวัสดีครับ 👋 มีอะไรอยากปรับ อยากถาม พิมพ์บอกได้เลยนะ</div></div>
-        <div class="gatebar" id="gateBar"></div>
-        <div class="att" id="attList"></div>
-        <div class="row"><label class="btn att-btn" title="แนบรูปหรือไฟล์ (วางรูปด้วย Ctrl+V ก็ได้)">📎<input type="file" id="attIn" multiple hidden></label><input class="field" id="chatIn" placeholder="พิมพ์คุยได้เลย เช่น ขอเพลงเร็วขึ้นหน่อย" autocomplete="off"><button class="btn btn-y" onclick="sendChat()">ส่ง</button></div>
-      </div>
-      <div class="pane" id="paneSteps" style="display:none"><ul class="tasks" id="tasks"></ul></div>
+      <div class="side-status" id="statusCard"><div class="st-row"><div class="st-tx">ยังไม่ได้เริ่มสร้าง MV</div></div></div>
+      <div class="gatebar" id="gateBar" role="status" aria-live="polite"></div>
+      <div class="seg side-tabs" id="sideTabs"><button class="on" data-t="steps">📋 ขั้นตอน</button><button data-t="files">📁 ไฟล์</button></div>
+      <div class="pane" id="paneSteps"><ul class="tasks" id="tasks"></ul></div>
       <div class="pane" id="paneFiles" style="display:none"><div id="files"></div></div>
+      <div id="legacyChat" hidden><div id="paneChat"><div id="chatOff"></div><div id="msgs"></div><i id="chatDot"></i><div id="attList"></div><input id="chatIn"><button id="chatSend"></button><input type="file" id="attIn"></div></div>
     </div>
   </div>
 </section>
@@ -639,7 +764,7 @@
   </div>
 </div>
 
-<div class="modal" id="zoomModal" onclick="closeModal('zoomModal')"><div class="zoom"></div></div>
+<div class="modal" id="zoomModal" onclick="if (event.target === this) closeModal('zoomModal')"><div class="zoom"><button class="zoom-x" onclick="closeModal('zoomModal')" title="ปิด" aria-label="ปิด">✕</button><div class="zoom-in"></div></div></div>
 
 <div class="modal" id="pickModal" onclick="if (event.target === this) closeModal('pickModal')">
   <div class="sheet" style="width:min(620px,100%)">
@@ -649,7 +774,16 @@
   </div>
 </div>
 
-<!-- Triple School login — required before using MV Studio (cannot be dismissed) -->
+<div class="modal" id="trashModal" onclick="if (event.target === this) closeModal('trashModal')">
+  <div class="sheet" style="width:min(640px,100%)">
+    <div class="sheet-head"><h3>🗑 ถังขยะ</h3><button class="btn btn-sm" onclick="closeModal('trashModal')">✕</button></div>
+    <div class="sheet-body"><span class="hint">งานที่ลบจะอยู่ที่นี่ กู้คืนได้ · ลบถาวรแล้วไฟล์หายจริง</span>
+      <div class="trash-list" id="trashList"></div>
+      <div class="row" style="margin-top:12px"><label class="chk"><input type="checkbox" id="trashAll" onchange="trashCheckAll(this.checked)"> เลือกทั้งหมด</label><span style="flex:1"></span>
+        <button class="btn btn-sm" onclick="restoreSelected()">↩ กู้คืน</button><button class="btn btn-sm btn-danger" onclick="purgeSelected()">ลบถาวร</button></div></div>
+  </div>
+</div>
+
 <div class="modal" id="loginModal">
   <div class="sheet login-sheet">
     <div class="sheet-head"><h3>เข้าสู่ระบบ Triple School</h3></div>
@@ -701,11 +835,13 @@ const MODELS = {
   image: [
     { v: "nano-banana-3", t: "Nano Banana 3", d: "เหมือนภาพถ่ายจริงที่สุด · หน้าตรงต้นแบบ", price: 6, unit: "ภาพ", tag: "แนะนำ" },
     { v: "gpt-image-2-6", t: "GPT Image 2.6", d: "ดราม่า อลังการ · ออกแนว CG นิด ๆ", price: 15, unit: "ภาพ" },
+    { v: "agent-nano-banana", t: "Nano Banana ผ่าน Antigravity ของคุณ", d: "ใช้โควต้าบัญชี Google ของคุณ · ไม่เสียเครดิต KIE", agent: "nano-banana", price: 0, unit: "ภาพ" },
+    { v: "agent-gpt-image", t: "GPT Image ผ่าน Codex ของคุณ", d: "ใช้โควต้าบัญชี ChatGPT ของคุณ · ไม่เสียเครดิต KIE", agent: "gpt-image", price: 0, unit: "ภาพ" },
   ],
   video: [
     { v: "happywan", t: "HappyWan", d: "45 วิ/คลิป · ใส่เพลงได้ · ตัดหลายช็อตในคลิปเดียว", res: ["480P", "720P", "1080P"], perSec: { "480P": 10, "720P": 20, "1080P": 40 }, tag: "แนะนำ" },
-    { v: "h3", t: "MiniMax H3", d: "ภาพสวย การเคลื่อนไหวลื่น", res: ["720P", "1080P"], perSec: null },
-    { v: "seedance-2-5", t: "Seedance 2.5", d: "ตัวละครนิ่ง หน้าไม่เพี้ยน", res: ["480P", "720P", "1080P"], perSec: null },
+    { v: "h3", t: "MiniMax H3", d: "ยังไม่รองรับในรุ่นนี้", res: ["720P", "1080P"], perSec: null },
+    { v: "seedance-2-5", t: "Seedance 2.5", d: "ยังไม่รองรับในรุ่นนี้", res: ["480P", "720P", "1080P"], perSec: null },
   ],
 };
 
@@ -727,16 +863,46 @@ const LIB = {
     { id: "c4", name: "เหยียน ฉือ", face: "f4", outfit: "o4", look: "ศิษย์สำนักเพลิง หางม้าสูง" },
   ],
 };
-const libGet = (type, id) => LIB[type].find((x) => x.id === id);
+const libGet = (type, id) => (id && Array.isArray(LIB[type]) ? LIB[type].find((x) => x.id === id) : null) || null;
+// escape every server- or user-derived string before it goes into innerHTML or an attribute
+const esc = (t) => String(t ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const MV_HEADER = { "X-MV-Studio": "1" };  // the server refuses POSTs without it (403)
 const api = async (path, opt = {}) => {
-  const r = await fetch(path, { ...opt, headers: { "Content-Type": "application/json", ...(opt.headers || {}) } });
+  const json = opt.body !== undefined && !(opt.body instanceof Blob);
+  const r = await fetch(path, { ...opt, headers: { ...MV_HEADER, ...(json ? { "Content-Type": "application/json" } : {}), ...(opt.headers || {}) } });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(j.error || r.statusText);
   return j;
 };
-const post = (path, body) => api(path, { method: "POST", body: JSON.stringify(body) });
+const post = (path, body) => api(path, { method: "POST", body: JSON.stringify(body) }).then((r) => {
+  if (/\/command$/.test(path) && body.action !== "open_folder") wakeSession();
+  return r;
+});
+const SESSION_COOLDOWN_MS = 30000;
+let sessionBusy = false, sessionAt = 0;
+async function openSession(force = false) {
+  if (!jobId || sessionBusy) return;  // in-flight guard: two quick messages must not open two windows
+  if (!force && Date.now() - sessionAt < SESSION_COOLDOWN_MS) return;
+  sessionBusy = true;
+  try {
+    const r = await post(`/api/jobs/${jobId}/session`, {});
+    sessionAt = Date.now();
+    if (r.manual) {  // simple mode: the user opens Claude Code / Codex and pastes the command
+      if (force) copyCmd(r.command);
+    } else if (r.session === false || r.ok === false) toast("เปิดหน้าต่าง AI ไม่ได้: " + (r.error || "ไม่ทราบสาเหตุ"), 5000);
+    else toast(r.alive ? "หน้าต่าง AI ของงานนี้เปิดอยู่แล้ว" : "💬 เปิดหน้าต่าง AI ของงานนี้แล้ว");
+  } catch (e) { toast("เปิดหน้าต่าง AI ไม่ได้: " + e.message, 5000); }
+  finally { sessionBusy = false; }
+}
+async function copyCmd(cmd) {
+  try { await navigator.clipboard.writeText(cmd); toast(`คัดลอกแล้ว: ${cmd} · วางในหน้าต่าง AI`, 5000); }
+  catch (e) { toast(`พิมพ์ในหน้าต่าง AI: ${cmd}`, 8000); }
+}
+function wakeSession() {  // the message is saved; bring back this project's Claude so it reads it
+  if (lastSt.sessionAlive === false && lastSt.state !== "queued") openSession();
+}
 async function upload(file) {
-  const r = await fetch("/api/upload?name=" + encodeURIComponent(file.name), { method: "POST", body: file });
+  const r = await fetch("/api/upload?name=" + encodeURIComponent(file.name), { method: "POST", body: file, headers: { ...MV_HEADER } });
   if (!r.ok) throw new Error("อัปโหลดไม่สำเร็จ");
   return r.json();
 }
@@ -757,7 +923,24 @@ const state = {
 let cur = 0;
 const $ = (s) => document.querySelector(s);
 const baht = (c) => Math.round(c * BAHT_PER_CREDIT).toLocaleString();
-function toast(msg) { const t = $("#toast"); t.textContent = msg; t.classList.add("on"); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("on"), 1800); }
+function toast(msg, ms = 1800) { const t = $("#toast"); t.textContent = msg; t.classList.add("on"); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("on"), ms); }
+const creditTxt = (c) => `${Math.round(c || 0).toLocaleString()} เครดิต`;
+const bahtTxt = (c) => `(~฿${baht(c || 0)})`;
+const fileName = (u) => { const n = String(u || "").split("?")[0].split("#")[0].split("/").pop(); try { return decodeURIComponent(n); } catch (e) { return n; } };
+const withT = (u) => (String(u).includes("#") ? u : u + "#t=0.1");  // ?v=<mtime> stays before the fragment
+// section ids from the clip plan → Thai labels
+const SEC_TH = { intro: "อินโทร", hook: "ท่อนฮุก", verse: "เวิร์ส", pre: "ก่อนฮุก", prechorus: "ก่อนฮุก", pre_chorus: "ก่อนฮุก", chorus: "ฮุก",
+  final_chorus: "ฮุกสุดท้าย", dance_break: "ท่อนแดนซ์", bridge: "บริดจ์", solo: "โซโล่", outro: "เอาท์โทร", break: "ท่อนพัก", instrumental: "ดนตรี", interlude: "ดนตรีคั่น", post_chorus: "หลังฮุก", postchorus: "หลังฮุก", rap: "แร็ป", drop: "ดรอป", build: "บิลด์" };
+function secName(id) {
+  const raw = String(id || "").trim(), k = raw.toLowerCase();
+  if (!k) return "";
+  if (SEC_TH[k]) return SEC_TH[k];
+  const m = k.match(/^(.*?)[\s_-]*(\d+)$/);
+  if (m && SEC_TH[m[1]]) return m[1] === "pre" && m[2] === "1" ? SEC_TH.pre : `${SEC_TH[m[1]]} ${m[2]}`;
+  return raw.replace(/_/g, " ").replace(/([a-z])(\d)/gi, "$1 $2");
+}
+const SEC_RE = /\b(final_chorus|dance_break|pre_chorus|post_chorus|intro|hook|verse\d*|pre\d*|prechorus\d*|chorus\d*|bridge\d*|solo\d*|outro)\b/gi;
+const thaiSections = (t) => String(t || "").replace(SEC_RE, (w) => secName(w));
 
 /* ---------- navigation ---------- */
 function go(i) {
@@ -782,9 +965,9 @@ function status(sel, kind, msg) { const el = $(sel); el.className = "status " + 
 function showConnected(credit, masked) {
   state.credit = credit;
   $("#keyForm").style.display = "none"; $("#keyHelp").style.display = "none"; $("#keyDone").style.display = "";
-  $("#keyMasked").textContent = "API Key · " + masked;
+  $("#keyMasked").textContent = "API Key · " + (masked || "");
   $("#creditBig").textContent = Math.round(credit).toLocaleString(); $("#creditBaht").textContent = "~฿" + baht(credit);
-  const p = $("#creditPill"); p.classList.add("live"); p.innerHTML = `🔑 เครดิต <b>${Math.round(credit).toLocaleString()}</b>`;
+  const p = $("#creditPill"); p.classList.add("live"); p.innerHTML = `🔑 เหลือ <b>${esc(creditTxt(credit))}</b><span>${esc(bahtTxt(credit))}</span>`;
   document.querySelectorAll(".tab")[1].classList.add("done");
 }
 async function checkKey() {
@@ -805,10 +988,27 @@ async function initKey() {
   try { const r = await api("/api/kie/status"); if (r.connected) showConnected(r.credit, r.masked); else if (r.error) status("#keyStatus", "err", r.error); }
   catch (e) { status("#keyStatus", "err", "เชื่อมต่อโปรแกรมไม่ได้ · เปิดใหม่ด้วยคำสั่ง /mv-studio"); }
 }
+const mediaSeq = { song: 0, ref: 0 }, mediaBusy = { song: false, ref: false };
+function resetMedia(mode) {
+  mediaSeq[mode]++;
+  mediaBusy[mode] = false;
+  if (mode === "ref") {
+    clearTimeout(refTimer);
+    state.refFile = null; state.refTitle = ""; state.refSecs = null;
+  } else {
+    state.songFile = null; state.songLink = null; state.haveSecs = null;
+    status("#linkStatus", "", "");
+  }
+}
+function validMediaLink(value) {
+  try { return /^https?:\/\//i.test(value) && !/\s/.test(value) && !!new URL(value).hostname; }
+  catch { return false; }
+}
+$("#songLink").oninput = () => { resetMedia("song"); renderEstimate(); };
 function fetchSong() {
   const v = $("#songLink").value.trim();
-  if (!/^https?:\/\//.test(v)) { status("#linkStatus", "err", "วางลิงก์ที่ขึ้นต้นด้วย http:// หรือ https://"); return; }
-  state.songLink = v; state.songFile = null;
+  if (!validMediaLink(v)) { status("#linkStatus", "err", "วางลิงก์ที่ขึ้นต้นด้วย http:// หรือ https://"); return; }
+  resetMedia("song"); state.songLink = v; renderEstimate();
   status("#linkStatus", "ok", "✓ บันทึกลิงก์แล้ว · ระบบจะดึงเพลงตอนเริ่มทำงาน");
 }
 
@@ -818,10 +1018,13 @@ function optCards(el, items, key, onPick) {
     const img = o.img !== undefined;
     const media = img ? (o.img ? `<img src="${o.img}" class="${o.imgCls || ""}" alt="">` : `<div class="ph" style="background:${o.phBg}">${o.em}</div>`) : o.em ? `<span class="em">${o.em}</span>` : "";
     const tag = o.tag ? `<span class="tag ${o.tag === "แนะนำ" ? "" : "gray"}">${o.tag}</span>` : "";
-    return `<button class="opt ${img ? "img-opt" : ""} ${state[key] === o.v ? "on" : ""}" data-v="${o.v}"${o.pro ? " data-pro" : ""}>${media}<span class="tx"><b>${o.t}</b><span>${o.d}</span>${o.priceTxt ? `<span class="price">${o.priceTxt}</span>` : ""}</span>${tag}</button>`;
+    return `<button class="opt ${img ? "img-opt" : ""} ${state[key] === o.v ? "on" : ""}" data-v="${o.v}"${o.pro ? " data-pro" : ""}${o.agent ? ` data-agent="${o.agent}"` : ""}>${media}<span class="tx"><b>${o.t}</b><span>${o.d}</span></span>${tag}</button>`;
   }).join("");
   el.querySelectorAll(".opt").forEach((b) => b.onclick = () => {
+    if (b.classList.contains("agent-off")) { toast(b.title, 4000); return; }
     state[key] = b.dataset.v;
+    if (key === "genre") state.manualGenre = true;
+    if (key === "grade") $("#refGrade").checked = false;
     el.querySelectorAll(".opt").forEach((x) => x.classList.toggle("on", x === b));
     if (onPick) onPick(b.dataset.v);
     renderEstimate();
@@ -833,7 +1036,7 @@ function slotHtml(c, i, type) {
   const item = c[type] && libGet(type, c[type]);
   const label = type === "face" ? "หน้า" : "ชุด";
   return item
-    ? `<div class="slot has" data-slot="${type}" data-i="${i}"><img src="${item.img}" alt=""><span class="cap">${label} · ${item.name}</span></div>`
+    ? `<div class="slot has" data-slot="${type}" data-i="${i}"><img src="${esc(item.img)}" alt=""><span class="cap">${label} · ${esc(item.name)}</span></div>`
     : `<div class="slot" data-slot="${type}" data-i="${i}"><b>＋</b>${label}<span class="hint">อัปรูป / เลือกจากคลัง</span></div>`;
 }
 function renderCast() {
@@ -841,11 +1044,11 @@ function renderCast() {
   el.innerHTML = state.cast.map((c, i) => {
     const r = RANKS[i];
     return `<div class="who">
-      <div class="who-top"><span class="rank"><i>${i + 1}</i>${r.name}</span><input class="field" value="${c.name}" placeholder="ชื่อ" data-f="name" data-i="${i}">
+      <div class="who-top"><span class="rank"><i>${i + 1}</i>${r.name}</span><input class="field" value="${esc(c.name)}" placeholder="ชื่อ" data-f="name" data-i="${i}">
         <span class="ctrl">${i > 0 ? `<button data-up="${i}" title="เลื่อนขึ้น">←</button>` : ""}${i < state.cast.length - 1 ? `<button data-down="${i}" title="เลื่อนลง">→</button>` : ""}<button data-del="${i}" title="ลบ">✕</button></span></div>
       <button class="btn lib-btn" data-lib="${i}">📚 เลือกจากคลังนักแสดง${LIB.char.length ? ` <span class="hint">· ${LIB.char.length} ตัว</span>` : ""}</button>
       <div class="slots">${slotHtml(c, i, "face")}${slotHtml(c, i, "outfit")}</div>
-      <textarea class="field" placeholder="ลุค บุคลิก หรือชุดที่อยากให้ AI สร้าง" data-f="look" data-i="${i}">${c.look}</textarea>
+      <textarea class="field" placeholder="ลุค บุคลิก หรือชุดที่อยากให้ AI สร้าง" data-f="look" data-i="${i}">${esc(c.look)}</textarea>
       <div class="meta"><span>เวลาบนจอ</span><span>~${r.share}%</span></div><div class="bar"><b style="width:${r.share * 2}%"></b></div>
       <div class="toggle ${c.sings ? "on" : ""}" data-sing="${i}">🎤 เป็นคนร้องเพลง<span class="sw"></span></div>
       <div class="who-btns" style="grid-template-columns:1fr"><button class="btn" data-save="${i}">💾 บันทึกลงคลัง</button></div>
@@ -882,15 +1085,15 @@ function renderLib() {
   document.querySelectorAll("#libTabs button").forEach((b) => b.classList.toggle("on", b.dataset.t === libType));
   $("#libTitle").textContent = libTarget >= 0 ? `เลือกให้ลำดับ ${libTarget + 1}` : "คลังนักแสดง";
   const q = ($("#libSearch").value || "").trim().toLowerCase();
-  const items = LIB[libType].filter((x) => !q || (x.name + " " + (x.look || "")).toLowerCase().includes(q)).map((x) => {
+  const items = (LIB[libType] || []).filter((x) => !q || (x.name + " " + (x.look || "")).toLowerCase().includes(q)).map((x) => {
     const pics = libType === "char"
-      ? [libGet("face", x.face), libGet("outfit", x.outfit)].filter(Boolean).map((p) => `<img src="${p.img}" alt="">`).join("")
-      : `<img src="${x.img}" alt="">`;
+      ? [libGet("face", x.face), libGet("outfit", x.outfit)].filter(Boolean).map((p) => `<img src="${esc(p.img)}" alt="">`).join("")
+      : `<img src="${esc(x.img)}" alt="">`;
     const sub = libType === "char" ? x.look : libType === "face" ? "หน้า" : "ชุด";
-    return `<button class="lib-item" data-id="${x.id}"><div class="pics">${pics}</div><div class="tx">${x.name}<span>${sub || ""}</span></div></button>`;
+    return `<button class="lib-item" data-id="${esc(x.id)}"><div class="pics">${pics}</div><div class="tx">${esc(x.name)}<span>${esc(sub || "")}</span></div></button>`;
   }).join("");
-  const upload = libType === "char" ? "" : `<label class="lib-item lib-new"><b>＋</b>อัปรูป${libType === "face" ? "หน้า" : "ชุด"}ใหม่<input type="file" accept="image/*" hidden id="libUpload"></label>`;
-  $("#libGrid").innerHTML = upload + items;
+  const newTile = libType === "char" ? "" : `<label class="lib-item lib-new"><b>＋</b>อัปรูป${libType === "face" ? "หน้า" : "ชุด"}ใหม่<input type="file" accept="image/*" hidden id="libUpload"></label>`;
+  $("#libGrid").innerHTML = newTile + items;  // not named "upload": that would hide the upload() function
   $("#libGrid").querySelectorAll("[data-id]").forEach((b) => b.onclick = () => pickLib(b.dataset.id));
   const up = $("#libUpload");
   if (up) up.onchange = async (e) => {
@@ -912,198 +1115,363 @@ function pickLib(id) {
     if (empty >= 0) i = empty; else { state.cast.push(blankWho()); i = state.cast.length - 1; }
   }
   const c = state.cast[i];
-  if (libType === "char") { const x = libGet("char", id); Object.assign(c, { name: x.name, face: x.face, outfit: x.outfit, look: x.look }); }
-  else { c[libType] = id; if (!c.name && libType === "face") c.name = libGet("face", id).name; }
+  if (libType === "char") { const x = libGet("char", id); if (!x) return; Object.assign(c, { name: x.name || "", face: x.face || null, outfit: x.outfit || null, look: x.look || "" }); }
+  else { c[libType] = id; const f = libGet("face", id); if (!c.name && libType === "face" && f) c.name = f.name || ""; }
   closeModal("libModal"); renderCast();
 }
 document.querySelectorAll("#libTabs button").forEach((b) => b.onclick = () => { libType = b.dataset.t; renderLib(); });
 $("#libSearch").oninput = renderLib;
 function openModal(id) { $("#" + id).classList.add("on"); }
-function closeModal(id) { $("#" + id).classList.remove("on"); $("#" + id).querySelectorAll("video,audio").forEach((v) => v.pause()); }
+function closeModal(id) { $("#" + id).classList.remove("on"); $("#" + id).querySelectorAll("video,audio").forEach((v) => v.pause()); if (id === "zoomModal") $("#zoomModal .zoom-in").innerHTML = ""; }
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") document.querySelectorAll(".modal.on:not(#loginModal)").forEach((m) => closeModal(m.id)); });
 
 /* ---------- estimate ---------- */
+// estimate model: one video clip per lyric line → handles + rounding ≈ 1.25 × song length;
+// Suno ~12 credits for the first run; stills in CREDITS = one 4-panel sheet per character (one 4K image) + 4 location grids + props
+const EST = { partsFactor: 1.03, videoFactor: 1.25, sunoPerRun: 12, sunoRounds: 1, perCastSheet: 9, locations: 4, perLocation: 9, props: 2, perProp: 6 };
+function hasReference() {
+  return state.songMode === "new" && !document.body.classList.contains("free") &&
+    !!(state.refFile || validMediaLink($("#refLink").value.trim()));
+}
+function matchLength() { return hasReference() && state.manualLength === "reference"; }
+function visualReference() {
+  return hasReference() && (state.refFile ? state.refVideo : !/spotify\.com/i.test($("#refLink").value));
+}
+function matchGrade() { return visualReference() && $("#refGrade").checked; }
+function syncLength() {
+  if (!state.manualGenre) {
+    state.genre = hasReference() ? "ref" : "ป็อปพังก์";
+    $("#genres").querySelectorAll(".opt").forEach(b => b.classList.toggle("on", b.dataset.v === state.genre));
+  }
+  const ref = $('#lenSeg [data-s="reference"]');
+  ref.hidden = !hasReference();
+  $("#refPlan").hidden = !hasReference();
+  $("#refGradeOption").hidden = !visualReference();
+  $("#grades").querySelectorAll(".opt").forEach(b => b.classList.toggle("on", !matchGrade() && b.dataset.v === state.grade));
+  ref.textContent = "ยาวเท่าไฟล์" + (state.refSecs ? " " + mmss(state.refSecs) : "");
+  const active = matchLength() ? "reference" : state.manualLength === "custom" ? "custom" : String(state.secs);
+  $("#lenSeg").querySelectorAll("button").forEach(b => b.classList.toggle("on", b.dataset.s === active));
+  $("#lenCustom").style.display = active === "custom" ? "" : "none";
+}
+const songSecs = () => state.songMode === "have" ? state.haveSecs || state.secs :
+  matchLength() ? state.refSecs || 180 : state.secs;
 function estimate() {
-  const img = MODELS.image.find((m) => m.v === state.image);
-  const vid = MODELS.video.find((m) => m.v === state.video);
-  const stills = state.cast.length * 4 + 6;
+  const img = MODELS.image.find((m) => m.v === state.image) || MODELS.image[0];
+  const vid = MODELS.video.find((m) => m.v === state.video) || MODELS.video[0];
+  const music = MODELS.music.find((m) => m.v === state.music) || MODELS.music[0];
+  const secs = songSecs(), vidSecs = Math.ceil(secs * (vmode() === "parts45" ? EST.partsFactor : EST.videoFactor));
+  const free = document.body.classList.contains("free");
+  const props = free ? 0 : EST.props * 2;
+  const castN = state.cast.length, stillImgs = castN + EST.locations + props;
+  const stillCredits = img.agent ? 0 : img.v === "nano-banana-3" ? castN * EST.perCastSheet + EST.locations * (free ? 6 : EST.perLocation) + props * EST.perProp : (img.price ? stillImgs * img.price : null);
+  const rate = vid.perSec ? vid.perSec[state.vres[vid.v]] : null;
   const lines = [
-    [`เพลง · ${MODELS.music.find((m) => m.v === state.music).t}`, state.songMode === "new" ? null : 0],
-    [`ภาพ ${stills} ภาพ · ${img.t}`, img.price ? stills * img.price : null],
-    [`วิดีโอ ${state.secs} วินาที · ${state.vres[vid.v]} · ${vid.t}`, vid.perSec ? state.secs * vid.perSec[state.vres[vid.v]] : null],
+    state.songMode === "new"
+      ? [`เพลง · ${music.t} · ~${EST.sunoPerRun} × ${EST.sunoRounds} รอบ`, EST.sunoPerRun * EST.sunoRounds]
+      : ["เพลง · ใช้เพลงของคุณ", 0],
+    [`ภาพนิ่ง ${stillImgs} ภาพ (ตัวละคร ${castN} แผ่น · ฉาก ${EST.locations}${free ? "" : " · พร็อพ " + EST.props + " ชิ้น × 2 ด้าน"}) · ${img.t}`, stillCredits],
+    [`วิดีโอ ~${vidSecs} วินาที · ${state.vres[vid.v]} · ${vid.t}`, rate ? vidSecs * rate : null],
   ];
   const known = lines.every((l) => l[1] !== null);
-  return { lines, total: lines.reduce((s, l) => s + (l[1] || 0), 0), known };
+  const time = matchLength() && !state.refSecs ? "จะวัดต้นฉบับก่อนสร้างเพลง · งบเบื้องต้นคิดจาก " :
+    state.songMode === "have" && !state.haveSecs ? "ยังไม่ทราบความยาวจริง · คิดจาก " : "เพลง ";
+  const note = `${time}${mmss(secs)} นาที · เผื่อหัวท้ายคลิปประมาณ ${vmode() === "parts45" ? 3 : 25}% · ไม่รวมการทำใหม่หรือแก้คลิป`;
+  return { lines, total: lines.reduce((s, l) => s + (l[1] || 0), 0), known, note };
 }
 function renderEstimate() {
-  const { lines, total, known } = estimate();
+  syncLength();
+  const { lines, total, known, note } = estimate();
   const nm = (k, v) => MODELS[k].find((m) => m.v === v).t;
+  const secs = songSecs();
   $("#summary").innerHTML = [
-    ["เพลง", `${nm("music", state.music)} · ${Math.floor(state.secs / 60)}:${String(state.secs % 60).padStart(2, "0")} นาที`],
+    ["เพลง", state.songMode === "have" ? `เพลงของคุณ${state.haveSecs ? " · " + mmss(secs) + " นาที" : ""}` : nm("music", state.music) + " · " + (matchLength() && !state.refSecs ? "ตามต้นฉบับ" : mmss(secs) + " นาที")],
     ["ภาพ", nm("image", state.image)],
-    ["คลิป", `${nm("video", state.video)} · ${state.vres[state.video]}`],
-    ["นักแสดง", `${state.cast.length} คน`],
-    ["ฉาก", state.scene === "auto" ? "ตามเรื่อง (AI เลือก)" : "กรอกเอง"],
-  ].map(([a, b]) => `<tr><td>${a}</td><td>${b}</td></tr>`).join("");
-  $("#est").innerHTML = lines.map(([t, c]) => `<tr><td>${t}</td><td>${c === null ? '<span class="hint">ดูราคาจาก KIE</span>' : c.toLocaleString()}</td></tr>`).join("") +
-    `<tr class="total"><td>รวมประมาณ${known ? "" : " <span class='hint'>(ยังไม่รวมบางรายการ)</span>"}</td><td>${total.toLocaleString()} <span class="baht">~฿${baht(total)}</span></td></tr>`;
-  const over = total > +$("#cap").value;
+    ["คลิป", `${nm("video", state.video)} · ${state.vres[state.video]} · ${segVal("aspect").split(" ")[0]} · ${vmode() === "parts45" ? "ช่วงละ 45 วิ" : "ทีละท่อน"}`],
+    ["สไตล์", `ตัด${visualReference() ? "ตาม MV ต้นฉบับ" : $("#cuts .on b")?.textContent || ""} · ${matchGrade() ? "สีตามต้นฉบับ" : $("#grades .on b")?.textContent || ""} · ${segVal("subs") === "ไม่ใส่" ? "ไม่มีซับ" : "ซับ" + segVal("subs")}`],
+    ["นักแสดง", `${state.cast.length} คน · ฉาก${state.scene === "auto" ? "ตามเรื่อง" : "กำหนดเอง"}`],
+  ].map(([a, b]) => `<tr><td>${esc(a)}</td><td>${esc(b)}</td></tr>`).join("");
+  $("#est").innerHTML = lines.map(([t, c]) => `<tr><td>${esc(t)}</td><td>${c === null ? '<span class="hint">ดูราคาจาก KIE</span>' : c.toLocaleString()}</td></tr>`).join("") +
+    `<tr class="total"><td>รวมประมาณ${known ? "" : " <span class='hint'>(ยังไม่รวมบางรายการ)</span>"}</td><td>${esc(creditTxt(total))} <span class="baht">${esc(bahtTxt(total))}</span></td></tr>`;
+  $("#estNote").textContent = note;
+  const over = !Number.isFinite(+$("#cap").value) || total > +$("#cap").value;
   $("#over").style.display = over ? "block" : "none";
-  $("#goBtn").disabled = over;
+  $("#goBtn").disabled = over || starting;
 }
 
 /* ---------- run: send job, poll status ---------- */
-const segVal = (k) => { const b = document.querySelector(`.seg[data-k="${k}"] button.on`); return b ? b.textContent.trim() : ""; };
+const VMODE_HINT = {
+  parts45: "หลายช็อตต่อเนื่องในคลิปเดียว ภาพและแสงต่อกันดี · แก้ทีหลังต้องทำใหม่ทั้งช่วง",
+  clips: "คลิปสั้นตามเนื้อร้อง แก้ได้ทีละคลิป · แพงกว่าราว 20%",
+};
+function vmode() { const b = document.querySelector("#vmodeSeg button.on"); return (b && b.dataset.v) || "parts45"; }  // hoisted: renderEstimate may run early
+function renderVmode() { const h = $("#vmodeHint"); if (h) h.textContent = VMODE_HINT[vmode()]; }
+function segVal(k) { const b = document.querySelector(`.seg[data-k="${k}"] button.on`); return b ? b.textContent.trim() : ""; };
 const tog = (k) => document.querySelector(`.toggle[data-key="${k}"]`).classList.contains("on");
 function collectJob() {
   const nm = (k, v) => MODELS[k].find((m) => m.v === v).t;
   return {
     title: $("#jobTitle").value.trim(),
-    models: { music: nm("music", state.music), image: nm("image", state.image), video: nm("video", state.video), videoRes: state.vres[state.video] },
+    models: { music: nm("music", state.music), image: nm("image", state.image), imageId: state.image, video: nm("video", state.video), videoRes: state.vres[state.video] },
     song: state.songMode === "new"
       ? { mode: "new", genre: state.genre === "other" ? ($("#genreOther").value.trim() || "ตามเพลงอ้างอิง") : state.genre === "ref" ? "เหมือนเพลงอ้างอิง" : state.genre,
           referenceTitle: state.refTitle || "", referenceFile: state.refFile || null, story: $("#songStory").value.trim(), language: segVal("lang"),
-          voice: segVal("voice"), seconds: state.secs, reference: $("#refLink").value.trim(), lyrics: $("#songLyrics").value.trim() }
-      : { mode: "have", link: state.songLink || $("#songLink").value.trim(), file: state.songFile || null },
+          voice: segVal("voice"), seconds: songSecs(),
+          ...(hasReference() ? { referenceMode: "match", lengthMode: matchLength() ? "reference" : "manual", songForm: "reference" } : {}),
+          reference: $("#refLink").value.trim(), lyrics: $("#songLyrics").value.trim() }
+      : { mode: "have", link: $("#songLink").value.trim(), file: state.songFile || null, seconds: state.haveSecs || null },
     cast: state.cast.map((c, i) => ({
       rank: i + 1, role: RANKS[i].name, name: c.name, look: c.look, sings: c.sings,
-      face: c.face ? libGet("face", c.face).img : null, outfit: c.outfit ? libGet("outfit", c.outfit).img : null,
+      face: (libGet("face", c.face) || {}).img || null, outfit: (libGet("outfit", c.outfit) || {}).img || null,
     })),
     scenes: { mode: state.scene, mood: segVal("mood"), text: state.scene === "custom" ? $("#sceneText").value.trim() : "" },
-    style: { cut: state.cut, grade: state.grade, subtitles: segVal("subs"), aspect: segVal("aspect").split(" ")[0] },
-    checkpoints: { song: tog("stopSong"), cast: tog("stopCast"), scenes: tog("stopScene"), eachVideo: tog("stopEach") },
+    style: { cut: state.cut, grade: state.grade, ...(hasReference() ? { matchGrade: matchGrade() } : {}),
+      subtitles: segVal("subs"), aspect: segVal("aspect").split(" ")[0], videoMode: vmode() },
+    checkpoints: { song: tog("stopSong"), cast: tog("stopCast"), scenes: tog("stopScene"), eachVideo: tog("stopEach"), vocalTiming: true, propSides: !document.body.classList.contains("free") },
     budget: { capCredits: +$("#cap").value, estimate: estimate().total },
   };
 }
-let jobId = null, pollTimer = null, lastJson = "", pollNow = () => {};
+const AGENT_POLL_MS = 8000;
+const VERSION_POLL_MS = 10000;
+let starting = false, jobId = null, pollTimer = null, lastJson = "", lastSt = {}, pollNow = () => {};
 async function startRun() {
   if (state.credit === null) { toast("เชื่อมต่อ KIE ก่อน"); go(1); return; }
+  if (mediaBusy[state.songMode === "new" ? "ref" : "song"]) { toast("รออัปโหลดไฟล์ให้เสร็จก่อน"); return; }
   if (state.songMode === "have" && !state.songLink && !state.songFile && !$("#songLink").value.trim()) { toast("ใส่ลิงก์เพลงหรืออัปไฟล์ก่อน"); go(3); return; }
   if (state.songMode === "new" && state.genre === "ref" && !$("#refLink").value.trim() && !state.refFile) { toast("เลือกแนว \"เหมือนเพลงอ้างอิง\" ต้องใส่ลิงก์หรือไฟล์อ้างอิง"); go(3); $("#refLink").focus(); return; }
   if (state.songMode === "new" && !$("#songStory").value.trim() && !$("#songLyrics").value.trim() && !$("#refLink").value.trim() && !state.refFile) {
     toast("ใส่อย่างน้อย 1 อย่าง: เรื่องของเพลง เนื้อเพลง หรือเพลงอ้างอิง"); go(3); $("#songStory").focus(); return;
   }
-  $("#goBtn").disabled = true;
+  const job = collectJob();
+  if (job.song.mode === "new") {
+    if (matchLength() && /spotify\.com/i.test(job.song.reference)) { go(3); toast("Spotify ไม่มีไฟล์ให้วัด กรุณาเลือกความยาวเองหรือใช้ไฟล์เพลง"); return; }
+    if (state.genre === "other" && !$("#genreOther").value.trim()) { go(3); $("#genreOther").focus(); toast("กรอกแนวเพลงที่ต้องการ"); return; }
+    if (matchLength() && state.refSecs && (state.refSecs < 30 || state.refSecs > 480)) { go(3); toast("ต้นฉบับอยู่นอกช่วง 30–480 วินาที กรุณากำหนดความยาวเอง"); return; }
+    if ($("#lenSeg .on").dataset.s === "custom" && +$("#lenCustom").value !== state.secs) { go(3); $("#lenCustom").focus(); toast("กรอกความยาว 30–480 วินาที"); return; }
+    if ([...job.song.lyrics].length > 5000) { go(3); $("#songLyrics").focus(); toast("เนื้อเพลงยาวเกิน 5,000 ตัวอักษร"); return; }
+  }
+  const link = job.song.link || job.song.reference;
+  if (link && !validMediaLink(link)) { go(3); toast("ตรวจลิงก์เพลงอีกครั้ง"); return; }
+  if (job.scenes.mode === "custom" && !job.scenes.text) { go(5); $("#sceneText").focus(); toast("กรอกฉากที่ต้องการ"); return; }
+  if (!(job.budget.capCredits >= job.budget.estimate)) { go(7); toast("ตรวจเพดานเครดิต"); return; }
+  if (starting) return;  // one ▶ = one project (each project opens its own Claude window)
+  starting = true; $("#goBtn").disabled = true; $("#goBtn").textContent = "กำลังตรวจเครดิต…";
   try {
-    const { id } = await post("/api/jobs", collectJob());
+    const balance = await api("/api/kie/status");
+    if (cur !== LAST - 1) throw Error("ออกจากหน้าตรวจงบแล้ว");
+    if (!balance.connected || balance.credit == null || !Number.isFinite(+balance.credit)) { go(1); throw Error(balance.error || "ตรวจสอบ KIE อีกครั้ง"); }
+    showConnected(+balance.credit, balance.masked);
+    if (state.credit < job.budget.estimate && !(job.song.mode === "have" && !job.song.seconds && state.credit > 0)) { go(7); throw Error("เครดิตต่ำกว่างบประมาณ ลองลดความละเอียดหรือเติมเครดิต"); }
+    const image = MODELS.image.find(m => m.v === job.models.imageId);
+    if (image?.agent && (await api("/api/agent")).imageTool !== image.agent) {
+      go(2);
+      throw Error("AI ที่เลือกไม่พร้อม เปิด AI เดิมหรือเลือกโมเดลภาพอีกครั้ง");
+    }
+    if (JSON.stringify(job) !== JSON.stringify(collectJob()) || cur !== LAST - 1 || mediaBusy[job.song.mode === "new" ? "ref" : "song"]) {
+      throw Error("ตัวเลือกเปลี่ยนระหว่างตรวจสอบ กรุณาตรวจงบแล้วกดเริ่มอีกครั้ง");
+    }
+    $("#goBtn").textContent = "กำลังสร้างโปรเจกต์…";
+    const r = await post("/api/jobs", job);
     document.querySelectorAll(".tab")[LAST - 1].classList.add("done");
-    watchJob(id);
-    go(LAST);
+    openProject(r.id);
+    if (r.manual) toast("สร้างงานแล้ว · ให้หน้าต่าง AI ที่เปิด /mv-studio รอรับงาน", 4500);
+    else if (r.session === false) toast("สร้างงานแล้ว แต่เปิดหน้าต่าง AI ไม่ได้: " + (r.error || "ไม่ทราบสาเหตุ"), 6000);
   } catch (e) {
-    toast("ส่งงานไม่สำเร็จ: " + e.message);
+    toast("ส่งงานไม่สำเร็จ · " + e.message, 4500);
     if (/เข้าสู่ระบบ/.test(e.message)) loadAccount();
   }
-  $("#goBtn").disabled = false;
+  starting = false; $("#goBtn").textContent = "▶ เริ่มสร้าง MV"; renderEstimate();
 }
-function watchJob(id) {
-  jobId = id; lastJson = ""; lastPv = ""; lastFiles = "";
-  clearInterval(pollTimer);
-  const tick = async () => {
+let renderErrKey = "";
+function stopPolling() {
+  if (pollTimer) {
+    clearTimeout(pollTimer.timer);
+    pollTimer.request?.abort();
+  }
+  pollTimer = null;
+  pollNow = () => {};
+}
+function startPolling() {
+  if (!jobId) return;
+  stopPolling();
+  const id = jobId, live = pollTimer = {};
+  const tick = async (since = "") => {
+    if (live !== pollTimer) return;
+    clearTimeout(live.timer);
+    live.request?.abort();
+    const request = live.request = new AbortController();
+    const timeout = setTimeout(() => request.abort(), 10000);
+    const current = () => live === pollTimer && request === live.request && jobId === id;
+    let st;
     try {
-      const st = await api("/api/jobs/" + id);
-      const j = JSON.stringify(st);
-      if (j !== lastJson) { lastJson = j; renderJob(st); }
-    } catch (e) { $("#runSub").textContent = "เชื่อมต่อโปรแกรมไม่ได้ · เปิดใหม่ด้วยคำสั่ง /mv-studio"; }
+      const query = since ? "?since=" + encodeURIComponent(since) : "";
+      st = await api("/api/jobs/" + id + query, { signal: request.signal });
+      if (!st.id) throw Error("ไม่มีข้อมูลงาน");
+    } catch (e) {
+      if (!current()) return;
+      lastJson = "";
+      $("#runSub").textContent = "การเชื่อมต่อขัดข้อง · กำลังลองใหม่";
+      live.timer = setTimeout(tick, 800);
+      return;
+    } finally { clearTimeout(timeout); }
+    if (!current()) return;
+    const j = JSON.stringify(st);
+    if (j !== lastJson) {
+      lastSt = st;
+      try { renderJob(st); lastJson = j; renderErrKey = ""; }
+      catch (e) {
+        console.error("MV Studio render error", e);
+        if (renderErrKey !== j) { renderErrKey = j; toast("แสดงผลบางส่วนไม่ได้ · ระบบจะลองใหม่อัตโนมัติ", 3500); }
+      }
+    }
+    live.timer = setTimeout(() => tick(st.revision), st.revision ? 0 : 1000);
   };
-  pollNow = tick;
-  tick(); pollTimer = setInterval(tick, 2000);
+  pollNow = () => tick();
+  tick();
 }
-const isTxt = (u) => /\.(md|txt|srt)$/i.test(u);
-const isVid = (u) => /\.(mp4|mov|webm)$/i.test(u), isAud = (u) => /\.(mp3|wav|m4a|ogg)$/i.test(u);
+window.addEventListener("online", () => pollNow());
+document.addEventListener("visibilitychange", () => { if (!document.hidden) pollNow(); });
+function watchJob(id) {
+  $("#preview").textContent = "กำลังเปิดงาน…";
+  $("#gateBar").replaceChildren();
+  $("#gateBar").classList.remove("on");
+  jobId = id; lastJson = ""; lastSt = {}; lastPv = ""; lastFiles = ""; lastTl = ""; lastGateKey = null;
+  selClip = null; seenClaude = 0; chatJob = null; attach = []; renderAtt(); renderErrKey = "";
+  $("#chatDot").classList.remove("on");
+  setChatEnabled(true);
+  startPolling();
+}
+function setChatEnabled(on) {
+  $("#paneChat").classList.toggle("off", !on);
+  $("#chatIn").disabled = !on; $("#chatSend").disabled = !on;
+  $("#attIn").disabled = !on;
+  $("#chatIn").placeholder = on ? "พิมพ์คุยได้เลย เช่น ขอเพลงเร็วขึ้นหน่อย" : "เริ่มสร้าง MV ก่อน แล้วคุยกับ AI ได้ที่นี่";
+}
+const isTxt = (u) => /\.(md|txt|srt|json)(\?|$)/i.test(u);
+const isVid = (u) => /\.(mp4|mov|webm)(\?|$)/i.test(u), isAud = (u) => /\.(mp3|wav|m4a|ogg)(\?|$)/i.test(u);  // URLs may carry ?v=<mtime>
 function media(u) {
-  if (isVid(u)) return `<video src="${u}" controls preload="metadata"></video>`;
-  if (isAud(u)) return `<div style="position:absolute;inset:0;display:grid;place-items:center;font-size:40px">🎵</div><audio src="${u}" controls preload="metadata"></audio>`;
-  return `<img src="${u}" alt="">`;
+  if (isVid(u)) return `<video src="${esc(withT(u))}" controls preload="metadata" playsinline></video>`;
+  if (isAud(u)) return `<div style="position:absolute;inset:0;display:grid;place-items:center;font-size:40px">🎵</div><audio src="${esc(u)}" controls preload="metadata"></audio>`;
+  return `<img src="${esc(u)}" alt="">`;
 }
 const ICON_ST = { done: "✓", run: '<span class="spin" style="border-color:rgba(0,0,0,.2);border-top-color:#1a1a1a"></span>', wait: "⏸", error: "!", todo: "" };
 function renderJob(st) {
-  const titles = { queued: "รอ AI ผู้ช่วยรับงาน", running: "กำลังสร้าง MV", waiting: "รอคุณตรวจ", done: "MV ของคุณพร้อมแล้ว 🎉", error: "เกิดข้อผิดพลาด", replaced: "งานนี้ถูกแทนแล้ว" };
+  const titles = { queued: "รอ AI รับงาน", running: "กำลังสร้าง MV", waiting: "รอคุณตรวจ", done: "MV ของคุณพร้อมแล้ว 🎉", error: "เกิดข้อผิดพลาด", replaced: "งานนี้ถูกแทนแล้ว" };
   $("#runTitle").textContent = `${titles[st.state] || "ผลลัพธ์"}${st.title ? " · " + st.title : ""}`;
-  $("#runSub").textContent = st.message || "";
+  if (st.gate?.answered) $("#runTitle").textContent = "ยืนยันแล้ว" + (st.title ? " · " + st.title : "");
+  $("#runSub").textContent = st.gate?.answered ? "บันทึกแล้ว · รอเริ่มขั้นถัดไป" : st.message || "";
   $("#runPct").textContent = (st.progress || 0) + "%"; $("#runBar").style.width = (st.progress || 0) + "%";
-  $("#runCredits").textContent = Math.round(st.creditsUsed || 0).toLocaleString(); $("#usedTxt").textContent = baht(st.creditsUsed || 0);
+  $("#runCredits").textContent = creditTxt(st.creditsUsed); $("#runBaht").textContent = bahtTxt(st.creditsUsed);
+  $("#usedTxt").textContent = creditTxt(st.creditsUsed); $("#usedBaht").textContent = bahtTxt(st.creditsUsed);
   $("#tasks").innerHTML = (st.tasks || []).map((t, i) =>
-    `<li class="task ${t.state === "done" ? "ok" : t.state}"><span class="dot">${ICON_ST[t.state] || i + 1}</span><div class="tx"><b>${t.label}</b><span>${t.detail || ""}</span></div><span class="cr">${t.credits ? Math.round(t.credits).toLocaleString() : ""}</span></li>`).join("")
-    || `<li class="task"><span class="dot">…</span><div class="tx"><b>รอ AI ผู้ช่วยรับงาน</b><span>หน้าต่าง AI ผู้ช่วยที่สั่ง 'เปิด MV Studio' ต้องเปิดค้างไว้</span></div></li>`;
+    `<li class="task ${esc(t.state === "done" ? "ok" : t.state)}"><span class="dot">${ICON_ST[t.state] || i + 1}</span><div class="tx"><b>${esc(thaiSections(t.label))}</b><span>${esc(thaiSections(t.detail || ""))}</span></div><span class="cr">${t.credits ? Math.round(t.credits).toLocaleString() : ""}</span></li>`).join("")
+    || `<li class="task"><span class="dot">…</span><div class="tx"><b>ยังไม่เริ่ม</b><span>ขั้นตอนจะขึ้นที่นี่เมื่อ AI รับงาน</span></div></li>`;
   const main = (st.outputs || []).find((o) => o.main);
+  if (st.gate && (st.gate.token || st.gate.key) !== lastGateKey) selClip = null;  // a new gate always comes to the front
   const clip = (st.clips || []).find((c) => c.id === selClip);
-  const pvKey = JSON.stringify([st.gate, main && main.url, st.preview, st.gate ? "" : st.message, clip && clip.url, st.busyWith]);
+  const pvKey = JSON.stringify([st.gate, main && main.url, st.preview, st.gate ? "" : st.message, clip && clip.url]);
   if (pvKey === lastPv) { /* unchanged: keep players running */ }
   else if ((lastPv = pvKey) && clip && clip.url) {
     $("#preview").innerHTML = media(clip.url);
   } else if (st.gate) {
     const g = st.gate;
-    $("#preview").innerHTML = `<div class="gate"><div class="gate-head"><b>⏸ ${g.title}</b><span class="msg">${g.question || ""}</span></div>
-      ${g.text ? `<div class="gate-text">${md(g.text)}</div>` : ""}
-      <div class="gate-items" style="${(g.items || []).length ? "" : "display:none"}">${(g.items || []).map((it, k) => `<div class="gi" data-u="${it.url}">${media(it.url)}${it.label ? `<span class="cap">${it.label}</span>` : ""}${g.pick ? `<button class="btn btn-y btn-sm pick" onclick="event.stopPropagation();pickItem(${k})">✓ เลือกอันนี้</button>` : ""}</div>`).join("")}</div></div>`;
+    $("#preview").innerHTML = `<div class="gate"><div class="gate-head"><b>⏸ ${esc(thaiSections(g.title))}</b><span class="msg">${esc(g.question || "")}</span></div>
+      ${g.text ? `<div class="gate-text">${md(String(g.text))}</div>` : ""}
+      <div class="gate-items" style="${(g.items || []).length ? "" : "display:none"}">${(g.items || []).map((it, k) => `<div class="gi" data-u="${esc(it.url)}">${media(it.url || "")}${it.label ? `<span class="cap">${esc(thaiSections(it.label))}</span>` : ""}${g.pick ? (g.answered ? (g.answered.pick === k + 1 ? `<span class="btn btn-y btn-sm pick picked">✓ เลือกอันนี้แล้ว</span>` : "") : `<button class="btn btn-y btn-sm pick" onclick="event.stopPropagation();pickItem(${k})">✓ เลือกอันนี้</button>`) : ""}</div>`).join("")}</div></div>`;
     document.querySelectorAll(".gi").forEach((el) => el.onclick = (e) => { if (e.target.tagName !== "VIDEO" && e.target.tagName !== "AUDIO") zoom(el.dataset.u); });
   } else if (main) {
     $("#preview").innerHTML = media(main.url);
   } else if (st.preview) {
     $("#preview").innerHTML = media(st.preview);
-  } else if (st.state === "queued" && st.busyWith) {
-    const b = st.busyWith;
-    $("#preview").innerHTML = `<div style="text-align:center;max-width:440px;line-height:1.7">⏳<br>AI ผู้ช่วยยังทำงาน <b>${b.title || "อีกงาน"}</b> อยู่${b.state === "waiting" ? " และ<b>มีคำถามรอคุณตอบ</b>ในงานนั้น" : ""}<br><span style="color:var(--ink-3)">${b.message || ""}</span><br><button class="btn btn-y" style="margin-top:10px" onclick="openProject('${b.id}')">ไปที่งานนั้น ›</button></div>`;
   } else {
-    $("#preview").innerHTML = `<div style="text-align:center">⏳<br>${st.message || "กำลังทำงาน"}</div>`;
+    $("#preview").innerHTML = `<div style="text-align:center">⏳<br>${esc(st.message || "กำลังทำงาน")}</div>`;
   }
+  renderGateBar(st);  // before the chat: it takes space, so the chat scrolls to the right bottom
   renderChat(st);
-  renderGateBar(st);
   renderTimeline(st);
-  const outs = st.outputs || [];
-  const fKey = JSON.stringify([outs, st.state]);
+  renderFiles(st);
+}
+function renderFiles(st) {
+  const outs = (st.outputs || []).filter((o) => o && o.url);
+  const bare = (u) => String(u).split("?")[0];
+  const named = new Set(outs.map((o) => bare(o.url)));
+  const extra = (st.allFiles || []).filter((f) => f && f.url && !named.has(bare(f.url)));
+  const fKey = JSON.stringify([outs, extra, st.state]);
   if (fKey === lastFiles) return;
+  // never cut off a song/clip the user is listening to: re-render once it stops (next poll)
+  if ([...document.querySelectorAll("#files audio, #files video")].some((m) => !m.paused && !m.ended)) return;
   lastFiles = fKey;
   setTimeout(wireFiles, 0);
-  if (!outs.length) $("#files").innerHTML = '<span class="hint">ยังไม่มีไฟล์ · ไฟล์จะขึ้นที่นี่เมื่อแต่ละขั้นเสร็จ</span>';
-  $("#files").innerHTML = outs.length ? `<div class="tasks">${outs.map((o) => {
-    const vid = isVid(o.url), aud = isAud(o.url);
-    const lead = vid || aud ? `<button class="dot" style="border:0;cursor:pointer;${o.main ? "background:var(--accent);color:var(--accent-ink)" : ""}" data-play="${o.url}" title="เล่น">▶</button>`
-      : isTxt(o.url) ? `<button class="dot" style="border:0;cursor:pointer" data-zoom="${o.url}" title="อ่าน">📝</button>`
-      : `<img class="file-thumb" src="${o.url}" data-zoom="${o.url}" alt="">`;
-    return `<div class="task file-row" style="flex-wrap:wrap">${lead}<div class="tx" data-play="${vid || aud ? o.url : ""}" data-zoom="${vid || aud ? "" : o.url}"><b>${o.label}</b><span>${o.url.split("/").pop()}</span></div><a class="btn btn-sm ${o.main ? "btn-y" : ""}" href="${o.url}" download title="ดาวน์โหลด">⬇</a>${aud ? `<audio controls preload="none" src="${o.url}" style="display:none"></audio>` : ""}</div>`;
+  const groups = [];
+  extra.forEach((f) => { const g = groups.find((x) => x.name === f.group); g ? g.items.push(f) : groups.push({ name: f.group, items: [f] }); });
+  $("#files").innerHTML = outs.length || extra.length ? `<div class="tasks">${[...outs, ...extra].map((o, i) => {
+    const head = i >= outs.length && (i === outs.length || extra[i - outs.length - 1].group !== o.group)
+      ? `<div class="file-group">${esc(o.group)} · ${groups.find((g) => g.name === o.group).items.length}</div>` : "";
+    const vid = isVid(o.url), aud = isAud(o.url), u = esc(o.url);
+    const lead = vid || aud ? `<button class="dot" style="border:0;cursor:pointer;${o.main ? "background:var(--accent);color:var(--accent-ink)" : ""}" data-play="${u}" title="เล่น">▶</button>`
+      : isTxt(o.url) ? `<button class="dot" style="border:0;cursor:pointer" data-zoom="${u}" title="อ่าน">📝</button>`
+      : `<img class="file-thumb" loading="lazy" src="${u}" data-zoom="${u}" alt="">`;
+    return `${head}<div class="task file-row" style="flex-wrap:wrap">${lead}<div class="tx" data-play="${vid || aud ? u : ""}" data-zoom="${vid || aud ? "" : u}"><b>${esc(o.label || fileName(o.url))}</b><span>${esc(fileName(o.url))}</span></div><a class="btn btn-sm ${o.main ? "btn-y" : ""}" href="${u}" download="${esc(fileName(o.url))}" title="ดาวน์โหลด">⬇</a>${aud ? `<audio controls preload="none" src="${u}" style="display:none"></audio>` : ""}</div>`;
   }).join("")}</div>
-    ${st.state === "done" ? `<div class="row" style="margin-top:10px"><button class="btn" style="flex:1" onclick="openFolder()">📁 เปิดโฟลเดอร์</button><button class="btn" style="flex:1" onclick="go(3)">✏️ แก้แล้วสร้างใหม่</button></div>` : ""}` : "";
+    ${st.state === "done" ? `<div class="row" style="margin-top:10px"><button class="btn" style="flex:1" onclick="openFolder()">📁 เปิดโฟลเดอร์</button><button class="btn" style="flex:1" onclick="go(3)">✏️ แก้แล้วสร้างใหม่</button></div>` : ""}`
+    : '<span class="hint">ยังไม่มีไฟล์ · ไฟล์จะขึ้นที่นี่เมื่อแต่ละขั้นเสร็จ</span>';
 }
 let seenClaude = 0, lastPv = "", lastFiles = "";
 const curTask = (st) => (st.tasks || []).find((t) => t.state === "run" || t.state === "wait");
-function nowText(st) {
-  if (st.state === "queued" && st.busyWith) return `AI ผู้ช่วยกำลังทำงาน <b>${st.busyWith.title || "อีกงาน"}</b> อยู่${st.busyWith.state === "waiting" ? " · <b>มีคำถามรอคุณ</b>" : ""} <button class="btn btn-sm btn-y" onclick="openProject('${st.busyWith.id}')">ไปที่งานนั้น ›</button>`;
-  if (st.state === "queued") return "รอ AI ผู้ช่วยรับงาน";
-  if (st.state === "replaced") return "งานนี้ถูกแทนด้วยงานใหม่แล้ว";
-  if (st.state === "done") return "<b>เสร็จแล้ว</b> · ดูไฟล์ได้ที่แท็บไฟล์";
-  if (st.state === "error") return "<b>มีปัญหา</b> · " + (st.message || "");
-  if (st.gate) return `<b>รอคุณตรวจ</b> · ${st.gate.title}`;
+function activity(st) {
+  // what Claude is doing right now, shown as Claude's latest bubble in the chat
+  const online = st.sessionAlive ? '<span class="sess on">● AI ออนไลน์</span>' : "";
   const t = curTask(st);
-  return t ? `กำลังทำ <b>${t.label}</b>${t.detail ? " · " + t.detail : ""}` : (st.message || "");
+  const w = st.waitingInWindow;  // the project's Claude window waits for a click only the user can give
+  if (w && w.kind === "question") return { spin: false, alert: true, html: `🙋 AI ถามคำถามคุณอยู่ในหน้าต่าง <b>MV Studio · ${esc(st.title || "")}</b> · ไปตอบที่หน้าต่างนั้นแล้วงานจะเดินต่อ` };
+  if (w) return { spin: false, alert: true, html: `🔐 หน้าต่าง AI ของงานนี้<b>รอให้คุณกดอนุญาต</b> (${Math.round(w.since)} วิแล้ว)<br>ไปที่หน้าต่าง <b>MV Studio · ${esc(st.title || "")}</b> แล้วกด <b>Yes</b> · เรื่องที่ขอ: ${esc(w.what || "")}` };
+  if (st.state === "queued") {
+    if (st.sessionAlive) return { spin: true, html: "AI รับงานแล้ว กำลังเริ่ม" };
+    if (st.listenerAlive) return { spin: true, html: "AI ที่เปิดไว้กำลังรับงานนี้ · รอสักครู่" };
+    return { spin: false, alert: true, html: `ยังไม่มี AI รอรับงาน · ไปที่หน้าต่าง AI ของคุณ (<b>Claude · GPT/Codex · Gemini · Grok</b>) แล้วพิมพ์ <code>mv-studio</code> มันจะรับงานนี้ทันที <button class="btn btn-sm" onclick="copyCmd('mv-studio')">คัดลอกคำสั่ง</button>` };
+  }
+  if (st.stale) return { spin: false, alert: true, html: `⏸ งานนี้ค้างอยู่ ไม่มี AI ทำต่อ · จะทำต่อ พิมพ์ในหน้าต่าง AI ว่า <code>mv-studio job ${esc(st.id || jobId)}</code> <button class="btn btn-sm" onclick="copyCmd('mv-studio job ${esc(st.id || jobId)}')">คัดลอกคำสั่ง</button> · ไม่เอาแล้วย้ายไปถังขยะได้ที่หน้าแรก` };
+  const making = (st.clips || []).filter((c) => c.state === "run").length;
+  if (st.state === "running" && st.flowStep?.state === "failed")
+    return { spin: false, alert: true, html: "ขั้นตอนอัตโนมัติหยุดลง · ตรวจงานเดิมในหน้าต่าง AI ก่อนทำต่อ" };
+  if (st.state === "running" && making) return { spin: true, html: `กำลังสร้างวิดีโอ <b>${making} คลิป</b> ที่ KIE · ปกติคลิปละ 10–15 นาที (คิวแน่นอาจนานกว่า) · คลิปที่เสร็จจะเป็นสีเขียวในไทม์ไลน์${online}` };
+  if (st.state === "running") return { spin: true, html: `กำลังทำ <b>${esc(t ? thaiSections(t.label) : "งาน")}</b>${esc(t && t.detail ? " · " + thaiSections(t.detail) : st.message && !t ? " · " + st.message : "")}${online}` };
+  if (st.gate) return null;  // the approval box under the chat already says what to do
+  if (st.state === "error") return { spin: false, html: `⚠️ มีปัญหา · ${esc(st.message || "")}${online}` };
+  const latest = (st.chat || []).at(-1);
+  const askedAfterDone = st.state === "done" && latest?.from === "user" && latest.at > st.updated;
+  if (!st.sessionAlive && (askedAfterDone || (st.state !== "done" && st.state !== "replaced"))) return { spin: false, alert: askedAfterDone, html: `หน้าต่าง AI ของงานนี้ปิดอยู่ · ข้อความที่พิมพ์ไว้จะรอ จนกว่าจะเปิด AI ของคุณ (Claude · GPT/Codex · Gemini · Grok) แล้วพิมพ์ <code>/mv-studio job ${esc(st.id || jobId)}</code> <button class="btn btn-sm" onclick="openSession(true)">คัดลอกคำสั่ง</button>` };
+  return null;
 }
-function renderChat(st) {
-  const msgs = st.chat || [];
-  const box = $("#msgs");
-  const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
-  const hhmm = (t) => (t || "").slice(11, 16);
-  const esc = (t) => String(t).replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
-  const last = msgs[msgs.length - 1];
-  const waiting = st.state !== "done" && last && last.from === "user" && !/^✓/.test(last.text) && !/^เลือก /.test(last.text);
-  const doing = nowText(st);
-  $("#nowDoing").className = "now " + (st.state === "waiting" ? "wait" : st.state === "done" ? "done" : "");
-  const busy = st.state === "running" || st.state === "queued";
-  $("#nowDoing").innerHTML = doing ? `${busy ? '<span class="spin"></span>' : "<i></i>"}<span>${doing}</span>` : "";
-  box.innerHTML = `<div class="msg claude">สวัสดีครับ 👋 มีอะไรอยากปรับ อยากถาม พิมพ์บอกได้เลยนะ</div>` +
-    msgs.map((m) => `<div class="msg ${m.from}">${(m.files || []).length ? `<div class="mf">${m.files.map((f) => /\.(png|jpe?g|webp|gif)$/i.test(f.url) ? `<img src="${f.url}" data-zoom="${f.url}" alt="">` : `<a href="${f.url}" target="_blank">📄 ${esc(f.name || "ไฟล์")}</a>`).join("")}</div>` : ""}${m.from === "claude" ? `<div class="md">${md(m.text)}</div>` : esc(m.text)}<time>${hhmm(m.at)}</time></div>`).join("") +
-    (waiting ? `<div class="msg claude typing"><span class="spin"></span> รับแล้ว 👍 ${st.state === "waiting" ? "กำลังดูให้อยู่นะ" : "ตอนนี้กำลัง" + (curTask(st) ? ` <b>${curTask(st).label}</b>` : "ทำงาน") + "อยู่"} เดี๋ยวตอบนะ<span class="dots"></span></div>` : "");
-  if (atBottom || waiting) box.scrollTop = box.scrollHeight;
-  box.querySelectorAll("[data-zoom]").forEach((im) => im.onclick = () => zoom(im.dataset.zoom));
-  const claudeCount = msgs.filter((m) => m.from === "claude").length;
-  const chatOpen = $("#paneChat").style.display !== "none";
-  if (claudeCount > seenClaude && !chatOpen) $("#chatDot").classList.add("on");
-  if (chatOpen) seenClaude = claudeCount;
+let chatJob = null;
+const BASE_TITLE = document.title;
+function renderChat(st) {  // right panel status card (the app has no chat)
+  document.title = st.waitingInWindow ? "🔐 รอกดอนุญาต · " + BASE_TITLE : BASE_TITLE;  // visible from another tab
+  const act = activity(st), card = $("#statusCard");
+  let kind = "", icon = '<i class="st-ic"></i>', html;
+  if (act) {
+    html = act.html;
+    if (act.spin) icon = '<span class="spin"></span>';
+    if (act.alert) kind = "alert";
+  } else if (st.gate && st.gate.answered) {
+    kind = "done"; html = `✓ บันทึกคำตอบ <b>${esc(thaiSections(st.gate.title))}</b> แล้ว`;
+  } else if (st.gate) {
+    kind = "wait"; html = `⏸ รอคุณตรวจ <b>${esc(thaiSections(st.gate.title))}</b>`;
+  } else if (st.state === "done") {
+    kind = "done"; html = "<b>เสร็จแล้ว</b> · ดูผลงานด้านซ้าย หรือแท็บไฟล์";
+  } else {
+    html = esc(st.message || "");
+  }
+  card.className = "side-status " + kind;
+  card.innerHTML = `<div class="st-row">${icon}<div class="st-tx">${html}</div></div>
+    <div class="st-hint">💬 คุยหรือสั่งแก้ในหน้าต่าง AI ของคุณ · ที่นี่แสดงความคืบหน้า ผลงาน และปุ่มตกลง</div>`;
+  chatJob = jobId;
 }
 let attach = [];
 function renderAtt() {
-  $("#attList").innerHTML = attach.map((a, i) => `<div class="att-chip ${a.url ? "" : "up"}">${a.preview ? `<img src="${a.preview}" alt="">` : "📄"}<span>${a.name}</span><button onclick="attach.splice(${i},1);renderAtt()" title="เอาออก">✕</button></div>`).join("");
+  $("#attList").innerHTML = attach.map((a, i) => `<div class="att-chip ${a.url ? "" : "up"}">${a.preview ? `<img src="${esc(a.preview)}" alt="">` : "📄"}<span>${esc(a.name)}</span><button onclick="attach.splice(${i},1);renderAtt()" title="เอาออก">✕</button></div>`).join("");
 }
 async function addFiles(files) {
+  if (!jobId) { toast("เริ่มสร้าง MV ก่อน แล้วค่อยแนบไฟล์นะ"); return; }
   for (const f of files) {
     const a = { name: f.name || "รูปที่วาง.png", preview: f.type.startsWith("image") ? URL.createObjectURL(f) : "" };
     attach.push(a); renderAtt();
@@ -1119,10 +1487,10 @@ async function sendChat() {
   if (!text && !files.length) return;
   if (!jobId) { toast("เริ่มสร้าง MV ก่อน แล้วค่อยแชทนะ"); return; }
   inp.value = "";
-  const gate = (JSON.parse(lastJson || "{}").gate || {}).key || null;
-  attach = []; renderAtt();
+  const gate = (lastSt.gate || {}).key || null;
+  const sent = attach; attach = []; renderAtt();
   try { await post(`/api/jobs/${jobId}/command`, { gate, action: "chat", note: text, files }); lastJson = ""; pollNow(); }
-  catch (e) { toast("ส่งไม่สำเร็จ: " + e.message); inp.value = text; }
+  catch (e) { toast("ส่งไม่สำเร็จ: " + e.message, 4000); inp.value = text; attach = sent.concat(attach); renderAtt(); }
 }
 function wireFiles() {
   document.querySelectorAll("#files [data-play]").forEach((el) => {
@@ -1131,7 +1499,8 @@ function wireFiles() {
       if (isVid(u)) { zoom(u); return; }
       const a = el.closest(".file-row").querySelector("audio");
       document.querySelectorAll("#files audio").forEach((x) => { if (x !== a) { x.pause(); x.style.display = "none"; } });
-      a.style.display = ""; a.paused ? a.play() : a.pause();
+      a.style.display = "";
+      if (a.paused) a.play().catch(() => toast("เล่นไฟล์นี้ไม่ได้ ลองกด ⬇ ดาวน์โหลดแทน", 3500)); else a.pause();
     };
   });
   document.querySelectorAll("#files [data-zoom]").forEach((el) => { if (el.dataset.zoom) el.onclick = () => zoom(el.dataset.zoom); });
@@ -1155,26 +1524,29 @@ const CLIP_ST = { todo: "ยังไม่เจน", run: "กำลังเ�
 function renderTimeline(st) {
   const clips = st.clips || [], tl = $("#timeline");
   tl.classList.toggle("on", clips.length > 0);
-  const key = JSON.stringify([clips, selClip]);
+  const W = tl.clientWidth || 800;
+  const key = JSON.stringify([clips, selClip, !!st.gate, Math.round(W / 40)]);
   if (!clips.length || key === lastTl) return;
   lastTl = key;
+  const len = (c) => Math.max(0, (+c.end || 0) - (+c.start || 0));
   const secs = [];
-  clips.forEach((c) => { const s = secs[secs.length - 1]; if (s && s.name === c.section) s.dur += c.end - c.start; else secs.push({ name: c.section, dur: c.end - c.start }); });
+  clips.forEach((c) => { const s = secs[secs.length - 1]; if (s && s.name === c.section) s.dur += len(c); else secs.push({ name: c.section, dur: len(c) }); });
+  const total = secs.reduce((a, s) => a + s.dur, 0) || 1;
   const done = clips.filter((c) => c.state === "done").length;
   const c = clips.find((x) => x.id === selClip);
-  tl.innerHTML = `<div class="tl-sec">${secs.map((s) => `<span style="flex-grow:${s.dur}">${s.name}</span>`).join("")}</div>
-    <div class="tl-row">${clips.map((x) => `<button class="tl-c ${x.state} ${x.id === selClip ? "sel" : ""}" style="flex-grow:${x.end - x.start}" data-c="${x.id}" title="${x.id} · ${mmss(x.start)} · ${CLIP_ST[x.state] || x.state}${x.line ? " · " + x.line.replace(/"/g, "'") : ""}"></button>`).join("")}</div>
-    <div class="tl-info">${c ? `<b>${c.id}</b><span>${mmss(c.start)}–${mmss(c.end)} · ${CLIP_ST[c.state] || c.state}${c.version > 1 ? " · ครั้งที่ " + c.version : ""}</span><span class="ln">${c.line ? "“" + c.line + "”" : "ดนตรี"}</span>
-      <button class="btn btn-sm" onclick="redoClip('${c.id}')">↻ ทำคลิปนี้ใหม่</button><button class="btn btn-sm" onclick="selClip=null;lastPv='';renderJob(JSON.parse(lastJson))">✕</button>`
+  const fits = (label, dur) => (dur / total) * W >= label.length * 7 + 8;  // narrow segment: show nothing (tooltip has the name)
+  tl.innerHTML = `<div class="tl-sec">${secs.map((s) => { const nm = secName(s.name); return `<span style="flex-grow:${s.dur}" title="${esc(nm)}">${fits(nm, s.dur) ? esc(nm) : ""}</span>`; }).join("")}</div>
+    <div class="tl-row">${clips.map((x) => `<button class="tl-c ${esc(x.state)} ${x.id === selClip ? "sel" : ""}" style="flex-grow:${len(x)}" data-c="${esc(x.id)}" title="${esc(`${x.id} · ${secName(x.section)} · ${mmss(x.start || 0)} · ${CLIP_ST[x.state] || x.state}${x.line ? " · " + x.line : ""}`)}"></button>`).join("")}</div>
+    <div class="tl-info">${c ? `<b>${esc(c.id)}</b><span>${esc(secName(c.section))} · ${mmss(c.start || 0)}–${mmss(c.end || 0)} · ${esc(CLIP_ST[c.state] || c.state)}${c.version > 1 ? " · ครั้งที่ " + esc(c.version) : ""}</span><span class="ln" title="${esc(c.line || "")}">${c.line ? "“" + esc(c.line) + "”" : "ดนตรี"}</span>
+      <button class="btn btn-sm" data-redo="${esc(c.id)}">✏️ สั่งแก้คลิปนี้</button><button class="btn btn-sm" data-unsel title="${st.gate ? "กลับไปที่จุดตรวจ" : "ปิด"}">${st.gate ? "⏸ กลับไปจุดตรวจ" : "✕"}</button>`
       : `<span>คลิป <b>${done}/${clips.length}</b> เสร็จ · กดที่คลิปเพื่อดู หรือสั่งทำใหม่เฉพาะคลิปนั้น</span>`}</div>`;
-  tl.querySelectorAll(".tl-c").forEach((b) => b.onclick = () => { selClip = b.dataset.c; lastPv = ""; renderJob(JSON.parse(lastJson)); });
+  const rerender = () => { lastPv = ""; try { renderJob(lastSt); } catch (e) { console.error("MV Studio render error", e); } };
+  tl.querySelectorAll(".tl-c").forEach((b) => b.onclick = () => { selClip = b.dataset.c; rerender(); });
+  const redo = tl.querySelector("[data-redo]"); if (redo) redo.onclick = () => redoClip(redo.dataset.redo);
+  const un = tl.querySelector("[data-unsel]"); if (un) un.onclick = () => { selClip = null; rerender(); };
 }
-async function redoClip(id) {
-  const note = $("#chatIn").value.trim();
-  if (!note) { toast("พิมพ์ในช่องแชทก่อนว่าคลิปนี้อยากแก้อะไร"); sidePane("chat"); $("#chatIn").focus(); return; }
-  $("#chatIn").value = "";
-  try { await post(`/api/jobs/${jobId}/command`, { gate: null, action: "redo_clip", clip: id, note }); lastJson = ""; pollNow(); toast(`↻ ส่งให้ทำคลิป ${id} ใหม่แล้ว`); }
-  catch (e) { toast("ส่งไม่สำเร็จ: " + e.message); }
+async function redoClip(id) {  // no chat in the app: copy a ready instruction for the AI window
+  copyCmd(`แก้คลิป ${id}: `);
 }
 function renderGateBar(st) {
   const bar = $("#gateBar"), g = st.gate;
@@ -1182,76 +1554,181 @@ function renderGateBar(st) {
     const main = (st.outputs || []).find((o) => o.main);
     bar.classList.add("on");
     bar.innerHTML = `<b>🎉 MV เสร็จแล้ว</b><span>ไฟล์ทั้งหมดอยู่ในโฟลเดอร์งานนี้</span>
-      <div class="row"><button class="btn btn-y" onclick="openFolder()">📁 เปิดโฟลเดอร์</button>${main ? `<button class="btn" onclick="zoom('${main.url}')">▶ ดู MV</button>` : ""}</div>`;
+      <div class="row"><button class="btn btn-y" onclick="openFolder()">📁 เปิดโฟลเดอร์</button>${main ? `<button class="btn" data-zoom="${esc(main.url)}">▶ ดู MV</button>` : ""}</div>`;
+    const z = bar.querySelector("[data-zoom]"); if (z) z.onclick = () => zoom(z.dataset.zoom);
     lastGateKey = null; return;
   }
   if (!g) { bar.classList.remove("on"); bar.innerHTML = ""; lastGateKey = null; return; }
   bar.classList.add("on");
-  bar.innerHTML = `<b>⏸ ${g.title}</b><span>${g.question || ""}${g.pick ? " · กด ✓ เลือกอันนี้ ที่ภาพ/เพลงด้านซ้าย" : ""}</span>
-    <div class="row">${g.pick ? "" : `<button class="btn btn-y" onclick="sendCmd('approve')">✓ ผ่าน ไปต่อ</button>`}
-      <button class="btn" onclick="sendCmd('redo')">${g.pick ? "＋ ทำเพิ่มอีก" : "↻ ทำใหม่"}</button></div>
-    <span>อยากแก้อะไร พิมพ์ในช่องแชทด้านล่างก่อน แล้วกด ${g.pick ? "＋ ทำเพิ่มอีก" : "↻ ทำใหม่"}</span>`;
-  if (g.key !== lastGateKey) sidePane("chat");  // jump to the chat once when a new gate opens
-  lastGateKey = g.key;
+  const sending = pendingApproval && pendingApproval.id === jobId && pendingApproval.key === (g.token || g.key);
+  document.querySelectorAll("#preview button.pick").forEach(b => b.disabled = !!sending);
+  if (g.answered || sending) {
+    const reconnect = g.answered && st.listening === false && (!g.auto || !st.sessionAlive);
+    const title = g.answered ? "✓ " + (g.answered.note || "ยืนยันแล้ว") : "กำลังส่งคำยืนยัน…";
+    const detail = !g.answered ? "กำลังบันทึก" : reconnect ? "บันทึกแล้ว · รอ AI รับงาน ถ้าปิดหน้าต่าง AI ไปแล้ว ให้คัดลอกคำสั่งไปวางเพื่อทำต่อ" : "บันทึกแล้ว · รอเริ่มขั้นถัดไป";
+    bar.innerHTML = `<b>${esc(title)}</b><span class="sent">${reconnect ? "" : '<span class="spin"></span>'}${detail}</span>
+      ${reconnect ? '<button class="btn btn-sm">คัดลอกคำสั่งทำต่อ</button>' : ""}`;
+    if (reconnect) bar.querySelector("button").onclick = () => copyCmd("mv-studio job " + jobId);
+    lastGateKey = g.token || g.key; return;
+  }
+  bar.innerHTML = `<b>⏸ ${esc(thaiSections(g.title))}</b><span>${esc(g.question || "")}${g.pick ? " · กด ✓ เลือกอันนี้ ที่ภาพ/เพลงด้านซ้าย" : ""}</span>
+    <div class="row">${g.pick ? "" : `<button class="btn btn-y" onclick="approveGate()">✓ ตกลง ไปต่อ</button>`}</div>
+    <span>อยากแก้อะไร พิมพ์บอกในหน้าต่าง AI ของคุณ${g.pick ? " · อยากได้เพิ่มก็บอกในหน้าต่าง AI" : ""}</span>`;
+  lastGateKey = g.token || g.key;
 }
 let lastGateKey = null;
 function sidePane(t) {
+  if (t !== "files") t = "steps";
   document.querySelectorAll("#sideTabs button").forEach((b) => b.classList.toggle("on", b.dataset.t === t));
-  $("#paneChat").style.display = t === "chat" ? "" : "none";
   $("#paneSteps").style.display = t === "steps" ? "" : "none";
   $("#paneFiles").style.display = t === "files" ? "" : "none";
-  if (t === "chat") { $("#chatDot").classList.remove("on"); const b = $("#msgs"); b.scrollTop = b.scrollHeight; }
 }
 
-async function pickItem(k) {
-  const g = JSON.parse(lastJson || "{}").gate || {};
-  const it = (g.items || [])[k] || {};
+let pendingApproval = null;
+function pickItem(k) { return approveGate(k + 1); }
+async function approveGate(pick) {
+  const id = jobId, g = lastSt.gate;
+  if (!id || !g || g.answered || (!!g.pick !== (pick !== undefined))) return;
+  const key = g.token || g.key;
+  if (pendingApproval?.id === id && pendingApproval.key === key) return;
+  const pending = pendingApproval = { id, key };
+  renderGateBar(lastSt);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
   try {
-    await post(`/api/jobs/${jobId}/command`, { gate: g.key, action: "approve", pick: k + 1, note: "เลือก " + (it.label || "อันที่ " + (k + 1)) });
-    lastJson = ""; pollNow(); toast("✓ เลือกแล้ว AI ทำต่อ");
-  } catch (e) { toast("ส่งไม่สำเร็จ: " + e.message); }
+    const result = await api(`/api/jobs/${id}/command`, {
+      method: "POST", signal: controller.signal,
+      body: JSON.stringify({ gate: g.key, token: g.token, action: "approve", pick })
+    });
+    if (!result.ok) throw Error("ยังไม่ได้รับการยืนยัน");
+    if (jobId !== id || pendingApproval !== pending) return;
+    if (!result.auto && !result.duplicate) wakeSession();
+    toast(result.duplicate ? "รับคำยืนยันนี้แล้ว" : "✓ บันทึกคำยืนยันแล้ว");
+    if (lastSt.gate && (lastSt.gate.token || lastSt.gate.key) === key && !lastSt.gate.answered) {
+      lastSt.gate.answered = { pick, note: pick ? "เลือก " + (g.items[pick - 1].label || "อันที่ " + pick) : "" };
+      renderJob(lastSt);
+    }
+  } catch (e) {
+    if (jobId === id && pendingApproval === pending)
+      toast(e.name === "AbortError" ? "ยังไม่ได้รับผล · กำลังตรวจสถานะอีกครั้ง" : "ส่งไม่สำเร็จ · " + e.message, 4000);
+  } finally {
+    clearTimeout(timer);
+    if (pendingApproval === pending) {
+      pendingApproval = null;
+      if (jobId === id) { lastJson = ""; renderGateBar(lastSt); pollNow(); }
+    }
+  }
 }
 async function openFolder() {
   if (!jobId) return;
   try { await post(`/api/jobs/${jobId}/open`, {}); toast("📁 เปิดโฟลเดอร์แล้ว"); }
   catch (e) { toast("เปิดไม่ได้: " + e.message); }
 }
-async function sendCmd(action) {
-  if (!jobId) return;
-  const gate = (JSON.parse(lastJson || "{}").gate || {}).key || null;
-  const note = $("#chatIn").value.trim();
-  if (action === "redo" && !note) { toast("พิมพ์ในช่องแชทก่อนว่าอยากแก้อะไร"); $("#chatIn").focus(); return; }
-  if (action === "redo") $("#chatIn").value = "";
-  try { await post(`/api/jobs/${jobId}/command`, { gate, action, note }); lastJson = ""; pollNow(); toast(action === "approve" ? "✓ ส่งแล้ว AI ทำต่อ" : action === "redo" ? "↻ ส่งให้ AI ทำใหม่แล้ว" : "ส่งคำสั่งแล้ว"); }
-  catch (e) { toast("ส่งไม่สำเร็จ: " + e.message); }
-}
 async function zoom(u) {
   if (isTxt(u)) {
-    const t = await fetch(u).then((r) => r.text()).catch(() => "เปิดไฟล์ไม่ได้");
-    const m = $("#zoomModal"); m.querySelector(".zoom").innerHTML = `<div class="gate-text" style="max-width:760px;max-height:84vh">${md(t)}</div>`; openModal("zoomModal"); return;
+    const t = await fetch(u).then((r) => (r.ok ? r.text() : "เปิดไฟล์ไม่ได้")).catch(() => "เปิดไฟล์ไม่ได้");
+    $("#zoomModal .zoom-in").innerHTML = `<div class="gate-text" style="max-width:760px;max-height:84vh">${md(t)}</div>`; openModal("zoomModal"); return;
   }
-  const m = $("#zoomModal"); m.querySelector(".zoom").innerHTML = isVid(u) ? `<video src="${u}" controls autoplay></video>` : `<img src="${u}" alt="">`; openModal("zoomModal");
+  $("#zoomModal .zoom-in").innerHTML = isVid(u) ? `<video src="${esc(u)}" controls autoplay playsinline></video>` : `<img src="${esc(u)}" alt="">`;
+  openModal("zoomModal");
+  const v = $("#zoomModal video"); if (v) v.play().catch(() => { /* autoplay blocked: controls are shown */ });
 }
 
 /* ---------- projects (from projects/ on disk) ---------- */
-const ST = { done: ["done", "✓ เสร็จแล้ว"], running: ["doing", "● กำลังทำ"], waiting: ["doing", "⏸ รอคุณตรวจ"], queued: ["draft", "รอเริ่ม"], error: ["draft", "⚠ ผิดพลาด"] };
+const ST = { replaced: ["paused", "พักไว้"], done: ["done", "✓ เสร็จแล้ว"], running: ["doing", "● กำลังทำ"], waiting: ["doing", "⏸ รอคุณตรวจ"], queued: ["draft", "รอเริ่ม"], error: ["err", "⚠ ผิดพลาด"] };
+const projState = (p) => (p.state === "error" && /^(ถูกแทน|พักไว้)/.test(String(p.message || "").trim()) ? "replaced" : p.state);
+const joinMeta = (...parts) => parts.map((x) => String(x ?? "").trim()).filter(Boolean).join(" · ");
+const when = (t) => String(t || "").replace("T", " ").slice(0, 16);
+let projList = [], selecting = false, selected = new Set();
+const isLocked = (p) => p.state === "running" || p.state === "waiting";  // server refuses only if a Claude window is live; warn here
 async function renderProjects() {
-  let list = [];
-  try { list = await api("/api/projects"); } catch (e) { /* server not running */ }
-  $("#projects").innerHTML = list.map((p) => {
-    const [cls, label] = ST[p.state] || ST.queued;
-    const thumb = p.preview && !isAud(p.preview) ? (isVid(p.preview) ? `<video src="${p.preview}#t=5" muted preload="metadata" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover"></video>` : `<img src="${p.preview}" alt="">`) : "🎬";
-    return `<div class="proj" onclick="openProject('${p.id}')">
+  try { projList = await api("/api/projects"); } catch (e) { projList = []; }
+  api("/api/trash").then((t) => $("#trashN").textContent = t.length || "").catch(() => {});
+  selected = new Set([...selected].filter((id) => projList.some((p) => p.id === id)));
+  $("#projects").classList.toggle("selecting", selecting);
+  $("#projects").innerHTML = projList.map((p) => {
+    const [cls, label] = p.stale ? ["paused", "⏸ ค้าง · ไม่มี AI ทำต่อ"] : (ST[projState(p)] || ST.queued);
+    const id = esc(p.id), pct = Math.max(0, Math.min(100, +p.progress || 0));
+    const thumb = p.preview && !isAud(p.preview) ? (isVid(p.preview) ? `<video src="${esc(String(p.preview).split("#")[0])}#t=5" muted preload="metadata" playsinline style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover"></video>` : `<img src="${esc(p.preview)}" alt="">`) : "🎬";
+    return `<div class="proj ${selected.has(p.id) ? "sel" : ""}" data-id="${id}">
+      <button class="proj-x" title="ย้ายไปถังขยะ" aria-label="ย้ายไปถังขยะ" data-trash="${id}">🗑</button><span class="proj-chk">${selected.has(p.id) ? "✓" : ""}</span>
       <div class="proj-thumb">${thumb}<span class="st ${cls}">${label}</span></div>
-      <div class="proj-body"><b>${p.title || "MV ใหม่"}</b><span class="m">${p.meta || ""}${p.updated ? " · " + p.updated.replace("T", " ").slice(0, 16) : ""}</span>
-        <div class="meta"><span>${p.message || ""}</span><span>${p.progress || 0}%</span></div><div class="bar"><b style="width:${p.progress || 0}%"></b></div>
-        <div class="proj-btns"><button class="btn btn-y" onclick="event.stopPropagation();openProject('${p.id}')">${p.state === "done" ? "▶ ดูผลงาน" : "เปิดดู ›"}</button></div>
+      <div class="proj-body"><b>${esc(p.title || "MV ใหม่")}</b><span class="m">${esc(joinMeta(p.meta, when(p.updated)))}</span>
+        <div class="meta"><span>${esc(p.message || "")}</span><span>${pct}%</span></div><div class="bar"><b style="width:${pct}%"></b></div>
+        <div class="proj-btns"><button class="btn btn-y" data-open="${id}">${p.state === "done" ? "▶ ดูผลงาน" : "เปิดดู ›"}</button></div>
       </div></div>`;
   }).join("") + `<div class="proj new" onclick="newProject()"><b>＋</b>สร้างเรื่องใหม่</div>`;
+  $("#projects").querySelectorAll(".proj[data-id]").forEach((el) => el.onclick = () => projClick(el.dataset.id));
+  $("#projects").querySelectorAll("[data-trash]").forEach((b) => b.onclick = (e) => { e.stopPropagation(); trashIds([b.dataset.trash]); });
+  $("#projects").querySelectorAll("[data-open]").forEach((b) => b.onclick = (e) => { e.stopPropagation(); openProject(b.dataset.open); });
+  renderSelBar();
+}
+function projClick(id) {
+  if (!selecting) return openProject(id);
+  selected.has(id) ? selected.delete(id) : selected.add(id);
+  const el = [...document.querySelectorAll(".proj[data-id]")].find((x) => x.dataset.id === id);
+  if (!el) return;
+  el.classList.toggle("sel", selected.has(id));
+  el.querySelector(".proj-chk").textContent = selected.has(id) ? "✓" : "";
+  renderSelBar();
+}
+function renderSelBar() {
+  $("#selBar").classList.toggle("on", selecting);
+  $("#selBtn").textContent = selecting ? "✓ เสร็จ" : "☑ เลือก";
+  $("#projHint").textContent = selecting ? "กดที่งานเพื่อเลือก กดอีกทีเพื่อเอาออก" : "กดที่งานเพื่อเปิดแก้ไขต่อ";
+  $("#selCount").textContent = `เลือก ${selected.size} งาน`;
+  $("#selTrash").disabled = !selected.size;
+}
+function toggleSelect(on = !selecting) { selecting = on; if (!on) selected.clear(); renderProjects(); }
+function selectAll() { const all = selected.size === projList.length; selected = new Set(all ? [] : projList.map((p) => p.id)); renderProjects(); }
+async function trashIds(ids) {
+  const busy = projList.filter((p) => ids.includes(p.id) && isLocked(p));
+  if (busy.length && !confirm(`${busy.map((p) => p.title || "MV ใหม่").join(", ")} ยังไม่เสร็จ\nย้ายไปถังขยะเลยไหม (กู้คืนได้)`)) return;
+  try {
+    const r = await post("/api/projects/trash", { ids });
+    r.moved.forEach((id) => selected.delete(id));
+    toast(r.skipped.length ? `ย้ายแล้ว ${r.moved.length} · ข้าม ${r.skipped.length}: ${r.skipped[0].reason}` : `🗑 ย้ายไปถังขยะแล้ว ${r.moved.length} งาน · กู้คืนได้ที่ถังขยะ`);
+    if (!selected.size) selecting = false;
+    renderProjects();
+  } catch (e) { toast("ลบไม่สำเร็จ: " + e.message); }
+}
+const trashSelected = () => trashIds([...selected]);
+async function openTrash() {
+  let list = [];
+  try { list = await api("/api/trash"); } catch (e) { /* server not running */ }
+  $("#trashAll").checked = false;
+  $("#trashList").innerHTML = list.length ? list.map((p) => `<label class="trash-row"><input type="checkbox" value="${esc(p.id)}"><div class="tx"><b>${esc(p.title || "MV ใหม่")}</b><span>${esc(joinMeta(p.meta, p.trashed ? "ลบเมื่อ " + when(p.trashed) : ""))}</span></div><span>${Math.round(+p.progress || 0)}%</span></label>`).join("")
+    : '<span class="hint" style="text-align:center;padding:24px">ถังขยะว่าง</span>';
+  openModal("trashModal");
+}
+const trashChecked = () => [...document.querySelectorAll("#trashList input:checked")].map((i) => i.value);
+function trashCheckAll(on) { document.querySelectorAll("#trashList input").forEach((i) => i.checked = on); }
+async function restoreSelected() {
+  const ids = trashChecked();
+  if (!ids.length) return toast("เลือกงานที่จะกู้คืนก่อน");
+  const r = await post("/api/trash/restore", { ids }).catch((e) => toast("กู้คืนไม่สำเร็จ: " + e.message));
+  if (r) { toast(`↩ กู้คืนแล้ว ${r.moved.length} งาน`); openTrash(); renderProjects(); }
+}
+async function purgeSelected() {
+  const ids = trashChecked();
+  if (!ids.length) return toast("เลือกงานที่จะลบถาวรก่อน");
+  if (!confirm(`ลบถาวร ${ids.length} งาน?\nไฟล์ทั้งหมด (เพลง รูป วิดีโอ) จะหายและกู้คืนไม่ได้`)) return;
+  const r = await post("/api/trash/delete", { ids }).catch((e) => toast("ลบไม่สำเร็จ: " + e.message));
+  if (r) { toast(r.skipped.length ? `ลบแล้ว ${r.moved.length} · ข้าม ${r.skipped.length}: ${r.skipped[0].reason}` : `ลบถาวรแล้ว ${r.moved.length} งาน`); openTrash(); renderProjects(); }
 }
 function openProject(id) { watchJob(id); go(LAST); }
 function newProject() {
+  state.manualGenre = false;
+  $("#refGrade").checked = true;
+  $("#genreOther").style.display = "none";
+  state.manualLength = null;
+  state.secs = document.body.classList.contains("free") ? FREE_SECONDS : 180;
   state.cast = [{ ...blankWho(), sings: true }]; renderCast();
+  // a fresh story: forget the previous project's text and files
+  ["#jobTitle", "#songStory", "#songLyrics", "#refLink", "#songLink", "#sceneText", "#genreOther"].forEach((s) => { $(s).value = ""; });
+  resetMedia("song"); resetMedia("ref");
+  $("#refInfo").textContent = REF_HINT; $("#linkStatus").className = "status";
+  renderEstimate();
   document.querySelectorAll(".tab").forEach((t, k) => { if (k > 1 || state.credit === null) t.classList.remove("done"); });
   go(state.credit === null ? 1 : 2);
 }
@@ -1291,22 +1768,56 @@ $("#songMode").querySelectorAll("button").forEach((b) => b.addEventListener("cli
   state.songMode = b.dataset.v;
   $("#songNew").style.display = b.dataset.v === "new" ? "" : "none";
   $("#songHave").style.display = b.dataset.v === "have" ? "" : "none";
+  renderEstimate();
 }));
 $("#lenSeg").querySelectorAll("button").forEach((b) => b.addEventListener("click", () => {
+  state.manualLength = b.dataset.s;
+  if (state.manualLength === "reference") { state.secs = 180; renderEstimate(); return; }
   const custom = b.dataset.s === "custom";
   $("#lenCustom").style.display = custom ? "" : "none";
-  if (custom) $("#lenCustom").focus(); else state.secs = +b.dataset.s;
+  if (custom) {
+    const field = $("#lenCustom");
+    if (!field.value) field.value = state.secs;
+    state.secs = +field.value;
+    field.focus();
+  } else state.secs = +b.dataset.s;
+  renderEstimate();
 }));
-$("#lenCustom").oninput = (e) => { const v = +e.target.value; if (v >= 30) state.secs = v; };
+const LEN_MIN = 30, LEN_MAX = 480;
+$("#lenCustom").oninput = (e) => { const v = Math.round(+e.target.value); if (v >= LEN_MIN && v <= LEN_MAX) { state.secs = v; renderEstimate(); } };
+$("#lenCustom").onchange = (e) => {
+  const v = +e.target.value;
+  if (!Number.isInteger(v) || v < LEN_MIN || v > LEN_MAX) { e.target.value = ""; toast("กรอกความยาว 30–480 วินาที"); }
+};
 document.querySelectorAll(".toggle[data-key]").forEach((t) => t.onclick = () => t.classList.toggle("on"));
 $("#cap").oninput = renderEstimate;
+$("#refGrade").onchange = renderEstimate;
 
-const priceTxt = (m) => m.price ? `${m.price} เครดิต / ${m.unit}` : m.perSec ? `${m.perSec["480P"]}–${m.perSec["1080P"]} เครดิต / วินาที` : "ราคาจาก KIE";
 optCards($("#mMusic"), MODELS.music, "music");
 optCards($("#mImage"), MODELS.image, "image");
+$("#vmodeSeg").querySelectorAll("button").forEach((b) => b.addEventListener("click", () => setTimeout(() => { renderVmode(); renderEstimate(); }, 0)));
+renderVmode();
+const AGENT_NAMES = { "nano-banana": "Antigravity / Gemini", "gpt-image": "Codex" };
+async function refreshAgentImage() {
+  let info = {};
+  try { info = await api("/api/agent"); } catch (e) { /* server restarting */ }
+  document.querySelectorAll("#mImage [data-agent]").forEach((b) => {
+    const ok = info.imageTool === b.dataset.agent;
+    b.classList.toggle("agent-off", !ok);
+    b.title = ok ? "" : `ใช้ได้เมื่อเปิด ${AGENT_NAMES[b.dataset.agent]} แล้วสั่ง mv-studio ให้รอรับงานอยู่`;
+    // Keep the selected agent even if it disconnects. Switching to paid KIE requires an explicit choice.
+  });
+}
+refreshAgentImage();
+setInterval(refreshAgentImage, AGENT_POLL_MS);
 optCards($("#mVideo"), MODELS.video, "video");
 MODELS.video.forEach((m) => {
   const card = $(`#mVideo .opt[data-v="${m.v}"] .tx`);
+  if (!m.perSec) {
+    card.parentElement.disabled = true;
+    card.parentElement.classList.add("agent-off");
+    return;
+  }
   const seg = document.createElement("div");
   seg.className = "seg res-seg";
   seg.innerHTML = m.res.map((r) => `<button class="${state.vres[m.v] === r ? "on" : ""}">${r}</button>`).join("");
@@ -1347,10 +1858,17 @@ renderCast();
 
 /* ---------- edition: ตัวฟรี locks [data-pro] options; ตัวเต็ม (pro/PRO.md present) shows everything ---------- */
 let EDITION = { pro: true, buyUrl: "" };
+const FREE_SECONDS = 60;
 const FREE_PICKS = [["#cuts", "cut", "slow"], ["#grades", "grade", "none"]];
 function openBuy() { if (EDITION.buyUrl) window.open(EDITION.buyUrl, "_blank", "noopener"); }
 function lockProOptions() {
   document.body.classList.add("free");
+  $("#vmodeSeg").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.v === "clips"));  // multi-shot parts = full edition
+  renderVmode();
+  state.secs = FREE_SECONDS;  // free edition: 1-minute songs only
+  state.manualLength = null;
+  $("#lenSeg").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.s === String(FREE_SECONDS)));
+  if ($("#lenCustom")) $("#lenCustom").style.display = "none";
   FREE_PICKS.forEach(([sel, key, v]) => {
     state[key] = v;
     $(sel).querySelectorAll(".opt").forEach((x) => x.classList.toggle("on", x.dataset.v === v));
@@ -1368,13 +1886,17 @@ fetch("/api/edition").then((r) => r.json()).then((ed) => { EDITION = ed; if (!ed
 
 /* ---------- Triple School account: login gate, edition, unlocking the full edition after buying ---------- */
 let ACCOUNT = null;
-const escTxt = (t) => String(t || "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 async function loadAccount() {
   try { ACCOUNT = await api("/api/account"); } catch { return; }
   const a = ACCOUNT;
+  if (fb.email !== a.email) {
+    fb.email = a.email;
+    fbReset();
+    fbLoad();
+  }
   $("#regLink").href = a.registerUrl;
   $("#acctPill").style.display = a.loggedIn ? "" : "none";
-  $("#acctPill").innerHTML = `👤 <b>${escTxt(a.email)}</b> · ${a.pro ? "ตัวเต็ม" : "ตัวฟรี"}`;
+  $("#acctPill").innerHTML = `👤 <b>${esc(a.email)}</b> · ${a.pro ? "ตัวเต็ม" : "ตัวฟรี"}`;
   $("#recheckPill").textContent = a.busy || "↻ ซื้อแล้ว? ตรวจสิทธิ์";
   if (!a.loggedIn) { openModal("loginModal"); $("#loginEmail").focus(); return; }
   if (a.busy) { setTimeout(loadAccount, 2000); return; }
@@ -1435,15 +1957,22 @@ $("#paneChat").addEventListener("dragover", (e) => e.preventDefault());
 $("#paneChat").addEventListener("drop", (e) => { e.preventDefault(); addFiles([...e.dataTransfer.files]); });
 $("#chatIn").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) sendChat(); });
 let pickMode = "ref";
-function usePicked(mode, path, name, isVideo) {
+function usePicked(mode, path, name, isVideo, url) {
+  resetMedia(mode);
+  $(mode === "ref" ? "#refLink" : "#songLink").value = "";
   if (mode === "ref") {
     state.refFile = path;
-    $("#refInfo").innerHTML = `✓ ไฟล์อ้างอิง <b>${name}</b> · ${isVideo ? "จะแกะสไตล์ MV ทีละช็อต + วัดจังหวะ" : "ใช้วัดจังหวะและคีย์"}`;
+    state.refVideo = isVideo;
+    $("#refInfo").innerHTML = `✓ ไฟล์อ้างอิง <b>${esc(name)}</b> · ${isVideo ? "แกะ MV ทุกช็อตและวัดจังหวะ" : "วัดความยาว จังหวะ และคีย์"}`;
+    if (url) readDuration(url, "ref");
+    renderEstimate();
   } else {
-    state.songFile = path; state.songLink = null;
+    state.songFile = path; state.songLink = null; state.haveSecs = null;
     status("#linkStatus", "ok", "✓ ใช้ไฟล์ " + name);
+    if (url) readDuration(url);
+    renderEstimate();
   }
-  closeModal("pickModal");
+  if (pickMode === mode) closeModal("pickModal");
 }
 async function openPicker(mode) {
   pickMode = mode;
@@ -1453,52 +1982,401 @@ async function openPicker(mode) {
   openModal("pickModal");
   let list = [];
   try { list = await api("/api/recent-media"); } catch (e) { /* server offline */ }
+  if (mode !== pickMode) return;
   if (mode === "song") list = list.filter((f) => !f.video);
   const cur = mode === "ref" ? state.refFile : state.songFile;
-  $("#pickList").innerHTML = list.map((f, i) => `<button class="pick-item ${cur === f.path ? "on" : ""}" data-i="${i}">${f.video ? "🎬" : "🎵"}<b title="${f.name}">${f.name}</b><span class="hint">${f.mb} MB · ${f.when}</span></button>`).join("");
+  $("#pickList").innerHTML = list.map((f, i) => `<button class="pick-item ${cur === f.path ? "on" : ""}" data-i="${i}">${f.video ? "🎬" : "🎵"}<b title="${esc(f.name)}">${esc(f.name)}</b><span class="hint">${esc(f.mb)} MB · ${esc(f.when)}</span></button>`).join("");
   $("#pickList").querySelectorAll(".pick-item").forEach((b) => b.onclick = () => { const f = list[+b.dataset.i]; usePicked(mode, f.path, f.name, f.video); });
 }
-$("#pickFile").onchange = async (e) => {
-  const f = e.target.files[0]; if (!f) return;
-  toast("กำลังอัปโหลด " + f.name + "...");
-  try { const r = await upload(f); usePicked(pickMode, r.path, f.name, f.type.startsWith("video")); }
-  catch (err) { toast(err.message); }
-  e.target.value = "";
-};
+async function uploadMedia(mode, f) {
+  if (!f) return;
+  if (!f.size) { toast("ไฟล์ว่าง กรุณาเลือกใหม่"); return; }
+  if (mode === "song" && f.type && !f.type.startsWith("audio") && !/\.(mp3|wav|m4a|ogg|flac|aac)$/i.test(f.name)) {
+    status("#linkStatus", "err", "ไฟล์นี้ไม่ใช่ไฟล์เพลง · ใช้ mp3 / wav / m4a"); return;
+  }
+  resetMedia(mode);
+  $(mode === "ref" ? "#refLink" : "#songLink").value = "";
+  const seq = mediaSeq[mode];
+  mediaBusy[mode] = true;
+  const report = (msg, kind) => {
+    if (mode === "ref") $("#refInfo").textContent = msg;
+    else status("#linkStatus", kind, msg);
+  };
+  report("กำลังอัปโหลด " + f.name + "...", "ok");
+  try {
+    const r = await upload(f);
+    if (seq === mediaSeq[mode]) usePicked(mode, r.path, f.name, f.type.startsWith("video") || /\.(mp4|webm|mov)$/i.test(f.name), r.url || URL.createObjectURL(f));
+  } catch (err) {
+    if (seq === mediaSeq[mode]) { report("⚠ " + err.message, "err"); toast(err.message); }
+  } finally {
+    if (seq === mediaSeq[mode]) mediaBusy[mode] = false;
+  }
+}
+$("#pickFile").onchange = (e) => { uploadMedia(pickMode, e.target.files[0]); e.target.value = ""; };
 let refTimer;
+const REF_HINT = "วัดความยาวจากต้นฉบับ · แต่งทำนองและเนื้อใหม่";
 $("#refLink").oninput = () => {
-  clearTimeout(refTimer); state.refTitle = "";
+  resetMedia("ref");
+  renderEstimate();
   const v = $("#refLink").value.trim();
-  if (!/^https?:\/\//.test(v)) { $("#refInfo").textContent = "ระบบอ่านชื่อเพลงจากลิงก์ แล้วแต่งเพลงใหม่แนวเดียวกัน · ทำนองและเนื้อเป็นของใหม่"; return; }
+  if (!/^https?:\/\//.test(v)) { $("#refInfo").textContent = REF_HINT; return; }
   $("#refInfo").textContent = "กำลังอ่านลิงก์...";
   refTimer = setTimeout(async () => {
+    const changed = () => $("#refLink").value.trim() !== v;  // typed again meanwhile: this answer is stale
     try {
       const r = await api("/api/ref?url=" + encodeURIComponent(v));
-      if (r.ok) { state.refTitle = `${r.title}${r.author ? " · " + r.author : ""}`; $("#refInfo").innerHTML = `✓ <b>${state.refTitle}</b> · ${/spotify/.test(v) ? "จะแต่งเพลงใหม่แนวเดียวกัน" : "จะโหลดมาแกะ MV ทีละช็อต แล้วทำเพลงกับ MV แนวเดียวกัน"}`; }
-      else $("#refInfo").textContent = "⚠ " + r.error;
-    } catch (e) { $("#refInfo").textContent = "⚠ อ่านลิงก์ไม่ได้"; }
+      if (changed()) return;
+      if (r.ok) { state.refTitle = `${r.title || ""}${r.author ? " · " + r.author : ""}`; $("#refInfo").innerHTML = `✓ <b>${esc(state.refTitle)}</b> · ${/spotify/i.test(v) ? "กรุณาเลือกความยาวเอง เพราะ Spotify ไม่มีไฟล์ให้วัด" : "จะวัดความยาวและแกะทุกช็อตจาก MV"}`; }
+      else $("#refInfo").textContent = "⚠ " + (r.error || "อ่านลิงก์ไม่ได้");
+    } catch (e) { if (!changed()) $("#refInfo").textContent = "⚠ อ่านลิงก์ไม่ได้"; }
   }, 500);
 };
-$("#refFile").onchange = async (e) => {
-  const f = e.target.files[0]; if (!f) return;
-  $("#refInfo").textContent = "กำลังอัปโหลด " + f.name + "...";
-  try { const r = await upload(f); state.refFile = r.path; $("#refInfo").innerHTML = `✓ ไฟล์อ้างอิง <b>${f.name}</b> · ${f.type.startsWith("video") ? "จะแกะสไตล์ MV ทีละช็อต + วัดจังหวะ" : "ใช้วัดจังหวะและคีย์"}`; }
-  catch (err) { $("#refInfo").textContent = "⚠ " + err.message; }
-};
-$("#songFile").onchange = async (e) => {
-  const f = e.target.files[0]; if (!f) return;
-  status("#linkStatus", "ok", "กำลังอัปโหลด " + f.name + "...");
-  try { const r = await upload(f); state.songFile = r.path; state.songLink = null; status("#linkStatus", "ok", "✓ อัปโหลด " + f.name + " แล้ว"); }
-  catch (err) { status("#linkStatus", "err", err.message); }
-};
+$("#refFile").onchange = (e) => { uploadMedia("ref", e.target.files[0]); e.target.value = ""; };
+function readDuration(src, mode = "song") {
+  const seq = mediaSeq[mode];
+  const a = new Audio();
+  a.preload = "metadata";
+  a.onloadedmetadata = () => {
+    if (seq === mediaSeq[mode] && isFinite(a.duration) && a.duration > 0) {
+      state[mode === "ref" ? "refSecs" : "haveSecs"] = Math.round(a.duration);
+      renderEstimate();
+    }
+    if (src.startsWith("blob:")) URL.revokeObjectURL(src);
+  };
+  a.onerror = () => { if (src.startsWith("blob:")) URL.revokeObjectURL(src); };
+  a.src = src;
+}
+function uploadSong(f) { return uploadMedia("song", f); }
+$("#songFile").onchange = (e) => { uploadSong(e.target.files[0]); e.target.value = ""; };
+// a file dropped anywhere else must never navigate away from the app
+window.addEventListener("dragover", (e) => e.preventDefault());
+window.addEventListener("drop", (e) => e.preventDefault());
+const songDrop = $("#songDrop");
+songDrop.addEventListener("dragover", (e) => { e.preventDefault(); songDrop.classList.add("over"); });
+songDrop.addEventListener("dragleave", () => songDrop.classList.remove("over"));
+songDrop.addEventListener("drop", (e) => { e.preventDefault(); songDrop.classList.remove("over"); const f = [...(e.dataTransfer?.files || [])][0]; if (f) uploadSong(f); });
 const _go = go;
-go = (i) => { _go(i); if (i === 0) renderProjects(); };
+go = (i) => {
+  _go(i);
+  if (cur !== LAST) stopPolling();
+  if (cur === 0) { renderProjects(); }  // leaving the results page: stop polling
+  else if (cur === LAST && jobId && !pollTimer) { lastJson = ""; startPolling(); }
+  if (cur === LAST && jobId) history.replaceState(null, "", "#job=" + jobId);
+  if (cur === 0 || (cur === LAST && jobId)) maybeReload();
+};
 const slides = document.querySelectorAll("#heroBg img"); let slide = 0;
 setInterval(() => { slides[slide].classList.remove("on"); slide = (slide + 1) % slides.length; slides[slide].classList.add("on"); }, 5000);
 
+// the server was updated (new start.py / UI) → reload so the page never runs stale code; stay on the same project
+// …but only where nothing typed would be lost: home, or the results page watching a job; else just tell the user
+let uiVersion = null, updatePending = false, updateToasted = false;
+const busyTyping = () => !!$("#chatIn").value.trim() || attach.length > 0;
+function maybeReload() {
+  if (!updatePending) return;
+  const safe = cur === 0 || (cur === LAST && jobId && !busyTyping());
+  if (safe) {
+    if (cur === LAST && jobId) history.replaceState(null, "", "#job=" + jobId);
+    location.reload();
+  } else if (!updateToasted) { updateToasted = true; toast("มีอัปเดต กดรีเฟรชเมื่อพร้อม", 6000); }
+}
+async function checkVersion() {
+  try {
+    const v = await api("/api/version"), version = `${v.version}.${v.ui}`;
+    if (v.release) $("#release").textContent = "v" + v.release;
+    if (uiVersion && version !== uiVersion) updatePending = true;
+    if (!updatePending) uiVersion = version;
+    maybeReload();
+  } catch (e) { /* server restarting */ }
+}
+checkVersion();
+setInterval(checkVersion, VERSION_POLL_MS);
 const jobHash = location.hash.match(/^#job=([\w-]+)$/);
 const start = parseInt(location.hash.replace("#s", ""), 10);
+setChatEnabled(false);
+window.scrollTo(0, 0);  // "#s8" would otherwise scroll to the section and hide the header
 if (jobHash) openProject(jobHash[1]); else go(start >= 1 && start <= LAST ? start : 0);
+</script>
+<!-- 💬 แจ้งปัญหา / เสนอความคิดเห็น — the ONLY chat in the app (job talk stays in the AI window). Answered by the
+     customer's own AI (tools/feedback.py); a real program bug becomes a report the customer sends to the team. -->
+<style>
+  :root { --line-green: #06c755; --line-green-hover: #05b14c; }
+  .fb-fab { position: fixed; right: 22px; bottom: 74px; width: 54px; height: 54px; border-radius: 50%; border: 0; cursor: pointer; z-index: 70;
+            background: var(--line-green); color: #fff; display: grid; place-items: center; box-shadow: 0 6px 20px rgba(6,199,85,.35); transition: transform .15s, background .15s; }
+  .fb-fab:hover { background: var(--line-green-hover); transform: translateY(-2px); }
+  .fb-fab:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
+  .fb-fab svg { width: 28px; height: 28px; }
+  .fb-fab .fb-badge { position: absolute; top: -2px; right: -2px; min-width: 19px; height: 19px; padding: 0 5px; border-radius: 10px; background: var(--err); color: #fff; font-size: 11px; font-weight: 600; display: none; place-items: center; border: 2px solid var(--bg); }
+  .fb-fab .fb-badge.on { display: grid; }
+  .fb-panel { position: fixed; right: 22px; bottom: 74px; width: 370px; height: min(560px, calc(100vh - 100px)); z-index: 71; display: none; flex-direction: column;
+              background: var(--panel); border: 1px solid var(--line-2); border-radius: 16px; overflow: hidden; box-shadow: 0 18px 50px rgba(0,0,0,.55); }
+  .fb-panel.on { display: flex; animation: fbIn .2s ease both; }
+  @keyframes fbIn { from { opacity: 0; transform: translateY(10px) scale(.98); } }
+  .fb-head { background: var(--line-green); color: #fff; padding: 11px 12px 11px 14px; display: flex; align-items: center; gap: 10px; }
+  .fb-head .fb-av { width: 32px; height: 32px; border-radius: 50%; background: rgba(255,255,255,.22); display: grid; place-items: center; flex: none; }
+  .fb-head .fb-av svg { width: 18px; height: 18px; }
+  .fb-head h3 { margin: 0; font-size: 14px; font-weight: 600; line-height: 1.2; }
+  .fb-head small { display: block; font-size: 11px; opacity: .9; }
+  .fb-head .fb-x { margin-left: auto; background: transparent; border: 0; color: #fff; font-size: 18px; cursor: pointer; width: 30px; height: 30px; border-radius: 8px; }
+  .fb-head .fb-x:hover { background: rgba(0,0,0,.12); }
+  .fb-kind { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 8px 10px; border-bottom: 1px solid var(--line); background: var(--panel); }
+  .fb-kind button { border: 1px solid var(--line-2); background: var(--card); color: var(--ink-2); border-radius: 9px; padding: 6px; cursor: pointer; font-size: 12.5px; }
+  .fb-kind button.on { background: rgba(6,199,85,.14); border-color: var(--line-green); color: #fff; font-weight: 500; }
+  .fb-off { display: none; margin: 8px 10px 0; padding: 8px 10px; border-radius: 9px; background: rgba(255,154,31,.1); border: 1px solid rgba(255,154,31,.35); color: var(--ink); font-size: 12px; line-height: 1.45; }
+  .fb-off.on { display: block; }
+  .fb-off code { background: var(--card-2); padding: 1px 5px; border-radius: 5px; }
+  .fb-list { flex: 1; min-height: 0; overflow-y: auto; padding: 12px 10px; display: flex; flex-direction: column; gap: 8px; background: #161616; }
+  .fb-empty { margin: auto; text-align: center; color: var(--ink-3); font-size: 12.5px; line-height: 1.6; padding: 0 18px; }
+  .fb-row { display: flex; gap: 7px; align-items: flex-end; max-width: 100%; }
+  .fb-row.me { justify-content: flex-end; }
+  .fb-row .fb-mini { width: 26px; height: 26px; border-radius: 50%; background: var(--card-2); display: grid; place-items: center; font-size: 13px; flex: none; }
+  .fb-msg { max-width: 78%; padding: 8px 11px; border-radius: 16px; font-size: 13px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; }
+  .fb-row.me .fb-msg { background: var(--line-green); color: #fff; border-bottom-right-radius: 5px; }
+  .fb-row.ai .fb-msg { background: var(--card-2); color: var(--ink); border-bottom-left-radius: 5px; }
+  .fb-tag { display: block; font-size: 10.5px; opacity: .8; margin-bottom: 2px; }
+  .fb-time { font-size: 10px; color: var(--ink-3); flex: none; }
+  .fb-imgs { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+  .fb-imgs img { width: 64px; height: 64px; object-fit: cover; border-radius: 8px; cursor: zoom-in; border: 1px solid rgba(255,255,255,.2); }
+  .fb-report { margin-top: 8px; padding: 9px 10px; border-radius: 10px; background: var(--card); border: 1px solid var(--line-2); white-space: normal; }
+  .fb-report b { display: block; font-size: 12.5px; margin-bottom: 3px; }
+  .fb-report p { margin: 0 0 8px; color: var(--ink-2); font-size: 12px; white-space: pre-wrap; }
+  .fb-send-team { width: 100%; border: 0; border-radius: 9px; padding: 8px; background: var(--line-green); color: #fff; font-weight: 600; cursor: pointer; }
+  .fb-send-team:hover { background: var(--line-green-hover); }
+  .fb-send-team:disabled { opacity: .6; cursor: default; }
+  .fb-sent { font-size: 12px; color: var(--ok); }
+  .fb-typing { color: var(--ink-3); font-size: 12px; padding-left: 33px; display: none; }
+  .fb-typing.on { display: block; }
+  .fb-att { display: none; gap: 6px; padding: 8px 10px 0; flex-wrap: wrap; }
+  .fb-att.on { display: flex; }
+  .fb-att span { position: relative; }
+  .fb-att img { width: 46px; height: 46px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line-2); }
+  .fb-att button { position: absolute; top: -6px; right: -6px; width: 18px; height: 18px; border-radius: 50%; border: 0; background: var(--err); color: #fff; font-size: 11px; line-height: 18px; padding: 0; cursor: pointer; }
+  .fb-foot { display: flex; align-items: flex-end; gap: 6px; padding: 8px 10px 10px; border-top: 1px solid var(--line); }
+  .fb-foot textarea { flex: 1; resize: none; max-height: 110px; min-height: 38px; padding: 9px 11px; border-radius: 19px; border: 1px solid var(--line-2); background: var(--card); outline: none; line-height: 1.4; font-size: 13px; }
+  .fb-foot textarea:focus { border-color: var(--line-green); }
+  .fb-ic { width: 38px; height: 38px; border-radius: 50%; border: 0; background: var(--card); color: var(--ink-2); display: grid; place-items: center; cursor: pointer; flex: none; }
+  .fb-ic:hover { color: var(--ink); background: var(--card-2); }
+  .fb-ic.go { background: var(--line-green); color: #fff; }
+  .fb-ic.go:hover { background: var(--line-green-hover); }
+  .fb-ic:disabled { opacity: .45; cursor: default; }
+  .fb-ic svg { width: 18px; height: 18px; }
+  .fb-zoom { position: fixed; inset: 0; z-index: 80; background: rgba(0,0,0,.85); display: none; place-items: center; cursor: zoom-out; }
+  .fb-zoom.on { display: grid; }
+  .fb-zoom img { max-width: 92vw; max-height: 90vh; border-radius: 10px; }
+  @media (max-width: 480px) { .fb-panel { right: 8px; left: 8px; width: auto; bottom: 70px; } }
+</style>
+
+<button class="fb-fab" id="fbFab" onclick="fbToggle()" aria-label="แจ้งปัญหา / เสนอความคิดเห็น" title="แจ้งปัญหา / เสนอความคิดเห็น">
+  <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 3C6.48 3 2 6.6 2 11.05c0 3.98 3.55 7.32 8.35 7.95.33.07.77.22.88.5.1.25.07.65.03.9l-.14.85c-.04.25-.2.98.86.53 1.06-.45 5.72-3.37 7.8-5.77C21.2 14.43 22 12.83 22 11.05 22 6.6 17.52 3 12 3z"/></svg>
+  <span class="fb-badge" id="fbBadge"></span>
+</button>
+
+<section class="fb-panel" id="fbPanel" role="dialog" aria-label="แจ้งปัญหา / เสนอความคิดเห็น">
+  <div class="fb-head">
+    <div class="fb-av"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 3C6.48 3 2 6.6 2 11.05c0 3.98 3.55 7.32 8.35 7.95.33.07.77.22.88.5.1.25.07.65.03.9l-.14.85c-.04.25-.2.98.86.53 1.06-.45 5.72-3.37 7.8-5.77C21.2 14.43 22 12.83 22 11.05 22 6.6 17.52 3 12 3z"/></svg></div>
+    <div><h3>แจ้งปัญหา · เสนอความคิดเห็น</h3><small id="fbStatus">AI ของคุณช่วยตอบ</small></div>
+    <button class="fb-x" onclick="fbToggle(false)" aria-label="ปิด">✕</button>
+  </div>
+  <div class="fb-kind">
+    <button class="on" data-kind="bug" onclick="fbKind('bug')">🐞 แจ้งปัญหา</button>
+    <button data-kind="idea" onclick="fbKind('idea')">💡 เสนอความคิดเห็น</button>
+  </div>
+  <div class="fb-off" id="fbOff">ตอนนี้ยังไม่มี AI เปิดรออยู่ ข้อความจะรอไว้ก่อน เปิดโปรแกรม AI แล้วพิมพ์ <code>/mv-studio</code> (หรือ <code>mv-studio</code>) แล้ว AI จะตอบทันที</div>
+  <div class="fb-list" id="fbList"></div>
+  <div class="fb-typing" id="fbTyping">AI กำลังดูให้อยู่นะ…</div>
+  <div class="fb-att" id="fbAtt"></div>
+  <div class="fb-foot">
+    <label class="fb-ic" title="แนบรูป (ไม่เกิน 5 รูป)" aria-label="แนบรูป">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>
+      <input type="file" id="fbFile" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden onchange="fbPick(this.files); this.value=''">
+    </label>
+    <textarea id="fbText" rows="1" placeholder="เล่าปัญหา หรือไอเดียของคุณ… (วางรูปได้)"></textarea>
+    <button class="fb-ic go" id="fbGo" onclick="fbSend()" aria-label="ส่ง">
+      <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3.4 20.4 21 12 3.4 3.6 3.4 10.2 15 12 3.4 13.8z"/></svg>
+    </button>
+  </div>
+</section>
+<div class="fb-zoom" id="fbZoom" onclick="this.classList.remove('on')"><img alt=""></div>
+
+<script>
+const FB_MAX_IMAGES = 5, FB_MAX_SIDE = 1600, FB_POLL_OPEN_MS = 3000, FB_POLL_CLOSED_MS = 15000;
+const FB_SEEN_KEY = "mvs.fb.seen";
+const FB_MAX_BYTES = 4 * 1024 * 1024;  // the team server refuses bigger images
+const fb = { scope: "", generation: 0, nextRemote: 0, remoteBusy: false, open: false, kind: "bug", files: [], msgs: [], sending: false, remote: {}, timer: 0, sig: "", teamSending: new Set() };
+const fbStore = { get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
+                  set(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* private mode */ } } };
+
+function fbReset() {
+  fb.generation++;
+  fb.scope = ""; fb.msgs = []; fb.remote = {}; fb.sig = ""; fb.nextRemote = 0;
+  fb.files.forEach(f => URL.revokeObjectURL(f.url));
+  fb.files = []; fbAtt();
+  $("#fbText").value = "";
+  $("#fbZoom").classList.remove("on");
+  $("#fbZoom img").removeAttribute("src");
+  fbRender(false); fbBadge();
+}
+function fbToggle(open = !fb.open) {
+  fb.open = open;
+  $("#fbPanel").classList.toggle("on", open);
+  $("#fbFab").style.display = open ? "none" : "";
+  if (open) { fb.nextRemote = 0; fbLoad(true); setTimeout(() => $("#fbText").focus(), 50); }
+  fbSchedule();
+}
+function fbKind(k) {
+  fb.kind = k;
+  document.querySelectorAll(".fb-kind button").forEach((b) => b.classList.toggle("on", b.dataset.kind === k));
+  $("#fbText").placeholder = k === "bug" ? "เล่าปัญหาที่เจอ กดอะไรแล้วเป็นยังไง… (วางรูปได้)" : "อยากให้ MV Studio มีอะไรเพิ่ม หรือปรับตรงไหน…";
+}
+function fbSchedule() { clearTimeout(fb.timer); fb.timer = setTimeout(() => fbLoad(), fb.open ? FB_POLL_OPEN_MS : FB_POLL_CLOSED_MS); }
+
+async function fbLoad(scroll = false) {
+  try {
+    const generation = fb.generation;
+    const r = await api("/api/feedback");
+    if (generation !== fb.generation) return;
+    if (fb.scope && fb.scope !== r.scope) fbReset();
+    fb.scope = r.scope;
+    fb.msgs = r.messages || [];
+    $("#fbOff").classList.toggle("on", !r.aiOnline);
+    $("#fbStatus").textContent = r.aiOnline ? "● AI ของคุณออนไลน์ ช่วยตอบได้เลย" : "○ AI ยังไม่ได้เปิด";
+    $("#fbTyping").classList.toggle("on", !!r.aiOnline && !r.handled);
+    const sig = JSON.stringify(fb.msgs.map((m) => [m.n, m.sent])) + JSON.stringify(fb.remote);
+    if (sig !== fb.sig) { fb.sig = sig; fbRender(scroll || fb.open); }
+    fbBadge();
+    if (fb.open && Date.now() >= fb.nextRemote && fb.msgs.some(m => m.sent)) fbRemote();
+  } catch (e) { /* server restarting: try again next tick */ }
+  fbSchedule();
+}
+function fbBadge() {
+  const key = FB_SEEN_KEY + "." + fb.scope;
+  const seen = Number(fbStore.get(key) || 0);
+  const aiMsgs = fb.msgs.filter((m) => m.from === "ai");
+  if (fb.open && aiMsgs.length) fbStore.set(key, String(aiMsgs[aiMsgs.length - 1].n));
+  const unread = fb.open ? 0 : aiMsgs.filter((m) => m.n > seen).length;
+  const b = $("#fbBadge");
+  b.textContent = unread > 9 ? "9+" : unread;
+  b.classList.toggle("on", unread > 0);
+}
+const fbTime = (at) => (at || "").slice(11, 16);
+function fbRender(scroll) {
+  const list = $("#fbList");
+  if (!fb.msgs.length) {
+    list.innerHTML = `<div class="fb-empty">เจอปัญหา หรือมีไอเดียอยากให้ MV Studio ดีขึ้น พิมพ์บอกได้เลย<br>แนบรูปหน้าจอได้ 5 รูป AI ของคุณจะช่วยดูให้ก่อน<br>ถ้าเป็นที่โปรแกรม จะสรุปส่งให้ทีมงานแก้ให้</div>`;
+    return;
+  }
+  list.innerHTML = fb.msgs.map((m) => {
+    const imgs = (m.images || []).length
+      ? `<div class="fb-imgs">${m.images.map((i) => `<img src="${esc(i.url)}" alt="${esc(i.name || "รูปแนบ")}" onclick="fbZoom(this.src)">`).join("")}</div>` : "";
+    const tag = m.from === "user" ? `<span class="fb-tag">${m.kind === "idea" ? "💡 ความคิดเห็น" : "🐞 แจ้งปัญหา"}</span>` : "";
+    const rep = m.report ? fbReportCard(m) : "";
+    const bubble = `<div class="fb-msg">${tag}${esc(m.text)}${imgs}${rep}</div>`;
+    return m.from === "user"
+      ? `<div class="fb-row me"><span class="fb-time">${fbTime(m.at)}</span>${bubble}</div>`
+      : `<div class="fb-row ai"><span class="fb-mini">🤖</span>${bubble}<span class="fb-time">${fbTime(m.at)}</span></div>`;
+  }).join("");
+  if (scroll) list.scrollTop = list.scrollHeight;
+}
+const FB_REMOTE_TEXT = { new: "ทีมงานได้รับแล้ว", approved: "ทีมงานรับเรื่อง กำลังจะแก้", fixing: "กำลังแก้อยู่",
+                         fixed: "แก้แล้ว รอปล่อยอัพเดท", released: "แก้แล้ว อัพเดทโปรแกรมได้เลย", rejected: "ทีมงานดูแล้ว ยังไม่แก้ในตอนนี้" };
+function fbReportCard(m) {
+  const r = m.report;
+  if (m.sent) {
+    const st = fb.remote[m.sent];
+    const line = st ? `${FB_REMOTE_TEXT[st.status] || esc(st.status)}${st.fixed_version ? ` · รุ่น ${esc(st.fixed_version)}` : ""}` : "ส่งแล้ว";
+    return `<div class="fb-report"><b>${esc(r.title)}</b><span class="fb-sent">✓ ${line} · เลขที่ #${esc(m.sent)}</span></div>`;
+  }
+  return `<div class="fb-report"><b>${esc(r.title)}</b><p>${esc(r.summary)}</p>
+    <p>ส่งข้อความ รูปแนบ และข้อมูลรุ่นโปรแกรมให้ทีมงาน</p>
+    <label><input type="checkbox" class="fb-log"> แนบบันทึกระบบ 80 บรรทัดล่าสุด (อาจมีข้อมูลส่วนตัวจากเครื่องนี้)</label>
+    <button class="fb-send-team" onclick="fbSendTeam(${Number(m.n)}, this)" ${fb.teamSending.has(m.n) ? "disabled" : ""}>${fb.teamSending.has(m.n) ? "กำลังส่ง…" : "📨 ส่งให้ทีมงาน"}</button></div>`;
+}
+function fbZoom(src) { const z = $("#fbZoom"); z.querySelector("img").src = src; z.classList.add("on"); }
+
+async function fbShrink(file) {  // big screenshots -> ≤1600px JPEG so the report stays small (GIFs kept as they are)
+  if (file.type === "image/gif" || !file.type.startsWith("image/")) return file;
+  try {
+    const bmp = await createImageBitmap(file);
+    const k = Math.min(1, FB_MAX_SIDE / Math.max(bmp.width, bmp.height));
+    if (k === 1 && file.size < 1.5e6) return file;
+    const c = document.createElement("canvas");
+    c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+    c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+    const blob = await new Promise((ok) => c.toBlob(ok, "image/jpeg", 0.85));
+    return blob ? new File([blob], (file.name || "screenshot").replace(/\.\w+$/, "") + ".jpg", { type: "image/jpeg" }) : file;
+  } catch (e) { return file; }
+}
+function fbPick(files) {
+  const imgs = [...files].filter((f) => /^image\/(png|jpeg|webp|gif)$/.test(f.type));
+  if (imgs.length < files.length) toast("แนบได้เฉพาะรูปภาพ");
+  const okSize = imgs.filter((f) => f.type !== "image/gif" || f.size <= FB_MAX_BYTES);  // other images get shrunk
+  if (okSize.length < imgs.length) toast("ไฟล์ GIF ใหญ่เกิน 4 MB", 2500);
+  imgs.splice(0, imgs.length, ...okSize);
+  const room = FB_MAX_IMAGES - fb.files.length;
+  if (imgs.length > room) toast(`แนบรูปได้ไม่เกิน ${FB_MAX_IMAGES} รูป`, 2500);
+  fb.files.push(...imgs.slice(0, Math.max(0, room)).map((f) => ({ file: f, url: URL.createObjectURL(f) })));
+  fbAtt();
+}
+function fbAtt() {
+  const el = $("#fbAtt");
+  el.classList.toggle("on", fb.files.length > 0);
+  el.innerHTML = fb.files.map((f, i) => `<span><img src="${f.url}" alt=""><button onclick="fbUnpick(${i})" aria-label="เอาออก">×</button></span>`).join("");
+}
+function fbUnpick(i) { URL.revokeObjectURL(fb.files[i].url); fb.files.splice(i, 1); fbAtt(); }
+
+async function fbSend() {
+  const box = $("#fbText"), text = box.value.trim();
+  if (fb.sending || (!text && !fb.files.length)) return;
+  const scope = fb.scope;
+  fb.sending = true; $("#fbGo").disabled = true;
+  try {
+    const images = [];
+    for (const f of fb.files) {
+      const up = await upload(await fbShrink(f.file));
+      images.push({ url: up.url, path: up.path, name: f.file.name });
+    }
+    await api("/api/feedback", { method: "POST", body: JSON.stringify({ scope, kind: fb.kind, text, images }) });
+    box.value = ""; fbGrow();
+    fb.files.forEach((f) => URL.revokeObjectURL(f.url)); fb.files = []; fbAtt();
+    await fbLoad(true);
+  } catch (e) { toast("ส่งไม่สำเร็จ: " + e.message, 4000); }
+  finally { fb.sending = false; $("#fbGo").disabled = false; }
+}
+async function fbSendTeam(n, btn) {
+  if (fb.teamSending.has(n)) return;  // a re-render while sending must not allow a second click
+  fb.teamSending.add(n);
+  btn.disabled = true; btn.textContent = "กำลังส่ง…";
+  try {
+    const includeLog = btn.closest(".fb-report").querySelector(".fb-log").checked;
+    const r = await api("/api/feedback/send", { method: "POST", body: JSON.stringify({ n, includeLog }) });
+    toast(`ส่งให้ทีมงานแล้ว · เลขที่ #${r.id}`, 3000);
+    await fbRemote(); await fbLoad(true);
+  } catch (e) { toast("ส่งไม่สำเร็จ: " + e.message, 5000); }
+  finally { fb.teamSending.delete(n); fb.sig = ""; fbRender(false); }
+}
+async function fbRemote() {  // what the team did with the reports sent from this account
+  if (fb.remoteBusy || !fb.scope) return;
+  const generation = fb.generation;
+  fb.remoteBusy = true;
+  fb.nextRemote = Date.now() + 15000;
+  try {
+    const rows = await api("/api/feedback/remote");
+    if (fb.generation !== generation) return;
+    fb.remote = Object.fromEntries((rows || []).map((x) => [x.id, x]));
+    fb.sig = ""; fbRender(false);
+  } catch (e) { /* retry after the next interval */ }
+  finally { fb.remoteBusy = false; }
+}
+function fbGrow() { const t = $("#fbText"); t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight, 110) + "px"; }
+$("#fbText").addEventListener("input", fbGrow);
+$("#fbText").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); fbSend(); } });
+$("#fbText").addEventListener("paste", (e) => {
+  const files = [...(e.clipboardData?.files || [])];
+  if (files.length) { e.preventDefault(); fbPick(files); }
+});
+$("#fbPanel").addEventListener("dragover", (e) => e.preventDefault());
+$("#fbPanel").addEventListener("drop", (e) => { e.preventDefault(); fbPick(e.dataTransfer.files); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && fb.open) fbToggle(false); });
+fbLoad();
 </script>
 </body>
 </html>

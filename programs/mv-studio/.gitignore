@@ -14,3 +14,7 @@ CLAUDE.md
 tools/auth-config.json
 .env.publish
 .device_id
+config.json
+config.json.lock
+server.log
+feedback/

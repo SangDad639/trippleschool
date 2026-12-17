@@ -3,7 +3,7 @@
   build/MV-Studio-<v>.zip       the app = the free edition. Public installer (Programs page) AND the "app" update.
                                 Entries "MV Studio/...", never pro/.
   build/MV-Studio-Pro-<v>.zip   the full-edition pack, entries "pro/..." — served only to buyers (/version/pro).
-  build/app-manifest.json, build/pro-manifest.json   what publish.py uploads as mvstudio/<channel>/manifest.json
+  build/app-manifest.json, build/pro-manifest.json   uploaded to mvstudio/<channel>/staging/manifest.json
 
 Never put the Pro zip anywhere public — publish.py uploads it to private S3; the school backend presigns it for buyers.
 """
@@ -11,14 +11,16 @@ import datetime
 import hashlib
 import json
 import zipfile
+import uuid
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 OUT = ROOT / "build"
 TOP = "MV Studio"
 VERSION = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
-SKIP_DIRS = {"build", "projects", "library", "bin", "__pycache__", ".git", ".venv"}
-SKIP_FILES = {".gitignore", ".gitattributes", "build.py", "publish.py", ".account.json", "AGENTS.md", "GEMINI.md", "CLAUDE.md"}
+SKIP_DIRS = {"build", "projects", "library", "bin", "__pycache__", ".git", ".venv", "feedback"}
+SKIP_FILES = {".gitignore", ".gitattributes", "build.py", "publish.py", "fixes.py", ".account.json", "AGENTS.md", "GEMINI.md", "CLAUDE.md",
+              "config.json", "config.json.lock", ".device_id"}  # config.json: per-machine (start.py writes claude_cwd)
 SKIP_SUFFIXES = {".pyc", ".zip", ".log"}
 JUNK = {"Thumbs.db", ".DS_Store", "desktop.ini"}
 
@@ -50,8 +52,9 @@ def sha256(path):
     return h.hexdigest()
 
 
-def manifest(channel, zip_path):
-    m = {"latest": VERSION, "key": f"mvstudio/{channel}/{VERSION}/{zip_path.name}", "sha256": sha256(zip_path),
+def manifest(channel, zip_path, build_id):
+    digest = sha256(zip_path)
+    m = {"build_id": build_id, "latest": VERSION, "key": f"mvstudio/{channel}/{VERSION}/{digest}/{zip_path.name}", "sha256": digest,
          "size": zip_path.stat().st_size, "platform": "win-x64", "mandatory": False, "notes": "",
          "published_at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")}
     (OUT / f"{channel}-manifest.json").write_text(json.dumps(m, indent=1), encoding="utf-8")
@@ -84,6 +87,7 @@ def build_pro():
 
 if __name__ == "__main__":
     OUT.mkdir(exist_ok=True)
+    build_id = uuid.uuid4().hex
     for channel, target in (("app", build_app()), ("pro", build_pro())):
-        m = manifest(channel, target)
+        m = manifest(channel, target, build_id)
         print(f"{channel:4} {target.name}  {m['size'] / 1e6:.1f} MB  sha256 {m['sha256'][:12]}…  -> s3 {m['key']}")
