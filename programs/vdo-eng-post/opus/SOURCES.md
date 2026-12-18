@@ -15,6 +15,8 @@ Each file uses the corresponding source basename.
 - mascot/mascot-thinking.tsx
   - person-thinking.webp retains the original thought bubble animation and replaces the robot with a locally animated man.
 - character/box-bot.tsx
+  - box-rig.js is a standalone SVG adaptation of the original BoxBot in src/core/character-kit.tsx. Built with tools/build_box_rig.cjs.
+  - box-paper.webp uses the source sketch stage with the character offscreen. The clip and chooser share the same rig and stage.
 - character/silhouette-runner.tsx
 - environment/paper-diorama.tsx
 - character/stickman-rig.tsx

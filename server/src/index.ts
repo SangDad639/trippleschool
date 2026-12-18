@@ -93,6 +93,8 @@ const allowedOrigins = [
   'http://127.0.0.1:5175',
   'http://127.0.0.1:3000',
   process.env.FRONTEND_URL,
+  // Confirmation forms POST back to the public API's own origin.
+  new URL(process.env.MVSTUDIO_PUBLIC_API || 'https://be-production-0eef4.up.railway.app').origin,
 ].filter(Boolean) as string[];
 
 app.use(cors({

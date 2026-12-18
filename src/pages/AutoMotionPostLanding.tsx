@@ -285,7 +285,7 @@ function Landing() {
         <div className="rounded-2xl bg-[#ff9a1f]/[0.07] border border-[#ff9a1f]/25 p-5 md:p-7">
           <h2 className="text-xl md:text-2xl font-bold text-[#ffae47]">ลงคลิปได้บ่อยขึ้น ประหยัดค่าเจนวิดีโอทุกตอน</h2>
           <p className="mt-2 text-gray-200">Auto Motion Post ทำภาพเคลื่อนไหวบนคอมของคุณ จึงไม่ต้องซื้อเครดิตเพื่อสร้างวิดีโอ AI ทีละฉาก แม้จะทำวันละหลายคลิป</p>
-          <p className="mt-2 text-sm text-gray-400">เสียงพากย์ใช้เครดิต KIE ตามความยาวบท และใช้ Codex ตามแพ็กเกจของคุณ</p>
+          <p className="mt-2 text-sm text-gray-400">เสียงพากย์ใช้เครดิต KIE ตามความยาวบท โหมด Ref ใช้เครดิต GPT 6.3 Astra ผ่าน KIE เพิ่มตามจริง ส่วน Codex ใช้ตามแพ็กเกจของคุณ</p>
         </div>
       </div>
 
@@ -323,6 +323,14 @@ function Landing() {
             <BuyButton source="pricing" className="w-full mt-2" />
           </div>
         </div>
+        <img
+          src="/programs/auto-motion-post-costs-v1.png"
+          alt="ทำคลิป Motion ต้องจ่ายอะไรบ้าง? ใช้ AI ที่มีอยู่ได้เลย Gemini, Claude หรือ ChatGPT เลือกใช้เพียงตัวเดียว ค่าสร้างเสียงพากย์เริ่มต้นเพียง 150 บาท ขึ้นอยู่กับความยาวเสียงพากย์"
+          width={1536}
+          height={1024}
+          loading="lazy"
+          className="mt-8 block h-auto w-full rounded-2xl"
+        />
       </section>
 
       <section className="max-w-6xl mx-auto px-4 py-9 md:py-12">

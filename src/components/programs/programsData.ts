@@ -418,10 +418,9 @@ export const PROGRAMS: Program[] = [
     name: 'Auto Motion Post',
     access: 'paid',
     tagline: 'จาก 1 คน สู่กองทัพ 100 เพจ',
-    version: '0.2.7',
+    version: '0.3.4',
     logo: '/programs/vdo-eng-post-mark.png',
     thumbnail: '/programs/vdo-eng-post/templates/cover.jpg',
-    comingSoon: true,
     screenshots: [
       { src: '/programs/vdo-eng-post-home.png', alt: 'หน้าแรกและรายการช่องของ Auto Motion Post' },
       { src: '/programs/vdo-eng-post-schedule.png', alt: 'หน้าตั้งวันและเวลาโพสต์ของ Auto Motion Post' },
@@ -434,7 +433,7 @@ export const PROGRAMS: Program[] = [
       { icon: Share2, text: 'เข้าสู่ระบบผ่าน Chrome และโพสต์ Reels ลงเพจ Facebook' },
     ],
     highlights: [{ label: '2 ชม.', sub: 'เริ่มผลิตก่อนเวลาโพสต์' }],
-    requirements: ['Windows พร้อม Python 3.13, FFmpeg และ Chrome', 'KIE API Key และบัญชี Facebook ที่จัดการเพจได้'],
+    requirements: ['Windows พร้อม Python 3.13, FFmpeg, Chrome และ Codex CLI', 'KIE API Key และบัญชี Facebook ที่จัดการเพจได้'],
     downloads: [
       {
         key: 'windows',

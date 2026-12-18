@@ -8,7 +8,7 @@ from pathlib import Path
 import providers  # adds the installed Triple Viral runtime to sys.path
 from PIL import Image, ImageDraw
 from opus_stages import SCENES, OpusStage
-from visual_story import TEXT_MODES, THINKING, insert_for, prepare_visuals
+from visual_story import TEXT_MODES, RIGS, HOST_MODES, insert_for, prepare_visuals
 from triple_bot_app.motion_toon import render as rt
 
 
@@ -48,7 +48,11 @@ class CutRenderer(rt.Renderer):
         u = min(1, age/.24)
         tag = f"b{shot.index:02}_sub{k}"
         if self.stage:
-            frame, y = self.stage.at(shot.t0 + lt), self.stage.y
+            if shot.beat.set == "host":
+                frame, y = self.stage.at(shot.t0 + lt), self.stage.y
+            else:
+                world, heads = self.world(shot, lt)
+                frame, y = self.camera(world, shot, lt, heads), 1450
             layer = self.layer(tag)
             if layer:
                 scale = min(1, 427 / layer[0].height, 893 / layer[0].width)
@@ -137,7 +141,7 @@ class CutRenderer(rt.Renderer):
 
     def frame(self, shot, lt):
         if shot.beat is not None:
-            if self.mode in TEXT_MODES:
+            if self.mode in TEXT_MODES or self.mode in HOST_MODES:
                 return self.text_frame(shot,lt)
             insert = insert_for(shot, lt)
             if insert:
@@ -208,13 +212,13 @@ if __name__ == '__main__':
     options = json.loads((run/'cut.json').read_text(encoding='utf8'))
     target = options['seconds']
     raw, out = run/'staged.mp4', run/'clip-working.mp4'
-    if options['mode'] == THINKING:
+    if options['mode'] in RIGS:
         from thinking_stage import render
-        render(plan, run, raw, options['rhythm'])
+        render(plan, run, raw, options['rhythm'], mode=options['mode'])
     else:
         rt.render(plan,run,raw,lambda _: None)
-    shots = rt.timeline(plan,run)
-    speed = playback_speed(shots[-1].t0 + shots[-1].length, target)
+    # Use the encoded duration, including any frame rounding by the selected renderer.
+    speed = playback_speed(rt.dur(raw), target)
     if speed < 1.01:
         raw.replace(out)
     else:

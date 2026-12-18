@@ -2,18 +2,29 @@
 import hashlib
 import json
 import re
+from pathlib import Path
+
+from opus_stages import SCENES
 
 STEPS = ("เครดิต", "บทและฉาก", "ภาพตัวละครและฉาก", "เสียงพากย์", "ซับและวิดีโอ")
 
 
-def run_folder(folder, config, task):
+def directed(config):
+    return bool(config.get("motionReference") and config.get("template", "").startswith("[Reference] "))
+
+
+def run_folder(folder, config, task, *, production=False):
     content = json.dumps([task.get("direction") or config["theme"], config.get("narration"),
                           config["template"], config["voice"], task["title"], task["story"],
                           task["seconds"]], ensure_ascii=False)
+    if config.get("motionReference") and config["template"].startswith("[Reference] "):
+        content += "|ref=" + config["motionReference"]
     if config.get("cutStyle", "classic") != "classic":
         content += "|cut=" + config["cutStyle"]
     if config.get("tone"):
         content += "|tone=" + json.dumps(config["tone"], ensure_ascii=False)
+    if config.get("seriesNotes"):
+        content += "|series=" + json.dumps(config["seriesNotes"], ensure_ascii=False)
     if task.get("stepNotes"):
         content += json.dumps(task["stepNotes"], ensure_ascii=False, sort_keys=True)
     adapted = task.get("adaptedScript", {})
@@ -24,12 +35,28 @@ def run_folder(folder, config, task):
         return folder / "chat-motion" / f"{task['id']}-{fingerprint}"
 
     # Keep old stage files viewable, but never reuse a loop plan for new production.
-    if task.get("file") == str(location(content) / "clip.mp4"):
+    if not production and task.get("reviewedRun") and task.get("file"):
+        candidate = (folder / task["reviewedRun"]).resolve()
+        if (candidate.is_relative_to(folder.resolve()) and
+                Path(task["file"]).resolve() == candidate / "clip.mp4" and (candidate / "plan.json").is_file()):
+            return candidate
+    if not production and task.get("file") == str(location(content) / "clip.mp4"):
         return location(content)
     if config["template"].startswith("[OpusPersonThinking]"):
         content += "|scene-direction-v2"
-    if config.get("directionSource") == "idea" and config.get("channelIdea") and task.get("file") != str(location(content) / "clip.mp4"):
+    if config.get("directionSource") == "idea" and config.get("channelIdea") and (production or task.get("file") != str(location(content) / "clip.mp4")):
         content += "|idea=" + json.dumps(config["channelIdea"], ensure_ascii=False)
+    if config["template"].partition("]")[0].lstrip("[") in SCENES:
+        if not production and task.get("file") == str(location(content) / "clip.mp4"):
+            return location(content)
+        content += "|opus-directed-v1"
+        if config["template"].startswith("[OpusBoxBot]"):
+            if not production and task.get("file") == str(location(content) / "clip.mp4"):
+                return location(content)
+            content += "|box-sketch-v1"
+    if not production and task.get("file") == str(location(content + "|render-review-1") / "clip.mp4"):
+        return location(content + "|render-review-1")
+    content += "|ref-director-1" if directed(config) else "|render-review-1"
     return location(content)
 
 
@@ -50,11 +77,11 @@ def manifest(folder, config, task):
                 result["script"].append(dict(title="ปิดท้าย", text=plan["cta"], sub=""))
         except (OSError, ValueError, TypeError, KeyError):
             result["script"] = []
-    for pattern, group in (("assets/set_*.png","images"), ("parts/prop__*.png","images"),
+    for pattern, group in (("review/contact.jpg","images"), ("review/proof.jpg","images"), ("assets/set_*.png","images"), ("parts/prop__*.png","images"),
                            ("parts/char_*/*.png","images"), ("voice/*.mp3","audio")):
         for path in sorted(run.glob(pattern)):
             name = path.relative_to(run).as_posix()
-            if (re.fullmatch(r"[A-Za-z0-9_/-]+[.](png|mp3)",name) and path.is_file()
+            if (re.fullmatch(r"[A-Za-z0-9_/-]+[.](png|jpg|mp3)",name) and path.is_file()
                     and path.resolve().is_relative_to(run.resolve()) and path.stat().st_size):
                 result[group].append(name)
     return result

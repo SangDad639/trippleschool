@@ -15,8 +15,10 @@ import { authenticate, optionalAuth, requireAdmin, AuthRequest } from '../middle
 import { motionDownload, motionProduct } from '../services/autoMotionPost.js';
 import { getFileSize, getSignedFileUrl } from '../utils/s3.js';
 import { isProgramSlug, parseVideoId, readProgramVideoBody, PROGRAM_VIDEOS_MAX } from '../utils/programVideos.js';
+import motionAuth from './motionAuth.js';
 
 const router = Router();
+router.use('/vdo-eng-post/auth', motionAuth);
 const motionKey = process.env.VDO_ENG_POST_WIN_KEY?.trim() || 'vdo-eng-post/windows/latest.zip';
 
 router.get('/vdo-eng-post/product', optionalAuth, async (req: AuthRequest, res: Response) => {

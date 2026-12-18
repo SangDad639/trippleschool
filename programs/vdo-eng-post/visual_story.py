@@ -2,8 +2,16 @@
 import re
 from opus_stages import SCENES
 
-TEXT_MODES = {"TypeBold", "TypePop", "TypeNote", "Chat", *SCENES}
+TEXT_MODES = {"TypeBold", "TypePop", "TypeNote", "Chat"}
+BOX = "OpusBoxBot"
+HOST_MODES = set(SCENES) - {BOX}
 THINKING = "OpusPersonThinking"
+RIGS = {BOX, THINKING}
+BOX_STYLE = (
+    "เจ้ากล่องจอมสงสัย Opus BoxBot แบบ sketch ลูกบาศก์สีส้มดินเผา เส้นดินสอแรเงาไขว้บนกระดาษสีครีม "
+    "ใช้กระดาษ #DFD6C5 หมึกสีน้ำตาล #2E2A26 และสีส้ม #CF8465 เท่านั้น สเก็ตช์ฉากด้วยเส้นบาง "
+    "เว้นพื้นที่กลางภาพให้กล่องและอุปกรณ์ เว้นด้านล่างสำหรับซับ ห้ามใช้พื้นสีสดหรือรัศมีการ์ตูน"
+)
 THINKING_STYLE = (
     "ผู้ชายนักคิด เล่าด้วยการ์ตูนเวกเตอร์ผู้ใหญ่ 2D หัวโต เสื้อสีน้ำเงินและเขียวอมฟ้า "
     "ฉากเปลี่ยนตามเรื่อง สีสดนุ่ม เงาแบน ขอบมน แสงอุ่นกับเงากรมท่า "
@@ -13,7 +21,7 @@ THINKING_STYLE = (
 
 def visual_mode(template):
     match = re.match(r"\[([A-Za-z]+)\]", template)
-    return match[1] if match and match[1] in TEXT_MODES | {"Doc", THINKING} else "Story"
+    return match[1] if match and match[1] in TEXT_MODES | RIGS | HOST_MODES | {"Doc"} else "Story"
 
 
 def storyboard_targets(seconds, rhythm):
@@ -37,10 +45,22 @@ def shot_guide(mode, seconds=50, rhythm="brisk"):
             "วางคนเฉพาะเมื่อมีบทบาทในช็อต ให้ close.who สลับไปหาคนพูดตามวลีและคนฟังเมื่อรับมุก "
             "สลับภาพคู่กับภาพเดี่ยวของผู้พูด เปลี่ยนท่าจากท่าเริ่มด้วย pose, expr หรือ head ตามเหตุการณ์ในอย่างน้อยครึ่งของช็อตที่มีคน ")
     shots, sets, props, inserts = storyboard_targets(seconds, rhythm)
-    if mode == THINKING:
+    if mode in HOST_MODES:
+        return (
+            f"สร้างอย่างน้อย {shots} beats ตามคำพากย์ มีผู้เล่าเฉพาะเสียงใน cast ทุก beat ใช้ chars=[] และไม่ใช้ card "
+            "ใช้ set id host เป็นภาพเคลื่อนไหวต้นแบบที่เตรียมไว้แล้วในช็อตแรกและบางจังหวะพักเท่านั้น "
+            "ประกาศ host ใน sets ห้ามวางของหรือคิวใน host ห้ามใช้ host ติดกันหรือเกินครึ่งเรื่อง "
+            f"สลับกับอย่างน้อย {sets-1} ฉากใหม่ที่ต่างกันจริง วาดสถานที่ ผลของการกระทำ และมุมมองผ่านตา "
+            f"ใช้ props แยกอย่างน้อย {props} ชิ้นที่เกี่ยวข้องกับบท ทุกช็อตนอก host ต้องมี prop ขนาดใหญ่ตรงกลางภาพ "
+            "ใช้ cue.prop เวลาขยับตามคำด้วย slide drop pop หรือ wiggle เปลี่ยนวัตถุหรือฉากทุกช็อต "
+            "เล่าภาพตามเหตุ ผล และจุดพลิก ไม่สปอยล์ วลีซับสั้นไม่เกิน 22 ตัวอักษร"
+        )
+    if mode in RIGS:
         cast = (
-            "ใช้ผู้เล่าผู้ใหญ่ชายเสื้อน้ำเงินและตัวละครสมทบผู้ใหญ่ตามเรื่อง รวมไม่เกินสองคน "
-            "วางคนเดียว x=.5 หรือคู่ x=.25 และ .75 รักษาฝั่งเดิม ใช้ close.who ระบุผู้พูดหรือคนรับมุก "
+            ("ใช้ตัวละครกล่องกระดาษที่เตรียมไว้แล้ว ตัวเอกเป็นกล่องสีส้ม ตัวรองเป็นกล่องแบบเดียวกันติดดอกไม้ กำหนดตัวเอกก่อนใน cast "
+             "ตัวละครเป็นผู้ใหญ่ในเรื่อง เล่าผ่านสีหน้าและท่าทางเท่านั้น ไม่แสดงกิจกรรมทางเพศหรือภาพเปลือย รวมไม่เกินสองตัว "
+             if mode == BOX else "ใช้ผู้เล่าผู้ใหญ่ชายเสื้อน้ำเงินและตัวละครสมทบผู้ใหญ่ตามเรื่อง รวมไม่เกินสองคน ")
+            + "วางคนเดียว x=.5 หรือคู่ x=.25 และ .75 รักษาฝั่งเดิม ใช้ close.who ระบุผู้พูดหรือคนรับมุก "
             "ระบุ pose เป็น rest, think, point, shrug, heart, hold หรือ give และ face เป็น smile, sorry, shock, dry, ask, think หรือ neutral "
             "ใช้ pose hold กับ props หนึ่งชิ้นเมื่อต้องหยิบ ใช้ give คู่กับคนรับและ props หนึ่งชิ้นเมื่อส่งของ "
             "ใช้ cue.prop และ anim slide, drop, pop หรือ wiggle เมื่อต้องขยับตรงคำ "
@@ -67,15 +87,16 @@ def shot_guide(mode, seconds=50, rhythm="brisk"):
     )
 
 
-def blocking_issues(plan, mode):
+def blocking_issues(plan, mode, seconds=None, rhythm="brisk"):
     """Reject storyboard faults that would make a whole clip unusable before TTS."""
-    if mode != THINKING:
+    if mode not in RIGS | HOST_MODES:
         return []
     sets = {s.id for s in plan.sets}
     people = {c.id for c in plan.cast}
     props = {p.id for p in plan.props}
     backgrounds, inserts, appearances = set(), set(), set()
     problems = set()
+    layouts = []
     for i, beat in enumerate(plan.beats):
         backgrounds.add(beat.set)
         cast = {c.who for c in beat.chars}
@@ -92,8 +113,31 @@ def blocking_issues(plan, mode):
             problems.add("ใช้คนไม่เกินสองคนต่อช็อต เปลี่ยนการ์ดเป็นภาพแทรกวัตถุ")
         if not cast and items:
             inserts.add(i)
-    if len(backgrounds) < 2 or not appearances or not inserts:
-        problems.add("ต้องเห็นคน มีอย่างน้อยสองฉาก และมีภาพแทรกที่ใช้ chars=[] กับ props จริง")
+        layouts.append((beat.set, cast, items))
+        if mode in HOST_MODES:
+            if cast or (beat.set == "host" and (items or beat.cues)) or (beat.set != "host" and not items):
+                problems.add("ใช้ host เป็นช่วงคั่นเท่านั้น ทุกฉากแทรกต้องมีวัตถุตรงบท ไม่ใส่ตัวละคร")
+        elif not cast and not items:
+            problems.add("ทุกช็อตต้องมีตัวละครหรือภาพแทรก")
+    if mode in HOST_MODES:
+        names = [b.set for b in plan.beats]
+        if not names or names[0] != "host" or names.count("host")*2 > len(names) or any(
+                a == b == "host" for a,b in zip(names, names[1:])):
+            problems.add("เริ่มด้วย host แล้วคั่นด้วยภาพเล่าเรื่อง ห้ามวน host ซ้ำ")
+    elif not appearances or len(appearances) > 2:
+        problems.add("ใช้ตัวละครหลักหนึ่งถึงสองตัว")
+    if len(backgrounds) < 2 or not inserts:
+        problems.add("ต้องมีอย่างน้อยสองฉาก และมีภาพแทรกที่ใช้ chars=[] กับ props จริง")
+    if seconds is not None:
+        shots, sets, props, cuts = storyboard_targets(seconds, rhythm)
+        if len(layouts) < shots or len(backgrounds) < sets or len(inserts) < cuts:
+            problems.add(f"ต้องมีอย่างน้อย {shots} ช็อต {sets} ฉาก {cuts} ภาพแทรก")
+        if len(set().union(*(layout[2] for layout in layouts))) < min(3, props):
+            problems.add("ใช้วัตถุที่ต่างกันตามบท หรือแสดงสถานะก่อนและหลังแยกชิ้น")
+        if any(a == b == c for a,b,c in zip(layouts,layouts[1:],layouts[2:])):
+            problems.add("ห้ามใช้ผังเดิมสามช็อตติดกัน")
+        if any(len({row[0] for row in layouts[i:i+4]}) == 1 for i in range(len(layouts)-3)):
+            problems.add("กระจายฉากแทรกให้ทั่วเรื่อง อย่าใช้ฉากเดิมติดกันสี่ช็อต")
     return sorted(problems)
 
 
@@ -158,7 +202,7 @@ def add_reaction_cues(plan):
 
 
 def prepare_visuals(plan, mode):
-    if mode in ("Story", THINKING):
+    if mode == "Story" or mode in RIGS:
         add_reaction_cues(plan)
     if mode == "Doc" or mode in TEXT_MODES:
         for beat in plan.beats:

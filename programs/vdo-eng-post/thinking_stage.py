@@ -32,14 +32,14 @@ def shot_data(shot, plan):
     return dict(beat_data, start=shot.t0, length=shot.length, stamps=shot.phrase_t)
 
 
-def render(plan, run, target, rhythm):
+def render(plan, run, target, rhythm, *, mode='OpusPersonThinking'):
     shots = rt.timeline(plan, run)
     seconds = shots[-1].t0 + shots[-1].length
     track = rt.soundtrack(shots, seconds)
     frames = round(seconds * rt.FPS)
     levels = [min(1.0, float(np.std(chunk))*13) for chunk in
               np.array_split(track[:round(seconds * rt.SR)], frames)]
-    payload = dict(shots=[shot_data(s, plan) for s in shots],
+    payload = dict(mode=mode, shots=[shot_data(s, plan) for s in shots],
                    cast={c.id: c.gender for c in plan.cast}, rhythm=rhythm,
                    levels=levels, fps=rt.FPS, font=encoded(HERE/"Kanit-SemiBold.ttf"))
     images = {f"set_{s.id}": encoded(run/"assets"/f"set_{s.id}.png") for s in plan.sets}
@@ -58,6 +58,9 @@ def render(plan, run, target, rhythm):
                 page = browser.new_page()
                 page.context.set_offline(True)
                 # Only the shipped scene code runs. Model artwork arrives as raster PNG data.
+                if mode == "OpusBoxBot":
+                    page.add_script_tag(content=(HERE/"opus/box-rig.js").read_text(encoding="utf8"))
+                    images["paper"] = encoded(HERE/"opus/box-paper.webp")
                 page.evaluate((HERE/"thinking_stage.js").read_text(encoding="utf8"), dict(payload, images=images))
                 with subprocess.Popen(cmd, stdin=subprocess.PIPE) as encoder:
                     for index in range(frames):

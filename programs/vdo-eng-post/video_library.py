@@ -59,13 +59,27 @@ def task_versions(root, channel):
             for key, items in versions.items() if len(items) > 1}
 
 
+def archive_pilot(channel):
+    """Keep the library entry without giving the render a schedule or copying the MP4."""
+    pilot = channel.get("pilot")
+    if pilot and pilot.get("state") == "ready" and pilot.get("file"):
+        channel.setdefault("pilotVideos", {})[pilot["id"]] = {
+            k: pilot[k] for k in ("file", "title", "story", "caption", "direction", "seconds", "deck", "index")
+            if k in pilot
+        }
+
+
 def rows(root, channels):
     found = {}
     for channel in list(channels.values()):
         folder = (root / channel["id"]).resolve()
         if not folder.is_relative_to(root.resolve()):
             continue
-        tasks = channel["tasks"]
+        pilots = list(channel.get("pilotVideos", {}).values())
+        if channel.get("pilot", {}).get("state") == "ready":
+            pilots.append(channel["pilot"])
+        tasks = pilots + channel["tasks"]
+        by_path = {Path(t["file"]).resolve(): t for t in tasks if t.get("file")}
         files = list(folder.glob("chat-motion/*/clip.mp4"))
         files.extend(Path(t[key]) for t in tasks for key in ("file", "previousPath", "previewPath") if t.get(key))
         for p in files:
@@ -77,7 +91,7 @@ def rows(root, channels):
             if copied and token in found:
                 continue
             plan = metadata(p.with_suffix(".json") if copied else p.parent / "plan.json")
-            task = next((t for t in tasks if str(p) == t.get("file")), {})
+            task = by_path.get(p, {})
             caption = str(plan.get("caption") or task.get("caption") or "")[:1500]
             title = str(plan.get("title") or task.get("title") or caption or "คลิปจากคลัง")[:120]
             found[token] = dict(id=token, channel=channel["id"], channelName=channel["config"]["name"],

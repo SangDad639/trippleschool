@@ -11,8 +11,11 @@ import os
 import pathlib
 import sys
 import time
+import urllib.error
 import urllib.request
 import uuid
+import reviews
+import statusio
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 API = "https://api.kie.ai/api/v1"
@@ -32,10 +35,26 @@ def api_key():
             for line in env.read_text(encoding="utf-8").splitlines():
                 if line.startswith("KIE_API_KEY="):
                     return line.split("=", 1)[1].strip().strip('"')
-    sys.exit("KIE_API_KEY not found in env or any parent .env")
+    raise RuntimeError("KIE_API_KEY not found in env or any parent .env")
 
 
 def request(method, url, body=None, headers=None):
+    if method == "POST" and url == f"{API}/jobs/createTask" and isinstance(body, dict):
+        here = pathlib.Path.cwd().resolve()
+        project = next((d for d in (here, *here.parents) if (d / "job.json").is_file()), None)
+        if project and (project / "status.json").is_file():
+            st = statusio.read(project / "status.json")
+            model = body.get("model", "")
+            if model == "happywan/video":
+                reviews.require(st, "video", include=True)
+            elif model.startswith("ai-music-api/"):
+                reviews.require(st, "song" if model.endswith("/generate") else "analyze")
+            else:
+                active = next((t["key"] for t in st.get("tasks", []) if t["state"] == "run"
+                               and t["key"] in ("cast", "scenes", "props")), None)
+                reviews.require(st, active or "cast")
+                if "reviewSteps" in st and not active:
+                    raise reviews.Blocked("กรุณาเริ่มขั้นนักแสดง ฉาก หรือพร็อพ ก่อนสร้างภาพ")
     hdrs = {"Authorization": f"Bearer {api_key()}", **(headers or {})}
     if isinstance(body, (dict, list)):
         body = json.dumps(body).encode()
@@ -44,8 +63,10 @@ def request(method, url, body=None, headers=None):
     try:
         with urllib.request.urlopen(req, timeout=300) as resp:
             return json.loads(resp.read())
-    except urllib.error.HTTPError as err:
-        sys.exit(f"HTTP {err.code} {url}: {err.read().decode(errors='replace')}")
+    except urllib.error.HTTPError as err:  # raise, never sys.exit: callers in worker threads must survive
+        raise RuntimeError(f"HTTP {err.code} {url}: {err.read().decode(errors='replace')[:500]}") from None
+    except (urllib.error.URLError, OSError, ValueError) as err:
+        raise RuntimeError(f"{method} {url}: {err}") from None
 
 
 def upload(path):
@@ -61,7 +82,7 @@ def upload(path):
     body = "".join(parts).encode() + path.read_bytes() + f"\r\n--{boundary}--\r\n".encode()
     res = request("POST", UPLOAD, body, {"Content-Type": f"multipart/form-data; boundary={boundary}"})
     if not res.get("success"):
-        sys.exit(f"upload failed: {res}")
+        raise RuntimeError(f"upload failed: {res}")
     return res["data"]["downloadUrl"]
 
 
@@ -69,7 +90,7 @@ def run(req_file, out_dir, name=None):
     payload = json.loads(pathlib.Path(req_file).read_text(encoding="utf-8"))
     res = request("POST", f"{API}/jobs/createTask", payload)
     if res.get("code") != 200:
-        sys.exit(f"createTask failed: {res}")
+        raise RuntimeError(f"createTask failed: {res}")
     task_id = res["data"]["taskId"]
     print(f"task {task_id} ({payload['model']})", flush=True)
     deadline = time.time() + TIMEOUT_SECONDS
@@ -79,10 +100,10 @@ def run(req_file, out_dir, name=None):
         if state == "success":
             break
         if state == "fail":
-            sys.exit(f"task failed: {data.get('failCode')} {data.get('failMsg')}")
+            raise RuntimeError(f"task failed: {data.get('failCode')} {data.get('failMsg')}")
         time.sleep(POLL_SECONDS)
     else:
-        sys.exit(f"timeout waiting for {task_id}")
+        raise RuntimeError(f"timeout waiting for {task_id}")
     result = json.loads(data["resultJson"])
     out = pathlib.Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
@@ -96,7 +117,7 @@ def run(req_file, out_dir, name=None):
     print(f"credits used: {data.get('creditsConsumed')}  time: {data.get('costTime')}s")
 
 
-if __name__ == "__main__":
+def main():
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
     if cmd == "upload":
         print(upload(sys.argv[2]))
@@ -106,3 +127,11 @@ if __name__ == "__main__":
         print(request("GET", f"{API}/chat/credit")["data"])
     else:
         print(__doc__)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (RuntimeError, reviews.Blocked) as e:
+        print(f"error: {e}", file=sys.stderr)
+        sys.exit(1)

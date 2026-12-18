@@ -1,4 +1,4 @@
-async ({shots,cast,rhythm,levels,font,images,fps})=>{
+async ({mode,shots,cast,rhythm,levels,font,images,fps})=>{
 const W=1080
 const canvas=document.createElement("canvas"),g=canvas.getContext("2d")
 canvas.width=W;canvas.height=W*16/9
@@ -108,7 +108,7 @@ await face.load()
 const textures=new Map()
 await Promise.all(Object.entries(images).map(async ([id,data])=>{
   const image=new Image()
-  image.src='data:image/png;base64,'+data
+  image.src=(id==='paper'?'data:image/webp;base64,':'data:image/png;base64,')+data
   await image.decode()
   textures.set(id,image)
 }))
@@ -131,7 +131,7 @@ function caption(text,age){
   const width=max(...lines.map(line=>g.measureText(line).width))
   size*=min(1,568/max(1,width))
   const w=min(634,width+64),h=lines.length*size*1.26+36
-  group(360,214+14*(1-ease(age/speed)),.94+.06*spring(age/speed),0,()=>{
+  group(360,(isBox?987:214)+14*(1-ease(age/speed)),.94+.06*spring(age/speed),0,()=>{
     box(-w/2,-h/2+6,w,h,23,'#09102635')
     box(-w/2,-h/2,w,h,23,'#151c34f5')
     lines.forEach((s,j)=>txt(s,0,(j-(lines.length-1)/2)*size*1.26-4,size,j?'#89f4e7':'white',w-42))
@@ -148,6 +148,113 @@ function asset(id,x,y,width,height,animation,age){
   else scale=.76+.24*spring(motion)
   group(x+dx,y+dy,z*scale,angle,()=>g.drawImage(im,-im.width/2,-im.height/2))
 }
+// Opus sketch stage. The original projected cuboids, hatch and expression paths
+// are built by the bundled rig. Only the timing and blocking come from the plan.
+const isBox=mode==='OpusBoxBot'
+const lead=Object.keys(cast)[0]
+const poses=new Map()
+const sketches=new Map()
+function pencilStage(id,zoom){
+  g.drawImage(textures.get('paper'),0,0,720,1280)
+  if(!id)return
+  if(!sketches.has(id)){
+    const sketch=document.createElement('canvas')
+    sketch.width=1080;sketch.height=1920
+    const ctx=sketch.getContext('2d')
+    ctx.drawImage(textures.get('set_'+id),0,0,1080,1920)
+    // Extract linework once. Leave the original paper grain and its deckled border intact.
+    const pixels=ctx.getImageData(0,0,1080,1920),data=pixels.data
+    const tone=new Uint8Array(1080*1920)
+    for(let i=0;i<tone.length;i++)tone[i]=(data[i*4]*3+data[i*4+1]*6+data[i*4+2])/10
+    for(let y=0;y<1920;y++)for(let x=0;x<1080;x++){
+      const i=y*1080+x
+      const grad=abs(tone[i]-tone[i+3])+abs(tone[i]-tone[i+3240])
+      const fade=clamp(min(x-70,1010-x,y-128,1310-y)/100)
+      data[i*4]=65;data[i*4+1]=47;data[i*4+2]=32
+      data[i*4+3]=fade*min(157,grad*1.7+(245-tone[i])*.17)
+    }
+    ctx.putImageData(pixels,0,0)
+    sketches.set(id,sketch)
+  }
+  g.save()
+  g.beginPath();g.rect(47,98,626,1008);g.clip()
+  group(360,600,zoom,0,()=>g.drawImage(sketches.get(id),-360,-595,720,1280))
+  g.restore()
+}
+async function cartoonBox(person,x,feet,width,dir,local,speaking){
+  const second=person.who!==lead
+  const tick=Math.floor((t+(second?.52:0))*12)/12
+  const beat=sin(tick*4)
+  const pointing=person.pose==='point'||person.pose==='give'
+  const raised=person.pose==='shrug'?112:person.pose==='hold'?54:16
+  const move=person.move==='shake'?14*sin(person.age*15)*clamp(1-person.age):0
+  const shock=person.face==='shock'
+  const expression=({shock:'surprised',think:'worried',sorry:'worried',dry:'squint',shut:'sleep',smile:'happy'})[person.face]||'dots'
+  const blink=(tick%3)>2.84
+  const hand=pointing?83:person.pose==='think'?125:person.pose==='heart'?55:raised
+  const lift=shock?sin(PI*clamp(local/.44)):0
+  const pose={
+    yaw:dir*(18+4*beat)+move,pitch:16+2*cos(tick*3),look:dir*.6,
+    lean:dir*(pointing?4:0)+beat*1.8,
+    armL:(dir<0?hand:raised)+5*beat,armR:(dir>0?hand:raised)-5*beat,
+    sy:1+.016*beat+(speaking?.036*talk:0),tuck:lift*.5
+  }
+  if(local<.42&&person.age>=0&&person.age<.42)pose.walk=local*2
+  const key=JSON.stringify([pose,expression,blink,second])
+  if(!poses.has(key)){
+    const im=new Image()
+    im.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(window.opusBox(pose,blink?'blink':expression,second))
+    await im.decode()
+    if(poses.size>=8)poses.delete(poses.keys().next().value)
+    poses.set(key,im)
+  }
+  g.save()
+  g.beginPath()
+  g.ellipse(x+.08*width,feet+.02*width,width*.72,width*.144,0,0,PI*2)
+  g.clip()
+  for(let i=-width;i<width;i+=4)l('M'+(x+i)+' '+(feet-100)+'l380 200',1,'#38281745')
+  g.restore()
+  const scale=width/500
+  g.drawImage(poses.get(key),x-540*scale,feet-810*scale-lift*width*.14,1080*scale,1000*scale)
+  const mark=shock?'!':person.face==='ask'||person.sym==='???'?'?':''
+  if(mark)txt(mark,x+dir*width*.32,max(164,feet-width*1.29)+beat*4,min(width*.33,96),'#3a302a')
+}
+async function boxStage(shot,local,people,items,focus,holder,elapsed){
+  pencilStage(shot.set,focus?1.17:1+.025*elapsed)
+  const close=focus&&!items.length
+  const pair=people.length>1
+  const feet=close?843:pair?827:840
+  const width=close?387:pair?187:items.length?215:296
+  const point=people.find(p=>p.pose==='point')
+  const position=p=>close?360:pair?190+(p.cx-180)*.94:point||items.length&&!holder?p.cx>360?512:208:360
+  for(const person of close?[focus]:people){
+    const x=position(person),dir=person.x>.5?-1:1
+    const speak=focus?person===focus:person===people[0]
+    await cartoonBox(person,x,feet,width,dir,local,speak)
+  }
+  const receiver=holder?.pose==='give'&&people.find(p=>p!==holder)
+  items.forEach((item,i)=>{
+    const age=local-(item.time||0)
+    const single=items.length===1
+    let x=single?360:360+((i+.5)/items.length-.5)*570
+    let y=603
+    let size=523/items.length
+    if(holder&&i===0){
+      const pass=receiver?ease((elapsed-.14)/.68):0
+      x=position(holder)+(receiver?position(receiver)-position(holder):0)*pass
+      y=feet-width*.17-47*sin(pass*PI)
+      size=width*.68
+    }else if(people.length){
+      x=single?(pair?360:position(people[0])>360?201:519):x
+      y=pair?411:686
+      size=pair?226/items.length:268/items.length
+    }
+    g.save()
+    g.filter='saturate(0.56) sepia(0.24)'
+    asset(item.id,x,y,size,size,item.anim||'pop',age)
+    g.restore()
+  })
+}
 function castFrame(person,x,y,z,glance,speaking){
   const mirror=(person.pose==='point'&&glance<0)||(person.pose==='give'&&glance>0)?-1:1
   const tilt=(person.move==='shake'?.11:.06)*sin(person.age*12)*max(0,1-person.age)
@@ -157,7 +264,7 @@ function castFrame(person,x,y,z,glance,speaking){
   if(person.face==='shock'||person.sym==='!!')burst(x+85*z,y-155*z,z*.8)
   else if(person.sym==='???')txt('?',x+97*z,y-130*z,70*z,gold)
 }
-function scene(shot,local,index){
+async function scene(shot,local,index){
   const elapsed=local/shot.length
   const cues=shot.cues.filter(q=>q.time<=local)
   const latest=(kind,who)=>cues.findLast(q=>q.t===kind&&(!who||q.who===who))
@@ -178,6 +285,7 @@ function scene(shot,local,index){
   const focus=people.find(person=>person.who===close?.who)
   const holder=items.length&&people.find(p=>p.pose==='give'||p.pose==='hold')
   const insert=!shot.chars.length
+  if(isBox)return boxStage(shot,local,people,items,focus,holder,elapsed)
   const zoom=(insert?1.05:focus&&!holder?1.2:1)+elapsed*.035
   group(360,640,zoom,0,()=>g.drawImage(textures.get('set_'+shot.set),-360,-640,720,1280))
   if(insert){
@@ -218,7 +326,7 @@ function scene(shot,local,index){
       }else{
         const extent=min(345,max(145,item.size*965))
         const point=people.find(p=>p.pose==='point')
-        const x=point&&items.length===1?(point.cx>360?167:553):min(720-extent/2,max(extent/2,item.x*720))
+        const x=point&&items.length===1?(point.cx>360?188:532):min(720-extent/2,max(extent/2,item.x*720))
         const yPos=point?931:max(544,min(1110,item.y*1280-extent/2))
         asset(item.id,x,yPos,extent,extent,item.anim,age)
       }
@@ -232,18 +340,21 @@ function scene(shot,local,index){
     })
   }
 }
-window.paint=index=>{
+window.paint=async index=>{
   t=index/fps
   talk=levels[index]
   const i=shots.findLastIndex(shot=>t>=shot.start)
   const shot=shots[i],local=t-shot.start
   const k=max(0,shot.stamps.findLastIndex(start=>start<=local))
   g.setTransform(W/720,0,0,W/720,0,0)
-  if(shot.ending){
+  if(shot.ending&&isBox){
+    pencilStage()
+    await cartoonBox({who:lead,face:k?'smile':'ask',pose:k?'point':'shrug'},360,842,298,1,local,true)
+  }else if(shot.ending){
     thought()
     actor(359,670,1.15,false,k?'smile':'ask',k?'point':'shrug',true,.04,0)
     for(let j=0;j<3;j++)e(316+44*j,352+6*sin(t*8-j),10,10,blue)
-  }else scene(shot,local,i)
+  }else await scene(shot,local,i)
   caption(shot.phrases[k].sub,max(0,local-shot.stamps[k]))
   return canvas.toDataURL('image/jpeg',.95).split(',')[1]
 }

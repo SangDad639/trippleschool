@@ -3,13 +3,14 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>VDO ENG Post · Triple School</title>
+    <title>Auto Motion Post · Triple School</title>
     <link rel="stylesheet" href="/style.css">
     <link rel="stylesheet" href="/studio.css">
+  <link rel="stylesheet" href="/operations.css">
   </head>
   <body>
     <div id="aff9">
-      <header class="bar pair"><button class="brand" data-tab="0"><span class="logo">VE</span><h3>VDO ENG Post</h3></button><div class="line" id="credit"></div></header>
+      <header class="bar pair"><button class="brand" data-tab="0"><span class="logo">AM</span><h3>Auto Motion Post</h3></button><button id="ops-open">สรุปงาน</button><div class="line" id="credit"></div></header>
       <nav class="rail" aria-label="ขั้นตอน"></nav>
       <main class="scene"><div id="banner"></div><section id="page"></section></main>
       <footer class="pair end" id="foot"></footer>
@@ -34,17 +35,25 @@
     </div>
     <div id="supportRoot">
     <button class="support-fab" id="help" aria-label="แจ้งปัญหา / เสนอความคิดเห็น" title="แจ้งปัญหา / เสนอความคิดเห็น"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 3C6.48 3 2 6.6 2 11.05c0 3.98 3.55 7.32 8.35 7.95.33.07.77.22.88.5.1.25.07.65.03.9l-.14.85c-.04.25-.2.98.86.53 1.06-.45 5.72-3.37 7.8-5.77C21.2 14.43 22 12.83 22 11.05 22 6.6 17.52 3 12 3z"/></svg></button>
-    <dialog id="support"><form id="feedback" class="support-panel">
-      <div class="support-head"><h3>แจ้งปัญหา · เสนอความคิดเห็น</h3><button class="support-close" type="button" id="close" aria-label="ปิด">×</button></div>
-      <div class="support-form">
-
-<div class="flex"><label><input type="radio" name="kind" value="bug" checked> แจ้งปัญหา</label><label><input type="radio" name="kind" value="idea"> เสนอความคิดเห็น</label></div>
-<p>อธิบายขั้นตอนและสิ่งที่พบ อย่าใส่ API Key หรือรหัสผ่าน</p>
-<textarea required maxlength="2600" rows="6" placeholder="เกิดอะไรขึ้น ขณะทำขั้นตอนไหน"></textarea>
-<div class="row"><small>เก็บไว้ในเครื่องเพื่อส่งให้ทีมเอง</small><button class="support-send">สร้างไฟล์แจ้งปัญหา</button></div><div id="receipt"></div>
-      </div>
-    </form></dialog>
+    <dialog id="support" aria-labelledby="support-title">
+      <section class="support-panel">
+        <div class="support-head"><div><h3 id="support-title">แจ้งปัญหา · เสนอความคิดเห็น</h3><small>AI ของคุณช่วยตอบ</small></div><button class="support-close" type="button" id="close" aria-label="ปิด">×</button></div>
+        <div class="support-kinds"><button type="button" data-support-kind="bug" aria-pressed="true">🐞 แจ้งปัญหา</button><button type="button" data-support-kind="idea" aria-pressed="false">💡 เสนอความคิดเห็น</button></div>
+        <div id="support-messages" role="log" aria-live="polite"></div>
+        <p id="support-status" role="status"></p>
+        <div id="support-attachments" class="support-attachments"></div>
+        <form id="support-compose">
+          <label class="support-attach">แนบรูปได้ไม่เกิน 5 รูป<input id="support-file" type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple></label>
+          <label for="support-text" class="support-sr">เล่าปัญหาหรือไอเดีย</label><textarea id="support-text" maxlength="4000" rows="2" placeholder="เล่าปัญหา หรือไอเดียของคุณ… (วางรูปได้)"></textarea>
+          <button class="support-send" id="support-send" type="submit">ส่งให้ AI ช่วยดู</button>
+        </form>
+        <details class="support-account"><summary id="support-account-name">บัญชี Triple School สำหรับส่งให้ทีมงาน</summary>
+          <form id="support-login"><label>อีเมล<input type="email" name="email" autocomplete="username" required></label><label>รหัสผ่าน<input type="password" name="password" autocomplete="current-password" required></label><button class="support-send">เข้าสู่ระบบ</button></form>
+          <button id="support-logout" type="button" hidden>ออกจากระบบ</button>
+        </details>
+      </section>
+    </dialog>
     </div>
-    <script src="/app.js"></script>
+    <script src="/account.js"></script><script src="/app.js"></script><script src="/operations.js"></script><script src="/support.js"></script>
   </body>
 </html>

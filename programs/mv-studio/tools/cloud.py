@@ -17,7 +17,7 @@ import os
 import re
 import secrets
 import shutil
-import subprocess
+import processutil as subprocess
 import sys
 import tempfile
 import urllib.error
@@ -34,7 +34,8 @@ APP_VERSION_FILE = ROOT / "VERSION"
 PRO_DIR = ROOT / "pro"
 PRO_VERSION_FILE = PRO_DIR / "VERSION"
 APP_TOP = "MV Studio/"  # top folder inside the app zip
-KEEP_IN_ROOT = {".env", ".account.json", ".venv", "projects", "library", "bin", "pro", "build"}
+KEEP_IN_ROOT = {".env", ".account.json", ".venv", "projects", "library", "bin", "pro", "build", "config.json", ".device_id",
+                "feedback"}
 KEEP_IN_PRO = {"bin"}  # yt-dlp download cache of pro/tools/fetch_ref.py
 TIMEOUT = 20
 DOWNLOAD_TIMEOUT = 120

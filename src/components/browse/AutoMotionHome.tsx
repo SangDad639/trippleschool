@@ -15,7 +15,7 @@ export default function AutoMotionHome() {
         <div className="min-w-0 min-[900px]:self-end">
           <div className="flex items-center gap-2 mb-5">
             <span className="rounded-full bg-red-600 px-3 py-1 text-xs font-bold text-white">ใหม่</span>
-            <span className="rounded-full border border-amber-400/40 bg-amber-400/10 px-3 py-1 text-xs font-semibold text-amber-300">Coming Soon</span>
+            <span className="rounded-full border border-amber-400/40 bg-amber-400/10 px-3 py-1 text-xs font-semibold text-amber-300">Windows · v{program.version}</span>
           </div>
           <div className="flex items-center gap-2.5 mb-4">
             <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-[#ff9a1f] text-black"><Clapperboard /></span>
@@ -28,9 +28,8 @@ export default function AutoMotionHome() {
         <div className="min-w-0 mt-5 min-[900px]:mt-0 min-[900px]:pb-8">
           <p className="text-gray-200 text-sm md:text-base leading-relaxed mb-5 max-w-xl">{HERO.sub}</p>
           <div className="flex flex-wrap gap-3 items-center">
-            <span className="rounded-xl bg-[#ff9a1f] px-6 py-3 text-black font-bold">Coming Soon</span>
-            <Link to={url} className="inline-flex items-center gap-2 rounded-xl border border-white/30 bg-white/5 px-6 py-3 text-white font-semibold hover:bg-white/10">
-              ดูรายละเอียด <ArrowRight size={18} />
+            <Link to={url} className="inline-flex items-center gap-2 rounded-xl bg-[#ff9a1f] px-6 py-3 text-black font-bold hover:bg-[#ffad4a]">
+              ดูรายละเอียดและดาวน์โหลด <ArrowRight size={18} />
             </Link>
           </div>
         </div>
@@ -45,7 +44,7 @@ export function AutoMotionNewestTile() {
       <img src="/programs/vdo-eng-post/templates/home-card.jpg" alt="" className="absolute inset-0 h-full w-full object-contain transition-transform duration-500 group-hover:scale-105" />
       <div className="absolute inset-0 bg-gradient-to-t from-black via-black/60 to-transparent" />
       <div className="relative flex h-full min-h-[300px] flex-col justify-end gap-2 p-5 md:p-6">
-        <span className="self-start rounded-full bg-[#ff9a1f] px-3 py-1 text-xs font-bold text-black">Coming Soon</span>
+        <span className="self-start rounded-full bg-[#ff9a1f] px-3 py-1 text-xs font-bold text-black">พร้อมดาวน์โหลดบน Windows</span>
         <h3 className="text-2xl md:text-4xl font-extrabold text-white">Auto Motion Post</h3>
         <p className="text-lg md:text-2xl font-bold text-amber-300">{program.tagline}</p>
         <p className="text-sm text-gray-200">ทำคลิป Motion เล่าความรู้ ปั้นเพจให้คนติดตาม</p>

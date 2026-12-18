@@ -5,8 +5,13 @@ import ctypes as ct
 import os
 import shared_facebook
 import chat_agent
+import kie_reference
+import hashlib
+from contextlib import ExitStack
 import reference_style
 import tempfile
+import time
+import core
 import facebook_accounts
 import sys
 from pathlib import Path
@@ -50,7 +55,8 @@ def secret(value, decrypt=False):
 
 
 def estimate(seconds):
-    return round(seconds * 10 * 15 / 1000, 1)
+    from voice_jobs import estimate as voice_estimate
+    return voice_estimate(seconds)
 
 
 async def balance(key):
@@ -85,33 +91,99 @@ async def facebook_pages(folder, person):
     return pages
 
 
+class UnconfirmedPost(ValueError):
+    """A safe explanation for the operator. Never automatically replay a submission."""
+
+
+def unconfirmed(data, task):
+    hint = str(data.get("note", "")).lower()
+    if data.get("held") or any(s in hint for s in ("ตรวจสอบวิดีโอ", "ตรวจลิขสิทธิ์", "กำลังตรวจ", "processing", "copyright")):
+        reason = "Facebook กำลังตรวจวิดีโอ รอผลตรวจ"
+    elif any(s in hint for s in ("เจ้าของ", "ไม่ตรง", "owner", "wrong page")):
+        reason = "ยืนยันเจ้าของโพสต์ไม่ได้ ตรวจบัญชีและเพจที่เลือก"
+    elif "ปุ่ม" in hint or "button" in hint:
+        reason = "ไม่พบปุ่มเผยแพร่ ตรวจหน้าสร้างโพสต์ใน Chrome"
+    else:
+        reason = {"identity": "สลับเพจไม่สำเร็จ ตรวจสิทธิ์บัญชี", "composer": "ตรวจหน้าสร้างโพสต์ใน Chrome",
+                  "upload": "ยังยืนยันการอัปโหลดไม่ได้", "attach": "ตรวจไฟล์ที่แนบ",
+                  "caption": "ตรวจแคปชันในหน้าสร้างโพสต์"}.get(task.get("publishStage"), "Facebook ยังไม่ยืนยันโพสต์")
+    return UnconfirmedPost(reason + " · ตรวจโพสต์บนเพจก่อนส่งซ้ำ")
+
+
 async def facebook_publish(folder, config, task):
     account = config.get("facebook_account", "") or ("existing" if config.get("shared") else "")
     async with facebook_accounts.lock(account, folder.name):
         profile = facebook_accounts.folder(folder.parent, account, folder.name)
-        return await _facebook_publish(profile, config, task)
+        proof = {}
+
+        async def confirmed(post_id, url):
+            # Facebook confirms before Chrome restores the personal profile. Do not
+            # lose a published post to an error during that separate cleanup.
+            proof.update(postId=post_id, url=url, sentAt=task["sentAt"], page=config["facebook_page"],
+                         resultAt=time.time())
+            core.write(folder / "receipts" / (task["id"] + ".json"), proof)
+
+        async def progress(message):
+            for hint, stage in (("สลับไปโพสต์", "identity"), ("เปิดหน้าสร้าง", "composer"),
+                                ("แนบคลิป", "attach"), ("อัปโหลด", "upload"), ("แคปชัน", "caption"),
+                                ("กดเผยแพร่", "submit"), ("จับรหัส", "verify"), ("ยืนยันโพสต์", "verify")):
+                if hint in message:
+                    task["publishStage"] = stage
+                    break
+
+        try:
+            data = await _facebook_publish(profile, config, task, progress, confirmed)
+        except Exception as exc:
+            if not proof and task.get("publishStage") == "identity" and (
+                    "ไม่พบตัวเลือกสลับไปเพจ" in str(exc) or "Facebook ยังไม่ได้สลับให้" in str(exc)):
+                task["notSubmitted"] = True
+                raise UnconfirmedPost("ยังไม่ได้โพสต์ · สลับเพจไม่สำเร็จ รีเฟรชเพจและตรวจสิทธิ์ก่อนลองอีกครั้ง") from None
+            if not proof:
+                raise unconfirmed({"note": str(exc)}, task) from None
+            data = {}
+        if proof:
+            return confirmed_response(proof)
+        if data.get("posted") and data.get("confirmed"):
+            return {"results": {"facebook": {"success": True, "url": data.get("url")}}}
+        if data.get("post_id"):
+            task["facebookPostId"] = str(data["post_id"])
+        raise unconfirmed(data, task)
 
 
-async def _facebook_publish(folder, config, task):
+def confirmed_response(proof):
+    return {"results": {"facebook": {"success": True, "url": proof["url"]}},
+            "facebookReceipt": proof}
+
+
+def saved_facebook_post(folder, config, task):
+    if config.get("method") != "chrome" or not task.get("sentAt") or not task.get("id"):
+        return None
+    try:
+        proof = core.read(folder / "receipts" / (task["id"] + ".json"))
+        if (isinstance(proof,dict) and proof.get("postId") and proof.get("page") == config.get("facebook_page")
+                and proof.get("sentAt") == task["sentAt"] and proof.get("url")
+                and isinstance(proof.get("resultAt"), (int,float))):
+            return confirmed_response(proof)
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+async def _facebook_publish(folder, config, task, progress, confirmed):
     from triple_bot_app.facebook_cdp import TARGET_PAGE
 
     page = config["facebook_page"]
     if config.get("shared"):
-        data = await asyncio.to_thread(shared_facebook.publish, folder, config, task)
-        if data.get("posted") and data.get("confirmed"):
-            return {"results": {"facebook": {"success": True, "url": data.get("url")}}}
-        return {}
+        return await asyncio.to_thread(shared_facebook.publish, folder, config, task,
+                                       on_step=progress, on_posted=confirmed)
     driver = facebook_client(folder)
     try:
-        data = await driver.stage(
+        return await driver.stage(
             Path(task["file"]), task.get("caption") or task["title"],
             target=TARGET_PAGE, target_id=page, switch_profile_id=page,
             owner_name=config["accounts"]["facebook"], person_name=config["facebook_person"],
-            persist_profile=folder / "facebook-chrome", auto_post=True,
+            persist_profile=folder / "facebook-chrome", auto_post=True, on_step=progress, on_posted=confirmed,
         )
-        if data.get("posted") and data.get("confirmed"):
-            return {"results": {"facebook": {"success": True, "url": data.get("url")}}}
-        return {}
     finally:
         await driver.close_open()
 
@@ -171,12 +243,19 @@ async def direct_mp4(url, target, limit):
     return target
 
 
-async def analyze(_key, url, video, field="template", reference=""):
+_analyses = {}
+
+
+async def analyze(api_key, url, video, field="template", reference="", refresh=False):
     from shutil import which
+    import ref_flow
+
+    if not api_key:
+        raise ValueError("กรอก KIE API Key ก่อนแกะคลิปด้วย GPT 6.3 Astra")
 
     limit = 80 * 1024 * 1024
-    with tempfile.TemporaryDirectory(prefix="vdo-reference-") as directory:
-        folder = Path(directory)
+    with ExitStack() as cleanup:
+        folder = Path(cleanup.enter_context(tempfile.TemporaryDirectory(prefix="vdo-reference-")))
         source = None
         if reference:
             from shutil import copyfile
@@ -207,14 +286,43 @@ async def analyze(_key, url, video, field="template", reference=""):
                     source = downloaded
         if not source:
             raise ValueError("อ่านคลิปไม่ได้ ใช้ลิงก์สาธารณะจาก Facebook, Instagram, TikTok, YouTube หรืออัปโหลด MP4")
+        digest = hashlib.sha256(source.read_bytes()).hexdigest()[:32]
+        if reference and digest != reference:
+            raise ValueError("ไฟล์ในคลังเปลี่ยนไป กรุณาอัปโหลดใหม่")
+        identity = (digest, field, hashlib.sha256(api_key.encode()).digest())
+        if identity in _analyses:
+            return await asyncio.shield(_analyses[identity])
+        if field == "studio" and not refresh and (reference_style.history_root() / digest / "source.mp4").exists():
+            saved = ref_flow.cached(digest)
+            if saved:
+                return saved
+
+        # A disconnected browser must not discard the result of a paid request.
+        resources = cleanup.pop_all()
+        async def run():
+            with resources:
+                try:
+                    return await _extract(api_key, source, field, reference, url, getattr(video, "filename", ""))
+                finally:
+                    _analyses.pop(identity, None)
+
+        job = _analyses[identity] = asyncio.create_task(run())
+        job.add_done_callback(lambda result: None if result.cancelled() else result.exception())
+        return await asyncio.shield(job)
+
+
+async def _extract(api_key, source, field, reference, url, filename):
+    import ref_flow
+    try:
         frames, sheets, brief, speech = await reference_style.evidence(source, field, reference_command)
-        thumbnail = motion_cover(frames)
-        key = reference or reference_style.archive(source, url, getattr(video, "filename", ""), thumbnail)
-        cover = thumbnail if field == "template" else None
-        try:
-            result = await chat_agent.ask_json(reference_style.instructions(field), brief, sheets)
-        except chat_agent.ThreadInUse:
-            return reference_style.queue_job(field, brief, sheets, cover, speech, key)
+    except FileNotFoundError:
+        raise ValueError("อ่านคลิปไม่ได้ ตรวจการติดตั้ง FFmpeg และ ffprobe") from None
+    thumbnail = motion_cover(frames)
+    key = reference or reference_style.archive(source, url, filename, thumbnail)
+    if field == "studio":
+        return await ref_flow.analyze(key, frames, sheets, brief, speech, api_key=api_key)
+    cover = thumbnail if field == "template" else None
+    result = await kie_reference.ask_json(reference_style.instructions(field), brief, sheets, api_key=api_key)
     response = reference_style.response(result, cover, speech)
     reference_style.save_analysis(key, field, response)
     response["reference"] = key
@@ -225,7 +333,7 @@ async def write(_key, system, prompt):
     return await chat_agent.ask(system, prompt)
 
 
-async def suggest_directions(body):
+async def suggest_directions(body, *, api_key=None):
     idea = str(body.get("idea", "")).strip()[:1200]
     ids = [] if idea else body.get("references", [])
     if not idea and not ids:
@@ -235,11 +343,13 @@ async def suggest_directions(body):
     rows = {row["id"]: row for row in reference_style.history() if row.get("theme")} if ids else {}
     if any(key not in rows for key in ids):
         raise ValueError("เลือกคลิปที่แกะเนื้อเรื่องแล้ว")
+    previous = body.get("previous", [])
+    previous = [n[:300] for n in previous if isinstance(n, str)] if isinstance(previous, list) else []
     if idea:
-        previous = body.get("previous", [])
-        previous = [n[:300] for n in previous[:30] if isinstance(n, str)] if isinstance(previous, list) else []
         brief = json.dumps({"ไอเดีย": idea, "โทนภาษา": str(body.get("tone") or "")[:1200]}, ensure_ascii=False)
-        # Compare the old cards locally, without priming the first generation with their topics.
+        if body.get("more") and previous:
+            brief += "\nเสนอ 10 คอนเซปต์ใหม่ ห้ามใช้ชื่อเดิม " + json.dumps(previous, ensure_ascii=False)
+        # The initial request remains focused on the user's idea.
         for attempt in range(2):
             try:
                 result = await chat_agent.ask_json(reference_style.TYPED_IDEAS, brief)
@@ -252,13 +362,24 @@ async def suggest_directions(body):
                     raise
                 brief += f"\n{exc} คิดใหม่ให้ครบ 10 คอนเซปต์ ส่ง concepts และ angles ตามโครงที่กำหนด ห้ามใช้ชื่อซ้ำกับ " + json.dumps(previous, ensure_ascii=False)
 
-    brief = "\n".join(rows[key]["theme"].split("\n\nวิธีเล่า")[0][:1800] for key in ids)
+    import ref_flow
+    brief = ref_flow.idea_references(ids)
+    brief += "\n".join(rows[key]["theme"].split("\n\nวิธีเล่า")[0][:1800] for key in ids)
     brief += "\nแนวทางเดิมและข้อเสนอที่ไม่ต้องซ้ำ: " + str(body.get("context", ""))[:3500]
-    try:
-        result = await chat_agent.ask_json(reference_style.IDEAS, brief)
-    except chat_agent.ThreadInUse:
-        return reference_style.queue_job("ideas", brief, [], None, False)
-    return {"directions": reference_style.choices(result)}
+    if previous:
+        brief += "\nเสนอ 10 แนวใหม่ ห้ามใช้ชื่อเดิม " + json.dumps(previous, ensure_ascii=False)
+    for attempt in range(2):
+        try:
+            result = await story_request(api_key, dict(directionSource="clip", referenceIds=ids),
+                                         reference_style.IDEAS, brief)
+        except chat_agent.ThreadInUse:
+            return reference_style.queue_job("ideas", brief, [], None, False, previous=previous)
+        try:
+            return {"directions": reference_style.choices(result, previous, count=10)}
+        except ValueError as exc:
+            if attempt:
+                raise
+            brief += f"\n{exc} เสนอใหม่ให้ครบ 10 แนวที่ไม่ซ้ำ"
 
 
 def episode_slots(config, count):
@@ -297,6 +418,26 @@ class EpisodeHistory:
         return self.recent[-30:]
 
 
+def uses_reference(config):
+    return config.get("directionSource") == "clip" and bool(config.get("referenceIds") or config.get("motionReference"))
+
+
+async def story_request(key, config, instructions, brief):
+    if not uses_reference(config):
+        return await chat_agent.ask_json(instructions, brief)
+    import ref_flow
+    if not key:
+        raise ValueError("ตรวจสอบ KIE API Key ก่อนคิดเรื่องจาก Ref")
+    sheets = []
+    for ref in dict.fromkeys(config.get("referenceIds") or [config["motionReference"]]):
+        try:
+            sheets.extend(ref_flow.style_images({"motionReference": ref}))
+        except ValueError:
+            # Older theme-only references do not include an artwork sheet.
+            continue
+    return await ref_flow.kie_reference.ask_json(instructions, brief, sheets, api_key=key, text_only=not sheets)
+
+
 async def topics(key, config, previous, count=3):
     slots = list(episode_slots(config, count))
     order = [direction for direction, _ in slots]
@@ -304,7 +445,7 @@ async def topics(key, config, previous, count=3):
     history = EpisodeHistory(config.get("history", []), previous)
     prompt = (chat_agent.idea_brief(config) + f"แนวทางตามลำดับตอน ห้ามสลับหรือรวมกัน\n{schedule}\nวิธีเล่า {config.get('narration', '')}"
               f"\nโทนภาษา บทสนทนา และแคปชัน {config.get('tone', '')}\nหลีกเลี่ยงเรื่องเดิม {previous[-60:]}\nเหตุการณ์ที่ผ่านมา {history.brief()}")
-    ideas = await chat_agent.ask_json(chat_agent.EPISODE_RULES + f'คิดเรื่องคลิปสั้นภาษาไทย {count} เรื่องต่างกัน ชวนคนดูคอมเมนต์ '
+    ideas = await story_request(key, config, chat_agent.EPISODE_RULES + f'คิดเรื่องคลิปสั้นภาษาไทย {count} เรื่องต่างกัน ชวนคนดูคอมเมนต์ '
                       'ทุกเรื่องต้องอยู่ในขอบเขตหัวข้อช่อง ใช้คลิปต้นฉบับเป็นตัวอย่างเฉพาะเมื่อมีคลิปอ้างอิง ห้ามเล่าเรื่องเดิมซ้ำ '
                       'เปลี่ยนประเด็นย่อยในแต่ละตอนและใช้วิธีเล่าที่กำหนด '
                       + chat_agent.story_guide("\n".join(order)) +
@@ -319,7 +460,10 @@ async def topics(key, config, previous, count=3):
         story = str(item.get("story") or "").strip()[:1200]
         if title and story and not history.repeated(title, story):
             history.remember(title, story)
-            result.append(dict(title=title, story=story, caption=item.get("caption",""), angle=slots[len(result)][1],
+            beats = {k: item[k].strip()[:350] for k in ("opening", "turn", "question")
+                     if isinstance(item.get(k), str) and item[k].strip()}
+            result.append(dict(title=title, story=story, caption=str(item.get("caption",""))[:1500],
+                               **(beats if len(beats) == 3 else {}), angle=slots[len(result)][1],
                                direction=order[len(result)] if config.get("selectedDirections") else ""))
         else:
             break
@@ -329,7 +473,11 @@ async def topics(key, config, previous, count=3):
 
 
 async def render(key, config, task, folder, checkpoint):
-    from chat_clip import make_clip
+    from studio_steps import directed
+    if directed(config):
+        from ref_director import make_clip
+    else:
+        from chat_clip import make_clip
     return await make_clip(key, config, task, folder, checkpoint, balance)
 
 

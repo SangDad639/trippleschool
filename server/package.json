@@ -13,7 +13,7 @@
     "test:dryrun": "tsx --test src/services/__tests__/storyAgent.dryrun.test.ts",
     "test:desktop": "tsx --test src/routes/__tests__/desktopVersion.test.ts",
     "test:tripleidol": "tsx --test src/routes/__tests__/tripleidol.test.ts",
-    "test:mvstudio": "tsx --test src/routes/__tests__/mvstudio.test.ts",
+    "test:mvstudio": "tsx --test src/routes/__tests__/mvstudio.test.ts src/routes/__tests__/mvstudioFeedback.test.ts",
     "test:password": "tsx --test src/routes/__tests__/password.test.ts"
   },
   "dependencies": {

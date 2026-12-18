@@ -3,7 +3,6 @@ import copy
 import json
 import logging
 import os
-import random
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -12,6 +11,7 @@ from pathlib import Path
 import providers as api
 import chat_agent
 import studio_steps
+import voice_jobs
 
 ROOT = (Path(os.environ["VDO_ENG_DATA_DIR"]) if os.getenv("VDO_ENG_DATA_DIR")
         else Path(os.getenv("LOCALAPPDATA", Path.home())) / "TripleSchool" / "VdoEngPost")
@@ -36,18 +36,46 @@ def save(c):
     tmp.replace(folder / "state.json")
 
 
+def clean_draft(value):
+    """API credentials belong only in the encrypted top-level channel fields."""
+    if isinstance(value, dict):
+        return {k: clean_draft(v) for k, v in value.items() if k.lower() not in {"kie", "social"}}
+    if isinstance(value, list):
+        return [clean_draft(v) for v in value]
+    return value
+
+
 def load():
     for path in ROOT.glob("*/state.json"):
         c = json.loads(path.read_text("utf8"))
+        if c.get("draftStep"):
+            clean = clean_draft(c["config"])
+            if clean != c["config"]:
+                c["config"] = clean
+                save(c)
         if c.get("deletedAt"):
             trash[c["id"]] = c
             continue
         channels[c["id"]] = c
-        for task in c["tasks"]:
-            if task.get("editor", {}).get("mode") == "resize":
-                task["editor"].pop("retryAt", None)
+        for task in c["tasks"] + ([c["pilot"]] if c.get("pilot") else []):
+            editor = task.get("editor", {})
+            if editor.get("mode") == "resize":
+                editor.pop("retryAt", None)
+            # A one-off publish request must never be replayed after a restart.
+            immediate = editor.pop("postAfterResize", False)
+            if task.pop("postAfterRender", False) or immediate:
+                c.update(active=False, warning="หยุดคำสั่งโพสต์ทันทีเมื่อปิดโปรแกรม ตรวจคลิปแล้วกดโพสต์ใหม่")
+            if task["state"] == "reserve" and editor and editor.get("mode") != "draft":
+                task["state"] = task.pop("heldState", "queued")
+                c.update(active=False, warning="มีงานสำรองที่ค้างแก้ไข กรุณาตรวจเรื่องก่อนรันอีกครั้ง")
+            if task["state"] in OPEN_STATES | {"reserve"} and not same_destination(c.get("config", {}), task.get("config")):
+                if task["state"] == "reserve":
+                    # The user must be able to see and cancel an unverified old task.
+                    task["state"] = task.pop("heldState", "queued")
+                if task["state"] in ("queued", "ready", "making"):
+                    task["note"] = "ยืนยันเพจเดิมไม่ได้ · กรุณาลบ Task นี้ก่อนวางแผนใหม่"
+                c.update(active=False, warning=DESTINATION_WARNING)
             task.pop("stopRequested", None)
-            task.pop("postAfterRender", None)
             # Recover completed local renders hidden by edits in earlier releases.
             if task["state"] == "queued" and not task.get("previousPath") and not task.get("file"):
                 runs = path.parent / "chat-motion"
@@ -62,10 +90,16 @@ def load():
                 task.update(preview="paused", previewNote="หยุดสร้างเมื่อปิดโปรแกรม")
             if task["state"] == "making":
                 task["state"] = "queued"
+            if task["state"] in ("sending", "unknown"):
+                proof = api.saved_facebook_post(path.parent, c.get("config", {}), task)
+                if proof:
+                    results(task, proof)
+                    continue
             if task["state"] == "sending":
                 task["state"] = "unknown"
                 task["note"] = "ปิดเครื่องระหว่างส่ง ตรวจปลายทางก่อนโพสต์ซ้ำ"
                 c.update(active=False, warning=task["note"])
+                flag_post_issue(task)
         save(c)
 
 
@@ -120,6 +154,10 @@ def post_text(item):
 
 async def create_and_post(c, task):
     try:
+        if not same_destination(c["config"], task.get("config")):
+            task.update(preview="paused", previewNote=DESTINATION_WARNING)
+            c.update(active=False, warning=DESTINATION_WARNING)
+            return
         await preview(c, task)
         if task["state"] == "ready" and not task.get("stopRequested") and not task.get("editor"):
             await perform(c, "publish", task, manual=True)
@@ -128,19 +166,33 @@ async def create_and_post(c, task):
         save(c)
 
 
-def skipped_slots(c):
-    return {t["at"] for t in c["tasks"] if t["state"] == "cancelled"}
+def episode_seconds(config, index):
+    """Spread targets across the range. Each consecutive pair averages the midpoint."""
+    low, high = config["low"], config["high"]
+    width = high - low
+    if not width:
+        return low
+    # Interleave the centre and the edges. Each whole second occurs once per cycle.
+    pairs = (width + 1) // 2
+    pos = index % (width + 1)
+    if pos == pairs * 2:
+        return low + width // 2
+    pair = pos // 2
+    offset = pair // 2 if pair % 2 else pairs - 1 - pair // 2
+    return low + offset if pos % 2 else high - offset
 
 
-def new_tasks(config, topics, start, skipped=()):
-    # Leave a deleted slot empty even when it was the last item in the queue.
-    available = (at for at in slots(config, start, 22 + 7 * len(skipped)) if at not in skipped)
-    return [dict(id=uid(), at=at, seconds=random.randint(config["low"], config["high"]),
-                 title=item["title"], story=item["story"], postText=post_text(item), direction=item.get("direction", ""),
-                 angle=item.get("angle", ""), state="queued", results={},
-                 config=copy.deepcopy(config),
-                 platforms=config["platforms"], profile=config["profile"], accounts=config.get("accounts"))
-            for at, item in zip(available, topics)]
+def new_episode(config, item, *, index=0):
+    return dict(id=uid(), seconds=episode_seconds(config, index),
+                title=item["title"], story=item["story"], postText=post_text(item), direction=item.get("direction", ""),
+                angle=item.get("angle", ""), state="queued", results={},
+                config=copy.deepcopy(config),
+                platforms=config["platforms"], profile=config["profile"], accounts=config.get("accounts"))
+
+
+def new_tasks(config, topics, start):
+    available = slots(config, start)
+    return [dict(new_episode(config, item, index=i), at=at) for i, (at, item) in enumerate(zip(available, topics))]
 
 
 def has_motion_sample(c, task):
@@ -156,16 +208,32 @@ def has_motion_sample(c, task):
         return False
 
 
+def safe_retry(c, t):
+    if t.get("state") not in ("unknown","failed") or t.get("publishStage")!="identity":
+        return False
+    legacy = t.get("state")=="unknown" and t.get("note","").startswith("สลับเพจไม่สำเร็จ ตรวจสิทธิ์บัญชี")
+    return bool((t.get("notSubmitted") or legacy) and c["config"].get("method")=="chrome"
+        and not any(t.get(k) for k in ("results","request","postId","facebookPostId","editor","url"))
+        and same_destination(c["config"],t.get("config"))
+        and not (ROOT/c["id"]/"receipts"/(t["id"]+".json")).exists()
+        and Path(t.get("file") or "").resolve().is_relative_to((ROOT/c["id"]).resolve())
+        and Path(t.get("file") or "").is_file())
+
+
 def public(c):
-    out = {k: v for k, v in c.items() if k not in ("kie", "social", "ideas")}
+    out = {k: v for k, v in c.items() if k not in ("kie", "social", "ideas", "pilot", "pilotVideos")}
+    if pilot := c.get("pilot"):
+        out["pilot"] = {k: pilot[k] for k in ("id", "index", "deck", "title", "story", "seconds", "state",
+                         "preview", "previewNote", "stopRequested", "pilotNotes", "angle", "ideaVersion") if k in pilot}
     out["tasks"] = [{**{k: v for k, v in t.items() if k not in ("file", "script", "previewPath", "previousPath")},
                      "postText": post_text(t),
-                     "hasClip": bool(t.get("file")),
+                     "hasClip": bool(t.get("file")), "safeRetry":safe_retry(c,t),
                      "hasMotionSample": has_motion_sample(c, t),
                      "hasPrevious": bool(t.get("previousPath")),
                      "retryable": t["state"] in ("failed", "partial") and bool(t.get("request"))
                      and any(not r["ok"] and not r.get("draft") for r in t.get("results", {}).values())}
-                    for t in c["tasks"] if t["state"] != "cancelled"]
+                    for t in c["tasks"] if t["state"] not in ("cancelled", "reserve")]
+    out["reserveCount"] = sum(t["state"] == "reserve" for t in c["tasks"])
     out["hasKey"] = bool(c.get("kie"))
     out["hasSocial"] = bool(c.get("social"))
     out["creditLow"] = c.get("balance") is not None and c["balance"] < c.get("creditFloor", 0)
@@ -206,6 +274,52 @@ def results(task, response):
         task.update(state="pending", request=response.get("request_id") or task["request"])
     else:
         task.update(state="unknown", note="ไม่มีรหัสยืนยัน กรุณาตรวจโพสต์ที่ปลายทาง")
+    if task["state"] == "posted":
+        task.pop("recovery", None)
+        task.pop("note", None)
+        if proof := response.get("facebookReceipt"):
+            task.update(facebookPostId=proof["postId"], resultAt=proof["resultAt"])
+
+
+def flag_post_issue(task, exc=None):
+    if not task.get("id") or task.get("recovery") or task["state"] not in ("unknown", "failed", "partial"):
+        return
+    task["recovery"] = dict(id=uid(), status="waiting", attempts=0,
+                            diagnostic=chat_agent.diagnostic(exc) if exc else None)
+
+
+async def deliver_post_issue(c, task):
+    issue = task["recovery"]
+    # Mark before dispatch. Never replay an accepted message after a crash/timeout.
+    issue.update(status="dispatching", attempts=issue["attempts"]+1)
+    save(c)
+    try:
+        await chat_agent.queue_publish_issue(c["id"], task)
+        issue["status"] = "sent"
+    except (OSError, ValueError) as exc:
+        issue.update(status="waiting" if issue["attempts"] < 3 else "unavailable",
+                     retryAt=time.time()+60*issue["attempts"])
+        chat_agent.report("publishChat", exc)
+    except Exception as exc:
+        issue["status"] = "unavailable"
+        chat_agent.report("publishChat", exc)
+    finally:
+        if not c.get("deletedAt"):
+            save(c)
+
+
+recovery_jobs = set()
+
+
+def schedule_post_issue(c, t, now):
+    issue = t.get("recovery")
+    if not issue or issue["status"]!="waiting" or issue.get("retryAt", 0)>now:
+        return
+    if t["state"] not in ("unknown", "failed", "partial") or issue["id"] in recovery_jobs:
+        return
+    recovery_jobs.add(issue["id"])
+    job = asyncio.create_task(deliver_post_issue(c,t))
+    job.add_done_callback(lambda _: recovery_jobs.discard(issue["id"]))
 
 
 def task_config(c, task):
@@ -213,6 +327,14 @@ def task_config(c, task):
     # Old snapshots predate the tone field. Never inject a later channel tone into an existing clip.
     defaults = {"tone": "", "channelIdea": ""} if snapshot else {}
     return {**c["config"], **defaults, **snapshot, **task.get("settings", {})}
+
+
+def render_progress(c, task):
+    """Reuse only work belonging to the same production fingerprint."""
+    if not task.get("id") or not c.get("config"):
+        return False
+    run = studio_steps.run_folder(ROOT / c["id"], task_config(c, task), task, production=True)
+    return (run / "clip.mp4").is_file() or voice_jobs.has_progress(run)
 
 
 async def produce(c, task):
@@ -223,12 +345,17 @@ async def produce(c, task):
             task["state"] = "missed"
             return
         key = api.secret(c["kie"], True)
-        c["balance"] = await api.balance(key)
+        resume = render_progress(c, task)
+        if not resume:
+            c["balance"] = await api.balance(key)
+            if not c["active"]:
+                return
+            if c["balance"] < api.estimate(task["seconds"]):
+                raise ValueError("เครดิต KIE ต่ำกว่าประมาณการ เติมเครดิตแล้วกด Run อีกครั้ง")
+        import operations
+        await operations.check_story(c,task)
         if not c["active"]:
             return
-        if c["balance"] < api.estimate(task["seconds"]) and not (
-                task.get("preview") == "done" and Path(task.get("previewPath", "")).is_file()):
-            raise ValueError("เครดิต KIE ต่ำกว่าประมาณการ เติมเครดิตแล้วกด Run อีกครั้ง")
         task.pop("pausedAt", None)
         task.pop("preview", None)
         task["state"] = "making"
@@ -238,6 +365,8 @@ async def produce(c, task):
         task["file"] = rendered
         task["state"] = "ready"
         task["note"] = "สร้างคลิปเสร็จแล้ว · รอเวลาโพสต์"
+        if resume:
+            return
         try:
             c["balance"] = await api.balance(key)
         except Exception:
@@ -245,37 +374,192 @@ async def produce(c, task):
 
 
 OPEN_STATES = {"queued", "making", "ready", "sending", "pending"}
+DESTINATION_WARNING = "มีงานที่ไม่พบรหัสเพจเดิมหรือรหัสเพจไม่ตรงกัน กรุณาตรวจและลบ Task ดังกล่าวก่อนวางแผนใหม่ คลิปเดิมยังอยู่ในคลัง"
+
+
+def same_destination(settings, original):
+    """Use the immutable page ID, not a display name that Facebook may change."""
+    original = original or {}
+    if settings.get("method") != "chrome":
+        return original.get("method") != "chrome"
+    page = settings.get("facebook_page")
+    return bool(page) and original.get("method") == "chrome" and original.get("facebook_page") == page
+
+
+def check_queue_destination(c, settings):
+    for task in c["tasks"]:
+        if task["state"] in OPEN_STATES | {"reserve"} and not same_destination(
+                settings, task.get("config")):
+            raise ValueError(DESTINATION_WARNING)
+
+
+def queue_size(config):
+    return len(config["days"]) * len(config["times"])
 
 
 def missing_tasks(c):
+    return max(0, queue_size(c["config"]) - sum(t["state"] in OPEN_STATES for t in c["tasks"]))
+
+
+def available_times(c, start, required=0):
+    occupied = {t["at"] for t in c["tasks"] if t["state"] not in ("cancelled", "reserve") and t["at"] >= start}
+    return (at for at in slots(c["config"], start, 14 + 7 * (len(occupied) + required)) if at not in occupied)
+
+
+def needs_new_time(task, now):
+    if task["state"] == "ready" or task.get("fixedTime"):
+        return task["at"] <= now
+    return task["at"] < now + LEAD
+
+
+def align_queue(c, now, *, reschedule=False):
+    """Move only unsent work. Preserve explicit overrides and clips already in production."""
     cfg = c["config"]
-    target = len(cfg["days"]) * len(cfg["times"])
-    return max(0, target - sum(t["state"] in OPEN_STATES for t in c["tasks"]))
+    waiting = sorted((t for t in c["tasks"] if t["state"] in ("queued", "ready")), key=lambda t:t["at"])
+    movable = []
+    for t in waiting:
+        if (manual_render(t) or t.get("postAfterRender") or t.get("stopRequested")
+                or not same_destination(cfg, t.get("config"))):
+            continue
+        if t.get("fixedTime") and not needs_new_time(t, now):
+            continue
+        if t["state"] == "ready" and not reschedule and now < t["at"] < now + LEAD:
+            continue
+        movable.append(t)
+    capacity = max(0, queue_size(cfg) - sum(t["state"] in OPEN_STATES for t in c["tasks"]) + len(movable))
+    movable_ids = {t["id"] for t in movable}
+    fixed = [t for t in c["tasks"] if t["id"] not in movable_ids]
+    remaining = available_times(dict(c, tasks=fixed), now + LEAD, required=len(movable))
+    # A finished clip can reuse a near slot. Only unrendered work requires two hours.
+    occupied = {t["at"] for t in fixed if t["state"] not in ("cancelled","reserve")}
+    near = [at for at in slots(cfg, int(now) + 1, 2)
+            if at < now + LEAD and at not in occupied] if reschedule else []
+    # Keep open discussions visible, then use ready clips for imminent slots.
+    selected = {t["id"] for t in movable if t.get("editor") and t["editor"].get("mode") != "draft"}
+    ready = [t for t in movable if t["state"] == "ready"]
+    for t in ready[:len(near)] + movable:
+        if len(selected) >= capacity:
+            break
+        selected.add(t["id"])
+    close = iter(near)
+    assignments = {}
+    for t in movable:
+        if t["id"] in selected:
+            at = next(close, None) if t["state"] == "ready" else None
+            assignments[t["id"]] = at if at is not None else next(remaining)
+    for t in movable:
+        if t["id"] not in selected and t["at"] < now + LEAD:
+            assignments[t["id"]] = next(remaining)
+    for t in movable:
+        if t.pop("fixedTime", False):
+            c["warning"] = "เลยเวลาเฉพาะ Task ขณะพักช่อง ระบบเลื่อนเข้าตารางใหม่แล้ว"
+        if t["id"] in assignments:
+            t["at"] = assignments[t["id"]]
+        if t["id"] not in selected:
+            t["heldState"], t["state"] = t["state"], "reserve"
+    c["tasks"].sort(key=lambda t:t["at"])
+
+
+def change_schedule(c, checked, now):
+    """Commit via save() first, keeping task objects held by in-flight story writers."""
+    staged = dict(c, config=dict(c["config"], days=checked["days"], times=checked["times"]),
+                  tasks=[dict(task) for task in c["tasks"]], ideas=list(c.get("ideas", [])),
+                  rolling=True, revision=c["revision"] + 1)
+    # Reconsider reserved clips together with visible tasks, before assigning near slots.
+    for task in staged["tasks"]:
+        if task["state"] == "reserve":
+            task["state"] = task.pop("heldState")
+    align_queue(staged, now, reschedule=True)
+    fill_queue(staged, now)
+    save(staged)
+    previous = {task["id"]: task for task in c["tasks"]}
+    for i, task in enumerate(staged["tasks"]):
+        if task["id"] in previous:
+            existing = previous[task["id"]]
+            existing.clear()
+            existing.update(task)
+            staged["tasks"][i] = existing
+    c["tasks"][:] = staged.pop("tasks")
+    c.update(staged)
+
+
+def fill_queue(c, now, *, drafts=True):
+    """Fill holes first, then extend the tail. A reserved episode keeps its render and ID."""
+    count = missing_tasks(c)
+    if not count:
+        return []
+    cfg = c["config"]
+    times = available_times(c, now + LEAD)
+    reserve = [t for t in c["tasks"] if t["state"] == "reserve"]
+    for task in reserve[:count]:
+        task.update(state=task.pop("heldState"), at=next(times))
+        if task.get("editor") and task["editor"].get("mode") != "draft" and c["active"]:
+            c.update(active=False, warning="มีงานสำรองที่ค้างแก้ไข กรุณาตรวจเรื่องก่อนรันอีกครั้ง")
+    count = missing_tasks(c)
+    ideas = c.setdefault("ideas", [])
+    cursor = c.get("durationCursor", 0)
+    added = [dict(new_episode(cfg, item, index=cursor+i), at=next(times)) for i, item in enumerate(ideas[:count])]
+    for task, item in zip(added, ideas):
+        if item.get("pilotNotes"):
+            task["stepNotes"] = {"ข้อแก้ต้นแบบ": item["pilotNotes"]}
+        if item.get("script"):
+            task["adaptedScript"] = dict(title=task["title"], story=task["story"],
+                                         seconds=task["seconds"], text=item["script"])
+    del ideas[:len(added)]
+    if drafts and len(added) < count:
+        offset = c.get("directionOffset", 0)
+        for direction, angle in api.episode_slots(dict(cfg, directionOffset=offset), count - len(added)):
+            item = dict(title="กำลังคิดตอนใหม่ · " + (angle or direction.split(" · ")[0])[:90],
+                        story="", direction=direction, angle=angle)
+            task = dict(new_episode(cfg, item, index=cursor+len(added)), at=next(times))
+            request_story(task, "draft")
+            added.append(task)
+            offset += 1
+        c["directionOffset"] = offset
+    c["durationCursor"] = cursor + len(added)
+    c["tasks"].extend(added)
+    c["tasks"].sort(key=lambda t:t["at"])
+    return added
+
+
+def maintain_paused(c, now):
+    if c["active"] or c.get("draftStep") or c.get("deletedAt") or not c.get("rolling"):
+        return
+    overdue = any(t["state"] in ("queued", "ready") and same_destination(c["config"], t.get("config"))
+                  and not manual_render(t) and not t.get("postAfterRender")
+                  and not t.get("stopRequested") and needs_new_time(t, now)
+                  for t in c["tasks"])
+    if overdue or missing_tasks(c):
+        if overdue:
+            align_queue(c, now)
+        fill_queue(c, now)
+        c["revision"] += 1
+        save(c)
 
 
 def append_ideas(c):
-    count = missing_tasks(c)
-    if not c["active"] or not count or not c["ideas"]:
-        return
-    last = max((t["at"] for t in c["tasks"] if t["state"] != "cancelled"), default=0)
-    start = max(time.time() + LEAD, last + 1)
-    tasks = new_tasks(c["config"], c["ideas"][:count], start, skipped_slots(c))
-    c["tasks"].extend(tasks)
-    del c["ideas"][:len(tasks)]
+    if c["active"]:
+        fill_queue(c, time.time(), drafts=False)
 
 
 async def refill(c):
     if not c["active"] or not missing_tasks(c):
         return
     config = c["config"]
-    if not c["ideas"]:
-        key = api.secret(c["kie"], True)
-        c["balance"] = await api.balance(key)
-        if c["balance"] <= 0:
-            raise ValueError("เครดิต KIE หมด")
-        offset = c.get("directionOffset", 0)
-        c["ideas"] = await api.topics(key, dict(config, directionOffset=offset, history=c["tasks"]), [t["title"] for t in c["tasks"]], 6)
-        c["directionOffset"] = offset + len(c["ideas"])
+    if c.get("ideas") or any(t["state"] == "reserve" for t in c["tasks"]):
+        append_ideas(c)
+        return
+    # Let a stop or shutdown in this tick cancel the refill before starting Codex.
+    await asyncio.sleep(0)
+    if not c["active"] or not missing_tasks(c):
+        return
+    offset = c.get("directionOffset", 0)
+    idea_key = api.secret(c["kie"], True) if api.uses_reference(config) else None
+    ideas = await api.topics(idea_key, dict(config, directionOffset=offset, history=c["tasks"]), [t["title"] for t in c["tasks"]], 6)
+    if not c["active"] or c.get("directionOffset", 0) != offset:
+        return
+    c["ideas"] = ideas
+    c["directionOffset"] = offset + len(c["ideas"])
     # Recount after awaiting AI because another post could have finished.
     append_ideas(c)
 
@@ -324,11 +608,11 @@ def clear_preview(t):
         t.update(state="queued", note="")
         for field in ("file", "caption", "script"):
             t.pop(field, None)
-    for field in ("preview", "previewPath", "previewNote", "previewSpent", "pausedAt", "stopRequested"):
+    for field in ("preview", "previewPath", "previewNote", "previewSpent", "pausedAt", "stopRequested", "reviewedRun"):
         t.pop(field, None)
 
 
-async def preview(c, task):
+async def preview(c, task, preview_key=None):
     # Use the same content fingerprint as production, without touching publish state.
     token = chat_agent.scheduled.set(True)
     draft = dict(task, note="ตรวจเครดิตเสียงพากย์", _source=task)
@@ -336,21 +620,28 @@ async def preview(c, task):
         task.update(preview="working", previewNote=draft["note"])
         production_checkpoint(c, task)
     try:
-        key = api.secret(c["kie"], True)
         while True:
             try:
                 async with render_lock:
                     checkpoint()
-                    c["balance"] = await asyncio.wait_for(api.balance(key), 30)
-                    if c["balance"] <= 0:
-                        raise ValueError("เครดิต KIE หมด")
+                    key = preview_key or api.secret(c["kie"], True)
+                    if not render_progress(c, task):
+                        c["balance"] = await asyncio.wait_for(api.balance(key), 30)
+                        if c["balance"] <= 0:
+                            raise ValueError("เครดิต KIE หมด")
+                    import operations
+                    await operations.check_story(c,task)
+                    checkpoint()
                     path = await api.render(key, task_config(c, task), draft, ROOT / c["id"], checkpoint)
                     production_checkpoint(c, task)
                     if not Path(path).is_file():
                         raise FileNotFoundError()
+                    ready_note = "เก็บต้นแบบในคลังแล้ว" if task is c.get("pilot") else "มีคลิปแล้ว · รอโพสต์"
                     task.update(state="ready", file=str(path), caption=draft.get("caption", ""),
                                 spent=draft.get("spent", ""), preview="done", previewPath=str(path),
-                                previewNote="มีคลิปแล้ว · รอโพสต์", note="มีคลิปแล้ว · รอโพสต์")
+                                previewNote=ready_note, note=ready_note)
+                    task.pop("resumeAt", None)
+                    task.pop("attempts", None)
                     return
             except chat_agent.WaitingForChat:
                 task.update(preview="waiting", previewNote=draft["note"] + " · รอผลจากแชต")
@@ -371,14 +662,14 @@ async def preview(c, task):
         save(c)
 
 
-def start_preview(c, task):
+def start_preview(c, task, preview_key=None):
     key = (c["id"], task["id"])
     if c["active"] or task["state"] != "queued" or task.get("editor") or key in workers:
         raise ValueError("เลือกงานที่รอผลิตและสรุปเรื่องแล้ว")
     task.pop("stopRequested", None)
     task.pop("pausedAt", None)
     task.update(preview="pending", previewNote="เข้าคิวสร้างแล้ว")
-    job = asyncio.create_task(preview(c, task))
+    job = asyncio.create_task(preview(c, task, preview_key))
     workers[key] = job
     job.add_done_callback(lambda _: workers.pop(key, None))
 
@@ -394,7 +685,15 @@ async def perform(c, action, task, manual=False):
         elif action == "refill":
             await refill(c)
         elif action == "publish":
+            if not same_destination(c["config"], task.get("config")):
+                if task["state"] == "sending":
+                    task["state"] = "ready"
+                task["note"] = DESTINATION_WARNING
+                c.update(active=False, warning=DESTINATION_WARNING)
+                return
             task["caption"] = post_text(task)
+            task.pop("notSubmitted",None)
+            task["publishStage"] = "publish"
             task["sentAt"] = time.time()
             task["state"] = "sending"
             save(c)
@@ -406,11 +705,15 @@ async def perform(c, action, task, manual=False):
         else:
             response = await api.status(api.secret(c["social"], True), task["request"])
             results(task, response)
-        if action in ("publish", "poll") and task["state"] == "posted" and c["active"]:
-            launch(c, "refill")
+        if action in ("publish", "poll") and task["state"] == "posted":
+            if c["active"]:
+                launch(c, "refill")
+            else:
+                maintain_paused(c, time.time())
         owner.pop("resumeAt", None)
         owner.pop("attempts", None)
         if task and task["state"] in ("unknown", "failed", "partial"):
+            flag_post_issue(task)
             c["warning"] = "ตรวจสอบผลการส่งใน Report"
             if task["state"] == "unknown":
                 c["active"] = False
@@ -424,7 +727,7 @@ async def perform(c, action, task, manual=False):
         requires_user = error(e) in ("เครดิต KIE ไม่เพียงพอ", "ตรวจสอบการเข้าสู่ระบบหรือยืนยันตัวตน")
         if not requires_user:
             chat_agent.report(action, e)
-        safe = action == "refill" or (action == "produce" and
+        safe = (action == "refill" and not api.uses_reference(c["config"])) or (action == "produce" and not isinstance(e, ValueError) and
                 (task["state"] == "queued" or task.get("note", "").startswith(("Codex", "กำลังเรนเดอร์"))))
         if safe and not requires_user:
             owner["attempts"] = min(6, owner.get("attempts", 0) + 1)
@@ -432,12 +735,21 @@ async def perform(c, action, task, manual=False):
             if task:
                 task.update(state="queued", note="กำลังเตรียมคลิปต่อ")
             return
-        if action == "poll" and time.time() - task.get("retry_started", task["at"]) < 3600:
+        if action in ("publish","poll") and task["state"] == "posted":
+            c.update(active=False, warning="โพสต์แล้ว · ตรวจการเติมคิว")
+        elif action == "poll" and time.time() - task.get("retry_started", task.get("sentAt",task["at"])) < 3600:
             task["note"] = "รอตรวจผลอีกครั้ง"
         else:
             c.update(active=False, warning=error(e))
             if action in ("publish", "poll"):
-                task.update(state="unknown", note="ตรวจปลายทางก่อนส่งซ้ำ")
+                note = "ตรวจปลายทางก่อนส่งซ้ำ"
+                if action == "publish" and c["config"].get("method") == "chrome":
+                    stage = task.get("publishStage", "publish")
+                    note = str(e) if isinstance(e, api.UnconfirmedPost) else f"ยังยืนยันโพสต์ไม่ได้ ({stage}) ตรวจเพจก่อนส่งซ้ำ"
+                    c["warning"] = note
+                task.update(state="failed" if task.get("notSubmitted") else "unknown", note=note, resultAt=time.time())
+                if not requires_user and not task.get("notSubmitted"):
+                    flag_post_issue(task, e)
             elif action == "produce":
                 task.update(state="queued", note=c["warning"])
     finally:
@@ -456,24 +768,37 @@ def launch(c, action, task=None):
 
 
 def tick(c, now):
+    maintain_paused(c, now)
     publishing = any(t["state"] == "sending" for t in c["tasks"])
     for t in c["tasks"]:
         state = t["state"]
         if state == "pending" and now >= t.get("poll", 0):
             t["poll"] = now + 45
-            if now - t.get("retry_started", t["at"]) > 86400:
+            if now - t.get("retry_started", t.get("sentAt", t["at"])) > 86400:
                 t.update(state="unknown", note="ปลายทางไม่ยืนยันภายใน 24 ชั่วโมง")
+                flag_post_issue(t)
                 c.update(active=False, warning=t["note"])
                 save(c)
             else:
                 launch(c, "poll", t)
         if not c["active"] or state not in ("queued", "making", "ready"):
             continue
+        if not same_destination(c["config"], t.get("config")):
+            c.update(active=False, warning=DESTINATION_WARNING)
+            save(c)
+            continue
+        if t.get("editor") and t["editor"].get("mode") != "draft":
+            c.update(active=False, warning="กรุณาตรวจเรื่องที่ยังค้างแก้ไขก่อนรันอีกครั้ง")
+            save(c)
+            continue
         if manual_render(t):
             continue
         if state != "making" and now > t["at"] + (300 if state == "ready" else 0):
             t.update(state="missed", note="เลยเวลาโพสต์แล้ว")
+            t.pop("editor", None)
             save(c)
+            continue
+        if t.get("editor"):
             continue
         if state == "ready" and now >= t["at"] and not publishing:
             launch(c, "publish", t)
@@ -499,14 +824,64 @@ def sync_stories():
         chat_agent.report("storyQueue", exc)
 
 
+def read_idea_batch(reply):
+    """Only stage a complete, unambiguous set in its original order."""
+    try:
+        if not reply.is_file() or reply.stat().st_size > 160000:
+            return None
+        data = json.loads(reply.read_text(encoding="utf-8-sig"))
+    except (ValueError, OSError):
+        return None
+    rows = data.get("items") if isinstance(data, dict) else None
+    if not isinstance(rows, list) or len(rows) != 10:
+        return None
+    ordered = [None] * 10
+    for row in rows:
+        index = row.get("index") if isinstance(row, dict) else None
+        if type(index) is not int or not 1 <= index <= 10 or ordered[index - 1] is not None:
+            return None
+        if not all(isinstance(row.get(k), str) and 0 < len(row[k].strip()) <= size
+                   for k, size in (("title", 120), ("story", 1200))):
+            return None
+        result = {k: row[k].strip() for k in ("title", "story")}
+        if isinstance(row.get("changes"), str):
+            result["changes"] = row["changes"].strip()[:1200]
+        ordered[index - 1] = result
+    return ordered
+
+
+def queue_idea_batch(folder, c, pending):
+    lab = c.get("pilotLab", {})
+    edit = lab.get("editor")
+    if not edit or edit.get("proposal"):
+        return
+    job = edit["job"]
+    if len(job) != 32 or any(ch not in "0123456789abcdef" for ch in job):
+        return
+    reply = folder / (job + ".json")
+    proposal = read_idea_batch(reply)
+    if proposal:
+        edit["proposal"] = proposal
+        save(c)
+        reply.unlink(missing_ok=True)
+        return
+    import ref_flow
+    cfg = lab["config"]
+    pending.append(dict(job=job, mode="discuss", scope="all", step="เรื่อง", channelId=c["id"],
+                        channel=cfg["name"], narration=cfg.get("narration", ""), tone=cfg.get("tone", ""),
+                        idea=chat_agent.idea_brief(dict(cfg, referenceStudio=ref_flow.idea_studio(lab, cfg))),
+                        seconds=cfg["high"], items=edit["items"]))
+
+
 def story_queue(folder):
     """Export only editorial data. Job IDs expire on cancellation or replanning."""
     pending = []
     for c in channels.values():
         if c["active"]:
             continue
+        queue_idea_batch(folder, c, pending)
         history = None
-        for t in c["tasks"]:
+        for t in c["tasks"] + [item for item in c.get("pilotLab", {}).get("items", []) if item.get("editor")]:
             edit = t.get("editor")
             if edit and edit["mode"] == "resize":
                 continue
@@ -563,8 +938,10 @@ draft_jobs = {}
 
 
 async def draft_stories(c, batch):
+    jobs = {t["id"]: t["editor"]["job"] for t in batch}
+    paid = api.uses_reference(task_config(c, batch[0]))
     try:
-        history = api.EpisodeHistory(c["tasks"])
+        history = api.EpisodeHistory(c["tasks"] + list(c.get("pilotVideos", {}).values()))
         rows = [dict(job=t["editor"]["job"], title=t["title"] if t["editor"]["mode"] == "resize" else "",
                      angle=t.get("angle", ""),
                      direction=t.get("direction") or task_config(c, t).get("theme", ""),
@@ -577,7 +954,12 @@ async def draft_stories(c, batch):
                      originalStory=t["editor"].get("originalStory"),
                      originalScript=t["editor"].get("originalScript"),
                      story=t["story"] if t["editor"]["mode"] == "resize" else "") for t in batch]
-        answer = await chat_agent.ask_json(
+        cfg = task_config(c, batch[0])
+        idea_key = api.secret(c["kie"], True) if api.uses_reference(cfg) else None
+        length_rule = ('ความยาวประมาณ seconds*10 ตัวอักษรรวมเว้นวรรค จบในฉากตามโจทย์ ไม่เติมการ์ดหรือคำชวนติดตาม '
+                       if studio_steps.directed(cfg) else
+                       'ความยาวประมาณ (seconds-6)*11 ตัวอักษรรวมเว้นวรรค เผื่อการ์ดจบ 6 วินาที ไม่ใส่คำชวนติดตามท้าย ')
+        answer = await api.story_request(idea_key, cfg,
             'เขียนเรื่องย่อไทยไม่เกิน 1200 ตัวอักษรต่อคลิป ให้เห็นเหตุเปิด สิ่งที่ทำ ข้อมูลใหม่กลางเรื่องที่มีผลต่อคำตอบ และตอนจบที่รับกับตอนเปิด '
             + chat_agent.story_guide("\n".join(row["direction"] for row in rows)) +
             chat_agent.EPISODE_RULES +
@@ -585,14 +967,14 @@ async def draft_stories(c, batch):
             'สำหรับรายการ resize=true ให้ปรับเรื่องเดิมตาม originalStory และ originalScript รักษาหัวข้อ ตัวละคร เหตุการณ์หลัก คำตอบและมุก '
             'ห้ามเปลี่ยนเรื่องใหม่ ให้ย่อหรือขยายตาม seconds และวิธีเล่า narration ใช้ชื่อเดิม '
             'เพิ่มช่อง script เฉพาะรายการ resize เป็นบทพากย์เต็มที่อ่านต่อเนื่องเข้าใจทันที ไม่มีคำกำกับภาพ '
-            'ความยาวประมาณ (seconds-6)*11 ตัวอักษรรวมเว้นวรรค เผื่อการ์ดจบ 6 วินาที ไม่ใส่คำชวนติดตามท้าย '
+            + length_rule +
             'แต่ละเรื่องแตกต่างกัน ห้ามแต่งแหล่งข้อมูล ตอบ {"stories":[{"job":"รหัสเดิม","title":"ชื่อ","story":"เรื่องย่อ","script":"บทพากย์สำหรับ resize เท่านั้น","caption":"แคปชันไทยชวนคุยพร้อมแฮชแท็กเฉพาะเรื่อง 3 คำ"}]}',
             json.dumps(dict(tasks=rows, recentEpisodes=history.brief()), ensure_ascii=False))
         results = {r["job"]: r for r in answer["stories"]}
         if c.get("deletedAt"):
             return
         for task, row in zip(batch, rows):
-            if c["active"] or task["state"] != "queued" or task.get("editor", {}).get("job") != row["job"]:
+            if (c["active"] and row["resize"]) or task["state"] != "queued" or task.get("editor", {}).get("job") != row["job"]:
                 continue
             item = results.get(row["job"], {})
             resizing = row["resize"]
@@ -614,6 +996,10 @@ async def draft_stories(c, batch):
                 task.pop("editor")
                 c["revision"] = c.get("revision", 0) + 1
                 if resizing and publish_after:
+                    if not same_destination(c["config"], task.get("config")):
+                        c.update(active=False, warning=DESTINATION_WARNING)
+                        task["note"] = DESTINATION_WARNING
+                        continue
                     task.update(preview="pending", postAfterRender=True, previewNote="สร้างแล้วโพสต์ทันที")
                     work_key = (c["id"],task["id"])
                     work = asyncio.create_task(create_and_post(c, task))
@@ -625,14 +1011,31 @@ async def draft_stories(c, batch):
         chat_agent.report("draftStories", exc)
     finally:
         draft_jobs.pop(c["id"], None)
+        # Missing, malformed and duplicate results must not trigger unbounded paid retries.
+        if paid and not c.get("deletedAt"):
+            unfinished = [t for t in batch if t.get("editor", {}).get("job") == jobs[t["id"]]
+                          and t["state"] == "queued" and t in c["tasks"]]
+            if unfinished:
+                c.update(active=False, warning="KIE ส่งเรื่องไม่ครบหรือซ้ำ ตรวจประวัติ KIE ก่อนลองใหม่")
+                for task in unfinished:
+                    task["editor"]["failed"] = True
+                    task["editor"].pop("postAfterResize", None)
+                c["revision"] += 1
+                save(c)
 
 
 def schedule_drafts(c):
-    if c["active"] or c["id"] in draft_jobs:
+    if c["id"] in draft_jobs:
         return
     batch = [t for t in c["tasks"] if t["state"] == "queued" and
+             not t.get("editor", {}).get("failed") and
+             (not c["active"] or t.get("editor", {}).get("mode") == "draft") and
              t.get("editor", {}).get("mode") in ("draft", "resize") and t["editor"].get("retryAt", 0) <= time.time()][:7]
     if batch:
+        def source(t):
+            cfg = task_config(c, t)
+            return (api.uses_reference(cfg), cfg.get("motionReference"), cfg.get("referenceIds"), studio_steps.directed(cfg))
+        batch = [t for t in batch if source(t) == source(batch[0])]
         for task in batch:
             task["editor"]["retryAt"] = time.time() + 120
         draft_jobs[c["id"]] = asyncio.create_task(draft_stories(c, batch))
@@ -644,6 +1047,8 @@ async def scheduler():
             try:
                 tick(c, time.time())
                 schedule_drafts(c)
+                for task in c["tasks"]:
+                    schedule_post_issue(c, task, time.time())
             except Exception:
                 logging.exception("scheduler %s", c["id"])
         sync_stories()

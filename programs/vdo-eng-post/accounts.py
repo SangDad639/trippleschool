@@ -32,7 +32,13 @@ def resolve_profile(page, slug, owner):
         tab.close()
 
 
-def read_pages(page, resolved=None):
+def page_rows(page):
+    # The bundled discovery helper truncates at 200 across all types.
+    script = discovery_script().replace(" && out.length<200", "")
+    return json.loads(page.evaluate(script))
+
+
+def read_pages(page, resolved=None, target=None):
     if resolved is None:
         resolved = {}
     owner = next((c["value"] for c in page.context.cookies([page.url]) if c["name"] == "c_user"), "")
@@ -48,7 +54,9 @@ def read_pages(page, resolved=None):
         }
         return images
     }""")
-    rows = json.loads(page.evaluate(discovery_script()))
+    rows = page_rows(page)
+    if target and any(str(row.get("id"))==target for row in rows):
+        rows=[row for row in rows if str(row.get("id"))==target]
     found = {}
     for row in rows:
         key = row.get("id")
@@ -69,13 +77,46 @@ def read_pages(page, resolved=None):
     return list(found.values())
 
 
+def expand_pages(page, target=None):
+    # Facebook now appends batches only on an explicit "Load more".
+    if urlsplit(page.url).path.rstrip("/") != "/pages":
+        return
+    more=page.get_by_role("button",name=re.compile(r"^(โหลดเพิ่มเติม|โหลดเพจเพิ่มเติม|Load more|Load more pages)$",re.I))
+    previous=-1
+    stalls=0
+    for _ in range(150):
+        if target and any(str(r.get("id"))==target for r in page_rows(page)):
+            return
+        if not more.count():
+            page.evaluate("window.scrollTo(0, document.documentElement.scrollHeight)")
+            page.wait_for_timeout(1400)
+            if not more.count():
+                return
+        if more.count()!=1:
+            raise ValueError("พบปุ่มโหลดหลายจุด กรุณาตรวจหน้ารายการเพจ Facebook")
+        count=page.locator("a[href]").count()
+        stalls=stalls+1 if count<=previous else 0
+        if stalls>=3:
+            raise ValueError("Facebook หยุดโหลดรายการเพจ กรุณาโหลดเพจใหม่")
+        previous=count
+        more.click(timeout=9000)
+        for _ in range(20):
+            page.wait_for_timeout(350)
+            if page.locator("a[href]").count()>count:
+                break
+            if not more.count() and _>=6:
+                break
+    raise ValueError("Facebook ยังมีหน้าถัดไป รายการเพจยังไม่ครบ")
+
+
 def facebook_assets(page, target=None):
+    expand_pages(page,target)
     found = {}
     resolved = {}
     stable=0
     for _ in range(60):
         previous=len(found)
-        for item in read_pages(page, resolved):
+        for item in read_pages(page, resolved, target):
             found.setdefault(item["id"], {}).update(item)
         if target and target in found:
             break

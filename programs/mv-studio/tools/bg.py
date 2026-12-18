@@ -8,7 +8,7 @@ work/bg/<name>.exit when it finishes.
 """
 import argparse
 import os
-import subprocess
+import processutil as subprocess
 import sys
 import time
 from pathlib import Path
@@ -28,8 +28,8 @@ def start(name, cmd):
     exit_file.unlink(missing_ok=True)
     # a tiny runner records the exit code when the command ends
     runner = [sys.executable, "-c",
-              "import subprocess,sys;"
-              "r=subprocess.call(sys.argv[2:],stdout=open(sys.argv[1]+'.log','ab'),stderr=subprocess.STDOUT);"
+              "import subprocess,sys,os;"
+              "r=subprocess.call(sys.argv[2:],stdout=open(sys.argv[1]+'.log','ab'),stderr=subprocess.STDOUT,creationflags=subprocess.CREATE_NO_WINDOW if os.name=='nt' else 0);"
               "open(sys.argv[1]+'.exit','w').write(str(r))",
               str(BG / name), *cmd]
     flags = {}

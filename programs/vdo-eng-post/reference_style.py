@@ -4,8 +4,11 @@ import json
 import math
 import shutil
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from PIL import Image, ImageDraw, ImageOps
+
+import core
 
 MOTION = """คุณเป็นผู้กำกับ Motion Graphic สำหรับวิดีโอแนวตั้ง 9:16
 วิเคราะห์ทีละช็อตตามภาพเรียงเวลา เทียบต้น กลาง ท้ายของแต่ละช่วง มองหากฎที่ปรากฏซ้ำและข้อยกเว้น
@@ -36,6 +39,7 @@ STORY = """คุณเป็นบรรณาธิการช่องคล
 ไม่กำหนดสี มุมกล้อง กราฟิก หรือการตัดภาพ ห้ามคัดบทพูดหรือเรื่องต้นฉบับ"""
 
 IDEAS = """เสนอแนวทางช่อง 10 แนวที่แตกต่างกัน เรียงแนวที่ตรงกับไอเดียหลักหรือความสนใจร่วมของคลิปที่สุดก่อน
+เมื่อมี Ref เดิม ทุกแนวต้องรักษาทั้งหมวดเนื้อหาเฉพาะและวิธีเล่าของคลิป ผสมกับโจทย์ล่าสุด เปลี่ยนมุมย่อยได้
 ถ้ามีไอเดียหลัก ให้ยึดหมวด กลุ่มผู้ชม และข้อจำกัดที่กำหนด ไม่ต้องมีวิดีโออ้างอิง ใช้ข้อมูลเดิมเพื่อหลีกเลี่ยงการซ้ำเท่านั้น
 แต่ละแนวต้องแตกเรื่องได้หลายเดือน ระบุหมวดที่ชัดเจน ห้ามยึดสินค้าหรือประเด็นย่อยของตอนเดียว
 ดูเนื้อหาที่เล่าจริง อย่าขยายจนเป็นเรื่องทั่วไป คิดตัวอย่างคำถาม 2 เรื่องที่ต่างกันต่อแนว ห้ามแต่งข้อเท็จจริง
@@ -89,14 +93,18 @@ def direction_batch(result, previous=()):
     return rows
 
 
-def choices(result):
+def choices(result, previous=(), count=None):
     rows = []
+    names = {name.strip().casefold() for name in previous}
     for item in result.get("directions") or []:
         if isinstance(item, dict):
             row = {k: item[k].strip()[:300] for k in ("name", "scope", "example", "second")
                    if isinstance(item.get(k), str) and item[k].strip()}
-            if len(row) == 4 and not any(x["name"] == row["name"] for x in rows):
+            if len(row) == 4 and row["name"].casefold() not in names:
                 rows.append(row)
+                names.add(row["name"].casefold())
+    if count and len(rows) < count:
+        raise ValueError(f"ต้องได้แนวทางใหม่ครบ {count} แนวโดยไม่ซ้ำกับชุดเดิม")
     if len(rows) < 3:
         raise ValueError("ได้แนวทางไม่ครบ 3 แบบ ลองเสนอใหม่")
     return rows[:10]
@@ -141,25 +149,51 @@ def contact_sheets(folder, frames, fps):
     return pages
 
 
-async def transcript(source, command):
+def local_speech(audio):
+    import wave
+    import numpy as np
+    from faster_whisper import WhisperModel
+    with wave.open(str(audio), "rb") as stream:
+        samples = np.frombuffer(stream.readframes(stream.getnframes()), dtype="<i2").astype(np.float32) / 32768
+    try:
+        model = WhisperModel("small", device="cpu", compute_type="int8", cpu_threads=4, local_files_only=True)
+    except OSError:
+        model = WhisperModel("small", device="cpu", compute_type="int8", cpu_threads=4)
+    segments, _ = model.transcribe(samples, beam_size=3, vad_filter=True)
+    return "\n".join(f"{s.start:.1f}-{s.end:.1f} {s.text}" for s in segments)[:30000]
+
+
+async def transcript(source, command, fallback=False):
     model_dir = Path.home() / ".cache" / "whisper"
     model = next((m for m in ("small", "base") if (model_dir / (m+".pt")).is_file()), None)
-    if not model or not shutil.which("whisper"):
+    native = model and shutil.which("whisper")
+    if not native and not fallback:
         return ""
     folder = source.parent
     audio = folder / "speech.wav"
     if await command("ffmpeg", "-nostdin", "-v", "error", "-protocol_whitelist", "file,pipe",
                      "-f", "mov", "-i", str(source), "-vn", "-ac", "1", "-ar", "16000", str(audio)):
         return ""
-    try:
-        if await command("whisper", str(audio), "--model", model, "--model_dir", str(model_dir),
-                         "--output_format", "json", "--output_dir", str(folder), "--fp16", "False",
-                         "--verbose", "False", timeout=600):
+    if native:
+        try:
+            status = await command("whisper", str(audio), "--model", model, "--model_dir", str(model_dir),
+                                   "--output_format", "json", "--output_dir", str(folder), "--fp16", "False",
+                                   "--verbose", "False", timeout=600)
+            if not status:
+                segments = json.loads(audio.with_suffix(".json").read_text(encoding="utf8"))["segments"]
+                lines = [f"{s['start']:.1f}-{s['end']:.1f} {s['text']}" for s in segments if s['text'].strip()]
+                if lines:
+                    return "\n".join(lines)[:30000]
+        except (ValueError, OSError, KeyError, TypeError, AttributeError):
+            pass
+    if fallback:
+        try:
+            return await asyncio.wait_for(asyncio.to_thread(local_speech, audio), 600)
+        except Exception as exc:
+            import logging
+            logging.warning("Optional reference transcript unavailable (%s)", type(exc).__name__)
             return ""
-        segments = json.loads(audio.with_suffix(".json").read_text(encoding="utf8"))["segments"]
-        return "\n".join(f"{s['start']:.1f}-{s['end']:.1f} {s['text']}" for s in segments)[:30000]
-    except (ValueError, OSError, KeyError):
-        return ""
+    return ""
 
 
 async def evidence(source, field, command):
@@ -181,16 +215,18 @@ async def evidence(source, field, command):
     # Measure scene changes separately from the regular timeline samples.
     filters = (f"[0:v:0]split[a][b];[a]fps={fps:.9f}:round=up,scale=540:960:force_original_aspect_ratio=decrease[out];"
                "[b]scale=160:-2,select='gt(scene,0.30)',metadata=print:key=lavfi.scene_score:file=cuts.txt,nullsink")
-    await command("ffmpeg", "-nostdin", "-v", "error", "-protocol_whitelist", "file,pipe", "-f", "mov",
+    status = await command("ffmpeg", "-nostdin", "-v", "error", "-protocol_whitelist", "file,pipe", "-f", "mov",
                   "-i", str(source), "-filter_complex", filters, "-map", "[out]", "frame-%04d.jpg", cwd=folder)
     frames = sorted(folder.glob("frame-*.jpg"))
-    if not frames:
+    if status or not frames:
         raise ValueError("อ่านภาพจากวิดีโอไม่ได้")
     cuts = (folder / "cuts.txt").read_text().splitlines()
     times = [line.split("pts_time:")[-1].strip() for line in cuts if "pts_time:" in line]
     brief = (f"ความยาว {duration:.2f} วินาที ภาพเรียงซ้ายไปขวา บนลงล่าง ห่างกันประมาณ {1/fps:.3f} วินาที "
              f"จุดเปลี่ยนภาพโดยประมาณ (อาจมีแสงวาบ) {', '.join(times[:400]) or 'ไม่พบ'}")
     speech = await transcript(source, command) if field == "theme" else ""
+    if field == "studio":
+        speech = await transcript(source, command, fallback=True)
     brief += "\nบทถอดเสียงอัตโนมัติ อาจคลาดเคลื่อน: " + (speech or "ไม่มีข้อมูลเสียง ใช้เฉพาะภาพและซับ")
     sheets = await asyncio.to_thread(contact_sheets, folder, frames, fps)
     return frames, sheets, brief, bool(speech)
@@ -216,9 +252,9 @@ def queue_job(field, brief, sheets, cover, speech, reference="", *, idea="", pre
     (folder / "request.txt").write_text((TYPED_IDEAS if idea else instructions(field)) + "\n\nข้อมูลอ้างอิงเท่านั้น\n" + brief, encoding="utf8")
     if field == "ideas":
         (folder / "meta.json").write_text(json.dumps(dict(field=field, idea=idea, previous=previous)), encoding="utf8")
-        return {"job": job, "message": f"ช่วยออกแบบ 10 คอนเซปต์ช่อง VDO ENG Post ตามไอเดียใน {folder / 'request.txt'} แล้วเขียนผล JSON ลง reply.json ในโฟลเดอร์เดียวกัน"}
+        return {"job": job, "message": f"ช่วยออกแบบ 10 คอนเซปต์ช่อง Auto Motion Post ตามไอเดียใน {folder / 'request.txt'} แล้วเขียนผล JSON ลง reply.json ในโฟลเดอร์เดียวกัน"}
     (folder / "meta.json").write_text(json.dumps(dict(cover=cover, speech=speech, reference=reference, field=field)), encoding="utf8")
-    return {"job": job, "message": f"ช่วยแกะคลิป VDO ENG Post ใน {folder} อ่าน request.txt และดู sheet-*.jpg ทุกหน้า แล้วเขียนผล JSON ลง reply.json ในโฟลเดอร์เดียวกัน"}
+    return {"job": job, "message": f"ช่วยแกะคลิป Auto Motion Post ใน {folder} อ่าน request.txt และดู sheet-*.jpg ทุกหน้า แล้วเขียนผล JSON ลง reply.json ในโฟลเดอร์เดียวกัน"}
 
 
 def read_job(job):
@@ -239,7 +275,7 @@ def read_job(job):
     if meta.get("field") == "ideas":
         if meta.get("idea"):
             return {"directions": direction_batch(result, meta.get("previous", []))}
-        return {"directions": choices(result)}
+        return {"directions": choices(result, meta.get("previous", []), count=10)}
     value = response(result, meta["cover"], meta["speech"])
     save_analysis(meta.get("reference"), meta.get("field"), value)
     if meta.get("reference"):
@@ -277,6 +313,27 @@ def history_root():
     return root
 
 
+def _public_label(value):
+    """Keep filenames intact. Links are display labels, never download credentials."""
+    if not isinstance(value, str):
+        return ""
+    value = value.strip()
+    if not value.lower().startswith(("https://", "http://", "//")):
+        return value
+    try:
+        parsed = urlsplit(value)
+        host = parsed.netloc.rsplit("@", 1)[-1]
+        return parsed._replace(netloc=host, query="", fragment="").geturl()
+    except ValueError:
+        return ""
+
+
+def _public_meta(row):
+    url = _public_label(row.get("url"))
+    name = _public_label(row.get("name")) or url or "คลิปอัปโหลด"
+    return {**row, "url": url, "name": name}
+
+
 def archive(source, url, label, cover):
     import hashlib
     key = hashlib.sha256(source.read_bytes()).hexdigest()[:32]
@@ -286,7 +343,7 @@ def archive(source, url, label, cover):
     row.update(id=key, name=label or url or "คลิปอัปโหลด", url=url, cover=cover)
     if not (folder / "source.mp4").exists():
         shutil.copyfile(source, folder / "source.mp4")
-    (folder / "meta.json").write_text(json.dumps(row, ensure_ascii=False), encoding="utf8")
+    core.write(folder / "meta.json", _public_meta(row))
     return key
 
 
@@ -301,16 +358,21 @@ def save_analysis(key, field, result):
         for name in ("directions", "narration", "narrationName"):
             if name in result:
                 row[name] = result[name]
-    path.write_text(json.dumps(row, ensure_ascii=False), encoding="utf8")
+    core.write(path, _public_meta(row))
 
 
 def history():
     rows = []
     for path in history_root().glob("*/meta.json"):
         try:
-            row = json.loads(path.read_text(encoding="utf8"))
+            row = core.read(path)
             if isinstance(row, dict):
-                rows.append(row)
+                safe = _public_meta(row)
+                rows.append(safe)
+                # Upgrade legacy entries on first read. A read-only library must still
+                # return the sanitized copy even if it cannot persist the change.
+                if safe != row:
+                    core.write(path, safe)
         except (ValueError, OSError):
             continue
     return rows[::-1]

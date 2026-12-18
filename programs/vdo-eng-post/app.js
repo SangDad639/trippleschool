@@ -4,7 +4,7 @@ const esc = value => String(value ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<'
 const names = {facebook:'Facebook',instagram:'Instagram',tiktok:'TikTok',youtube:'YouTube'}
 const icons = {facebook:'f',instagram:'◎',tiktok:'♪',youtube:'▶'}
 const labels = ['หน้าแรก','บัญชี','เวลาทำงาน','คอนเซปต์','Task','ผลลัพธ์']
-const states = {queued:'รอผลิต',making:'กำลังผลิต',ready:'พร้อมโพสต์',sending:'กำลังส่ง',pending:'รอผล',posted:'โพสต์ครบ',failed:'ไม่สำเร็จ',partial:'สำเร็จบางส่วน',missed:'เลยเวลา',unknown:'รอตรวจสอบ',cancelled:'เปลี่ยนแผน'}
+const states = {queued:'รอผลิต',making:'กำลังผลิต',ready:'พร้อมโพสต์',sending:'กำลังโพสต์',pending:'รอยืนยันโพสต์',posted:'โพสต์สำเร็จ',failed:'ไม่สำเร็จ',partial:'สำเร็จบางส่วน',missed:'เลยเวลา',unknown:'ยังยืนยันโพสต์ไม่ได้',cancelled:'เปลี่ยนแผน'}
 const days = ['จ.','อ.','พ.','พฤ.','ศ.','ส.','อา.']
 const oldBase = 'เปิด 5 วินาทีแรกด้วยคำถาม พา “คุณ” ไปเจอเรื่องขำจากความเชื่อผิด ๆ หักมุมด้วยหลักฐานจริง สรุปสิ่งที่ทำได้ 1–2 ข้อ แล้วทิ้งคำถามชวนคุย'
 const base = 'การ์ตูน Motion Graphic 2D แนวตั้ง 9:16 สีสด ตัวละครขยับตามจังหวะพูด ใช้ท่าทางและพร็อพเน้นคำสำคัญ สลับระยะภาพเพื่อเปลี่ยนจังหวะ ใส่ซับสั้นอ่านง่าย'
@@ -83,10 +83,10 @@ const studioLooks=motionArchive.filter(row=>row.sampleGif).map(row=>({
 }))
 const defaultLook=studioLooks.find(row=>row.text.startsWith('[OpusPersonThinking]'))||studioLooks[0]
 const archivedLook=text=>motionArchive.some(row=>row.text===text&&!row.sampleGif)
-const directedLook=row=>row.text.startsWith('[OpusPersonThinking]')
+const directedLook=row=>row.text.startsWith('[OpusPersonThinking]')||row.text.startsWith('[OpusBoxBot]')
 function lookNote(row){
   if(directedLook(row))return '<small class="look-note">เปลี่ยนฉาก มุมกล้อง และภาพแทรกตามบท</small>'
-  return row.opus?'<small class="look-note">Opus Motion · ฉากวน 6 วินาที · ข้อความเปลี่ยนตามเสียงพากย์</small>':''
+  return row.opus?'<small class="look-note">Opus Motion · สลับภาพต้นแบบกับภาพแทรกตามบท</small>':''
 }
 function lookPicture(row,large=false){
   if(!row.cover)return '<span class="motion-placeholder">Aa</span>'
@@ -128,7 +128,7 @@ function toneEditor(value='',task=false){
   const index=tones.findIndex(row=>row.value===value)
   const custom=index<0&&(!!value||(!task&&cfg.toneTyping))
   return `<div class="tone-editor" data-tone-scope="${task?'task':'channel'}">
-    <div class="line"><h2>${task?'':'⑤ '}โทนการเล่า</h2>
+    <div class="line"><h2>${task?'':''}โทนการเล่า</h2>
       <button type="button" data-tone="custom" aria-pressed="${custom}">✎ พิมพ์เอง</button></div>
     <div class="tone-options" role="group" aria-label="โทนการเล่า">
       ${tones.map((row,i)=>`<button type="button" data-tone="${i}" aria-pressed="${index===i}">${esc(row.name)}</button>`).join('')}
@@ -172,10 +172,10 @@ document.addEventListener('click',e=>{
 
 const blank = () => ({name:'',profile:'',method:'chrome',facebook_account:'',facebook_person:'',facebook_page:'',
   tone:tones[0].value,theme:'',template:defaultLook.text,motionName:defaultLook.name,cutStyle:'brisk',voice:'m',platforms:['facebook'],low:45,high:60,days:[0,1,2,3,4,5,6],times:['09:00','18:00']})
-const libraryKey=field=>'vdo-eng-post.concept.'+field
+const libraryKey=field=>(demo?'vdo-eng-post.demo-concept.':'vdo-eng-post.concept.')+field
 function templates(field){
   try{return JSON.parse(localStorage.getItem(libraryKey(field))||
-    (field==='theme'?localStorage.getItem('vdo-eng-post.templates'):null)||'[]')}
+    (!demo&&field==='theme'?localStorage.getItem('vdo-eng-post.templates'):null)||'[]')}
   catch{return []}
 }
 function conceptOptions(field){
@@ -188,7 +188,7 @@ function conceptOptions(field){
   if(field==='template'){
     const rows=[...defaults,...saved].filter((row,i,all)=>!archivedLook(row.text)&&all.findIndex(r=>r.text===row.text)===i)
     if(cfg.template&&!archivedLook(cfg.template)&&!rows.some(r=>r.text===cfg.template)){
-      const match=referenceHistory.find(r=>r.template===cfg.template)
+      const match=referenceHistory.find(r=>r.template===cfg.template||(cfg.template.startsWith('[Reference] ')&&r.id===cfg.motionReference))
       rows.push({name:cfg.motionName||match?.name||'ของช่องนี้',text:cfg.template,cover:match?.cover})
     }
     return rows
@@ -199,14 +199,34 @@ const when = t => new Date(t*1000).toLocaleString('th-TH',{timeZone:'Asia/Bangko
 const num = n => Math.round(n).toLocaleString('en-US')
 let facebookAccounts=[], creditPreview, facebookPages=[], guideStep=0, list=[], current, cfg=blank(), step=0, demo=false,
   busy=false, dirty=false, keys={}, url={}, timer, range='all', platformFilter='', reportChannel='', historyLimit=20
-let taskEdits={}
+let taskEdits={},cpPane='',cpPreview=0
+let cpAdvanced=false, changingRef=false
+const ideaRequests=new Set()
 
 function resumeKey(){
   return demo?'vdo-eng-post.demo-resume':'vdo-eng-post.resume'
 }
+function referenceLabel(value){
+  if(typeof value!=='string')return ''
+  const label=value.trim()
+  if(!/^(?:https?:)?\/\//i.test(label))return label
+  try{
+    const link=new URL(label,'https://localhost')
+    return link.origin+link.pathname
+  }catch{return ''}
+}
+function resumeUrls(values){
+  // Links that require query parameters must be pasted again after a reload.
+  const entries=typeof values==='string'?{template:values}:values||{}
+  return Object.fromEntries(Object.entries(entries).filter(([k,v])=>
+    ['theme','template'].includes(k)&&typeof v==='string'&&!/[?#@]/.test(v)))
+}
 function readResume(){
   try{
     const saved=JSON.parse(sessionStorage.getItem(resumeKey()))
+    if(demo)return Number.isInteger(saved?.step)&&saved.step>=0&&saved.step<labels.length?
+      {step:saved.step,demoTasks:saved.demoTasks}:null
+    if(saved?.pendingReference?.label)saved.pendingReference.label=referenceLabel(saved.pendingReference.label)
     // In the original navigation, Work was 5 and Results was 6.
     if(saved&&!saved.navVersion&&saved.step===5)saved.step=4
     if(saved?.step===6)saved.step=5
@@ -215,10 +235,10 @@ function readResume(){
 }
 function rememberProgress(){
   try{
-    sessionStorage.setItem(resumeKey(),JSON.stringify({
+    sessionStorage.setItem(resumeKey(),JSON.stringify(demo?{step,demoTasks:current?.tasks.map(t=>t.id)}:{
       id:current?.id??null, revision:current?.revision??null, step, navVersion:2, reportChannel,
-      demoTasks:demo?current?.tasks.map(t=>t.id):undefined,
-      settings:dirty?cfg:null, motionDraft, pendingReference:pendingReference?.job||pendingReference?.ready?pendingReference:null, historySelection, taskEdits, url, range, platformFilter, guideStep,
+      cpAdvanced,changingRef,
+      settings:dirty?cfg:null, motionDraft, pendingReference:pendingReference?.job||pendingReference?.ready?pendingReference:null, historySelection, taskEdits, url:resumeUrls(url), range, platformFilter, guideStep,
     }))
   }catch{}
 }
@@ -232,11 +252,12 @@ function restoreTaskEdits(channel){
 }
 const say = message => {
   if($('.work-popup[open]')){
-    const box=$('.work-popup [role="alert"]')
+    const box=$('.work-popup[open] [role="alert"]')
     if(box){box.textContent=message;box.scrollIntoView({block:'nearest'});return}
   }
   clearTimeout(timer);$('#toast').textContent=message;timer=setTimeout(()=>$('#toast').textContent='',5500)}
 async function request(path,data) {
+  if(demo)throw Error('โหมดตัวอย่างใช้ข้อมูลจำลองเท่านั้น')
   const form=data instanceof FormData
   let r
   for(let attempt=0;attempt<3;attempt++){
@@ -264,14 +285,27 @@ async function working(fn) {
     draw()
   }
 }
-function choose(c,tab,saved) {
-  motionFilter=verifiedLooksTab
+function choose(c,tab,saved,fromDraft=false) {
+  kieError=''
+  cpAdvanced=!!saved?.cpAdvanced
+  changingRef=!!saved?.changingRef
+  cpPane=''
+  motionFilter=betaLooksTab
   current=c?structuredClone(c):null
   cfg=c?{...blank(),tone:'',...structuredClone(c.config)}:blank()
   pendingReference=null;historySelection={};motionDraft=null;keys={};url={};referenceFiles={};taskEdits={};dirty=false;creditPreview=undefined;facebookPages=c?.pages??(demo&&c?demoPages():[]);guideStep=0
+  if(c?.pilotLab&&!c.active){
+    const draft=c.pilotLab.config
+    // A preview may predate changes to the account or posting schedule.
+    for(const key of ['theme','directionSource','channelIdea','ideaCardsVersion','selectedDirections','referenceIds','motionReference',
+      'directions','themeMode','template','motionName','cutStyle','tone','narration','narrationName','voice','low','high','seriesNotes']){
+      if(fromDraft&&['voice','low','high'].includes(key))continue
+      if(Object.hasOwn(draft,key))cfg[key]=structuredClone(draft[key])
+    }
+  }
   const options=availableAccounts()
   const savedId=cfg.facebook_account||(cfg.shared?'existing':c&&cfg.facebook_person?'channel:'+c.id:'')
-  const account=options.find(row=>row.id===savedId)||(!c&&tab>0&&options.length===1?options[0]:null)
+  const account=options.find(row=>row.id===savedId)||(!c&&demo&&tab>0&&options.length===1?options[0]:null)
   if(account)chooseFacebook(account,true)
   if(cfg.name==='ช่องใหม่'&&!cfg.customName)cfg.name=''
   step=tab??(c?.draftStep||(c?4:0))
@@ -284,7 +318,7 @@ function choose(c,tab,saved) {
       guideStep=saved.guideStep
     }
     if((current?.revision??null)===saved.revision&&!current?.active){
-      url=typeof saved.url==='object'&&saved.url?saved.url:{template:saved.url||''}
+      url=resumeUrls(saved.url)
       motionDraft=saved.motionDraft??null
       pendingReference=saved.pendingReference??null
       historySelection=saved.historySelection??{}
@@ -344,13 +378,19 @@ function hero() {
   const map = labels.slice(1).map((label,index)=>btn(
     `<span class="num">${String(index+1).padStart(2,"0")}</span><b>${label}</b><small>${hints[index]}</small>`,
     "go:"+(index+1))).join("")
-  return `<section class="hero affiliate-intro" aria-label="VDO ENG Post">
-    <div class="hero-bg"><img class="visible fallback" src="hero.svg" alt=""></div>
-    <div class="hero-in">
-      <span class="badge">ใหม่ · VDO ENG Post</span>
-      <h1>ตั้งค่าครั้งเดียว<br>โพสต์<span class="orange">คลิป</span>ได้ทุกวัน</h1>
-      <p>กำหนดธีมและเวลาโพสต์ ให้ AI คิดเรื่อง พากย์เสียง และทำคลิปล่วงหน้า 2 ชั่วโมง แล้วลง Reels ให้เพจของคุณ</p>
-      <div class="line">${btn("→ เริ่มสร้างช่อง","new","hot")}${btn("▶ ดูตัวอย่าง","examples","glass")}</div>
+  const looks=['OpusPersonThinking','OpusBoxBot','OpusFishSchool'].map(mode=>studioLooks.find(row=>row.text.startsWith('['+mode+']')))
+    .filter(Boolean).map(row=>`<figure><img src="${esc(row.cover)}" alt="${esc(row.name)}" width="180" height="320" decoding="async"><figcaption>${esc(row.name)}</figcaption></figure>`).join('')
+  return `<section class="hero affiliate-intro home-intro" aria-label="Auto Motion Post">
+    <div class="home-intro-main">
+      <div class="hero-in">
+        <span class="badge">Auto Motion Post</span>
+        <h1>ทำคลิป Motion ด้วย AI<br><span class="home-accent">ปั้นเพจให้คนติดตาม</span></h1>
+        <span class="home-tagline">จาก 1 คน สู่กองทัพ 100 เพจ</span>
+        <p>เลือกแนวเพจ ให้ AI เขียนบท ทำคลิปพร้อมเสียงพากย์และซับ แล้วโพสต์ลง Facebook Reels ตามเวลาที่ตั้งไว้</p>
+        <div class="home-benefits"><span>✓ ไม่ต้องออกกล้อง</span><span>✓ ไม่ต้องตัดต่อเอง</span></div>
+        <div class="line">${btn("＋ เริ่มสร้างช่อง","new","hot")}</div>
+      </div>
+      <div class="home-motion-preview" aria-label="ตัวอย่างเทมเพลตโมชั่น">${looks}</div>
     </div>
     <div class="hero-steps">${map}</div>
   </section>`
@@ -392,15 +432,37 @@ function home() {
     grid(channels.map(channel=>projectTile(channel)).join(''),'work')
 }
 
+let kieError=''
+// Keep the password field out of the DOM when using the saved key. Browsers
+// can autofill newly rendered fields and fire input even after a successful check.
+const usingSavedKey=()=>!!current?.hasKey&&keys.kie===undefined
+const kieReady=()=>demo||!!(usingSavedKey()&&current.kieVerified&&!kieError)
+const checkKeyHint='ตรวจสอบ KIE API Key ที่หน้าบัญชีก่อนดำเนินการต่อ'
+function updateKeyGate(){
+  const nextButton=$('#foot [data-act="next"]')
+  if(step!==1||!nextButton)return
+  const verified=kieReady()
+  nextButton.disabled=!verified||!!current?.active
+  const note=$('#kie-status')
+  note.className=verified?'green':'orange'
+  note.textContent=kieError||(verified?'ตรวจสอบสำเร็จ · คงเหลือ '+num(creditPreview??current?.balance??0)+' เครดิต':
+    usingSavedKey()?'กดตรวจสอบเพื่อใช้คีย์ที่บันทึกไว้ ไม่ต้องกรอกซ้ำ':'กรอกคีย์แล้วกดตรวจสอบก่อนกดถัดไป')
+}
 function header(){
+  const library=demo?'':'<button data-act="videoLibrary">▤ คลังวิดีโอ</button>'
   if(step===5){
-    $('#credit').innerHTML='<button data-act="videoLibrary">▤ คลังวิดีโอ</button>'
+    $('#credit').innerHTML=library
     return
   }
-  $('#credit').innerHTML=step===0?'':chip(esc(cfg.name||'สร้างช่องใหม่'))+'<button data-act="videoLibrary">▤ คลังวิดีโอ</button>'+
-    chip(creditPreview!=null||current?.balance!=null?'KIE <b class="orange">'+num(creditPreview??current.balance)+' เครดิต</b>':current?.hasKey?'บันทึกคีย์ KIE แล้ว':'ยังไม่เชื่อมต่อ KIE')
+  $('#credit').innerHTML=step===0?'':chip(esc(cfg.name||'สร้างช่องใหม่'))+library+
+    chip(!kieReady()?'รอตรวจสอบ KIE':creditPreview!=null||current?.balance!=null?'KIE <b class="orange">'+num(creditPreview??current.balance)+' เครดิต</b>':'บันทึกคีย์ KIE แล้ว')
 }
 function draw(){
+  if((step===2||step===3)&&!kieReady()){
+    step=1
+    say(checkKeyHint)
+  }
+  if(step!==4||queueView.channel!==current?.id)queueView={channel:current?.id}
   header()
   $('#page').dataset.view=['home','account','schedule','concept','tasks','report'][step]
   $('#banner').innerHTML=(demo?'<div class="notice row">โหมดตัวอย่าง · ใช้ข้อมูลจำลอง'+(offlineDemo?'':'<button data-act="exit">ออกจากตัวอย่าง</button>')+'</div>':'')+
@@ -412,10 +474,15 @@ function draw(){
   const rail=$('nav')
   if(rail.scrollWidth>rail.clientWidth)rail.scrollLeft=activeTab.offsetLeft-rail.offsetLeft-(rail.clientWidth-activeTab.offsetWidth)/2
   $('#page').innerHTML=[home,account,schedule,concept,tasks,report][step]()
-  if(step===4&&!demo&&current)showTaskVersions(current.id)
+  if(step!==3||current?.active)cpPane=''
+  if(step===3)conceptPanel()
+  if(step===4&&!demo&&current&&$('#day-tasks .task-row'))showTaskVersions(current.id)
   $('#foot').hidden=step===0
   $('#foot').innerHTML=`<button data-tab="${step===4?3:step-1}">‹ ย้อนกลับ</button><small>ขั้นที่ ${step} จาก ${labels.length-1} · ${labels[step]}</small>${
-    step===5?'<button class="hot" data-tab="0">กลับหน้าแรก</button>':step<4?`<button class="hot" data-act="next" ${step===3&&cfg.motionMode==='custom'?'disabled':''}>${step===1&&!current?'สร้างช่องและถัดไป ›':step===3?(current?.tasks.length?(!dirty?'กลับไปที่ Task ›':'เพิ่มรายการ Task ›'):'สร้างรายการ Task ›'):'ถัดไป ›'}</button>`:'<span></span>'}`
+    step===5?'<button class="hot" data-tab="0">กลับหน้าแรก</button>':
+    step===3&&current?.tasks.length?'<button data-tab="4">ดู Task เดิม ›</button>':
+    step<3?`<button class="hot" data-act="next">${step===1&&!current?'สร้างช่องและถัดไป ›':'ถัดไป ›'}</button>`:'<span></span>'}`
+  updateKeyGate()
   if(current?.active&&step>0&&step<4){
     document.querySelectorAll('#page input,#page textarea,#page select,#page button,#foot [data-act=next]').forEach(b=>b.disabled=true)
     $('#page').insertAdjacentHTML('afterbegin','<div class="notice row">ช่องกำลังทำงาน<button data-act="stop">หยุดช่อง</button></div>')
@@ -435,7 +502,7 @@ const kieGuide = [
   ["kie_g4_topup.jpg", "เติมเครดิต", "เลือกแพ็กเครดิต แล้วใส่เลขบัตรจ่ายเงิน · เครดิตไม่มีวันหมดอายุ"],
   ["kie_g5a_apikeys.jpg", "ไปที่ API Keys", "เติมเงินเสร็จแล้ว กดเมนู <b>API Keys</b> ทางซ้าย"],
   ["kie_g5_newkey.jpg", "สร้าง API Key", "กดปุ่ม <b>Create New Key</b> มุมขวาบน"],
-  ["kie_g6_name.jpg", "ตั้งชื่อ key", "พิมพ์ชื่ออะไรก็ได้ เช่น <b>VDO ENG Post</b>"],
+  ["kie_g6_name.jpg", "ตั้งชื่อ key", "พิมพ์ชื่ออะไรก็ได้ เช่น <b>Auto Motion Post</b>"],
   ["kie_g7_days.jpg", "เลือกอายุ key", "เลือก <b>30 days</b>"],
   ["kie_g8_anyip.jpg", "เลือก Allow any IP", "เลื่อนลงมา แล้วเลือก <b>Allow any IP</b>"],
   ["kie_g9_create.jpg", "กด Create", "กด <b>Create</b> มุมขวาล่าง แล้ว<b>คัดลอก key ทันที</b> (เห็นได้ครั้งเดียว)"],
@@ -450,6 +517,20 @@ function kieInstructions(){
   <div class="pair"><button data-guide="${Math.max(guideStep-1,0)}" ${guideStep===0?'disabled':''}>‹ ก่อนหน้า</button><button data-guide="${Math.min(guideStep+1,kieGuide.length-1)}" ${guideStep===kieGuide.length-1?'disabled':''}>ถัดไป ›</button></div></div>`
 }
 const pagePicture = p => /^(?:https:\/\/(?:[a-z0-9-]+\.)*(?:fbcdn\.net|facebook\.com)\/|\/page-avatar\/[a-f0-9]{20}\.jpg$)/i.test(p?.picture || "") ? p.picture : ""
+document.addEventListener('input',event=>{
+  if(event.target.id!=='page-search')return
+  const query=event.target.value.trim().toLowerCase()
+  const panel=$('.page-list')
+  let matches=0
+  for(const button of panel.querySelectorAll('button[data-do]')){
+    const row=facebookPages[Number(button.dataset.do.slice(5))]
+    const visible=row&&(row.name.toLowerCase().includes(query)||row.id.includes(query))
+    button.hidden=!visible
+    if(visible)matches++
+  }
+  panel.scrollTop=0
+  $('#page-count').textContent=matches+' / '+facebookPages.length
+})
 const pageOption = (p, i) => {
   const selected = p.id === cfg.facebook_page
   const picture = pagePicture(p)
@@ -529,11 +610,12 @@ function updateFacebook(row){
 }
 function account(){
   const s={pages:facebookPages}
-  const status=creditPreview??current?.balance
-  const kie=`<div class="block"><h3>เชื่อมต่อ KIE สำหรับเสียงพากย์</h3><div class="line key-row">
-  ${input('kie','KIE API Key',current?.hasKey?'บันทึกแล้ว':'วาง API Key ที่นี่','password','autocomplete="off"')}<button class="hot" data-act="checkKey">ตรวจสอบ</button></div>
-  ${status!=null?`<p class="green">เชื่อมต่อสำเร็จ · เครดิตคงเหลือ ${num(status)} เครดิต</p>`:''}
-  <div class="pair account-actions"><a href="https://kie.ai/billing" target="_blank" rel="noopener">💳 เติมเครดิต</a><button data-act="changeKey">เปลี่ยน API Key</button></div></div>
+  const saved=usingSavedKey()
+  const kie=`<div class="block"><h3>เชื่อมต่อ KIE สำหรับแกะ Ref และเสียงพากย์</h3><div class="line key-row">
+  ${saved?'<div>บันทึก KIE API Key แล้ว</div>':input('kie','KIE API Key','วาง API Key ที่นี่','password','autocomplete="off"')}
+  <button class="hot" data-act="checkKey">${saved&&kieReady()?'ตรวจสอบอีกครั้ง':'ตรวจสอบ'}</button></div>
+  <p id="kie-status" role="status"></p>
+  <div class="pair account-actions"><a href="https://kie.ai/billing" target="_blank" rel="noopener">💳 เติมเครดิต</a>${current?.hasKey?`<button data-act="changeKey">${saved?'เปลี่ยน API Key':'ยกเลิกการเปลี่ยนคีย์'}</button>`:''}</div></div>
 `
   return (
     '<div class="pair account-heading">'+
@@ -554,7 +636,7 @@ function account(){
         box(
           pair("<h3>เลือก 1 เพจ · "+s.pages.length+"</h3>", line(btn("โหลดเพจใหม่","reloadPages","",!cfg.facebook_person)+btn("＋ สร้างเพจด้วย AI", "newPage"))) +
             (s.pages.length
-              ? '<div class="page-list" role="group" aria-label="เพจที่คุณดูแล">' + s.pages.map(pageOption).join("") + '</div>'
+              ? '<div class="pair"><input type="search" id="page-search" placeholder="ค้นหาชื่อหรือรหัสเพจ" aria-label="ค้นหาชื่อหรือรหัสเพจ"><small id="page-count" role="status"></small></div><div class="page-list" role="group" aria-label="เพจที่คุณดูแล">' + s.pages.map(pageOption).join("") + '</div>'
               : "<small>" +
                 (cfg.facebook_person
                   ? "ยังไม่พบเพจที่คุณดูแล"
@@ -578,7 +660,7 @@ function selectPage(p){
 async function ensureChannel(){
   if(!current){
     const config={...cfg,name:cfg.name||'ช่องใหม่'}
-    current=demo?{id:'sample',config,tasks:[],draftStep:1}:await request('action/draft',{config,step:1,...keys})
+    current=demo?{id:'sample',config,tasks:[],draftStep:1}:await request('action/draft',{config,step:1})
     if(!demo)list=[current,...list]
   }
 }
@@ -597,6 +679,7 @@ async function accountAction(action){
   const row={...result,id:isLogin?result.id:cfg.facebook_account}
   updateFacebook(row)
   chooseFacebook(row,!isLogin)
+  accountLoadNote=''
   say('พบ '+facebookPages.length+' เพจ · เลือกเพจที่จะโพสต์')
 }
 const dialog=$('#aff9 dialog')
@@ -675,33 +758,80 @@ dialog.onclick=async e=>{
   finally{busy=false}
 }
 let pendingReference=null
-async function startAnalysis(field){
+async function startAnalysis(field,stored,refresh=false){
   if(pendingReference)return
-  const pending={field}
+  const pending={field,direct:field==='theme'&&!cpAdvanced}
   try{
       if(demo)throw Error('เปิดโปรแกรมจริงเพื่อแกะคลิป')
-      const file=referenceFiles[field]
-      const reference=historySelection[field]?referenceHistory[Number(historySelection[field])]:null
+      const file=stored?null:referenceFiles[field]
+      const reference=stored|| (historySelection[field]?referenceHistory[Number(historySelection[field])]:null)
       if(!url[field]&&!file&&!reference)throw Error('ใส่ลิงก์หรือเลือกไฟล์ก่อน')
       const data=new FormData()
-      data.set('field',field);data.set('id',current?.id||'');data.set('url',url[field]||'')
+      data.set('field',field==='theme'?'studio':field);data.set('id',current?.id||'');data.set('url',stored?'':url[field]||'')
+      if(refresh)data.set('refresh','1')
       if(file)data.set('video',file)
-      if(reference&&!url[field]&&!file)data.set('reference',reference.id)
+      if(reference&&(stored||!url[field]&&!file))data.set('reference',reference.id)
 
-    pending.label=file?.name||url[field]?.slice(0,75)||reference?.name
+    pending.label=referenceLabel(file?.name||url[field]||reference?.name).slice(0,75)
     pendingReference=pending
     if(field==='template'){workPopup.close();draw()}
-    updateReferenceStatus()
+    if(pending.direct)draw();else updateReferenceStatus()
     const result=await request('action/analyze',data)
     if(pendingReference!==pending)return
+    if(field==='theme'&&result.analysis&&step===3&&(pending.direct||cpPane==='theme'&&cfg.directionSource==='clip')){
+      pending.ready=result
+      return applyStudioReference(pending)
+    }
     if(result.job){
       Object.assign(pending,result)
       updateReferenceStatus();rememberProgress()
     }else finishReference(pending,result)
   }catch(error){
     if(pendingReference&&pendingReference!==pending)return
-    pendingReference=null;updateReferenceStatus();rememberProgress();say(error.message)
+    pendingReference=null
+    if(pending.direct)draw()
+    else {updateReferenceStatus();rememberProgress()}
+    say(error.message)
   }
+}
+async function applyStudioReference(pending){
+  if(!hasRefChannel()){draw();return say('เก็บผลวิเคราะห์แล้ว ตั้งค่าบัญชีเพื่อทดลองสร้างคลิป')}
+  return working(async()=>{
+    const result=await request('action/refStart',{id:current.id,revision:current.revision,config:cfg,reference:pending.ready.reference})
+    if(pendingReference!==pending)return
+    pendingReference=null
+    delete url.theme
+    delete referenceFiles.theme
+    changingRef=false;cpAdvanced=false
+    delete historySelection.theme
+    applyStudioUpdate(result)
+    say(result.pilotLab.studio.speech?'แกะภาพ บท และจังหวะตัดต่อแล้ว':'ไม่มีบทถอดเสียง ใช้ภาพและซับที่มองเห็น')
+  })
+}
+function applyStudioUpdate(result,index=0){
+  const lab=result.pilotLab
+  if(lab.id!==current.pilotLab?.id){
+    Object.assign(cfg,lab.config,{pickedDeck:lab.id,pickedIndex:index,pilotEdits:{},editStyle:false,toneTyping:false})
+  }
+  applyPilotUpdate(result)
+}
+async function sendStudioMessage(){
+  const item=chosenEpisode(),message=$('#studio-message').value.trim()
+  if(!message){$('#cp-error').textContent='พิมพ์สิ่งที่อยากปรับก่อน';return}
+  const button=$('[data-act="studioSend"]')
+  button.disabled=true;button.textContent='กำลังตอบ…'
+  busy=true
+  try{
+    const result=await request('action/refChat',{id:current.id,revision:current.revision,config:cfg,deck:currentLab().id,
+      index:item.index,title:item.title,story:item.story,pilotNotes:item.notes,message})
+    applyStudioUpdate(result,result.pilotLab.studio.index??item.index)
+    cpPane='refChat'
+    draw()
+  }catch(error){
+    button.disabled=false;button.textContent='ส่ง'
+    if($('#cp-error'))$('#cp-error').textContent=error.message
+    else say(error.message)
+  }finally{busy=false}
 }
 function applyReference(field,result,sourceLabel){
       if(field==='template'){
@@ -715,10 +845,14 @@ function applyReference(field,result,sourceLabel){
         if(cfg.directionSource==='idea'){
           cfg.priorNames=priorIdeaNames()
           cfg.ideaCardsVersion=3
-          cfg.selectedDirections=[]
-          cfg.theme=''
         }
-        cfg.directions=result.directions
+        const rows=[...(cfg.directions||[])]
+        const names=new Set(rows.map(row=>row.name.trim().toLocaleLowerCase()))
+        for(const row of result.directions){
+          const name=row.name.trim().toLocaleLowerCase()
+          if(!names.has(name)){rows.push(row);names.add(name)}
+        }
+        cfg.directions=rows
       }else{
         const row={...result,theme:result.text,name:sourceLabel,id:result.reference}
         referenceHistory=[row,...referenceHistory.filter(r=>r.theme!==row.theme&&(!row.id||row.id!==r.id))]
@@ -732,7 +866,7 @@ function applyReference(field,result,sourceLabel){
       dirty=true;return
 }
 function updateReferenceStatus(){
-  const box=$('#reference-status')
+  const box=$('#reference-status')||$('#cp-reference')
   if(!box)return
   const pending=pendingReference
   box.hidden=!pending
@@ -741,7 +875,7 @@ function updateReferenceStatus(){
   const analyzeButtons=document.querySelectorAll('#page [data-act="analyze"],#page [data-act="suggest"]')
   if(!current?.active)analyzeButtons.forEach(button=>button.disabled=!!pending)
   if(!pending){box.replaceChildren();return}
-  const title=pending.field==='ideas'?'แนวทางช่อง':pending.field==='theme'?'เนื้อเรื่อง':'Motion Graphic'
+  const title=pending.field==='ideas'?'แนวทางช่อง':pending.field==='theme'?'ภาพ เสียง และลำดับฉาก':'Motion Graphic'
   const status=pending.field==='ideas'?(pending.ready?'แนวทางพร้อมแล้ว':'กำลังคิดคอนเซปต์…'):pending.ready?'แกะ'+title+'เสร็จแล้ว':'กำลังแกะ'+title+'…'
   box.innerHTML=`<div class="block line" role="status" style="flex-wrap:wrap">
     <strong style="flex:1;min-width:180px">${pending.ready?'':'<i class="spinner orange" aria-hidden="true"></i> '}${status}</strong>
@@ -755,6 +889,7 @@ function finishReference(pending,result){
   }
   if(pending.field==='ideas'&&step===3&&!busy&&!document.activeElement?.matches('input,textarea')){
     applyReference('ideas',result)
+    if(!cpPane)cpPane='theme'
     pendingReference=null
     draw()
     return
@@ -776,15 +911,17 @@ async function checkReference(){
   }
 }
 setInterval(checkReference,3000)
-const verifiedLooksTab='ทดสอบแล้ว'
-let motionFilter=verifiedLooksTab
+const verifiedLooksTab='เทมเพลตทั้งหมด'
+const betaLooksTab='แนะนำ 5 แบบ'
+const betaLook=row=>/^\[(OpusBoxBot|OpusPersonThinking|OpusStickmanRig|TypeBold|OpusPaperDiorama)\]/.test(row.text)
+let motionFilter=betaLooksTab
 function motionLibrary({options=conceptOptions('template'),selected=options.findIndex(r=>r.text===cfg.template),filter=motionFilter,task=false}={}){
   const group=r=>studioLooks.includes(r)?r.category:'ของฉัน'
   const available=options.filter(row=>!row.retired)
   const opusTab='Opus Motion'
-  const tabs=[verifiedLooksTab,...(available.some(r=>r.opus)?[opusTab]:[]),...new Set(available.map(group))]
+  const tabs=[betaLooksTab,verifiedLooksTab,...(available.some(r=>r.opus)?[opusTab]:[]),...new Set(available.map(group))]
   if(!tabs.includes(filter))filter=verifiedLooksTab
-  const matches=(row,tab)=>tab===verifiedLooksTab?studioLooks.includes(row):
+  const matches=(row,tab)=>tab===betaLooksTab?betaLook(row):tab===verifiedLooksTab?studioLooks.includes(row):
     tab===opusTab?row.opus:group(row)===tab
   const visible=options.map((_,i)=>i).filter(i=>!options[i].retired&&matches(options[i],filter))
   visible.sort((a,b)=>Number(!!options[b].opus)-Number(!!options[a].opus))
@@ -796,7 +933,7 @@ function motionLibrary({options=conceptOptions('template'),selected=options.find
       return `<div class="look-tile">
         <button type="button" class="choice motion-card ${on?'on':''}" aria-pressed="${on}" data-motion-index="${i}">
         ${lookPicture(row)}
-        <span>${esc(row.name)}${directedLook(row)?'<small class="look-source">เปลี่ยนฉากตามบท</small>':row.opus?'<small class="look-source">Opus Motion · วน 6 วิ</small>':''}</span>${on?'<i aria-hidden="true">✓</i>':''}</button>
+        <span>${esc(row.name)}${directedLook(row)?'<small class="look-source">เปลี่ยนฉากตามบท</small>':row.opus?'<small class="look-source">ภาพแทรกตามบท</small>':''}</span>${on?'<i aria-hidden="true">✓</i>':''}</button>
         <button type="button" data-look-zoom="${i}" aria-label="ขยาย ${esc(row.name)}">⤢ ขยาย</button></div>`
     }).join('')}</div>
     ${visible.length?'':'<p>เทมเพลตที่คุณสร้างจะอยู่ที่นี่</p>'}
@@ -805,6 +942,7 @@ function motionLibrary({options=conceptOptions('template'),selected=options.find
 function chooseLook(index){
   const row=conceptOptions('template')[Number(index)]
   if(!row||current?.active)return
+  cpPane=''
   cfg.template=row.text;cfg.motionName=row.name;cfg.motionMode='pick'
   dirty=true;rememberProgress()
   if(workPopup.open)workPopup.close()
@@ -824,49 +962,380 @@ function motionEditor(editing){
     <span>หรือ</span>
     <label class="motion-upload"><input type="file" data-reference-file="template" accept=".mp4,video/mp4"><span>${esc(referenceFiles.template?.name||'↑ อัปโหลด MP4 · สูงสุด 80 MB')}</span></label>
     <button class="hot" data-act="analyze" data-field="template">แกะ</button>
+    <small>ใช้เครดิต KIE · GPT 6.3 Astra</small>
   </div>`
+}
+function ideaKey(c){
+  return JSON.stringify([c.directionSource||'idea',c.channelIdea||'',c.theme,c.selectedDirections||[],(c.directions||[]).map(r=>[r.name,r.scope,r.angles]),c.narration,c.tone||''])
+}
+function clipKey(c){
+  return JSON.stringify([ideaKey(c),c.template,c.motionReference||'',c.voice,c.cutStyle,c.low,c.high,c.seriesNotes||''])
+}
+function currentLab(){
+  const lab=current?.pilotLab
+  return lab&&ideaKey(lab.config)===ideaKey(cfg)?lab:null
+}
+function chosenEpisode(){
+  const lab=currentLab()
+  if(!lab)return null
+  const pilot=current.pilot
+  const index=cfg.pickedDeck===lab.id?cfg.pickedIndex:lab.studio?.index??(pilot?.deck===lab.id?pilot.index:0)
+  const row=lab.items[index]
+  if(!row)return null
+  const last=pilot?.deck===lab.id&&pilot.index===index&&(pilot.ideaVersion||0)===(row.editVersion||0)?pilot:null
+  const edit=cfg.pilotEdits?.[lab.id+'-'+index]
+  const title=edit?.title??last?.title??row.title
+  const story=edit?.story??last?.story??row.story
+  const notes=edit?.notes??last?.pilotNotes??row.pilotNotes??''
+  const match=last&&clipKey(cfg)===clipKey(lab.config)&&last.title===title&&last.story===story&&last.pilotNotes===notes
+  return {...row,title,story,notes,index,match,last,ready:match&&last.state==='ready'}
+}
+function durationHint(){
+  const low=Number(cfg.low),high=Number(cfg.high)
+  if(!Number.isInteger(low)||!Number.isInteger(high)||low<15||high>180||low>high)return 'เลือกช่วง 15–180 วินาที'
+  return low===high?'ทุกตอน '+low+' วินาที':'สลับตอนสั้นและยาว เฉลี่ย '+((low+high)/2)+' วิ.'
+}
+function voiceDurationFields(){
+  const voice=selectedVoice()
+  const voices=voiceChoices.length?voiceChoices:[{id:defaultVoices.m,name:'Liam'},{id:defaultVoices.f,name:'Jessica'}]
+  return `        <div><label for="voice">เสียงพากย์ไทย</label><div class="line"><select id="voice" data-key="voice">${voices.map(v=>`<option value="${esc(v.id)}" ${v.id===voice?'selected':''}>${esc(v.name)}</option>`).join('')}</select>
+        <button data-act="voicePreview" title="ฟังตัวอย่าง" aria-label="ฟังตัวอย่างเสียง">▷</button></div><small id="voice-note">${esc(voices.find(v=>v.id===voice)?.note||'')}</small></div>
+        <div><small>ความยาว (วินาที)</small><div class="line">${['low','high'].map((k,i)=>`<input type="number" aria-label="${i?'ยาวสุด':'สั้นสุด'}" min="15" max="180" value="${esc(cfg[k])}" data-key="${k}">`).join('–')}</div><small id="duration-hint" aria-live="polite">${durationHint()}</small></div>`
+}
+function referenceStudio(){
+  const studio=currentLab()?.studio
+  return studio&&studio.reference===cfg.motionReference&&cfg.template?.startsWith('[Reference] ')?studio:null
+}
+function refSourcePanel(){
+  const s=referenceStudio()
+  const locked=pendingReference||current?.pilot&&previewBusy(current.pilot)
+  const controls=locked?'disabled':''
+  if(s&&!changingRef){
+    return `<div class="pair"><h2>คลิปต้นแบบ <span class="orange">Ref</span></h2>
+      <button class="cp-link" data-act="changeRef" ${controls}>เปลี่ยนคลิป</button></div>
+      <div class="cp-source-summary"><video controls playsinline preload="metadata" aria-label="วิดีโอต้นแบบ" src="/reference-video/${esc(s.reference)}#t=0.1"></video>
+        <div><b>${esc(cfg.theme)}</b><p>${esc(s.summary)}</p>
+        <small>${s.speech?'วิเคราะห์ภาพและบทถอดเสียง':'ไม่มีบทถอดเสียง · ใช้ภาพและซับที่มองเห็น'}</small>
+        <small>${s.model==='gpt-6-3-astra'?'KIE · GPT 6.3 Astra':'ผลวิเคราะห์เดิม'}</small>
+        <button class="cp-link" data-act="refreshRef" ${controls}>แกะใหม่ด้วย 6.3 Astra · ใช้เครดิต KIE</button></div></div>
+      <button class="cp-link cp-analysis" data-pane="breakdown">▸　ดูผลวิเคราะห์และลำดับฉาก · ${s.shots.length} ช็อต</button>`
+  }
+  const saved=referenceHistory.find(r=>r.id===cfg.motionReference)
+  return `<div class="pair"><h2>คลิปต้นแบบ <span class="orange">Ref</span></h2>
+    ${s?'<button class="cp-link" data-act="keepRef">ใช้คลิปเดิม</button>':referenceHistory.some(r=>r.id)?'<button class="cp-link" data-pane="refLibrary">เลือกจากคลัง ›</button>':''}</div>
+    <label class="cp-drop"><input type="file" data-reference-file="theme" accept="video/mp4,.mp4" ${controls}>
+      <b>${esc(referenceFiles.theme?.name||'↑　ลากวิดีโอมาวาง หรือคลิกเพื่อเลือก')}</b><small>MP4 ไม่เกิน 80 MB</small></label>
+    <label>หรือวางลิงก์คลิป<input type="url" data-reference-url="theme" value="${esc(url.theme||'')}" placeholder="Instagram, TikTok, Facebook หรือ YouTube" ${controls}></label>
+    ${saved&&!s&&!referenceFiles.theme&&!url.theme?`<button class="cp-link" data-use-ref="${esc(saved.id)}">ใช้ต้นแบบเดิมของช่องนี้ ›</button>`:''}
+    <button class="hot" data-act="analyze" data-field="theme" ${controls}>แกะคลิปต้นแบบ　→</button>`
+}
+function waitingForRef(){
+  const result=pendingReference?.ready?.analysis
+  const pending=pendingReference?.field==='theme'
+  return `<div class="pair"><h2>คลิปทดลอง</h2><small class="cp-status">${result?'วิเคราะห์แล้ว':pending?'กำลังวิเคราะห์':'รอคลิปต้นแบบ'}</small></div>
+    <div class="cp-media"><div class="cp-ref-empty">
+    ${pending&&!result?'<i class="spinner orange"></i>':'<svg viewBox="0 0 48 56" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="2" width="34" height="52" rx="7"/><path d="M20 21l11 7-11 7z" fill="currentColor"/></svg>'}
+    <b>${result?esc(result.episodes[0].title):pending?'กำลังอ่านภาพและถอดเสียง':'เรื่องใหม่ของคุณจะแสดงที่นี่'}</b>
+    <small>${result?esc(result.episodes[0].story):pending?'ครั้งแรกอาจใช้เวลาสักครู่เพื่อดาวน์โหลดโมเดลถอดเสียง':'ระบบจะใช้วิธีเล่า ภาพ และจังหวะจาก Ref<br>แล้วเปลี่ยนเรื่องกับตัวละครให้เข้ากัน'}</small></div></div>
+    <div class="cp-actions">${result&&!hasRefChannel()?'<button class="hot" data-tab="1">ตั้งค่าบัญชีเพื่อทดลองสร้าง ›</button>':'<button disabled>ปรับในแชท</button><button disabled class="hot">▷　ทดลองสร้างคลิป</button>'}</div>`
+}
+function hasRefChannel(){
+  return current?.id&&cfg.facebook_page&&cfg.facebook_person
 }
 function concept(){
-  const voice=selectedVoice()
-  const catalog=voiceChoices.length?voiceChoices:[
-    {id:defaultVoices.m,name:'Liam',note:'พูดชัด กระฉับกระเฉง'},
-    {id:defaultVoices.f,name:'Jessica',note:'เล่าเรื่องได้หลายอารมณ์'},
-  ]
-  const choice=catalog.find(item=>item.id===voice)
-  const editing=cfg.motionMode==='custom'
-  return `<div class="stack concept-editor">
-    ${pendingReference?.field==='template'?'<div id="reference-status" hidden></div>':''}
-    <section class="block"><h2>① Motion Graphic</h2>
-
-      ${motionEditor(false)}
-    </section>
-    <section class="block"><h2>② สไตล์การตัดต่อ</h2><div class="grid">
-    ${[['calm','ช้า','4–5'],['brisk','กลาง','2–3'],['rapid','เร็ว','1–2']].map(([id,n,t])=>`<button class="choice ${cfg.cutStyle===id?'on':''}" data-cut="${id}"><b>${n}</b><small>${t} วินาที / ช็อต</small></button>`).join('')}</div></section>
-    ${themeEditor()}
-    <section class="block">${toneEditor(cfg.tone)}</section>
-    <section class="block"><h2>⑥ เสียงพากย์และความยาว</h2>
-      <div class="grid">
-        <div><label for="voice">เสียงพากย์ไทย</label>
-          <div class="line"><select id="voice" data-key="voice">${catalog.map(item=>`<option value="${esc(item.id)}" ${item.id===voice?'selected':''}>${esc(item.name)}</option>`).join('')}</select>
-          <button data-act="voicePreview" title="ฟังจากไฟล์ในเครื่อง · ไม่ใช้เครดิต">ฟังตัวอย่าง</button></div>
-          <small id="voice-note">${esc(choice?.note||'')}</small>
-        </div>
-        <div class="grid">${input('low','สั้นสุด (วินาที)','','number','min="15" max="180"')}${input('high','ยาวสุด (วินาที)','','number','min="15" max="180"')}</div>
+  if(cpAdvanced)return classicConcept()
+  return `<div class="pair cp-title"><h2>คอนเซปต์ช่อง</h2><small>คลิปทดลองเก็บในคลังเท่านั้น</small></div>
+    <div id="cp-reference" hidden></div>
+    <div class="cp-layout cp-ref-layout">
+      <section class="block cp-settings">
+        ${refSourcePanel()}
+        <div class="cp-grid">${voiceDurationFields()}</div>
+        <div class="pair cp-bottom"><small id="cost"></small><button class="cp-link" data-act="advancedConcept">ออกแบบเอง ›</button></div>
+      </section>
+      <section id="pilot-card" class="block">${pilotCard()}</section>
+    </div><div id="cp-panel"></div>`
+}
+function classicConcept(){
+  const selected=cfg.selectedDirections||[]
+  const [name,...scope]=(selected[0]||'เลือกแนวทางช่อง').split(' · ')
+  const card=directionRows().find(r=>directionValue(r)===selected[0])
+  const tags=selected.length>1?selected.slice(1).map(v=>v.split(' · ')[0]):card?.angles?.split('|')||[]
+  const look=conceptOptions('template').find(r=>r.text===cfg.template)
+  const tone=tones.find(t=>t.value===cfg.tone)?.name||(cfg.tone?'โทนที่เขียนเอง':'ตามวิธีเล่า')
+  const style=cfg.editStyle?'เขียนเอง':styleOptions().find(r=>r[2]===cfg.narration)?.[0]||cfg.narrationName||'เลือกวิธีเล่า'
+  const field=(label,pane,text)=>`<div><small>${label}</small><button class="cp-select" data-pane="${pane}"><span>${esc(text)}</span>⌄</button></div>`
+  return `<div class="pair cp-title"><h2>คอนเซปต์ช่อง</h2><button data-act="advancedConcept">‹ กลับไปใส่ Ref</button></div>
+  <div id="cp-reference" hidden></div>
+  <div class="cp-layout">
+    <section class="block cp-settings">
+      <div class="pair"><b>แนวทางช่อง</b><button class="cp-link" data-pane="theme">เลือกแนวทาง ›</button></div>
+      <button class="cp-topic" data-pane="theme"><b>${esc(name)}${selected.length>1?' · '+selected.length+' แนว':''}</b>
+        <small>${esc(scope.join(' · ')||(selected.length?'แก้ไขหรือเพิ่มแนวทาง':'จากไอเดีย · จากคลิป · พิมพ์เอง'))}</small></button>
+      ${tags.length?`<div class="cp-tags">${tags.slice(0,4).map(t=>`<span>${esc(t)}</span>`).join('')}${tags.length>4?`<span>+${tags.length-4}</span>`:''}</div>`:''}
+      <div class="cp-grid">
+        ${field('วิธีเล่าเรื่อง','style',style)}${field('โทนการเล่า','tone',tone)}
+        <div><small>Motion Graphic</small><button class="cp-select" data-pane="motion">${look?.cover?lookPicture(look):''}<span>${esc(look?.name||'เลือกเทมเพลต')}</span>⌄</button></div>
+        <div><small>จังหวะตัดต่อ</small><div class="cp-cuts">${[['calm','ช้า'],['brisk','กลาง'],['rapid','เร็ว']].map(([id,text])=>`<button class="${cfg.cutStyle===id?'on':''}" aria-pressed="${cfg.cutStyle===id}" data-cut="${id}">${text}</button>`).join('')}</div></div>
+        ${voiceDurationFields()}
       </div>
+      <div class="pair cp-bottom"><div><b>คลิปทดลอง 1 ตอน</b><small id="cost"></small></div><button data-pane="notes">ตั้งค่าเพิ่มเติม${cfg.seriesNotes?' ✓':''}</button></div>
     </section>
-  </div>`
+    <section id="pilot-card" class="block">${pilotCard()}</section>
+  </div><div id="cp-panel"></div>`
+}
+function pilotCard(){
+  const item=chosenEpisode(),pilot=current?.pilot
+  const loading=pilot&&previewBusy(pilot)
+  const direct=!cpAdvanced
+  if(direct&&!loading&&(changingRef||!referenceStudio()||!item))return waitingForRef()
+  const thinking=ideaRequests.has(current?.id)
+  const look=conceptOptions('template').find(r=>r.text===cfg.template)
+  const batch=currentLab()?.editor
+  const pending=loading||thinking
+  const title=batch?(batch.proposal?'ตรวจฉบับใหม่':'กำลังปรับทั้งชุด'):thinking?'กำลังคิด 10 เรื่อง':loading?'กำลังสร้าง':item?.ready?`เก็บในคลังแล้ว · ${pilot.seconds} วิ.`:item?.last?.preview==='paused'?'หยุดแล้ว':item?'ร่างเรื่อง':'ยังไม่มีคลิป'
+  const media=loading?`<div role="status"><i class="spinner orange"></i> ${esc(pilot.stopRequested?'กำลังหยุด':pilot.previewNote)}</div>`:
+    item?.ready?`<video playsinline controls preload="metadata" src="/clip/${current.id}/${pilot.id}"></video>`:
+    item?`<div class="cp-text"><small>${esc(item.angle||item.direction.split(' · ')[0])}</small><h3>${esc(item.title)}</h3><p>${esc(item.story)}</p>
+        ${item.last?.preview==='paused'?`<small class="orange">${esc(item.last.previewNote)}</small>`:''}</div>`:
+    `<div class="cp-placeholder">${look?.cover?lookPicture(look):''}<small>ตัวอย่างภาพ · ${esc(look?.name||'เลือก Motion Graphic')}</small></div>`
+  return `<div class="pair"><h2>${direct?'คลิปทดลอง':'ตัวอย่าง Content'}</h2><small class="cp-status">${esc(title)}</small></div>
+    <button class="cp-picker" data-pilot="ideas" ${pending?'disabled':''}><span>${thinking?'กำลังคิดไอเดีย…':item?`ไอเดีย ${String(item.index+1).padStart(2,'0')} · ${esc(item.angle||item.title)}`:'เลือกเรื่องสำหรับทดลอง'}</span><b>${item?(direct?'เปลี่ยนเรื่อง':'ดู '+currentLab().items.length+' เรื่อง'):'คิด 10 เรื่อง'} ›</b></button>
+    <div class="cp-media">${media}</div>
+    ${item?.ready?`<b>${esc(item.title)}</b> <a class="orange" download="motion-${pilot.id}.mp4" href="/clip/${current.id}/${pilot.id}">ดาวน์โหลด MP4</a>`:''}
+    <div class="cp-actions">${batch?'':loading?`<button data-pilot="monitor">ดูการทำงาน</button><button data-pilot="stop" ${pilot.stopRequested?'disabled':''}>หยุดและแก้ไข</button>`:
+       `${!direct&&item?'<button data-pane="edit">แก้ไข</button>':''}
+        ${item&&currentLab().studio&&cfg.template.startsWith('[Reference] ')?'<button data-pane="refChat">ปรับในแชท</button>':''}
+        ${item?.ready?'<button class="hot" data-pilot="approve">'+(direct?'สร้าง Task →':'วางคิวเรื่องอื่น ›')+'</button>':`<button class="hot" data-pilot="create" ${thinking?'disabled':''}>${direct?'▷　ทดลองสร้างคลิป':'ทดลองสร้างต้นแบบ'}</button>`}`}</div>`
+}
+function refreshPilotCard(){
+  const box=$('#pilot-card')
+  if(!box||current?.active)return
+  for(const button of document.querySelectorAll('[data-act="changeRef"],[data-act="refreshRef"]')){
+    button.disabled=!!(busy||pendingReference||current?.pilot&&previewBusy(current.pilot))
+  }
+  box.innerHTML=pilotCard()
+}
+function ideaChatView(row,index){
+  const edit=row.editor
+  if(!edit)return `<button data-idea-chat="discuss" data-idea-index="${index}">ปรับ</button>`
+  if(edit.proposal)return `<div class="cp-chat-result"><b>ฉบับใหม่พร้อมตรวจ</b><h3>${esc(edit.proposal.title)}</h3><p>${esc(edit.proposal.story)}</p><button class="hot" data-idea-chat="accept" data-idea-index="${index}">ใช้ฉบับนี้</button><button data-idea-chat="cancel" data-idea-index="${index}">ใช้เรื่องเดิม</button></div>`
+  return `<div class="cp-chat-result"><small role="status">${edit.delivery==='sending'?'กำลังส่งเข้าแชท…':edit.delivery==='manual'?'ส่งเข้าแชทไม่สำเร็จ กดส่งอีกครั้ง':'ส่งเข้าแชทแล้ว คุยต่อในแชทนี้ได้เลย'}</small>${edit.delivery==='manual'?`<button data-idea-chat="discuss" data-idea-index="${index}">ส่งเข้าแชทอีกครั้ง</button>`:''}<button data-idea-chat="cancel" data-idea-index="${index}">ใช้เรื่องเดิม</button></div>`
+}
+function displayedIdeas(lab){
+  const pilot=current.pilot
+  return lab.items.map((row,n)=>{
+    const last=pilot?.deck===lab.id&&pilot.index===n&&(pilot.ideaVersion||0)===(row.editVersion||0)?pilot:null
+    const edit=cfg.pilotEdits?.[lab.id+'-'+n]||last
+    return edit&&(edit.story!==row.story||edit.title!==row.title)?{...row,title:edit.title,story:edit.story,opening:''}:row
+  })
+}
+function ideaBatchActions(lab){
+  const edit=lab?.editor
+  if(!edit){
+    const lock=lab?.items.some(row=>row.editor)?'disabled':''
+    return `${lab?.items.length===10?`<button data-idea-batch="discuss" ${lock}>ปรับทั้งหมด</button>`:''}<button data-pilot="refresh" ${lock}>คิดใหม่ 10 เรื่อง</button>`
+  }
+  const cancel='<button data-idea-batch="cancel">ใช้ชุดเดิม</button>'
+  if(edit.proposal)return `<small role="status">ฉบับใหม่ · 10 เรื่อง</small>${cancel}<button class="hot" data-idea-batch="accept">ใช้ทั้ง 10 เรื่อง</button>`
+  const retry=edit.delivery==='manual'
+  const status=retry?'ส่งเข้าแชทไม่สำเร็จ':edit.delivery==='sending'?'กำลังส่ง 10 เรื่องเข้าแชท…':'ส่งทั้ง 10 เรื่องแล้ว คุยต่อในแชทได้เลย'
+  return `<small role="status">${status}</small>${cancel}${retry?'<button data-idea-batch="discuss">ส่งอีกครั้ง</button>':''}`
+}
+async function editIdeaInChat(op,index){
+  if(demo)return say('เปิดโปรแกรมจริงเพื่อคุยแก้เรื่อง')
+  const lab=currentLab(),batch=index===undefined
+  if(!lab||busy)return
+  const rows=displayedIdeas(lab)
+  const target=batch?lab:rows[index]
+  if(!target)return
+  const preview=batch?cpPreview:index
+  const payload=batch?{scope:'all',items:rows.map(({title,story})=>({title,story}))}:{index,title:target.title,story:target.story}
+  await working(async()=>{
+    const result=await request('action/pilotStoryEdit',{id:current.id,revision:current.revision,deck:lab.id,op,...payload,
+      job:target.editor?.job,config:{...cfg,method:'chrome',platforms:['facebook']}})
+    applyPilotUpdate(result)
+    if(op==='accept'){
+      cfg.pilotEdits??={}
+      result.pilotLab.items.forEach((row,n)=>{
+        if(batch||index===n)cfg.pilotEdits[lab.id+'-'+n]={title:row.title,story:row.story,notes:row.pilotNotes||''}
+      })
+    }
+    cpPane='ideas';cpPreview=preview
+    scheduleRefresh()
+  })
+}
+function conceptPanel(){
+  const host=$('#cp-panel')
+  if(!host||!cpPane)return
+  const item=chosenEpisode()
+  const titles={theme:'แนวทางช่อง',motion:'Motion Graphic',tone:'โทนการเล่า',style:'วิธีเล่าเรื่อง',ideas:'เลือกจาก 10 เรื่อง',edit:'แก้ไขต้นแบบ',notes:'ตั้งค่าเพิ่มเติม'}
+  const panel=cpPane
+  let body=''
+  if(panel==='refLibrary'){
+    titles.refLibrary='เลือกคลิปต้นแบบจากคลัง'
+    body='<div class="stack">'+referenceHistory.filter(r=>r.id).map(r=>`<button class="cp-topic" data-use-ref="${esc(r.id)}"><b>${esc(r.name||'คลิปต้นแบบ')}</b></button>`).join('')+'</div>'
+  }
+  if(panel==='breakdown'){
+    titles.breakdown='ผลวิเคราะห์และลำดับฉาก'
+    const s=referenceStudio()
+    if(!s)return
+    body=`<p>${esc(s.summary)}</p><b>วิธีเล่า</b><p>${esc(cfg.narration)}</p>
+      <b>ภาพและการเคลื่อนไหว</b><p>${esc(cfg.template.replace('[Reference] ',''))}</p>
+      <b>ลำดับฉาก</b><ol>${s.shots.map(v=>'<li>'+esc(v)+'</li>').join('')}</ol>`
+  }
+  if(panel==='refChat'&&item){
+    titles.refChat='ปรับในแชท'
+    const s=currentLab().studio
+    body=`<h3>${esc(item.title)}</h3><p>${esc(item.story)}</p>
+      <details><summary>ผลวิเคราะห์ต้นแบบ · ${s.shots.length} ช็อต</summary>
+      <video controls playsinline preload="none" height="240" src="/reference-video/${esc(s.reference)}"></video>
+      <p>${esc(s.summary)}</p>${s.speech?'':'<small>วิเคราะห์จากภาพและซับที่มองเห็น</small>'}
+      <ol>${s.shots.map(shot=>'<li>'+esc(shot)+'</li>').join('')}</ol></details>
+      ${item.notes?'<p>เฉพาะตอนนี้ · '+esc(item.notes)+'</p>':''}
+      <div role="log">${s.messages.map(m=>`<div class="cp-chat-result"><b>${esc(m.user)}</b><p>${esc(m.reply)}</p></div>`).join('')}</div>
+      <label>อยากปรับอะไร<textarea rows="3" id="studio-message" maxlength="2000" placeholder="เช่น ขอปรับฉากเปิดของตอนนี้ หรือเปลี่ยนโทนทุกตอน"></textarea></label>
+      <button data-act="studioSend">ส่ง</button>`
+  }
+  if(panel==='theme')body=themeEditor()
+  if(panel==='style')body=stylePanel()
+  if(panel==='tone')body=toneEditor(cfg.tone)
+  if(panel==='motion')body=motionEditor(false)
+  if(panel==='notes')body=`<label>ใช้กับคลิปต้นแบบและตอนถัดไป<textarea rows="5" maxlength="1200" data-key="seriesNotes" placeholder="เช่น เปิดด้วยเหตุการณ์จริง ตัดสลับภาพสิ่งของทุกครั้งที่พูดถึง">${esc(cfg.seriesNotes)}</textarea></label>`
+  if(panel==='edit'&&item)body=`<label>ชื่อเรื่อง<input id="cp-name" maxlength="120" value="${esc(item.title)}"></label><label>เรื่องย่อ<textarea id="cp-story" rows="5" maxlength="1200">${esc(item.story)}</textarea></label><label>แก้เฉพาะคลิปนี้<textarea id="cp-notes" rows="3" maxlength="1200" placeholder="เช่น เปลี่ยนฉากเปิดเป็นภาพนาฬิกา">${esc(item.notes)}</textarea></label>`
+  if(panel==='ideas'&&item){
+    const lab=currentLab()
+    titles.ideas='เลือกจาก '+lab.items.length+' เรื่อง'
+    const items=lab.editor?.proposal
+      ?lab.items.map((row,n)=>({...row,...lab.editor.proposal[n],opening:''}))
+      :displayedIdeas(lab)
+    const i=cpPreview??item.index
+    const row=items[i]||item
+    body=`<div class="cp-ideas"><div>${items.map((r,n)=>`<button class="${i===n?'on':''}" aria-pressed="${i===n}" data-pick-idea="${n}"><b>${String(n+1).padStart(2,'0')}</b>${esc(r.title)}</button>`).join('')}</div>
+      <article><small>${esc([row.direction.split(' · ')[0],row.angle].filter(Boolean).join(' · '))}</small><h3>${esc(row.title)}</h3>
+      ${row.opening?['เปิดเรื่อง','จุดพลิก','ถามคนดู'].map((l,n)=>`<small>${l}</small><p>${esc([row.opening,row.turn,row.question][n])}</p>`).join(''):`<p>${esc(row.story)}</p>`}
+      ${lab.editor?'':`${ideaChatView(row,i)}<button class="hot" data-pilot="select" ${row.editor?'disabled':''}>เลือกเป็นต้นแบบ</button>`}</article></div>`
+  }
+  const reference=pendingReference?.field==='template'&&panel==='motion'?'<div id="reference-status" hidden></div>':''
+  host.innerHTML=`<dialog id="cp-dialog" class="work-popup" aria-label="${titles[panel]}"><div class="pair"><h2>${titles[panel]}</h2><button aria-label="ปิด" data-pane="">✕</button></div>
+    ${reference}${body}<div class="cp-actions">${panel==='ideas'?ideaBatchActions(currentLab()):panel==='motion'?'':`<button class="hot" data-pilot="done">${panel==='edit'?'บันทึกข้อแก้':'เสร็จแล้ว'}</button>`}</div><small role="alert" class="orange" id="cp-error"></small></dialog>`
+  const dialog=$('#cp-dialog')
+  dialog.oncancel=()=>{cpPane='';draw()}
+  dialog.onclick=e=>{const r=dialog.getBoundingClientRect();if(e.target===dialog&&(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)){cpPane='';draw()}}
+  dialog.showModal()
+  if(panel==='refChat')$('#studio-message')?.focus()
+  if(panel==='ideas')dialog.querySelector('.on')?.scrollIntoView({block:'nearest'})
+}
+function showPane(name){
+  cpPane=name
+  if(!name)return draw()
+  conceptPanel()
+  updateReferenceStatus()
+}
+function applyPilotUpdate(result){
+  list=[result,...list.filter(c=>c.id!==result.id)]
+  current=result
+  if(result.pilot&&previewBusy(result.pilot))scheduleRefresh()
+  dirty=true
+  cpPane=''
+  rememberProgress()
+}
+async function pilotAction(action){
+  const item=chosenEpisode()
+  if(action==='monitor')return openMonitor(current.pilot.id)
+  if(action==='done'){
+    if(cpPane==='edit'&&item){
+      const edit={title:$('#cp-name').value.trim(),story:$('#cp-story').value.trim(),notes:$('#cp-notes').value.trim()}
+      if(!edit.title||!edit.story){$('#cp-error').textContent='กรอกชื่อและเรื่องย่อให้ครบ';return}
+      cfg.pilotEdits??={}
+      cfg.pilotEdits[currentLab().id+'-'+item.index]=edit
+      dirty=true
+    }
+    const think=['theme','style','tone'].includes(cpPane)&&cfg.theme&&!currentLab()&&!demo&&current?.id
+    showPane('')
+    if(think)return pilotAction('prefetch')
+    return
+  }
+  if(action==='select'&&item){
+    cfg.pickedDeck=currentLab().id;cfg.pickedIndex=cpPreview??item.index
+    dirty=true
+    return showPane('')
+  }
+  if(action==='ideas'&&item){cpPreview=item.index;return showPane('ideas')}
+  if(demo)return say('เปิดช่องในโปรแกรมจริงเพื่อคิดเรื่องและสร้างต้นแบบ')
+  try{
+    if(action!=='stop'){
+      if(!cfg.theme){showPane('theme');return}
+      validate()
+    }
+    if(!current?.id)throw Error('บันทึกช่องในหน้าบัญชีก่อน')
+    const id=current.id,revision=current.revision
+    const config={...cfg,method:'chrome',platforms:['facebook']}
+    const payload={id,revision,config}
+    if(action==='prefetch'||action==='refresh'||action==='ideas'||action==='create'&&!item){
+      if(ideaRequests.has(id))return
+      ideaRequests.add(id)
+      cpPane='';draw()
+      let result
+      try{result=await request('action/pilotIdeas',payload)}
+      finally{ideaRequests.delete(id)}
+      if(current?.id!==id)return
+      applyPilotUpdate(result)
+      cfg.pilotEdits={}
+      if(step===3){
+        cpPreview=0
+        if(currentLab()&&action!=='prefetch')cpPane='ideas'
+        draw()
+      }
+      return
+    }
+    if(action==='approve'){
+      if(!item?.ready)return
+      return working(async()=>{
+        const result=await request('action/plan',{...payload,...keys,previewPlan:true,pilotId:current.pilot.id})
+        applyPilotUpdate(result);choose(result,4);window.scrollTo(0,0)
+      })
+    }
+    if(action==='stop'){
+      return working(async()=>applyPilotUpdate(await request('action/stopPilot',{id,revision,pilotId:current.pilot.id})))
+    }
+    if(action==='create'&&item){
+      await working(async()=>{
+        const result=await request('action/createPilot',{...payload,...keys,deck:currentLab().id,index:item.index,title:item.title,story:item.story,notes:item.notes})
+        applyPilotUpdate(result)
+      })
+    }
+  }catch(e){if(step===3)refreshPilotCard();else draw();say(e.message)}
+}
+function voiceEstimate(seconds){
+  return Math.ceil(Math.floor(seconds*11*105/100)*15/100)/10
+}
+function scheduleRow(title,items){
+  return `<div class="schedule-row"><h3>${title}</h3><dl>${items.map(([label,value])=>
+    `<div><dt>${label}</dt><dd>${value}</dd></div>`).join('')}</dl></div>`
+}
+function scheduleTotals(){
+  const daily=cfg.times.length
+  const weekly=cfg.days.length*daily
+  return {daily,weekly,monthly:Math.round(weekly*30/7)}
 }
 async function cost(){
+  const hint=$('#duration-hint')
+  if(hint)hint.textContent=durationHint()
   const node=$('#cost')
   if(!node)return
   try{
-    const [a,b]=offlineDemo?[cfg.low*0.15,cfg.high*0.15]:
+    const [a,b]=demo?[voiceEstimate(cfg.low),voiceEstimate(cfg.high)]:
       await request('estimate/'+cfg.low+'/'+cfg.high)
-    const n=cfg.days.length*cfg.times.length
-    const month=Math.round(n*30/7)
+    const extra=cfg.directionSource==='clip'&&cfg.motionReference?' · คิดเรื่อง บท และภาพด้วย GPT 6.3 คิดเครดิตเพิ่มตามจริงที่ KIE':''
+    if(step===3){node.textContent='เสียงพากย์ ≈ '+a.toFixed(1)+'–'+b.toFixed(1)+' เครดิต'+extra;return}
+    const {weekly,monthly}=scheduleTotals()
+    const range=(low,high)=>low===high?low:low+'–'+high
+    const total=count=>range(num(a*count),num(b*count))
     const wallet=creditPreview??current?.balance
-    const remaining=wallet!=null&&n?`<br>เครดิตคงเหลือ ${num(wallet)} · ประมาณ ${Math.floor(wallet/(b*n/7))}–${Math.floor(wallet/(a*n/7))} วันตามตาราง`:''
-    node.innerHTML=`<span class="orange">${offlineDemo?'ตัวเลขตัวอย่าง':'ประมาณ'} ${a.toFixed(1)}–${b.toFixed(1)} เครดิต KIE / คลิป · ${num(a*month)}–${num(b*month)} / 30 วัน</span>${remaining}<br>เครดิตสำหรับเสียงพากย์ เท่านั้น · คิดเรื่อง เขียนบทและวาดฉากผ่าน Codex`
+    const remaining=wallet!=null&&weekly?`<small class="schedule-balance"><span>คงเหลือ ${num(wallet)} เครดิต</span><span>ใช้ได้ประมาณ ${range(num(Math.floor(wallet*7/(b*weekly))),num(Math.floor(wallet*7/(a*weekly))))} วัน</span></small>`:''
+    node.innerHTML=scheduleRow('เครดิตเสียงพากย์ KIE<small>'+(demo?'ตัวเลขตัวอย่าง':'โดยประมาณ')+'</small>',[
+      ['ต่อคลิป',range(a.toFixed(1),b.toFixed(1))],['ต่อสัปดาห์',total(weekly)],['ใน 30 วัน',total(monthly)]
+    ])+remaining+extra
   }catch{node.textContent='เลือกช่วง 15–180 วินาที หรือตรวจการเชื่อมต่อ'}
 }
 const clockPattern = /^(?:[01]\d|2[0-3]):[0-5]\d$/
@@ -892,15 +1361,22 @@ function validSchedule(){
     new Set(cfg.times).size===cfg.times.length
 }
 
+function scheduleChanged(){
+  if(!current||current.draftStep||demo||current.active)return false
+  return ['days','times'].some(k=>[...cfg[k]].sort().join(',')!==[...current.config[k]].sort().join(','))
+}
 function schedule(){
+  const {daily,weekly,monthly}=scheduleTotals()
   return `<div class="block"><h2>เวลาทำงาน</h2><p>วนทุกสัปดาห์จนกดหยุด เครดิตไม่พอ หรือพบปัญหาที่ต้องตรวจสอบ</p>
   <div class="pair"><b>วันโพสต์</b><button aria-pressed="${cfg.days.length===7}" class="${cfg.days.length===7?'on':''}" data-act="daily">ทำงานทุกวัน</button></div><br>
   <div class="days">${days.map((d,i)=>`<button data-day="${i}" aria-pressed="${cfg.days.includes(i)}" class="day ${cfg.days.includes(i)?'on':''}">${d}</button>`).join('')}</div>
   <hr><div class="pair"><h3>จำนวนคลิปต่อวัน</h3><div class="line"><button data-act="less">−</button>${cfg.times.length}<button data-act="more">＋</button></div></div>
   <div class="label">เวลาโพสต์ · ประเทศไทย (24 ชั่วโมง)</div><div class="times">${cfg.times.map(timePicker).join('')}</div>
-  <hr><h3>${cfg.times.length} คลิป / วัน · ${cfg.days.length*cfg.times.length} คลิป / สัปดาห์ · ${Math.round(cfg.days.length*cfg.times.length*30/7)} คลิป / 30 วันโดยประมาณ</h3><p id="cost"></p>
-  <small>เริ่มผลิตก่อนโพสต์ 2 ชั่วโมง · รอบแรกเลือกเวลาที่ยังเหลืออย่างน้อย 2 ชั่วโมง</small></div>
-  ${next('สร้าง Task ด้วย AI','เพิ่มงานต่อท้ายคิว · เก็บงานเดิมและค่าที่ตั้งไว้ครบ')}`
+  <section class="schedule-summary" aria-label="สรุปตารางโพสต์" aria-live="polite">
+    ${scheduleRow('จำนวนคลิป',[['ต่อวันที่โพสต์',daily],['ต่อสัปดาห์',weekly],['ใน 30 วัน (ประมาณ)',monthly]])}
+    <div id="cost"></div>
+  </section></div>
+  ${current&&!current.draftStep&&!demo?'<div class="pair"><small>จัดเวลาใหม่ให้เรื่องและคลิปเดิม · งานส่วนเกินเก็บเป็นคิวสำรอง</small><button class="hot" data-act="saveSchedule" '+(scheduleChanged()?'':'hidden')+'>บันทึกและดู Task ›</button></div>':''}`
 }
 function lead(t){
   if(!clockPattern.test(t))return 'เลือกเวลาโพสต์'
@@ -909,12 +1385,26 @@ function lead(t){
 }
 const monitor=$('#clip-monitor')
 const productionSteps=['ตรวจเครดิตเสียงพากย์','เขียนบทและวางฉาก','วาดตัวละครและฉาก','สร้างเสียงพากย์','ใส่ซับและเรนเดอร์คลิป']
+const publishing=t=>t.state==='sending'||t.state==='pending'
+const postFinished=t=>['posted','partial','failed','unknown'].includes(t.state)
+const taskStepCount=productionSteps.length+1
+const spinner='<i class="spinner" aria-hidden="true"></i>'
+function publishStep(channel,t){
+  const posted=t.state==='posted'
+  const active=publishing(t)
+  const destinations=(t.platforms||channel.config.platforms).map(p=>names[p]||p).join(' / ')
+  const label=active||postFinished(t)?clipStatus(t):t.state==='ready'?'รอโพสต์':'รอคลิปพร้อม'
+  const style=posted?'finished':active?'in-progress':postFinished(t)?'needs-check':''
+  return `<li class="publish-step ${style}" ${active?'aria-current="step"':''}>
+    <span>${posted?'✓':active?spinner:postFinished(t)?'!':taskStepCount}</span>
+    <div><b>โพสต์ลง ${esc(destinations)}</b><small>${label}${t.state==='unknown'&&!t.safeRetry?' · ตรวจปลายทางก่อนส่งซ้ำ':''}</small></div></li>`
+}
 function productionState(t){
   const manual=previewBusy(t)||t.preview==='paused'
   const note=t.pausedAt||(manual?t.previewNote:t.note)||''
   const done=!!t.hasClip
   const paused=!done&&(t.preview==='paused'||['failed','missed','cancelled','unknown'].includes(t.state))
-  const stage=done?5:/เรนเดอร์/.test(note)?4:/สร้างเสียงพากย์/.test(note)?3:/วาดตัวละคร/.test(note)?2:/เขียนบท/.test(note)?1:/ตรวจเครดิต/.test(note)?0:-1
+  const stage=done?productionSteps.length:/เรนเดอร์/.test(note)?4:/สร้างเสียงพากย์/.test(note)?3:/วาดตัวละคร/.test(note)?2:/เขียนบท/.test(note)?1:/ตรวจเครดิต/.test(note)?0:-1
   const status=t.stopRequested?'กำลังหยุดหลังจบขั้นนี้':done?clipStatus(t):paused?'หยุดชั่วคราว':t.preview==='waiting'?'รอผลจากแชต':stage>=0?'กำลัง'+productionSteps[stage]:clipStatus(t)
   return {stage,done,paused,note,status}
 }
@@ -935,7 +1425,10 @@ async function fetchOutputs(){
       monitorData=data
       updateMonitor(current)
     }
-  }catch{if(monitor.open)$('#monitor-state').textContent='กำลังเชื่อมต่อไฟล์งานอีกครั้ง'}
+  }catch{
+    if(monitor.open&&!monitorData&&url==='/outputs/'+monitor.dataset.channel+'/'+monitor.dataset.task)
+      $('#monitor-view .step-result:not(.step-0)')?.replaceChildren('กำลังเชื่อมต่อไฟล์งานอีกครั้ง')
+  }
   finally{monitorLoading=false}
 }
 function outputPane(channel,t,index){
@@ -963,30 +1456,41 @@ function monitorControls(channel,t,stage,index){
   const signature=JSON.stringify([channel.id,t.id,selected,active,channel.active,t.stopRequested,t.editor,t.state,index])
   if(controls.dataset.signature===signature)return
   controls.dataset.signature=signature
-  controls.innerHTML=`${index>=0?'<button data-live>‹ กลับไปดูสถานะ</button>':''}
+  controls.innerHTML=`<button data-issue>แจ้งปัญหา</button>${t.safeRetry?'<button data-repeat>ลองโพสต์ใหม่</button>':""}${index>=0?'<button data-live>‹ กลับไปดูสถานะ</button>':''}
     <span class="grow"></span>${t.stopRequested?'รอจบขั้นที่ส่งไปแล้ว':t.editor?esc(editNotice(t)):
     !demo&&(active||(!channel.active&&['ready','queued'].includes(t.state)))?
       `<button data-revise="${focus}" class="hot" title="${active&&channel.active?'หยุดช่องและแก้ไข':'แก้ไข'}${focus}">${active?'หยุดและแก้ไข':'แก้ไข'}</button>`:''}`
 }
 function updateMonitor(channel){
-  const t=channel?.tasks.find(row=>row.id===monitor.dataset.task)
+  const isPilot=channel?.pilot?.id===monitor.dataset.task
+  const t=isPilot?{...channel.pilot,hasClip:channel.pilot.state==='ready'}:channel?.tasks.find(row=>row.id===monitor.dataset.task)
   if(!t||channel.id!==monitor.dataset.channel){monitor.close();return}
   const {stage,done,paused,note,status}=productionState(t)
   const index=Number(monitor.dataset.selected??-1)
-  monitorControls(channel,t,stage,index)
-  const count=Math.max(stage,0)
+  if(isPilot){
+    const buttons=$('#monitor-actions')
+    buttons.dataset.signature=''
+    buttons.innerHTML=index>=0?'<button data-live>‹ กลับไปดูสถานะ</button>':''
+  }else monitorControls(channel,t,stage,index)
+  const total=isPilot?productionSteps.length:taskStepCount
+  const count=!isPilot&&t.state==='posted'?total:Math.max(stage,0)
   $('#monitor-title').textContent=t.title
-  $('#monitor-meta').textContent=[channel.config.name,when(t.at),t.seconds+' วินาที',t.spent||'เสียงพากย์ ≈ '+(Math.round(t.seconds*1.5)/10).toFixed(1)+' เครดิต KIE'].join(' · ')
-  if($('#monitor-state').textContent!==status)$('#monitor-state').textContent=status
-  $('#monitor-count').textContent='เสร็จ '+count+' / 5 ขั้นตอน'
+  const timing=isPilot?'ต้นแบบ · ไม่เข้าคิวโพสต์':t.state==='posted'&&t.resultAt?'ยืนยันโพสต์ '+when(t.resultAt):t.sentAt?'เริ่มส่ง '+when(t.sentAt):publishing(t)?'กำลังเริ่มส่ง':'กำหนดโพสต์ '+when(t.at)
+  $('#monitor-meta').textContent=[channel.config.name,timing,t.seconds+' วินาที',t.spent||'เสียงพากย์ ≈ '+voiceEstimate(t.seconds).toFixed(1)+' เครดิต KIE'].join(' · ')
+  const displayedStatus=isPilot&&done?'✓ เก็บต้นแบบในคลังแล้ว':status
+  if($('#monitor-state').textContent!==displayedStatus)$('#monitor-state').textContent=displayedStatus
+  $('#monitor-state').classList.toggle('posted',!isPilot&&t.state==='posted')
+  $('#monitor-count').textContent='เสร็จ '+count+' / '+total+' ขั้นตอน'
+  $('#monitor-bar').max=total
   $('#monitor-bar').value=count
   const steps=$('#monitor-steps')
-  const signature=JSON.stringify([stage,paused,index,t.preview,!!monitorData?.script.length,!!monitorData?.images.length,!!monitorData?.audio.length])
+  const postRow=isPilot?'':publishStep(channel,t)
+  const signature=JSON.stringify([stage,paused,index,t.preview,postRow,!!monitorData?.script.length,!!monitorData?.images.length,!!monitorData?.audio.length])
   if(steps.dataset.signature!==signature)steps.innerHTML=productionSteps.map((name,i)=>{
     const now=i===stage,ok=i<stage
     const enabled=ok||now||(i===1&&monitorData?.script.length)||(i===2&&monitorData?.images.length)||(i===3&&monitorData?.audio.length)
     return `<li class="${ok?'finished':now?'in-progress':''}" ${now?'aria-current="step"':''}><button data-output="${i}" aria-pressed="${index===i}" ${enabled?'':'disabled'}><span>${ok?'✓':i+1}</span><div><b>${name}</b><small>${ok?'เสร็จแล้ว':now?(paused?'หยุดชั่วคราว':t.preview==='waiting'?'รอผลจากแชต':'กำลังทำงาน'):'รอดำเนินการ'}</small></div></button></li>`
-  }).join('')
+  }).join('')+postRow
   steps.dataset.signature=signature
   const url='/clip/'+channel.id+'/'+t.id
   const view=$('#monitor-view')
@@ -1018,6 +1522,7 @@ function openMonitor(id){
   showPanel('steps')
   updateMonitor(current)
   monitor.showModal()
+  scheduleRefresh()
   fetchOutputs()
   monitor.scrollTop=0
 }
@@ -1041,7 +1546,7 @@ monitor.addEventListener('click',async e=>{
     fetchOutputs()
   }
   if(b.dataset.revise){
-    const t=current.tasks.find(row=>row.id===monitor.dataset.task)
+    const t=current.pilot?.id===monitor.dataset.task?current.pilot:current.tasks.find(row=>row.id===monitor.dataset.task)
     const channel=current.id
     const controls=$('#monitor-actions')
     delete controls.dataset.signature
@@ -1062,7 +1567,7 @@ monitor.addEventListener('click',async e=>{
   }
   if(b.dataset.panel)showPanel(b.dataset.panel)
   if(b.hasAttribute('data-summary')){
-    const t=current.tasks.find(row=>row.id===monitor.dataset.task)
+    const t=current.pilot?.id===monitor.dataset.task?current.pilot:current.tasks.find(row=>row.id===monitor.dataset.task)
     const link=document.createElement('a')
     link.href=URL.createObjectURL(new Blob([t.title,'\n\n',t.story],{type:'text/plain;charset=utf-8'}))
     link.download=t.title.slice(0,60)+'.txt'
@@ -1075,6 +1580,9 @@ const monitorButton=t=>`<button type="button" class="monitor-btn" data-monitor="
 const previewBusy=t=>['pending','working','waiting'].includes(t.preview)
 const drafting=t=>['draft','resize'].includes(t.editor?.mode)
 function clipStatus(t){
+  if(t.safeRetry)return 'ยังไม่ได้โพสต์ · สลับเพจไม่สำเร็จ'
+  if(t.state==='sending'&&t.publishStage==='verify')return states.pending
+  if(publishing(t)||postFinished(t))return states[t.state]
   if(drafting(t))return 'กำลังเขียนเรื่อง…'
   if(t.postAfterRender&&previewBusy(t))return 'กำลังสร้างเพื่อโพสต์ทันที'
   if(t.state==='ready')return '✓ มีคลิปแล้ว · รอโพสต์'
@@ -1085,6 +1593,8 @@ function clipStatus(t){
 }
 const shortSteps=['ตรวจเครดิต','เขียนบท','วาดภาพ','พากย์เสียง','เรนเดอร์']
 function taskBadge(t){
+  if(publishing(t))return `<span role="status" class="stage-badge">${spinner}${clipStatus(t)}</span>`
+  if(postFinished(t))return `<span role="status" class="${t.state==='posted'?'film-ready':'post-check'}">${t.state==='posted'?'✓ โพสต์แล้ว':states[t.state]}</span>`
   if(t.editor?.mode==='discuss')return `<span role="status" class="editing-badge">${t.editor.proposal?'ฉบับใหม่พร้อมตรวจ':'กำลังแก้เรื่อง'}</span>`
   const active=previewBusy(t)||t.state==='making'
   const {stage,status}=productionState(t)
@@ -1093,7 +1603,7 @@ function taskBadge(t){
   const label=numbered?shortSteps[stage]:active?status:clipStatus(t)
   const style=active?'stage-badge':drafting(t)?'story-pending':t.state==='ready'?'film-ready':''
   return `<span role="status" class="${style}" title="${esc(status)}">
-    ${running||drafting(t)?'<i class="spinner" aria-hidden="true"></i>':''}${numbered?`<b>${stage+1}/${productionSteps.length}</b> · `:''}${esc(label)}</span>`
+    ${running||drafting(t)?spinner:''}${numbered?`<b>${stage+1}/${taskStepCount}</b> · `:''}${esc(label)}</span>`
 }
 function taskPoster(t){
   if(!t.hasClip)return ''
@@ -1161,6 +1671,7 @@ function storyCard(t){
   const remove=removable?`<button type="button" data-delete-task="${esc(t.id)}" aria-haspopup="dialog">
     <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></svg>ลบ Task</button>`:''
   const action=(op,label,hot=false)=>`<button class="${hot?'hot':''}" data-story="${op}" data-id="${esc(t.id)}">${label}</button>`
+  if(drafting(t)&&edit.failed)return `<h3>${esc(t.title)}</h3><p>ยังไม่ได้บท ตรวจประวัติ KIE ก่อนลองใหม่</p><div class="clip-actions">${action('retryDraft','ลองใหม่ผ่าน KIE')}${remove}</div>`
   if(drafting(t))return `<h3>${esc(t.title)}</h3>${t.editor.mode==='resize'?`<p role="status"><i class="spinner" aria-hidden="true"></i> กำลังปรับบทจาก ${t.editor.originalSeconds} เป็น ${t.seconds} วินาที</p>`:''}${storyVersions(t)}<div class="clip-actions">${remove}</div>`
   const proposal=edit?.proposal
   const ready=t.state==='ready'
@@ -1181,65 +1692,120 @@ function storyCard(t){
     <div class="task-versions" role="group" aria-label="คลิปของงานนี้" data-versions="${esc(t.id)}" hidden></div>
     ${t.hasPrevious&&!t.hasClip?`<details class="task-video"><summary>▷ ดูคลิปก่อนแก้ไข</summary><video class="task-film" controls playsinline preload="metadata" aria-label="คลิปก่อนแก้ไข" src="/clip/${current.id}/${t.id}?previous=true"></video></details>`:''}`
 }
+let queueView={}
+const dayOf=seconds=>Math.floor((seconds+7*3600)/86400)
+const todayInThailand=()=>dayOf(Date.now()/1000)
+const queueDate=day=>new Date(day*86400000).toISOString().slice(0,10)
 function queueDashboard(q){
   const day=86400, zone=7*3600
-  const dayOf=t=>Math.floor((t+zone)/day)
   const format=(t,options)=>new Date(t*1000).toLocaleString('th-TH',{timeZone:'Asia/Bangkok',...options})
-  const today=dayOf(Date.now()/1000)
-  const future=q.filter(t=>dayOf(t.at)>=today)
-  const first=future[0]?dayOf(future[0].at):today
-  const last=future.length?dayOf(future.at(-1).at):today
-  const start=Math.max(today,Math.min(first,last-6))
+  const today=todayInThailand()
+  const first=q.find(t=>dayOf(t.at)>=today)
+  const initial=first?dayOf(first.at):today
+  if(queueView.today!==today||queueView.initial!==initial){
+    queueView={channel:current.id,today,start:initial,initial}
+  }
+  const start=queueView.start
+  const visible=q.filter(t=>dayOf(t.at)>=start&&dayOf(t.at)<start+7)
+  const before=q.filter(t=>dayOf(t.at)<start).at(-1)
+  const after=q.find(t=>dayOf(t.at)>=start+7)
+  const shortDate=t=>format(t,{day:'numeric',month:'short'})
+  const nav=`<span class="qb-nav">
+    ${before?`<button data-week="${dayOf(before.at)-6}" data-queue-day="${dayOf(before.at)}">‹ ${shortDate(before.at)}</button>`:''}
+    ${queueView.day!=null||start!==initial?`<button data-week="${initial}" aria-controls="day-tasks">ดูทั้งหมด (${q.length})</button>`:''}
+    ${today<start||today>=start+7?`<button data-week="${today}" data-queue-day="${today}">วันนี้</button>`:''}
+    ${after?`<button data-week="${dayOf(after.at)}" data-queue-day="${dayOf(after.at)}">ดูงาน ${shortDate(after.at)} ›</button>`:''}
+  </span>`
   const dates=Array.from({length:7},(_,i)=>(start+i)*day-zone)
   const range=dates.map(t=>format(t,{day:'numeric',month:'short'}))
   const time=t=>format(t,{hour:'2-digit',minute:'2-digit',hourCycle:'h23'})
-  const working=q.filter(t=>previewBusy(t)||t.state==='making')
-  const posting=q.filter(t=>['sending','pending'].includes(t.state))
+  const open=q.filter(t=>!postFinished(t))
+  const working=open.filter(t=>previewBusy(t)||t.state==='making')
+  const posting=q.filter(publishing)
   const drafts=q.filter(drafting)
   const ready=q.filter(t=>t.state==='ready')
   const editing=q.some(t=>t.editor&&!drafting(t))
-  const producing=working.find(t=>t.preview==='working'||t.state==='making')||working[0]
-  const focus=posting[0]||producing||drafts[0]||future[0]||q[0]
+  const inView=t=>queueView.day==null||dayOf(t.at)===queueView.day
+  const sending=posting.filter(inView),making=working.filter(inView),writing=drafts.filter(inView)
+  const producing=making.find(t=>t.preview==='working'||t.state==='making')||making[0]
+  const focus=sending.find(t=>t.state==='sending')||sending[0]||producing||writing[0]||open.find(inView)||q.find(inView)
+  const next=queueView.day==null?null:q.find(t=>dayOf(t.at)>queueView.day)
   const reason=drafts.length?'รอเขียนเรื่องเสร็จก่อนรัน':editing?'สรุปในแชตหรือเลือก “ใช้เรื่องเดิม” ก่อนรัน':working.some(t=>t.stopRequested)?'กำลังหยุดคลิป':''
-  const headline=posting.length?'กำลังส่งโพสต์':producing?'กำลังสร้าง':drafts.length?'กำลังเขียนเรื่อง':focus?clipStatus(focus):'ยังไม่มีงาน'
-  const count=posting.length||working.length||drafts.length||0
-  const detail=posting.length?'รอการยืนยันจากแพลตฟอร์ม':producing?productionState(producing).status:drafts.length?'กำลังเตรียมเรื่องย่อ':focus?.title||'สร้างรายการ Task จากหน้าคอนเซปต์'
-  const metrics=[['รอสร้าง',q.length-working.length-ready.length-posting.length],['กำลังสร้าง',working.length],['พร้อมโพสต์',ready.length]]
-  if(posting.length)metrics.push(['กำลังส่ง',posting.length])
+  const headline=sending.length?clipStatus(focus):producing?'กำลังสร้าง':writing.length?'กำลังเขียนเรื่อง':focus?clipStatus(focus):
+    queueView.day==null?'ไม่มีงานในช่วงนี้':`${range[queueView.day-start]} ยังไม่มีงาน`
+  const count=sending.length?sending.filter(t=>t.state===focus.state).length:making.length||writing.length
+  const detail=sending.length?focus.title:producing?productionState(producing).status:writing.length?'กำลังเตรียมเรื่องย่อ':
+    !focus&&next?`งานถัดไป ${when(next.at)} น.`:!q.length&&!current.active?'เลือกวันเพื่อเพิ่มคลิปจากคลัง':queueView.day==null?'':focus?.title||''
+  const metrics=[['รอสร้าง',open.length-working.length-ready.length-posting.length],['กำลังสร้าง',working.length],['พร้อมโพสต์',ready.length]]
+  const posted=q.filter(t=>t.state==='posted').length
+  if(posted)metrics.push(['โพสต์แล้ว',posted])
+  for(const state of ['sending','pending']){
+    const n=posting.filter(t=>clipStatus(t)===states[state]).length
+    if(n)metrics.push([states[state],n])
+  }
   return `<section class="queue-board" aria-label="ภาพรวมคิว 7 วัน">
     <div class="qb-top"><div class="qb-feature">
       <div class="qb-heading"><h2>คิว 7 วัน</h2><small>${range[0]} – ${range[6]} ${format(dates[6],{year:'numeric'}).replace('พ.ศ. ','')}</small>
       <span class="qb-mode ${current.active?'running':''}">${current.active?'ระบบอัตโนมัติทำงานอยู่':'ระบบอัตโนมัติพักอยู่'}</span></div>
       <div class="qb-live"><div class="qb-ring">
         <svg viewBox="0 0 140 140" aria-hidden="true"><circle cx="70" cy="70" r="60" stroke="currentColor" stroke-dasharray="4.05 2.233" stroke-width="8" fill="none"/></svg>
-        <b>${q.length}</b><small>งานในคิว</small>
+        <b>${open.length}</b><small>คิวล่วงหน้า / ${current.config.days.length*current.config.times.length}</small>
       </div><div class="qb-info" role="status">
         <h3>${esc(headline)}${count?` <span class="orange">${count} คลิป</span>`:''}</h3>
-        ${focus?`<p>กำหนดโพสต์${format(focus.at,{weekday:'long',day:'numeric',month:'short'})} เวลา ${time(focus.at)} น.</p>`:''}
+        ${focus&&(publishing(focus)||postFinished(focus))?`<p>${esc((focus.platforms||current.config.platforms).map(p=>names[p]||p).join(' / '))}${focus.sentAt?' · เริ่มส่ง '+time(focus.sentAt)+' น.':''}</p>`:focus?`<p>รอบถัดไป · ${format(focus.at,{weekday:'long',day:'numeric',month:'short'})} เวลา ${time(focus.at)} น.</p>`:''}
         <small>${count?'<i class="spinner orange" aria-hidden="true"></i>':''}${esc(detail)}</small>
       </div></div>
     </div><div class="qb-side">
       ${metrics.map(([name,n])=>`<div class="qb-key">${name}<b>${n}</b></div>`).join('')}
+      ${current.reserveCount?`<small>คิวสำรอง ${current.reserveCount} งาน · เติมเมื่อมีที่ว่าง</small>`:''}
       <button class="hot" ${reason&&!current.active?'disabled':''} data-act="${current.active?'stop':'run'}">${current.active?'Ⅱ พักอัตโนมัติ':'▷　รันอัตโนมัติ'}</button>
       ${reason&&!current.active?`<small>${reason}</small>`:''}
     </div></div>
-    <div class="qb-calendar"><div class="pair"><h3>ตารางโพสต์ 7 วัน</h3><small>เวลาไทย · 24 ชั่วโมง</small></div>
+    <div class="qb-calendar"><div class="pair"><h3>ตารางโพสต์ 7 วัน</h3><small>กดวันที่เพื่อกรอง Task · เวลาไทย</small>${nav}</div>
       <div class="qb-week">${dates.map((date,i)=>{
-        const slots=future.filter(t=>dayOf(t.at)===start+i)
-        return `<div class="qb-day ${slots.length?'scheduled':''}"><div class="pair"><small>${format(date,{weekday:'narrow'})}</small><b>${format(date,{day:'numeric'})}</b></div>
-          <div class="qb-times">${slots.map(t=>`<span title="${esc(t.title)}">${time(t.at)} น.</span>`).join('')||'<span>—</span>'}</div></div>`
+        const slots=visible.filter(t=>dayOf(t.at)===start+i)
+        const selected=queueView.day===start+i
+        const isToday=start+i===today
+        return `<button type="button" class="qb-day ${slots.length?'scheduled':''}" data-queue-day="${start+i}" ${isToday?'aria-current="date"':''}
+          aria-pressed="${selected}" aria-controls="day-tasks" aria-label="${isToday?'วันนี้ ':''}${range[i]} · ${slots.length} งาน">
+          <span class="pair"><small>${isToday?'วันนี้':format(date,{weekday:'narrow'})}</small><b>${format(date,{day:'numeric'})}</b></span>
+          <span class="qb-times">${slots.map(t=>`<span class="${t.state==='posted'?'posted':''}" title="${esc(t.title)}">${t.state==='posted'?'✓ ':''}${time(t.at)} น.</span>`).join('')||'<span>—</span>'}</span></button>`
       }).join('')}</div>
     </div></section>`
 }
+function visibleTask(t,today){
+  if(!postFinished(t))return ['queued','ready','making','pending','sending'].includes(t.state)
+  if(t.state!=='posted'&&!t.sentAt&&!t.resultAt)return false
+  // An early post keeps its original slot through the scheduled day in Bangkok.
+  return dayOf(Math.max(t.at,t.resultAt||t.sentAt||0))>=today
+}
+function postInfo(t){
+  if(!postFinished(t))return ''
+  const link=Object.values(t.results||{}).find(r=>r.ok&&/^https:\/\//i.test(r.url))?.url
+  const at=t.resultAt||t.sentAt
+  const text=t.state==='posted'?'ยืนยันโพสต์':t.recovery?.status==='sent'?'ส่งเรื่องให้แชตตรวจแล้ว':'ตรวจผลก่อนส่งซ้ำ'
+  return `<div class="post-info">${text}${at?' · '+when(at)+' น.':''}${link?` <a href="${esc(link)}" target="_blank" rel="noopener">เปิดโพสต์ ↗</a>`:''}</div>`
+}
 function tasks(){
   if(!current&&!demo&&list.length)return '<div class="pair channels-head"><h2>เลือกช่องเพื่อดู Task</h2></div>'+grid(list.map(channel=>projectTile(channel)).join(''),'work')
-  if(!current||current.draftStep)return '<div class="block"><h2>เตรียมคิวแรก</h2><p>ตั้งค่าช่อง แล้วกดสร้างรายการ Task ในหน้าคอนเซปต์</p><button data-tab="3">ไปหน้าคอนเซปต์ ›</button></div>'
+  if(!current||current.draftStep)return '<div class="block"><h2>เตรียมคิวแรก</h2><p>เลือกเรื่องและทดลองสร้างต้นแบบในหน้าคอนเซปต์</p><button data-tab="3">ไปหน้าคอนเซปต์ ›</button></div>'
   const cfg=current.config
-  const q=current.tasks.filter(t=>['queued','ready','making','pending','sending'].includes(t.state)).sort((a,b)=>a.at-b.at)
-  return `${queueDashboard(q)}<div class="block">
-  <div class="orange">${esc(cfg.profile)} · ${cfg.platforms.map(p=>names[p]+' '+esc(cfg.accounts?.[p]||'')).join(' / ')}</div>
+  const today=todayInThailand()
+  const q=current.tasks.filter(t=>visibleTask(t,today)).sort((a,b)=>a.at-b.at)
+  const board=queueDashboard(q)
+  const selected=queueView.day==null?q:q.filter(t=>dayOf(t.at)===queueView.day)
+  const done=selected.filter(t=>t.state==='posted').length
+  const check=selected.filter(t=>postFinished(t)&&t.state!=='posted').length
+  const summary=[selected.length-done-check?('ในคิว '+(selected.length-done-check)):'',done?'โพสต์แล้ว '+done:'',check?'ตรวจสอบ '+check:''].filter(Boolean).join(' · ')
+  const date=queueView.day==null?'':new Date(queueView.day*86400000).toLocaleDateString('th-TH',{timeZone:'UTC',day:'numeric',month:'short'})
+  if(!selected.length){
+    return board+`<div id="day-tasks" class="block pair"><b>${date?date+' · ':''}ยังไม่มี Task</b>
+      ${(queueView.day!=null&&queueView.day<queueView.today)||demo?'':current.active?'<small>พักอัตโนมัติก่อนเพิ่มคลิป</small>':'<button class="hot" data-act="videoLibrary">＋ เพิ่มจากคลัง</button>'}</div>`
+  }
+  return `${board}<div id="day-tasks" class="block">
+  <div class="pair"><h3>Task ${date||'ทั้งหมด'} · ${summary}</h3><small class="orange">${esc(cfg.profile)} · ${cfg.platforms.map(p=>names[p]+' '+esc(cfg.accounts?.[p]||'')).join(' / ')}${cfg.facebook_page?' · ID '+esc(cfg.facebook_page):''}</small></div>
   <small>${current.balance==null?'ตรวจเครดิตก่อน Run':'เครดิตล่าสุด '+num(current.balance)+' KIE'} · ${cfg.times.map(esc).join(' / ')} น. · ถ้าเหลือไม่ถึง 2 ชม. งานที่ยังไม่เริ่มสร้างจะเลื่อนไปรอบถัดไป</small>
-  <div class="task-list">${q.map(t=>`<div class="task task-row"><div class="task-time"><b>${when(t.at)}</b><small class="task-duration">${t.seconds} วินาที</small>${taskPoster(t)}</div><div class="task-body"><div class="pair"><b>${when(t.at)} · ${t.seconds} วิ</b><small>เสียงพากย์ ≈ ${(Math.round(t.seconds*1.5)/10).toFixed(1)} เครดิต KIE</small>${taskBadge(t)}</div>${t.state==='queued'&&!previewBusy(t)?`<small>สร้างอัตโนมัติ ${when(t.at-7200)}</small>`:''}
+  <div class="task-list">${selected.map(t=>`<div class="task task-row${t.state==='posted'?' posted':''}"><div class="task-time"><b>${when(t.at)}</b><small class="task-duration">${t.seconds} วินาที</small>${taskPoster(t)}</div><div class="task-body"><div class="pair"><b>${when(t.at)} · ${t.seconds} วิ</b><small>เสียงพากย์ ≈ ${voiceEstimate(t.seconds).toFixed(1)} เครดิต KIE</small>${taskBadge(t)}</div>${postInfo(t)}${t.state==='queued'&&!previewBusy(t)?`<small>สร้างอัตโนมัติ ${when(t.at-7200)}</small>`:''}
   ${t.direction?`<small class="orange">${esc([t.direction.split(' · ')[0],t.angle].filter(Boolean).join(' · '))}</small>`:''}
   ${storyCard(t)}</div></div>`).join('')}</div></div>
   `
@@ -1268,7 +1834,7 @@ function report(){
       if(prefix&&!reportDay(time).startsWith(prefix))continue
       const results=platforms.map(p=>{
         const result=task.results?.[p]
-        const kind=result?.ok?'ok':!result&&['sending','pending'].includes(task.state)?'waiting':'check'
+        const kind=result?.ok||(!result&&task.state==='posted')?'ok':!result&&publishing(task)?'waiting':'check'
         counts[kind]++
         totals[kind]++
         return {platform:p,kind,result}
@@ -1283,7 +1849,7 @@ function report(){
   const total=totals.ok+totals.waiting+totals.check
   const percent=n=>total?100*n/total:0
   const max=Math.max(1,...breakdown.map(row=>row.total))
-  const label={ok:'โพสต์สำเร็จ',waiting:'รอยืนยัน',check:'ต้องตรวจสอบ'}
+  const label={ok:'โพสต์แล้ว',waiting:'รอยืนยัน',check:'ต้องตรวจสอบ'}
   const filters=Object.entries(periods).map(([key,name])=>
     `<button data-range="${key}" aria-pressed="${range===key}">${name}</button>`).join('')
   const stats=Object.keys(label).map(key=>`<div class="rb-stat ${key}"><small>${label[key]}</small><b>${num(totals[key])}</b></div>`).join('')
@@ -1303,6 +1869,7 @@ function report(){
       ${results.map(({platform:p,result:r,kind:k})=>`<p>${esc(names[p]||p)} · ${esc(r?.reason||(!r&&states[t.state])||label[k])} ${/^https:\/\//i.test(r?.url)?`<a target="_blank" rel="noopener" href="${esc(r.url)}">เปิดโพสต์ ↗</a>`:''}</p>`).join('')}
       ${t.spent?`<small>${esc(t.spent)}</small>`:''}
       ${t.note&&kind==='check'?`<small>${esc(t.note)}</small>`:''}
+      ${t.facebookPostId&&kind==='check'?`<small>รหัสโพสต์ Facebook สำหรับตรวจสอบ · ${esc(t.facebookPostId)}</small>`:''}
       ${t.hasClip?`<a href="/clip/${esc(c.id)}/${esc(t.id)}" target="_blank" rel="noopener">ดูคลิป ↗</a>`:''}
       ${t.retryable&&kind==='check'?`<button data-retry="${esc(t.id)}" data-owner="${esc(c.id)}">ส่งซ้ำทุกปลายทางที่ล้มเหลว</button>`:''}
       </div></details>`).join('')
@@ -1326,7 +1893,7 @@ function report(){
   </section>`
 }
 function validate(){
-  if(!cfg.name||(!demo&&(!cfg.facebook_page||!cfg.facebook_person||!(keys.kie||current?.hasKey)))){
+  if(!cfg.name||(!demo&&(!cfg.facebook_page||!cfg.facebook_person||!kieReady()))){
     step=1;throw Error('กรอกชื่อช่อง เชื่อม Facebook เลือกเพจ และใส่ KIE API Key')
   }
   if(pendingReference?.field==='ideas')throw Error('รอแนวทางใหม่แล้วเลือกก่อนสร้าง Task')
@@ -1407,7 +1974,8 @@ $('#page').oninput=e=>{
     if(el.checked&&ids.size>=5){el.checked=false;return say('เลือกได้ไม่เกิน 5 คลิป')}
     if(el.checked)ids.add(d.combine);else ids.delete(d.combine)
     cfg.referenceIds=[...ids];cancelSuggestion();dirty=true;rememberProgress()
-    el.closest('details').querySelector('summary').textContent='รวมคลิปอ้างอิง · '+ids.size+'/5'
+    el.closest('details').querySelector('summary').textContent='เพิ่มเติม · '+ids.size+'/5'
+    updateClipActions()
     return
   }
   if(d.history){
@@ -1436,8 +2004,9 @@ $('#page').oninput=e=>{
       delete referenceFiles[d.referenceUrl]
       const upload=$('[data-reference-file="'+d.referenceUrl+'"]')
       upload.value=''
-      upload.nextElementSibling.textContent='↑ อัปโหลด MP4 · สูงสุด 80 MB'
+      upload.nextElementSibling.textContent=upload.closest('.cp-drop')?'↑　ลากวิดีโอมาวาง หรือคลิกเพื่อเลือก':'↑ อัปโหลด MP4 · สูงสุด 80 MB'
     }
+    if(d.referenceUrl==='theme')updateClipActions()
     rememberProgress();return
   }
   if(d.referenceFile){
@@ -1449,7 +2018,9 @@ $('#page').oninput=e=>{
       el.nextElementSibling.textContent=file.name
     }
     delete historySelection[d.referenceFile]
-    referenceFiles[d.referenceFile]=file;rememberProgress();return
+    referenceFiles[d.referenceFile]=file
+    if(d.referenceFile==='theme')updateClipActions()
+    rememberProgress();return
   }
   if(el.id==='report-channel'){reportChannel=el.value;historyLimit=20;draw();return}
   if(el.id==='report-platform'){platformFilter=el.value;historyLimit=20;draw();return}
@@ -1468,17 +2039,23 @@ $('#page').oninput=e=>{
     const hour=slot.querySelector('[data-time-part="hour"]').value
     const minute=slot.querySelector('[data-time-part="minute"]').value
     cfg.times[index]=hour||minute?`${hour}:${minute}`:''
+    const saveSchedule=$('[data-act="saveSchedule"]')
+    if(saveSchedule)saveSchedule.hidden=!scheduleChanged()
     $(`[data-lead="${index}"]`).textContent=lead(cfg.times[index])
   }
   if(d.key){
     if(d.key==='name')cfg.customName=el.value.trim()
-    if(['kie','social'].includes(d.key)){keys[d.key]=el.value.trim();return}
+    if(['kie','social'].includes(d.key)){
+      keys[d.key]=el.value.trim()
+      if(d.key==='kie'){kieError='';creditPreview=undefined;updateKeyGate();header()}
+      return
+    }
     if(d.key==='channelIdea'&&el.value.trim()!==(cfg.channelIdea||'')){
       cancelSuggestion()
       cfg.priorNames=priorIdeaNames()
       cfg.directions=[];cfg.selectedDirections=[];cfg.theme=''
       $('#direction-results')?.replaceChildren()
-      $('.direction-count').textContent='เลือกแล้ว 0/10'
+      $('.direction-count').textContent='เลือกแล้ว 0 แนว'
     }
     cfg[d.key]=el.type==='number'?Number(el.value):el.value.trim()
     if(d.key==='narration')cfg.customNarration=cfg.narration
@@ -1488,14 +2065,34 @@ $('#page').oninput=e=>{
       $('#voice-note').textContent=voiceChoices.find(item=>item.id===selectedVoice())?.note||''
     }
     if(el.type==='number')cost()
+    if(step===3&&!cpPane)refreshPilotCard()
   }
   if(d.key==='name')$('#channelPreview').innerHTML=avatar(cfg)
   if(d.key||d.timePart){dirty=true;rememberProgress()}
 }
 document.body.addEventListener('click',async e=>{
   const b=e.target.closest('button')
-  if(!b||busy||(b.closest('dialog')&&b.closest('dialog')!==workPopup))return
+  if(!b||busy||(b.closest('dialog')&&b.closest('dialog')!==workPopup&&!b.closest('#cp-dialog')))return
   const d=b.dataset
+  if(d.queueDay!==undefined||d.week!==undefined){
+    const day=d.queueDay===undefined?undefined:Number(d.queueDay)
+    const scroll=b.closest('.qb-calendar').querySelector('.qb-week').scrollLeft
+    if(d.week!==undefined)queueView.start=Number(d.week)
+    queueView.day=queueView.day===day?undefined:day
+    draw()
+    const week=$('.qb-week')
+    if(d.week===undefined)week.scrollLeft=scroll
+    const focus=day==null?week.querySelector('button:enabled'):week.querySelector(`[data-queue-day="${day}"]`)
+    focus?.focus({preventScroll:true})
+    if(queueView.day!=null)($('#day-tasks .task-row')||$('#day-tasks')).scrollIntoView({block:'nearest'})
+    else if(d.week!==undefined)focus?.scrollIntoView({block:'nearest',inline:'nearest'})
+    return
+  }
+  if(d.pane!==undefined)return showPane(d.pane)
+  if(d.ideaBatch)return editIdeaInChat(d.ideaBatch)
+  if(d.ideaChat)return editIdeaInChat(d.ideaChat,Number(d.ideaIndex))
+  if(d.pilot)return pilotAction(d.pilot)
+  if(d.pickIdea!==undefined){cpPreview=Number(d.pickIdea);return conceptPanel()}
   if(d.deleteTask||d.confirmTaskDelete||d.tone!==undefined)return
   if(d.act==='videoLibrary'||d.act==='newMotion'||['taskLookPicker','lookZoom','cut','motionSource','savePrompt','taskSettings','taskLibrary','useVideo','confirmVideo','saveTask','postNow','workClose'].some(k=>k in d))return
   if(d.version)return previewVersion(b)
@@ -1520,6 +2117,20 @@ document.body.addEventListener('click',async e=>{
     return manageChannel(b)
   }
   const a=({new:'add',addChannel:'add',examples:'demo'})[d.do]||d.act
+  if(a==='advancedConcept'){cpAdvanced=!cpAdvanced;changingRef=false;return draw()}
+  if(a==='changeRef'){changingRef=true;return draw()}
+  if(a==='refreshRef'&&referenceStudio()){
+    if(confirm('แกะใหม่จะใช้เครดิต KIE และเริ่มชุดเรื่องใหม่ ค่าที่ปรับในแชทจะถูกแทนที่ ต้องการแกะใหม่หรือไม่?'))
+      return startAnalysis('theme',{id:referenceStudio().reference,name:cfg.theme},true)
+    return
+  }
+  if(a==='keepRef'){changingRef=false;delete referenceFiles.theme;delete url.theme;return draw()}
+  if(d.useRef){
+    const row=referenceHistory.find(r=>r.id===d.useRef)
+    cpPane=''
+    if(row)return startAnalysis('theme',row)
+    return draw()
+  }
   if(d.monitor){
     openMonitor(d.monitor)
     if(b.classList.contains('task-poster'))$('#monitor-view video')?.play().catch(()=>{})
@@ -1548,18 +2159,25 @@ document.body.addEventListener('click',async e=>{
     rememberProgress()
   })
   if(d.do?.startsWith('go:'))d.tab=d.do.slice(3)
-  if(b.id==='help')return $('#support').showModal()
-  if(a==='exit'){demo=false;return choose()}
+  if(b.id==='help')return window.openSupportChat()
+  if(a==='exit'&&!offlineDemo){location.assign(location.pathname);return}
   if(a==='clearCover'){cfg.cover='';dirty=true;draw();return}
-  if(a==='changeKey')return $('#kie').focus()
+  if(a==='changeKey'){
+    if(usingSavedKey())keys.kie=''
+    else delete keys.kie
+    kieError='';creditPreview=undefined
+    draw();return $('#kie')?.focus()
+  }
   if(d.guide!==undefined){guideStep=Number(d.guide);draw();return}
   if(a==='sameDirection'){
-    const row=referenceHistory.find(r=>r.id&&cfg.referenceIds?.includes(r.id)&&r.theme)
+    const row=analyzedChannelReference()
     if(!row)return say('เลือกคลิปและแกะเนื้อเรื่องก่อน')
     const topic=row.theme.split('\n')[0].replace(/^หัวข้อช่อง · /,'').trim()
     const values=[...new Set([...(cfg.selectedDirections||[]),topic])]
-    if(values.length>10)return say('เลือกได้สูงสุด 10 แนว')
-    return setDirections(values)
+    setDirections(values)
+    cpPane=''
+    if(!demo&&current?.id&&!currentLab())return pilotAction('prefetch')
+    return draw()
   }
   if(a==='suggest')return suggest()
   if(d.source){switchDirectionSource(d.source);dirty=true;return draw()}
@@ -1586,7 +2204,6 @@ document.body.addEventListener('click',async e=>{
     if(!value)return say('พิมพ์แนวทางก่อน')
     const values=cfg.selectedDirections||[]
     if(values.includes(value))return say('เลือกแนวนี้ไว้แล้ว')
-    if(values.length>=10||[...values,value].join('\n').length>12000)return say('เลือกได้ไม่เกิน 10 แนว รวม 12,000 ตัวอักษร')
     if(a==='addManual'){
       try{const rows=templates('theme');if(!rows.some(r=>r.text===value))localStorage.setItem(libraryKey('theme'),JSON.stringify([{manual:true,text:value,name:value.slice(0,50)},...rows]))}
       catch{say('บันทึกในคลังไม่ได้ แต่เพิ่มในช่องแล้ว')}
@@ -1594,12 +2211,11 @@ document.body.addEventListener('click',async e=>{
     }
     return setDirections([...values,value])
   }
-  if(a==='allDirections')return setDirections(directionRows().map(directionValue).slice(0,10))
+  if(a==='allDirections')return setDirections(directionRows().map(directionValue))
   if(a==='clearDirections')return setDirections([])
   if(d.direction!==undefined){
     const value=directionValue(directionRows()[Number(d.direction)])
     const selected=[...(cfg.selectedDirections||[])]
-    if(!selected.includes(value)&&selected.length>=10)return say('เลือกได้สูงสุด 10 แนว กดแนวที่เลือกไว้เพื่อเอาออก')
     toggle(selected,value)
     return setDirections(selected)
   }
@@ -1615,16 +2231,17 @@ document.body.addEventListener('click',async e=>{
     return
   }
   if(a==='useReference'&&pendingReference?.ready){
+    if(pendingReference.ready.analysis)return applyStudioReference(pendingReference)
     if(pendingReference.field==='ideas'&&!sameDirectionRequest(pendingReference)){
       pendingReference=null;updateReferenceStatus();rememberProgress();return
     }
     const {field,ready,label}=pendingReference
     applyReference(field,ready,label)
     if(field==='template')openMotion()
-    else if(!cfg.theme)cfg.themeMode='pick'
+    else {cpPane='theme';if(!cfg.theme)cfg.themeMode='pick'}
     pendingReference=null;draw();return
   }
-  if(a==='cancelReference'){pendingReference=null;updateReferenceStatus();rememberProgress();return}
+  if(a==='cancelReference'){pendingReference=null;draw();return}
   if(a==='resetMotion'){motionDraft=null;openMotion();return draw()}
   if(a==='saveMotion'&&motionDraft){
     const name=motionDraft.name.trim()
@@ -1642,7 +2259,7 @@ document.body.addEventListener('click',async e=>{
     if(current?.id===result.id)current=result
     say(result.warning||'ส่งคำขอโพสต์ซ้ำแล้ว')
   })
-  if(a==='demo')return startDemo(1)
+  if(a==='demo'){location.assign('?demo=1');return}
   if(a==='add'){
     choose(null,1)
     return
@@ -1663,7 +2280,18 @@ document.body.addEventListener('click',async e=>{
     })
     return choose(channel,d.open?Number(d.open):channel.draftStep||4)
   }
-  if(d.tab==='1'&&!step&&!current)return choose(null,1)
+  if(a==='saveSchedule'||(step===2&&scheduleChanged()&&(a==='next'||d.tab==='4'||d.tab==='3'))){
+    if(!validSchedule())return say('เลือกวันและเวลาที่ไม่ซ้ำกัน')
+    return working(async()=>{
+      const result=await request('action/schedule',{id:current.id,revision:current.revision,days:cfg.days,times:cfg.times})
+      list=list.map(c=>c.id===result.id?result:c)
+      current=structuredClone(result)
+      queueView={}
+      step=a==='next'||d.tab==='3'?3:4
+      window.scrollTo(0,0)
+    })
+  }
+  if(d.tab==='1'&&!step&&!current&&!pendingReference)return choose(null,1)
   if(d.tab!==undefined){
     if(d.tab==='4'&&!current&&!demo&&list.length===1)return choose(list[0],list[0].draftStep||4)
     if(d.tab==='5'&&step!==5){reportChannel='';platformFilter='';range='all';historyLimit=20}
@@ -1671,6 +2299,7 @@ document.body.addEventListener('click',async e=>{
   if(d.range){range=d.range;historyLimit=20;draw();document.querySelector('[data-range][aria-pressed=true]').focus({preventScroll:true});return}
   if(a==='moreHistory'){historyLimit+=20;draw();return}
   if(a==='analyze')return startAnalysis(d.field)
+  if(a==='studioSend')return sendStudioMessage()
   if(a==='voicePreview'){
     const id=selectedVoice()
     let audio=$('#voice-player')
@@ -1695,46 +2324,53 @@ document.body.addEventListener('click',async e=>{
       clearTimeout(timer)
       $('#toast').textContent=''
     }
-    if(a==='next'&&step===3&&!demo){
-      const existing=current?.tasks.filter(t=>['queued','ready','making','sending','pending'].includes(t.state))||[]
-      if(existing.length&&!dirty){step=4;window.scrollTo(0,0);return}
-      validate()
-      step=4
-      draw()
-      $('#page').innerHTML='<section class="block" role="status"><i class="spinner orange" aria-hidden="true"></i>กำลังจัดรายการตามแนวทางและเวลาโพสต์…</section>'
-      window.scrollTo(0,0)
-    }
     if(a==='checkKey'){
-      const data=demo?{balance:8400}:await request('action/checkKey',{id:current?.id,kie:keys.kie})
-      creditPreview=data.balance
-      say('เชื่อมต่อ KIE สำเร็จ · '+num(data.balance)+' เครดิต')
+      const saved=usingSavedKey()
+      const candidate=saved?undefined:$('#kie').value.trim()
+      if(!demo&&!saved&&!candidate)throw Error('กรอก KIE API Key ก่อนตรวจสอบ')
+      $('#kie-status').textContent='กำลังตรวจสอบกับ KIE…'
+      try{
+        const data=demo?{balance:8400}:await request('action/checkKey',{id:current?.id,kie:candidate,config:current?undefined:cfg})
+        if(!demo){
+          if(!data.channel?.kieVerified||!data.channel.hasKey)throw Error('กรุณาเปิดโปรแกรมรุ่นล่าสุดแล้วตรวจสอบอีกครั้ง')
+          current=data.channel
+          list=[current,...list.filter(c=>c.id!==current.id)]
+        }
+        kieError=''
+        delete keys.kie
+        creditPreview=data.balance
+        say('เชื่อมต่อ KIE สำเร็จ · '+num(data.balance)+' เครดิต')
+      }catch(error){
+        kieError=error.message
+        if(saved)current.kieVerified=false
+        throw error
+      }
       return
     }
     if(a==='next'&&step<3){
+      if(!kieReady())throw Error(checkKeyHint)
       if(step===1&&!cfg.name)cfg.name=cfg.profile.slice(0,80)
       if(step===1&&!cfg.name.trim())throw Error('กรอกชื่อช่อง')
-      if(step===1&&!demo&&(!cfg.facebook_page||!cfg.facebook_person||!(keys.kie||current?.hasKey)))
-        throw Error('เลือกเพจ Facebook และกรอก KIE API Key ก่อนถัดไป')
+      if(step===1&&!demo&&(!cfg.facebook_page||!cfg.facebook_person))
+        throw Error('เลือกเพจ Facebook ก่อนถัดไป')
       if(step===2&&!validSchedule())throw Error('เลือกวันและเวลาที่ไม่ซ้ำกัน')
       if(!demo&&(!current||current.draftStep)){
         const result=await request('action/draft',{id:current?.id,config:cfg,step:step+1,...keys})
         list=[result,...list.filter(c=>c.id!==result.id)]
-        choose(result,step+1)
+        const carried=pendingReference?.direct&&pendingReference.ready?pendingReference:null
+        choose(result,step+1,null,true)
+        if(carried){
+          pendingReference=carried
+          if(step===3)setTimeout(()=>{if(pendingReference===carried&&step===3)applyStudioReference(carried)},0)
+        }
       }else step++
       return
     }
-    if(a==='next'&&step!==4)validate()
-    if(demo){
-      if(a==='next')choose(sample(),4)
-      else {current.active=a==='run';step=4}
-      return
-    }
+    if(a==='next')return
+    if(demo){current.active=a==='run';step=4;return}
     const payload={id:current?.id,revision:current?.revision}
-    if(a==='next')Object.assign(payload,{previewPlan:true,config:{...cfg,method:'chrome',platforms:['facebook']},...keys})
     if(a==='run')payload.tasks=current.tasks.filter(t=>t.state==='queued').map(({id,title,story})=>({id,title,story}))
-    let result
-    try{result=await request('action/'+(a==='next'?'plan':a),payload)}
-    catch(error){if(a==='next'&&step===4)step=3;throw error}
+    const result=await request('action/'+a,payload)
     list=[result,...list.filter(c=>c.id!==result.id)]
     choose(result,4)
   })
@@ -1749,29 +2385,13 @@ document.body.addEventListener('click',async e=>{
   if(a==='customMotion')cfg.motionMode='custom'
   dirty=true;draw()
 })
-$('#close').onclick=()=>$('#support').close()
-$('#feedback').onsubmit=async e=>{
-  e.preventDefault()
-  try{
-    const kind=$('#feedback input:checked').value==='bug'?'แจ้งปัญหา':'เสนอความคิดเห็น'
-    const text=kind+' · VDO ENG Post · '+labels[step]+' · '+(current?.id||'new')+'\n'+$('#feedback textarea').value
-    if(offlineDemo){
-      const link=document.createElement('a')
-      link.href=URL.createObjectURL(new Blob([text],{type:'text/plain;charset=utf-8'}))
-      link.download='VDO-ENG-report.txt'
-      link.textContent='ดาวน์โหลดไฟล์แจ้งปัญหา ↓'
-      $('#receipt').replaceChildren(link)
-      return
-    }
-    const {file}=await request('action/feedback',{text})
-    $('#receipt').innerHTML=`<a href="/feedback/${file}" download>ดาวน์โหลดไฟล์แจ้งปัญหา ↓</a>`
-  }catch(err){$('#receipt').textContent=err.message}
-}
 async function refresh(first=false){
+  if(window.motionAccountReady && !await window.motionAccountReady){if(first)choose(null,0);return}
   if(busy||demo)return
+  const before=current
   try{
     const data=await request('state')
-    {
+    if(first||!watchingPost()){
       const [accounts,library]=await Promise.all([
         request('facebook-accounts').catch(()=>facebookAccounts),
         request('concept-library').catch(()=>null),
@@ -1780,9 +2400,12 @@ async function refresh(first=false){
         const known=facebookAccounts.find(a=>a.id===row.id)
         return known?.pages?.length&&!row.pages?.length?{...row,pages:known.pages}:row
       })
-      if(library){voiceChoices=library.voices;pastBreakdowns=library.breakdowns;referenceHistory=library.references||[]}
+      if(library){
+        voiceChoices=library.voices;pastBreakdowns=library.breakdowns
+        referenceHistory=(library.references||[]).map(r=>({...r,name:referenceLabel(r.name),url:referenceLabel(r.url)}))
+      }
     }
-    if(busy||demo||workPopup.open||$('.channel-tools:not([hidden])'))return
+    if(busy||demo||current!==before||workPopup.open||$('.channel-tools:not([hidden])'))return
     const reportChanged=step===5&&JSON.stringify(list)!==JSON.stringify(data)
     list=data
     if(first){
@@ -1792,6 +2415,19 @@ async function refresh(first=false){
       return choose(null,0)
     }
     const updated=list.find(c=>c.id===current?.id)
+    if(updated&&step===3&&!dirty&&!cpPane&&!monitor.open&&updated.revision!==current.revision&&
+       updated.pilotLab&&!updated.active&&(!$('#pilot-card video')||$('#pilot-card video').paused)){
+      return choose(updated,3)
+    }
+    if(updated&&step===3&&updated.revision===current.revision&&JSON.stringify(updated.pilotLab)!==JSON.stringify(current.pilotLab)){
+      current.pilotLab=updated.pilotLab
+      if(cpPane==='ideas')conceptPanel()
+      else refreshPilotCard()
+    }
+    if(updated&&step===3&&updated.revision===current.revision&&JSON.stringify(updated.pilot)!==JSON.stringify(current.pilot)){
+      current.pilot=updated.pilot;current.balance=updated.balance
+      refreshPilotCard()
+    }
     if(monitor.open){updateMonitor(updated);fetchOutputs()}
     const player=Array.from(document.querySelectorAll('#page video')).find(v=>!v.paused)
     const updateShown=step<4||!player||player.paused
@@ -1802,6 +2438,7 @@ async function refresh(first=false){
       restoreTaskEdits(current)
       if(step===4)draw()
     }
+    if(step===4&&current&&!current.draftStep&&updateShown&&queueView.today!==todayInThailand())draw()
     if(step===5&&(reportChanged||$('#page').dataset.day!==reportDay(Date.now()/1000))){
       const opened=new Set(Array.from(document.querySelectorAll('.rb-item[open]'),el=>el.dataset.historyId))
       draw()
@@ -1820,15 +2457,17 @@ function startDemo(tab,resume=false){
   if(Array.isArray(saved?.demoTasks))channel.tasks=channel.tasks.filter(t=>saved.demoTasks.includes(t.id))
   choose(channel,saved?.step??tab,saved)
 }
-if(offlineDemo)startDemo(0,true)
-else if(new URLSearchParams(location.search).get('demo')==='1'){
-  request('concept-library').then(library=>{
-    voiceChoices=library.voices;pastBreakdowns=library.breakdowns;referenceHistory=library.references||[]
-  }).catch(()=>{}).finally(()=>startDemo(0,true))
-}else refresh(true)
+if(offlineDemo||new URLSearchParams(location.search).get('demo')==='1')startDemo(0,true)
+else refresh(true)
+let refreshTimer
+function watchingPost(){
+  return step===4&&current?.tasks.some(t=>publishing(t)||
+    (current.active&&t.state==='ready'&&t.at<=Date.now()/1000+15))
+}
 function scheduleRefresh(){
-  const editing=monitor.open||step===4&&current?.tasks.some(t=>t.state==='making'||previewBusy(t)||(t.editor&&!t.editor.proposal))
-  setTimeout(async()=>{try{await refresh()}finally{scheduleRefresh()}},editing?2000:10000)
+  clearTimeout(refreshTimer)
+  const editing=monitor.open||watchingPost()||step===3&&(current?.pilotLab?.editor||current?.pilotLab?.items.some(row=>row.editor))||[2,3].includes(step)&&current?.pilot&&previewBusy(current.pilot)||step===4&&current?.tasks.some(t=>t.state==='making'||previewBusy(t)||(t.editor&&!t.editor.proposal))
+  refreshTimer=setTimeout(async()=>{try{await refresh()}finally{scheduleRefresh()}},editing?2000:10000)
 }
 scheduleRefresh()
 
@@ -1838,7 +2477,7 @@ function referencePicker(field){
   ${referenceHistory.length?'':'<small>ยังไม่มีคลิปในคลัง</small>'}`
 }
 function priorIdeaNames(){
-  return [...new Set([...(cfg.directions||[]).map(r=>r.name),...(cfg.priorNames||[])])].slice(0,30)
+  return [...new Set([...(cfg.directions||[]).map(r=>r.name),...(cfg.priorNames||[])])]
 }
 function cancelSuggestion(){
   if(pendingReference?.field!=='ideas')return
@@ -1860,16 +2499,16 @@ function switchDirectionSource(source){
 }
 async function suggest(){
   if(pendingReference)return say('มีงานวิเคราะห์ที่รออยู่')
-  if(offlineDemo)return say('เปิดโปรแกรมจริงเพื่อเสนอแนวใหม่')
+  if(demo)return say('เปิดโปรแกรมจริงเพื่อเสนอแนวใหม่')
   const idea=cfg.directionSource==='clip'?'':cfg.channelIdea?.trim()
   if(!idea&&cfg.directionSource!=='clip')return say('พิมพ์ไอเดียช่องก่อน')
-  if(!idea&&!cfg.referenceIds?.length)return say('เลือกคลิปก่อน')
+  if(!idea&&!analyzedChannelReference())return say('แกะคลิปก่อนเพื่อใช้แนวทางที่ได้')
   const pending={field:'ideas',version:3,idea:cfg.channelIdea,mode:cfg.directionSource,clips:JSON.stringify(cfg.referenceIds||[])}
   pendingReference=pending;updateReferenceStatus()
   try{
     const result=await request('action/directions',idea
-      ?{idea,tone:cfg.tone,previous:priorIdeaNames()}
-      :{references:cfg.referenceIds||[],context:[cfg.theme,...(cfg.directions||[]).map(r=>r.name)].join(' / ')})
+      ?{idea,tone:cfg.tone,previous:priorIdeaNames(),more:!!cfg.directions?.length}
+      :{id:current?.id,references:cfg.referenceIds||[],previous:priorIdeaNames(),context:[cfg.theme,...(cfg.directions||[]).map(r=>r.name)].join(' / ')})
     if(pending!==pendingReference)return
     if(result.job){Object.assign(pending,result);updateReferenceStatus();rememberProgress()}
     else finishReference(pending,result)
@@ -1901,7 +2540,6 @@ function directionRows(){
   return [...pinned.map(value=>{const [name,...scope]=value.split(' · ');return {name,scope:scope.join(' · '),value}}),...rows]
 }
 function setDirections(values){
-  if(values.join('\n').length>12000)return say('แนวทางรวมกันยาวเกิน 12,000 ตัวอักษร')
   cfg.selectedDirections=values
   cfg.theme=values.join('\n')
   cfg.themeMode='pick'
@@ -1951,7 +2589,7 @@ function stylePanel(){
   const selected=rows.findIndex(row=>row[2]===cfg.narration)
   const editing=cfg.editStyle||selected<0
   return `<section class="block story-ui">
-    <div class="line"><h2>③ วิธีเล่าเรื่อง</h2><button class="${editing?'on':''}" data-act="editStyle">✎ เขียนเอง</button></div>
+    <div class="line"><h2>รูปแบบการเล่า</h2><button class="${editing?'on':''}" data-act="editStyle">✎ เขียนเอง</button></div>
     <div class="story-styles">${rows.map(([name,hint,style,path,cover],i)=>`<button class="choice ${selected===i&&!editing?'on':''}" aria-pressed="${selected===i&&!editing}" data-style-index="${i}">
       ${cover?`<img alt="" src="${esc(cover)}">`:path?`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" aria-hidden="true"><path d="${path}"/></svg>`:'✎'}
       <span>${esc(name)}<small>${hint}</small></span></button>`).join('')}</div>
@@ -1959,37 +2597,50 @@ function stylePanel(){
     <div class="line concept-save"><input data-key="narrationName" maxlength="80" aria-label="ชื่อวิธีเล่า" placeholder="ตั้งชื่อไว้ใช้ซ้ำ" value="${esc(cfg.narrationName)}"><button data-act="saveStyle">บันทึกวิธีเล่า</button></div>`:`<details><summary>วิธีเล่าที่เลือก</summary><p style="white-space:pre-wrap">${esc(cfg.narration)}</p><button data-act="adaptStyle">ปรับจากแบบนี้</button></details>`}
     </section>`
 }
+function analyzedChannelReference(){
+  if(url.theme||referenceFiles.theme)return null
+  return referenceHistory.find(r=>r.id&&cfg.referenceIds?.includes(r.id)&&r.theme)
+}
+function updateClipActions(){
+  const ready=!!analyzedChannelReference()
+  const result=$('[data-reference-result]')
+  if(result)result.hidden=!ready
+  const use=$('[data-act="sameDirection"]')
+  if(use)use.disabled=!ready
+}
 function channelSource(){
   const mode=cfg.directionSource||'idea'
   const clips=editorialRows().filter(r=>r.id)
   const ids=cfg.referenceIds||[]
+  const analyzed=analyzedChannelReference()
+  const topic=analyzed?.theme.split('\n\nวิธีเล่า\n')[0].split('\n')[0].replace(/^หัวข้อช่อง · /,'').trim()
   const manual=templates('theme').filter(t=>t.manual)
-  return `<div class="source-tabs">${[['idea','✦ จากไอเดีย'],['clip','▷ จากคลิป'],['manual','✎ พิมพ์เอง']].map(([key,label])=>`<button class="${mode===key?'on':''}" aria-pressed="${mode===key}" data-source="${key}">${label}</button>`).join('')}</div>
+  return `<div class="source-tabs">${[['idea','✦ AI คิดให้'],['clip','▷ จากคลิป'],['manual','✎ พิมพ์เอง']].map(([key,label])=>`<button class="${mode===key?'on':''}" aria-pressed="${mode===key}" data-source="${key}">${label}</button>`).join('')}</div>
     ${mode==='idea'?`<div class="idea-entry"><input data-key="channelIdea" aria-label="ไอเดียช่อง" maxlength="1200" placeholder="เช่น โมเมนต์เดตที่ต่างคนต่างเขิน ถ้าเป็นคุณจะพูดอะไร" value="${esc(cfg.channelIdea)}"><button class="hot" data-act="suggest">เสนอ 10 คอนเซปต์</button></div>`:
       mode==='manual'?`<div class="idea-entry"><textarea data-key="manualDirection" rows="2" maxlength="1000" aria-label="แนวทางของฉัน" placeholder="พิมพ์แนวทางที่ต้องการใช้ เช่น ไขความเชื่อเรื่องความสัมพันธ์">${esc(cfg.manualDirection)}</textarea><button class="hot" data-act="addManual">＋ เพิ่มแนวทาง</button></div>
       ${manual.map((t,i)=>`<button data-manual="${i}">${esc(t.name)}</button>`).join('')}`:
-      `${referenceHistory.length?referencePicker('theme'):''}<div class="line"><button data-act="sameDirection">ใช้แนวเดียวกับคลิป</button><button data-act="suggest">แตกเป็น 10 แนวทาง</button></div>
+      `${referenceHistory.length?`<div class="reference-choice-row">${referencePicker('theme')}</div>`:''}
       <div class="motion-source">
       <label class="field">URL คลิป<input type="url" data-reference-url="theme" value="${esc(url.theme||'')}" placeholder="https://…"></label><span>หรือ</span>
       <label class="motion-upload"><input type="file" data-reference-file="theme" accept=".mp4,video/mp4"><span>${esc(referenceFiles.theme?.name||'↑ อัปโหลด MP4 · 80 MB')}</span></label>
-      <button class="hot" data-act="analyze" data-field="theme">แกะคลิป</button></div>
-      ${clips.length?`<details><summary>รวมคลิปอ้างอิง · ${ids.length}/5</summary>${clips.map(r=>`<label class="line"><input type="checkbox" data-combine="${esc(r.id)}" ${ids.includes(r.id)?'checked':''}>${esc(r.name)}</label>`).join('')}<button data-act="suggest">เสนอแนวจากคลิปที่เลือก</button></details>`:''}`}
+      <button class="hot" data-act="analyze" data-field="theme">แกะคลิป</button><small>ใช้เครดิต KIE · GPT 6.3 Astra</small></div>
+      <div class="reference-result" data-reference-result ${analyzed?'':'hidden'}><div><small>แนวทางที่แกะได้</small><strong>${esc(topic)}</strong></div><div class="reference-result-buttons"><button class="hot" data-act="sameDirection">ใช้แนวนี้</button><button data-act="suggest">เสนออีก 10 แนวทาง</button></div></div>
+      ${clips.length?`<details><summary>เพิ่มเติม · ${ids.length}/5</summary>${clips.map(r=>`<label class="line"><input type="checkbox" data-combine="${esc(r.id)}" ${ids.includes(r.id)?'checked':''}>${esc(r.name)}</label>`).join('')}<button data-act="suggest">เสนอแนวจากคลิปที่เลือก</button></details>`:''}`}
     ${pendingReference?.field==='template'?'':'<div id="reference-status" hidden></div>'}`
 }
 function themeEditor(){
   const choices=directionRows()
   const selected=cfg.selectedDirections||[]
-  return `${stylePanel()}
-    <section class="block story-ui">
-    <h2>④ คอนเซปต์ช่อง <small class="direction-count" aria-live="polite">เลือกแล้ว ${selected.length}/10</small></h2>
+  return `<section class="block story-ui">
+    <h2>เลือกแนวทาง <small class="direction-count" aria-live="polite">${selected.length} แนวที่เลือก</small></h2>
     ${channelSource()}
     ${cfg.directionSource==='idea'&&cfg.channelIdea&&cfg.ideaCardsVersion!==3&&selected.length?'<small>ชุดเดิมเป็นหัวข้อตอน กด “เสนอ 10 คอนเซปต์” เพื่อขยายแนวช่อง งานเดิมจะยังอยู่ใน Task</small>':''}
-    <div id="direction-results">${choices.length?`    <div class="line direction-actions"><span></span><div><button data-act="allDirections">${choices.length>10?'เลือก 10 แนวแรก':'เลือกทั้งหมด'}</button> ${selected.length?'<button data-act="clearDirections">ล้างที่เลือก</button>':''}</div></div>
+    <div id="direction-results">${choices.length?`    <div class="line direction-actions"><span></span><div><button data-act="allDirections">เลือกทั้งหมด</button> ${selected.length?'<button data-act="clearDirections">ล้างที่เลือก</button>':''}</div></div>
     <div class="direction-grid">${choices.map((r,i)=>`<button class="choice direction ${selected.includes(directionValue(r))?'on':''}" data-direction="${i}" aria-pressed="${!!(selected.includes(directionValue(r)))}">
       <strong><b aria-hidden="true">${selected.indexOf(directionValue(r))+1||''}</b> ${esc(r.name)}</strong>
       <small>${esc(r.scope)}</small>${r.angles?`<span class="channel-angles">${r.angles.split('|').map(a=>`<em>${esc(a)}</em>`).join('')}</span>`:r.example?`<span>${esc(r.example)}</span>`:''}</button>`).join('')}</div>
 
-`:''}</div>
+`:''}${choices.length&&cfg.directionSource!=='manual'?'<div class="direction-more"><button data-act="suggest">＋ เสนออีก 10 แนวทาง</button></div>':''}</div>
     </section>`
 }
 
@@ -2103,8 +2754,9 @@ function openMotion(){
    workModal('สร้างเทมเพลต',`<div class="line"><button data-motion-source="clip">จากคลิป</button><button data-motion-source="prompt">เขียน Prompt</button></div><div id="new-motion-body">${motionEditor(true)}</div>`)
 }
 async function libraryPopup(task){
+ if(demo)return
  const rows=await request('videos')
- workModal('คลังวิดีโอ',rows.length?'<div class="video-library-grid">'+rows.map(r=>`<section class="block library-card"><b title="${esc(r.title)}">${esc(r.title)}</b><small>${esc(r.channelName)}</small><video controls preload="none" src="/videos/${r.id}"></video><button data-use-video="${r.id}" data-dest="${task||''}">ใช้ใน Task</button></section>`).join('')+'</div>':'<p>ยังไม่มีคลิปที่สร้างเสร็จ</p>')
+ workModal('คลังวิดีโอ',rows.length?'<div class="video-library-grid">'+rows.map(r=>`<section class="block library-card"><b title="${esc(r.title)}">${esc(r.title)}</b><small>${esc(r.channelName)}</small><video controls preload="none" src="/videos/${r.id}"></video><button data-use-video="${r.id}" data-dest="${task||''}">${task?'ใช้ใน Task นี้':'เพิ่มเข้า Task'}</button></section>`).join('')+'</div>':'<p>ยังไม่มีคลิปที่สร้างเสร็จ</p>')
 }
 document.addEventListener('click',async e=>{
  const b=e.target.closest('button');if(!b)return
@@ -2138,7 +2790,7 @@ document.addEventListener('click',async e=>{
    if(!t)return
    workModal('ลบ Task นี้ออกจากคิว?',`
      <b>${esc(t.title)}</b><p>${when(t.at)} น. · ${esc(current.config.name)}</p>
-     <small>ข้ามเวลาโพสต์นี้ คลิปที่สร้างไว้จะยังอยู่ในคลัง${current.active?' ระบบจะเติมงานใหม่ต่อท้ายคิว':''}</small>
+     <small>ระบบจะเติมเรื่องอื่นแทนในรอบเดิมถ้ายังทัน คลิปที่สร้างไว้ยังอยู่ในคลัง</small>
      <div class="line"><button data-work-close>ยกเลิก</button>
        <button class="danger" data-confirm-task-delete="${esc(t.id)}" data-channel="${esc(current.id)}" data-revision="${current.revision}">ลบ Task</button></div>`)
    return
@@ -2158,7 +2810,7 @@ document.addEventListener('click',async e=>{
    restoreTaskEdits(current)
    if(b.isConnected)workPopup.close()
    draw()
-   say('ลบ Task ออกจากคิวแล้ว')
+   say('ลบแล้ว · ระบบเติมเรื่องแทนในคิว')
    return
  }
  if(d.taskSettings){
@@ -2173,7 +2825,7 @@ document.addEventListener('click',async e=>{
      <button type="button" id="task-look" value="${selected}" data-task-look-picker aria-haspopup="dialog">${taskLookLabel(looks[selected])}</button>
    </div><label>การตัดต่อ<select id="task-cut">${[...(c.cutStyle==='classic'?[['classic','เดิม']]:[]),['calm','ช้า'],['brisk','กลาง'],['rapid','เร็ว']].map(([k,n])=>`<option value="${k}" ${k===c.cutStyle?'selected':''}>${n}</option>`).join('')}</select></label><label>วิธีเล่า<textarea id="task-narration">${esc(c.narration||'')}</textarea></label>${toneEditor(c.tone,true)}<label>เสียง<select id="task-voice">${options.map(v=>`<option value="${v.id}" ${v.id===c.voice?'selected':''}>${esc(v.name)}</option>`).join('')}</select></label><label>ความยาว (วินาที)<input type="number" min="15" max="180" id="task-seconds" value="${t.seconds}"></label><label>แคปชันและแฮชแท็ก<textarea id="post-text" rows="4" maxlength="1500">${esc(t.postText||t.caption||t.title)}</textarea></label>
    <fieldset class="publish-choice"><legend>การเผยแพร่</legend><div><label><input type="radio" name="task-publish" value="schedule" checked><span>◷ ตั้งเวลา</span></label><label><input type="radio" name="task-publish" value="now"><span>▶ โพสต์เลย</span></label></div></fieldset><input type="hidden" id="publish-mode" value="schedule">
-   <label id="schedule-fields">เวลาโพสต์ · ประเทศไทย<input id="task-date" type="date" value="${localTime.slice(0,10)}"><input id="task-at" aria-label="เวลา 24 ชั่วโมง" maxlength="5" placeholder="HH:mm" value="${localTime.slice(11,16)}"></label><small>เปลี่ยนความยาวแล้ว AI จะปรับบทให้ · เก็บบทและคลิปเดิมไว้</small><button class="hot" data-save-task="${t.id}">บันทึก</button>`)
+   <label id="schedule-fields">เวลาโพสต์ · ประเทศไทย<input id="task-date" type="date" value="${localTime.slice(0,10)}"><input id="task-at" aria-label="เวลา 24 ชั่วโมง" maxlength="5" placeholder="HH:mm" value="${localTime.slice(11,16)}"><small>ถ้าต้องสร้างคลิปใหม่ ให้เผื่อเวลาอย่างน้อย 2 ชั่วโมง</small></label><small>เปลี่ยนความยาวแล้ว AI จะปรับบทให้ · เก็บบทและคลิปเดิมไว้</small><button class="hot" data-save-task="${t.id}">บันทึก</button>`)
    workPopup.looks=looks
    const updatePublish=()=>{
      const now=$('#publish-mode').value==='now'
@@ -2190,12 +2842,42 @@ document.addEventListener('click',async e=>{
  if(d.useVideo){
    if(!current||current.active)return say('เลือกช่องที่พักอยู่ก่อนเพิ่มคลิป')
    const choices=current.tasks.filter(t=>(!d.dest||t.id===d.dest)&&['queued','ready'].includes(t.state)&&!t.editor&&!previewBusy(t))
-   if(!choices.length)return say('ยังไม่มี Task ที่ใช้คลิปนี้ได้')
-   workModal('เลือก Task',`<select id="video-slot">${choices.map(t=>`<option value="${t.id}" ${d.dest===t.id?'selected':''}>${when(t.at)} · ${esc(t.title)}</option>`).join('')}</select><small>ใช้ชื่อและแคปชันจากคลิปที่เลือก เก็บเวลาและปลายทางของ Task นี้</small><button class="hot" data-confirm-video="${d.useVideo}">ยืนยันใช้คลิป</button>`)
+   if(current.draftStep)return say('ตั้งค่าช่องให้เสร็จก่อนเพิ่ม Task')
+   if(d.dest&&!choices.length)return say('ยังใช้คลิปกับ Task นี้ไม่ได้')
+   workModal('เพิ่มคลิปเข้า Task',`<label>${esc(current.config.name)}<select id="video-slot">
+     ${d.dest?'':'<option value="">＋ เพิ่ม Task ใหม่</option>'}
+     ${choices.map(t=>`<option value="${t.id}">${when(t.at)} · ${esc(t.title)}</option>`).join('')}
+   </select></label>
+   <label id="video-time">เวลาโพสต์ · ประเทศไทย<input type="date" id="video-date"><input id="video-at" aria-label="เวลา 24 ชั่วโมง" maxlength="5" placeholder="HH:mm"></label>
+   <small id="video-replace">แทนที่เรื่องและคลิปใน Task ที่เลือก ใช้เวลาและปลายทางเดิม</small>
+   <button class="hot" data-confirm-video="${d.useVideo}" data-channel="${current.id}" data-revision="${current.revision}">ยืนยันใช้คลิป</button>`)
+   const slot=$('#video-slot')
+   if(!d.dest&&step===4&&queueView.day>=todayInThailand()){
+     const date=queueDate(queueView.day)
+     $('#video-date').value=date
+     $('#video-at').value=[...current.config.times].sort().find(time=>{
+       const at=Date.parse(date+'T'+time+':00+07:00')/1000
+       return at>Date.now()/1000&&!current.tasks.some(t=>t.at===at)
+     })||''
+   }
+   slot.onchange=()=>{
+     $('#video-time').hidden=!!slot.value
+     $('#video-replace').hidden=!slot.value
+     workPopup.querySelector('[data-confirm-video]').textContent=slot.value?'ยืนยันใช้คลิป':'เพิ่ม Task'
+   }
+   slot.onchange()
    return
  }
  let result
- if(d.confirmVideo)result=await request('action/useVideo',{id:current.id,revision:current.revision,task:document.querySelector('#video-slot').value,video:d.confirmVideo})
+ if(d.confirmVideo){
+   if(b.disabled||current?.id!==d.channel)return
+   const task=$('#video-slot').value
+   const date=$('#video-date').value,time=$('#video-at').value
+   if(!task&&(!date||!/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(time)))return say('ระบุวันที่และเวลา 00:00 ถึง 23:59')
+   b.disabled=true
+   result=await request('action/useVideo',{id:d.channel,revision:Number(d.revision),video:d.confirmVideo,
+     ...(task?{task}:{createTask:true,at:Date.parse(date+'T'+time+':00+07:00')/1000})})
+ }
  if(d.saveTask){
    const row=workPopup.looks[Number($('#task-look').value)]
    const now=$('#publish-mode').value==='now'
@@ -2209,6 +2891,7 @@ document.addEventListener('click',async e=>{
    b.disabled=true
    result=await request('action/taskSettings',{id:current.id,revision:current.revision,task:d.saveTask,postText,publishAfterResize:now,settings:{tone,template:row.text,motionName:row.name,cutStyle:document.querySelector('#task-cut').value,narration:document.querySelector('#task-narration').value,voice:document.querySelector('#task-voice').value},seconds:Number(document.querySelector('#task-seconds').value),at:now?undefined:Date.parse($('#task-date').value+'T'+$('#task-at').value+':00+07:00')/1000})
    if(now&&!result.tasks.find(t=>t.id===d.saveTask)?.editor){
+     b.innerHTML=spinner+'กำลังเตรียมโพสต์'
      try{result=await request('action/postNow',{id:result.id,revision:result.revision,task:d.saveTask,create:true})}
      catch(error){workPopup.close();choose(result,4);say(error.message);return}
    }
@@ -2218,9 +2901,11 @@ document.addEventListener('click',async e=>{
    const destination=current.config.accounts?.facebook||current.config.profile||current.config.name
    if(!window.confirm('โพสต์ “'+task.title+'” ไปยัง '+destination+' ตอนนี้?'))return
    b.disabled=true
-   result=await request('action/postNow',{id:current.id,revision:current.revision,task:d.postNow})
+   b.innerHTML=spinner+'กำลังเตรียมโพสต์'
+   try{result=await request('action/postNow',{id:current.id,revision:current.revision,task:d.postNow})}
+   finally{b.textContent='โพสต์เลย'}
  }
- if(result){workPopup.close();list=[result,...list.filter(c=>c.id!==result.id)];choose(result,4)}
+ if(result){workPopup.close();list=[result,...list.filter(c=>c.id!==result.id)];choose(result,4);scheduleRefresh()}
  }catch(err){b.disabled=false;say(err.message)}
 })
 

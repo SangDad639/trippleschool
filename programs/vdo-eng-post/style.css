@@ -2026,3 +2026,24 @@ html {
 #aff9 .work-popup video,#aff9 .large-look{display:block;max-height:65vh;max-width:100%;margin:15px auto;border-radius:10px}
 #aff9 .work-popup label{display:block;margin:14px 0}
 #aff9 .work-popup input,#aff9 .work-popup textarea,#aff9 .work-popup select{width:100%}
+
+#supportRoot #support{position:fixed;inset:auto 22px 82px auto;margin:0;width:380px;max-width:calc(100vw - 24px);overflow:visible}
+#supportRoot #support .support-panel{position:relative;inset:auto;width:100%;max-height:min(760px,calc(100dvh - 100px))}
+@media(max-width:600px){#supportRoot #support{right:12px}}
+#supportRoot .support-kinds{padding:10px 12px}
+#support-messages{flex:1;min-height:180px;overflow:auto;padding:0 12px 12px;overscroll-behavior:contain}
+#supportRoot .support-message{padding:10px 12px;border-radius:12px;margin:8px 0;font-size:13px;overflow-wrap:anywhere}
+#supportRoot .support-message p{white-space:pre-wrap;margin:6px 0}
+#supportRoot .support-user{background:#183e29;margin-left:28px}
+#supportRoot .support-ai{background:#292929;margin-right:16px}
+#supportRoot .support-message img{max-width:130px;max-height:150px;border-radius:8px}
+#supportRoot .support-message button{padding:7px;border-radius:7px}
+#supportRoot .support-report{margin:10px 0}
+#supportRoot .support-empty{color:#bbb;padding:12px 0}
+#support-status{margin:0;padding:0 12px;font-size:12px;color:#ccc}
+#support-attachments{padding:4px 12px}
+#support-compose{padding:10px 12px;display:grid;gap:8px;border-top:1px solid #333}
+#supportRoot .support-account{padding:10px 12px;border-top:1px solid #333;font-size:12px}
+#support-login{display:grid;gap:8px;margin-top:8px}
+#supportRoot [hidden]{display:none!important}
+#supportRoot .support-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
