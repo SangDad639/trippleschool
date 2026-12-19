@@ -188,8 +188,8 @@ def payload(identifier):
         raise ValueError("ต้องตรวจสรุปรายงานก่อนส่ง")
     user = find(messages, rep["about"])
     result = {k:scrub(v) for k,v in rep["report"].items()}
-    result["title"] = "[Auto Motion Post] " + result["title"][:180]
-    result.update(kind=rep["kind"], requestId=rep["requestId"], userMessage=scrub(user["text"]),
+    result["title"] = result["title"][:200]  # the team's email subject says [Auto Motion Post]
+    result.update(product="vdo-eng-post", kind=rep["kind"], requestId=rep["requestId"], userMessage=scrub(user["text"]),
                   log="", app=dict(version=user["context"]["version"], os=platform.system(),
                                    agent="Auto Motion Post / Codex"),
                   images=[dict(type="image/jpeg",data=base64.b64encode(
@@ -330,7 +330,7 @@ async def status():
     saved = account()
     if not saved.get("token"):
         return []
-    rows = await remote("GET", "/mvstudio/feedback/mine", token=providers.secret(saved["token"], True))
+    rows = await remote("GET", "/mvstudio/feedback/mine?product=vdo-eng-post", token=providers.secret(saved["token"], True))
     sent = {str(m.get("sent")) for m in read() if m.get("owner")==saved["email"]}
     return [r for r in rows if str(r.get("id")) in sent]
 

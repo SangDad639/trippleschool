@@ -14,6 +14,7 @@ import pool from '../db.js';
 import { authenticate, optionalAuth, requireAdmin, AuthRequest } from '../middleware/auth.js';
 import { motionCanUpdate, motionDownload, motionProduct } from '../services/autoMotionPost.js';
 import { getFileSize, getObjectBuffer, getSignedFileUrl } from '../utils/s3.js';
+import { MOTION_MANIFEST, readMotionManifest } from './mvstudioFeedback.js';
 import { desktopVersionHandler } from './desktopVersion.js';
 import { isProgramSlug, parseVideoId, readProgramVideoBody, PROGRAM_VIDEOS_MAX } from '../utils/programVideos.js';
 import motionAuth from './motionAuth.js';
@@ -21,17 +22,29 @@ import motionAuth from './motionAuth.js';
 const router = Router();
 router.use('/vdo-eng-post/auth', motionAuth);
 const motionKey = process.env.VDO_ENG_POST_WIN_KEY?.trim() || 'vdo-eng-post/windows/latest.zip';
-// In-app updates, like MV Studio: the app reads S3 vdo-eng-post/manifest.json (programs/vdo-eng-post/publish.py
-// writes it) and downloads the presigned zip. Telemetry rows use app_key 'vdo-eng-post'.
+// In-app updates, like MV Studio: publish.py puts a build in vdo-eng-post/staging/, the owner presses
+// 🚀 ปล่อยอัพเดท in the email (routes/mvstudioFeedback.ts), and the released manifest (program_live_release)
+// is what the app reads here and what the website's download button serves. Telemetry app_key 'vdo-eng-post'.
+const readMotion = (key: string) => readMotionManifest(pool, getObjectBuffer, key);
 const motionFeed = desktopVersionHandler(
-  { app: 'vdo-eng-post' }, { readObject: getObjectBuffer, signUrl: getSignedFileUrl, db: pool });
+  { app: 'vdo-eng-post' }, { readObject: readMotion, signUrl: getSignedFileUrl, db: pool });
+
+/** The released zip; before the first release, the zip uploaded by hand to VDO_ENG_POST_WIN_KEY. */
+async function motionZipKey(): Promise<string> {
+  const raw = await readMotion(MOTION_MANIFEST);
+  try {
+    const key = raw && JSON.parse(raw.toString('utf8'))?.key;
+    if (typeof key === 'string' && key.startsWith('vdo-eng-post/') && key.endsWith('.zip')) return key;
+  } catch { /* legacy or broken manifest: fall back */ }
+  return motionKey;
+}
 
 router.get('/vdo-eng-post/product', optionalAuth, async (req: AuthRequest, res: Response) => {
   res.set('Cache-Control', 'no-store');
   try {
     const item = await motionProduct(pool, req.userId);
     if (!item) return res.status(404).json({ error: 'ยังไม่เปิดขาย Auto Motion Post' });
-    return res.json({ ...item, downloadReady: !!(await getFileSize(motionKey)) });
+    return res.json({ ...item, downloadReady: !!(await getFileSize(await motionZipKey())) });
   } catch (err) {
     console.error('[programs] Auto Motion Post product failed', err);
     return res.status(500).json({ error: 'โหลดข้อมูลโปรแกรมไม่สำเร็จ' });
@@ -41,7 +54,7 @@ router.get('/vdo-eng-post/product', optionalAuth, async (req: AuthRequest, res: 
 router.get('/vdo-eng-post/download', authenticate, async (req: AuthRequest, res: Response) => {
   res.set('Cache-Control', 'no-store');
   try {
-    const result = await motionDownload(pool, req.userId!, motionKey, getSignedFileUrl, getFileSize);
+    const result = await motionDownload(pool, req.userId!, await motionZipKey(), getSignedFileUrl, getFileSize);
     return res.status(result.status).json(result.body);
   } catch (err) {
     console.error('[programs] Auto Motion Post download failed', err);

@@ -1,28 +1,33 @@
-"""Publish the release made by build.py to S3: customers' Auto Motion Post updates itself on its next open.
+"""Stage the release made by build.py, then ask for the 🚀 ปล่อยอัพเดท email (like MV Studio).
 
   py publish.py          dry run: shows what would be uploaded
-  py publish.py --go     upload. The zip goes first, the manifest last: launch.py only ever sees a
-                         manifest whose zip is already there.
+  py publish.py --go     upload the zip, then the staging manifest, then ask the backend to email the owner
+                         "แก้แล้ว · พร้อมปล่อยรุ่น x.y.z". Customers get nothing until that button is pressed:
+                         it moves the manifest into program_live_release, which the update feed
+                         (GET /api/programs/vdo-eng-post/version) and the website's download button read.
 
-Writes  vdo-eng-post/<version>/<sha256>/vdo-eng-post-<version>.zip   (read by the update feed)
-        vdo-eng-post/windows/latest.zip                               (the website's download button)
-        vdo-eng-post/manifest.json            (GET /api/programs/vdo-eng-post/version reads it)
+Writes  vdo-eng-post/<version>/<sha256>/vdo-eng-post-<version>.zip
+        vdo-eng-post/staging/manifest.json
 
 Needs the school backend's S3 settings (env or .env.publish, gitignored): S3_ENDPOINT, S3_REGION,
-S3_ACCESS_KEY, S3_SECRET_KEY, S3_BUCKET, and `pip install boto3`. Objects stay private; the backend
-presigns them per request.
+S3_ACCESS_KEY, S3_SECRET_KEY, S3_BUCKET, and `pip install boto3`; FEEDBACK_ADMIN_KEY for the email
+(without it, ask for it later: POST /api/mvstudio/feedback/release-request {version, product:"vdo-eng-post"}).
+Objects stay private; the backend presigns them per request. Tickets fixed in this version: mark them
+first (POST /api/mvstudio/feedback/<id>/status {status:"fixed", version}) so the email lists them.
 """
 import hashlib
 import json
 import os
 import sys
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 OUT = ROOT / "build"
 ENV_FILE = ROOT / ".env.publish"
-LIVE_MANIFEST = "vdo-eng-post/manifest.json"
-DOWNLOAD_KEY = os.getenv("VDO_ENG_POST_WIN_KEY", "vdo-eng-post/windows/latest.zip")
+STAGING_MANIFEST = "vdo-eng-post/staging/manifest.json"
+API = os.getenv("VDO_ENG_API", "https://be-production-0eef4.up.railway.app").rstrip("/")
 
 
 def load_env_file():
@@ -52,18 +57,36 @@ def plan():
     if (m.get("latest") != version or m.get("key") != expected or m.get("sha256") != digest.hexdigest()
             or m.get("size") != zip_path.stat().st_size):
         sys.exit("Stale or mismatched build: run build.py again")
-    return [(zip_path, m["key"], "application/zip"), (zip_path, DOWNLOAD_KEY, "application/zip"),
-            (manifest_path, LIVE_MANIFEST, "application/json")]
+    return version, [(zip_path, m["key"], "application/zip"), (manifest_path, STAGING_MANIFEST, "application/json")]
+
+
+def request_release(version):
+    """Ask the backend to email the owner the release button. Returns a line to print."""
+    key = os.environ.get("FEEDBACK_ADMIN_KEY", "")
+    if len(key) < 16:
+        return "no FEEDBACK_ADMIN_KEY: staged only, ask for the release email later (see the top of this file)"
+    req = urllib.request.Request(
+        API + "/api/mvstudio/feedback/release-request", method="POST",
+        data=json.dumps({"version": version, "product": "vdo-eng-post"}).encode(),
+        headers={"Content-Type": "application/json", "X-Feedback-Key": key})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as res:
+            items = json.loads(res.read()).get("items", 0)
+    except urllib.error.HTTPError as err:
+        return f"release email refused ({err.code}): {err.read().decode('utf-8', 'replace')[:300]}"
+    except (urllib.error.URLError, OSError, ValueError) as err:
+        return f"release email failed: {err}"
+    return f"release email sent ({items} fixed tickets listed): press 🚀 ปล่อยอัพเดท to give it to customers"
 
 
 def main():
     load_env_file()
     go = "--go" in sys.argv
-    uploads = plan()
+    version, uploads = plan()
     for path, key, _ in uploads:
         print(f"{'UPLOAD' if go else 'would upload'}  {path.name}  ->  s3://{os.environ.get('S3_BUCKET', '<S3_BUCKET>')}/{key}")
     if not go:
-        print("\ndry run: add --go to publish (customers update on their next open)")
+        print("\ndry run: add --go to stage it and get the release email")
         return
     missing = [k for k in ("S3_ENDPOINT", "S3_ACCESS_KEY", "S3_SECRET_KEY", "S3_BUCKET") if not os.environ.get(k)]
     if missing:
@@ -71,10 +94,11 @@ def main():
     import boto3
     s3 = boto3.client("s3", endpoint_url=os.environ["S3_ENDPOINT"], region_name=os.environ.get("S3_REGION", "auto"),
                       aws_access_key_id=os.environ["S3_ACCESS_KEY"], aws_secret_access_key=os.environ["S3_SECRET_KEY"])
-    for path, key, ctype in uploads:  # already ordered: zips before the manifest
+    for path, key, ctype in uploads:  # already ordered: the zip before the manifest that names it
         s3.upload_file(str(path), os.environ["S3_BUCKET"], key, ExtraArgs={"ContentType": ctype})
         print(f"  ✓ {key}")
-    print("published: customers get it on their next open")
+    print("staged: customers get nothing yet")
+    print(request_release(version))
 
 
 if __name__ == "__main__":
