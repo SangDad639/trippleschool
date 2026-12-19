@@ -1135,7 +1135,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self.send_json({"scope": chat.scope if chat else "", "messages": chat.ui_messages() if chat else [],
                                    "aiOnline": bool(chat) and ai_online(), "handled": not chat or chat.handled()})
         if path == "/api/feedback/remote":
-            return self.send_json(cloud_call("GET", "/feedback/mine"))
+            # Auto Motion Post files reports with the same service: list only MV Studio's.
+            return self.send_json(cloud_call("GET", "/feedback/mine?product=mvstudio"))
         if path == "/api/agent":  # which AI waits for jobs + its own image tool (offered as a free image option)
             return self.send_json(listener_info())
         if path == "/api/edition":
