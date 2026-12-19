@@ -6,7 +6,8 @@ The program files are exactly what git tracks in this folder (minus the develope
 so a release can never drift from the repo again (0.3.5-0.3.6 were edited in the installed folder
 and never committed). Uncommitted changes in this folder stop the build.
 
-From the verified 0.3.3 archive in build/ it still takes the offline demo page and the patched Triple
+From the verified 0.3.6 release in build/ (the zip customers downloaded; its runtime/ matches the
+installed copy file for file) it still takes the offline demo page and the patched Triple
 Viral runtime/. auth-config.local.json must hold the public installed Google client; no account
 state or developer overrides are packaged.
 """
@@ -18,8 +19,9 @@ from pathlib import Path, PurePosixPath
 from zipfile import ZIP_DEFLATED, ZipFile
 
 ROOT = Path(__file__).resolve().parent
-BASE = ROOT / "build/vdo-eng-post-0.3.3.zip"
-BASE_SHA256 = "4e35c89037cb5f6cbe508a518f6ef36186ed47955189bed34e3c4b6aedfff752"
+BASE_VERSION = "0.3.6"
+BASE = ROOT / f"build/vdo-eng-post-{BASE_VERSION}.zip"
+BASE_SHA256 = "71882b80e0df6f42e746db3561b4dae4f94915976e5bd0032ad84c6d9bf24e22"
 PREFIX = "vdo-eng-post/"
 DEMO = "VDO ENG Post Demo.html"
 # Tracked here but never shipped: build/release tooling, tests, developer tools, provenance notes.
@@ -50,7 +52,7 @@ def program_files():
 
 def baseline():
     if hashlib.sha256(BASE.read_bytes()).hexdigest() != BASE_SHA256:
-        raise ValueError("Unexpected Auto Motion Post 0.3.3 archive")
+        raise ValueError(f"Unexpected Auto Motion Post {BASE_VERSION} archive")
     return ZipFile(BASE)
 
 
@@ -81,7 +83,7 @@ def sha256(path):
 
 def main():
     version = (ROOT / "VERSION").read_text(encoding="utf-8-sig").strip()
-    if version == "0.3.3":
+    if version == BASE_VERSION:
         raise ValueError("Cannot overwrite the baseline")
     files = program_files()
     if not {"VERSION", "start.py", "launch.py"} <= set(files):
