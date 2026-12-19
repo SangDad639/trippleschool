@@ -5,12 +5,14 @@ import re
 from pathlib import Path
 
 from opus_stages import SCENES
+import motion_presets
 
 STEPS = ("เครดิต", "บทและฉาก", "ภาพตัวละครและฉาก", "เสียงพากย์", "ซับและวิดีโอ")
 
 
 def directed(config):
-    return bool(config.get("motionReference") and config.get("template", "").startswith("[Reference] "))
+    return bool(motion_presets.mode(config) or
+                config.get("motionReference") and config.get("template", "").startswith("[Reference] "))
 
 
 def run_folder(folder, config, task, *, production=False):

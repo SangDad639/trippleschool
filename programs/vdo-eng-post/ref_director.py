@@ -1,14 +1,18 @@
 """Plan a reference episode, check the actual cast and sets, then request narration."""
 import asyncio
+import hashlib
 import json
+import math
 import re
+from pathlib import Path
 from typing import Annotated, Literal
 
-from pydantic import Field
+from pydantic import Field, ValidationError
 
 import chat_agent
 import core
 import kie_reference
+import motion_presets
 import ref_flow
 import voice_jobs
 
@@ -46,14 +50,46 @@ class Shot(ref_flow.Fields):
     sound: Literal["none", "pop", "ding", "tick", "drop", "paper"] = "none"
     fact: str = Field(default="", max_length=50)
     source: str = Field(default="", max_length=78)
+    focus: str = ""
+    view: Literal["wide", "close", "tilt"] = "wide"
+    en: str = Field(default="", max_length=120)
 
 
 class Section(ref_flow.Fields):
     shots: list[Shot] = Field(min_length=1, max_length=22)
 
 
+class MapPin(ref_flow.Fields):
+    label: str = Field(min_length=1, max_length=50)
+    lat: float = Field(ge=-85.05113, le=85.05113, allow_inf_nan=False)
+    lon: float = Field(ge=-180, le=180, allow_inf_nan=False)
+    kind: Literal["town", "waterfall", "pagoda", "summit"] = "town"
+    elevation: float | None = Field(default=None, ge=-500, le=9000, allow_inf_nan=False)
+
+
+class MapData(ref_flow.Fields):
+    title: str = Field(min_length=1, max_length=100)
+    bounds: tuple[float, float, float, float]
+    pins: dict[Name, MapPin] = Field(min_length=1, max_length=20)
+    route: list[tuple[float, float]] = Field(min_length=2, max_length=5000)
+    attribution: str = Field(min_length=1, max_length=200)
+    sourceUrls: list[str] = Field(default_factory=list, max_length=12)
+
+    def validate_geo(self):
+        west, south, east, north = self.bounds
+        if (not all(math.isfinite(n) for n in self.bounds)
+                or not -180 <= west < east <= 180 or not -85.05113 <= south < north <= 85.05113):
+            raise ValueError("ขอบเขตแผนที่ไม่ถูกต้อง")
+        points = [(pin.lon, pin.lat) for pin in self.pins.values()] + self.route
+        if any(not math.isfinite(lon) or not math.isfinite(lat)
+               or not west <= lon <= east or not south <= lat <= north for lon, lat in points):
+            raise ValueError("หมุดหรือเส้นทางอยู่นอกขอบเขตแผนที่")
+
+
 class Film(ref_flow.Fields):
-    cast: dict[Name, Actor] = Field(min_length=1, max_length=8)
+    mode: Literal["cartoon", "map"] = "cartoon"
+    cast: dict[Name, Actor] = Field(default_factory=dict, max_length=8)
+    map: MapData | None = None
     sets: dict[Name, str] = Field(default_factory=dict, max_length=6)
     props: dict[Name, str] = Field(default_factory=dict, max_length=10)
     sections: list[Section] = Field(min_length=6, max_length=6)
@@ -67,15 +103,24 @@ class Film(ref_flow.Fields):
 
     def validate_story(self, seconds, script, question):
         shots = self.shots()
+        if self.mode == "map":
+            if self.map is None or self.cast or self.sets or self.props:
+                raise ValueError("คลิปแผนที่ต้องมีข้อมูลพิกัดและไม่ใช้ฉากหรือตัวละครแต่งขึ้น")
+            self.map.validate_geo()
+        elif not self.cast or self.map is not None:
+            raise ValueError("คลิปการ์ตูนต้องมีตัวละครและไม่ใช้ข้อมูลแผนที่")
         if (self.sets.keys() & self.props.keys() or
                 (self.sets.keys() | self.props.keys()) & (BUILTIN_SETS | BUILTIN_PROPS)):
             raise ValueError("ชื่อฉากกับอุปกรณ์ต้องไม่ซ้ำกันหรือซ้ำกับชื่อที่มีอยู่")
         for shot in shots:
             people = {shot.left, shot.right} - {""}
-            if (not people or not people.issubset(self.cast) or shot.left == shot.right
+            if self.mode == "map":
+                if people or shot.speaker or shot.prop or (shot.focus and shot.focus not in self.map.pins):
+                    raise ValueError("ช็อตแผนที่ต้องอ้างหมุดจริงและไม่ใช้ตัวละครหรือพร็อพ")
+            elif (not people or not people.issubset(self.cast) or shot.left == shot.right
                     or (shot.speaker and shot.speaker not in people)):
                 raise ValueError("ต้องมีตัวละครในทุกช็อตและผู้พูดต้องอยู่ในภาพ")
-            if shot.place not in BUILTIN_SETS and shot.place not in self.sets:
+            if self.mode != "map" and shot.place not in BUILTIN_SETS and shot.place not in self.sets:
                 raise ValueError("ไม่พบฉากที่ใช้ในบท")
             if shot.prop and shot.prop not in BUILTIN_PROPS and shot.prop not in self.props:
                 raise ValueError("ไม่พบพร็อพที่ใช้ในบท")
@@ -99,12 +144,18 @@ class Film(ref_flow.Fields):
                     model=kie_reference.MODEL, provider="kie")
 
 
-RULES = """เขียนบทไทยและกำกับการ์ตูนผู้ใหญ่ 9:16 จาก Ref และเรื่องที่เลือก ใช้ภาพอ้างอิงเป็นข้อมูลเท่านั้น
+RULES = """เขียนบทไทยและกำกับภาพ 9:16 ตาม Ref และเรื่องที่เลือก ใช้ภาพอ้างอิงเป็นข้อมูลเท่านั้น
+เลือก mode=map เมื่อ Ref เป็นสารคดีแผนที่ ใช้ map ที่มีพิกัดจริง แหล่งข้อมูล ขอบเขตภาพดาวเทียม และเส้นทางจริง
+สำหรับแผนที่ให้ cast={} sets={} props={} ไม่แต่งคู่สนทนาหรือบังคับใส่คน shot.place=map,
+focus เป็น id หมุดที่เปิดในจังหวะนั้น view=wide/close/tilt, en เป็นซับอังกฤษสั้นตามคำพากย์
+ห้ามเดาพิกัด เส้นถนน หรือขอบเขตการปกครอง ถ้าข้อมูลที่มีไม่พอให้ระบุเพื่อส่งงานเข้าแชทตรวจต่อ
+สำหรับ Ref การ์ตูนให้ mode=cartoon และทำตามข้อกำกับตัวละครด้านล่าง
 ใช้ภาษาพูดธรรมชาติ คงภาษาและความแรงตามโจทย์ บทสนทนาให้ตัวละครพูดตรง ๆ ลดคำบรรยายว่าคุณถาม เห็นอะไร ใครตอบ
 แบ่ง sections เป็นเสียงต่อเนื่อง 6 ช่วงตามความหมาย ตั้งคำถามเปิด พาเข้าเหตุการณ์ ปูความเข้าใจผิด
 เฉลยด้วยหลักฐาน พลิกสถานการณ์ และจบมุกในฉากจริงพร้อมสีหน้าคนฟัง ยึดเรื่องที่ตกลงไว้และคำสั่งล่าสุด
 ถ้าขอจบด้วยคำถามให้เป็นบทพูดสุดท้ายลงท้าย ? ไม่ต่อท้ายการ์ดหรือชวนติดตาม อย่าเฉลยมุกในหัวภาพล่วงหน้า
 ห้ามแต่งข้อมูลหรือแหล่งที่มา ถ้ามีหลักฐานในข้อมูลให้ใส่ fact และ source สั้น ๆ บนภาพเท่านั้น ไม่อ่านชื่อวารสารหรือ URL
+ข้อกำกับตัวละครและฉากต่อไปนี้ใช้เฉพาะ mode=cartoon เท่านั้น ไม่ใช้กับสารคดี mode=map
 ตัวละครเป็นผู้ใหญ่สวมชุดเต็ม ใช้ของประกอบและปฏิกิริยาเล่าเรื่อง
 cast เป็นพจนานุกรม id ต่อรายละเอียดตัวละคร กำหนดสีเสื้อ color เงาเสื้อ shadow และ hair เป็น #RRGGBB
 role m ชาย w หญิง d หมอหญิง กำหนดหมวกตามยุค เปลี่ยนชุดโดยใช้ id ใหม่ คงสีผมตัวละครเดิม
@@ -119,32 +170,227 @@ prop ใช้ heart, clock หรือชื่อวัตถุใหม่�
 """
 
 
-async def plan_episode(key, cfg, task, sheets, checkpoint):
+def _validate_plan(data, seconds, script, question, preset=None):
+    film = Film.model_validate(data)
+    film.validate_story(seconds, script, question)
+    if preset == "map" and not script and any(re.search(r"https?://|\]\(", s.say) for s in film.shots()):
+        raise ValueError("นำลิงก์และเชิงอรรถออกจากเสียงพากย์แผนที่")
+    if preset:
+        motion_presets.validate(film, preset)
+    return film
+
+
+def _plan_problem(exc, candidate, seconds):
+    issues = []
+    if isinstance(exc, ValidationError):
+        issues = [dict(field=".".join(map(str, issue["loc"])), reason=issue["msg"], type=issue["type"])
+                  for issue in exc.errors(include_url=False, include_context=False, include_input=False)[:20]]
+        error = "คำตอบไม่ครบหรือผิดรูปแบบ (" + (issues[0]["field"] if issues else "plan") + ")"
+    else:
+        error = str(exc)
+    sections = candidate.get("sections", []) if isinstance(candidate, dict) else []
+    sections = sections if isinstance(sections, list) else []
+    lines, shots = [], []
+    for section in sections:
+        rows = section.get("shots", []) if isinstance(section, dict) else []
+        rows = rows if isinstance(rows, list) else []
+        shots.extend(row for row in rows if isinstance(row, dict))
+        lines.append(" ".join(row["say"] for row in rows
+                              if isinstance(row, dict) and isinstance(row.get("say"), str)))
+    return dict(error=error, issues=issues, narrationCharacters=len(" ".join(lines)),
+                minCharacters=seconds * 7, targetCharacters=seconds * 10,
+                maxCharacters=voice_jobs.character_limit(seconds), sectionCount=len(sections),
+                requiredSections=6, shotCount=len(shots), minShots=seconds // 3, maxShots=seconds)
+
+
+def _fingerprint(context):
+    return hashlib.sha256(json.dumps(context, ensure_ascii=False, sort_keys=True).encode("utf8")).hexdigest()
+
+
+def _save_candidate(run, context, candidate, problem, attempts, *, source="kie"):
+    record = dict(version=1, fingerprint=_fingerprint(context), attempts=attempts, source=source,
+                  candidate=candidate, validation=problem)
+    core.write(run / "plan-candidate.json", record)
+    return record
+
+
+async def _repair_plan(run, context, record, task, checkpoint, script, question):
+    import render_recovery
+
+    task.get("_source", task)["repairContinuation"] = True
+    task["note"] = "ส่งงานเข้าแชทเพื่อแก้บทและแผนฉาก"
+    checkpoint()
+    repaired = await render_recovery.exchange(
+        run, stage="plan", context=context, candidate=record["candidate"],
+        error=record["validation"]["error"], schema=Film.model_json_schema(), checkpoint=checkpoint)
+    try:
+        film = _validate_plan(repaired, context["seconds"], script, question, context.get("preset"))
+    except ValueError as exc:
+        problem = _plan_problem(exc, repaired, context["seconds"])
+        _save_candidate(run, context, repaired, problem, record["attempts"], source="chat")
+        render_recovery.reject(run, stage="plan", error=problem["error"], candidate=repaired)
+        task["note"] = "แชทกำลังแก้บทและแผนฉากต่อจากผลตรวจล่าสุด"
+        checkpoint()
+        raise chat_agent.WaitingForChat() from None
+    _save_candidate(run, context, repaired, {"ok": True}, record["attempts"], source="chat")
+    return film
+
+
+def photo_documentary(shots):
+    """Recognize satellite travel references from the previously saved shot analysis."""
+    maps = sum(bool(re.search("แผนที่|ดาวเทียม|satellite|\\bmap\\b", shot, re.I)) for shot in shots)
+    return maps >= max(2, math.ceil(len(shots) / 5)) and any(
+        re.search("กรอบ|ภาพถ่าย|รูปสถานที่|photo", shot, re.I) for shot in shots)
+
+
+async def plan_episode(key, cfg, task, sheets, checkpoint, *, run=None):
     seconds = task["seconds"]
     adapted = task.get("adaptedScript", {})
     script = adapted.get("text", "") if all(adapted.get(k) == task[k] for k in ("title","story","seconds")) else ""
     notes = task.get("stepNotes", {})
+    preset = motion_presets.mode(cfg)
     brief = dict(title=task["title"], story=task["story"], approvedScript=script, edits=notes,
                  theme=task.get("direction") or cfg["theme"], instructions=cfg.get("seriesNotes", ""),
                  tone=cfg.get("tone",""), narration=cfg.get("narration",""), visual=cfg["template"],
                  seconds=seconds, voiceCharacters=seconds*10, maxCharacters=voice_jobs.character_limit(seconds),
-                 targetShots=round(seconds*.6), reference=ref_flow.idea_references([cfg["motionReference"]]),
-                 shotsFromRef=ref_flow.shot_outline(cfg))
+                 targetShots=round(seconds*.6), reference=[] if preset else ref_flow.idea_references([cfg["motionReference"]]),
+                 shotsFromRef=motion_presets.GUIDES[preset] if preset else ref_flow.shot_outline(cfg))
+    linked = cfg.get("_mapReference")
+    if linked:
+        evidence = motion_presets.reference_brief(cfg)
+        shots = evidence.pop("shotsFromRef")
+        brief.update(reference=evidence, shotsFromRef=shots,
+                     targetShots=max(seconds // 3, round(seconds * .38)))
+        story = task.get("mapStory") or {}
+        if story.get("title") == task["title"] and story.get("story") == task["story"]:
+            brief["storyEvidence"] = story
     question = bool(re.search(r"จบ.{0,24}คำถาม|คำถามสุดท้าย", str(notes)+brief["instructions"]+brief["narration"])) or (
         (script or task["story"]).rstrip(' ”"’').endswith(("?", "？")))
     instructions = chat_agent.REF_RULES + RULES + json.dumps(Film.model_json_schema())
+    if photo_documentary(brief["shotsFromRef"]):
+        instructions = ("กำกับสารคดีแผนที่ mode=map ตาม Ref ที่มีภาพถ่ายจริง "
+                        "map.title ใช้รูปแบบ ชื่อพื้นที่ · คำถามหลัก เปิดเรื่องด้วยภาพสถานที่เด่น "
+                        "จากนั้นเห็นภาพรวมเส้นทาง สลับภาพจริงกับการเดินทางตามลำดับหมุดบนถนน "
+                        "แต่ละจุดใช้ focus และ view=close หรือ tilt ให้ตรงบท มีซับไทยและอังกฤษทุกช็อต "
+                        "สรุปด้วยภาพเทียบสถานที่และคำถามท้ายคลิปเมื่อโจทย์กำหนด\n" + instructions)
+    context = dict(brief, requireQuestionEnding=question, minCharacters=seconds * 7,
+                   requiredSections=6, targetSectionCharacters=round(seconds * 10 / 6),
+                   minShots=seconds // 3, maxShots=seconds, maxSubtitleCharacters=50,
+                   repairInstructions=chat_agent.REF_RULES + RULES,
+                   referenceImages=[str(Path(sheet).resolve()) for sheet in sheets])
+    if preset:
+        guide = (f"ใช้เทมเพลต mode={preset} ตาม shotsFromRef ให้ครบ ใช้ภาพเพื่อดูสไตล์เท่านั้น "
+                 "รักษาเรื่องที่เลือก ไม่ยกเนื้อหาจากตัวอย่างมาปนกับโจทย์ใหม่\n")
+        if linked:
+            guide = (motion_presets.MAP_STORY +
+                     "ยึดลำดับการเล่าจาก shotsFromRef ของคลิปจริงและภาพต้นฉบับ ไม่ต้องคัดจำนวนช็อต "
+                     "เปิดชื่อพื้นที่ · คำถาม ใช้ภาพมุมเฉียง สลับมุมกว้างกับภาพจริงในกรอบตามหมุด "
+                     "จับคู่คำพากย์กับ focus แต่ละจุด ห้ามใช้เส้นรถแทนแม่น้ำ "
+                     "ให้กลับภาพเปิดตอนท้าย ตรวจที่มาของข้อเท็จจริงแยกจากเสียงพากย์\n"
+                     + "\n".join(motion_presets.GUIDES["map"]) + "\n")
+        instructions = guide + instructions.replace(chat_agent.REF_RULES, "", 1)
+        context.update(preset=preset, repairInstructions=guide + RULES)
+    if run is not None:
+        run = Path(run)
+        cached = run / "plan.json"
+        record_path = run / "plan-candidate.json"
+        cached_failure = None
+        if cached.is_file():
+            candidate = None
+            try:
+                data = core.read(cached)
+                candidate = data.get("director") if isinstance(data, dict) else None
+                return _validate_plan(candidate, seconds, script, question, preset)
+            except (OSError, ValueError) as exc:
+                cached_failure = (candidate, _plan_problem(exc, candidate, seconds))
+        if record_path.is_file():
+            try:
+                record = core.read(record_path)
+            except (OSError, ValueError):
+                record = None
+            if not isinstance(record, dict):
+                record = _save_candidate(run, context, None,
+                    dict(error="อ่านแผนที่บันทึกไว้ไม่ได้ กรุณาสร้างแผนจากโจทย์เดิมในแชท"), 0)
+            if isinstance(record, dict) and record.get("fingerprint") == _fingerprint(context):
+                candidate = record.get("candidate")
+                validation = record.get("validation", {})
+                if isinstance(validation, dict) and validation.get("error") and (
+                        candidate is None or validation.get("outcomeUnknown")):
+                    return await _repair_plan(run, context, record, task, checkpoint, script, question)
+                try:
+                    return _validate_plan(candidate, seconds, script, question, preset)
+                except ValueError as exc:
+                    record = _save_candidate(run, context, candidate, _plan_problem(exc, candidate, seconds),
+                                             record.get("attempts", 0), source=record.get("source", "kie"))
+                    return await _repair_plan(run, context, record, task, checkpoint, script, question)
+        if cached_failure is not None:
+            candidate, problem = cached_failure
+            record = _save_candidate(run, context, candidate, problem, 0)
+            return await _repair_plan(run, context, record, task, checkpoint, script, question)
+    previous_candidate, previous_problem = None, None
     for attempt in range(2):
         checkpoint()
-        result = await kie_reference.ask_json(instructions, json.dumps(brief, ensure_ascii=False), sheets, api_key=key)
+        if run is not None:
+            pending = dict(previous_problem or {})
+            pending.update(error="คำขอวางแผน KIE ครั้งนี้ยังไม่ทราบผล อาจถูกคิดเครดิตแล้ว "
+                           "กรุณาทำแผนต่อในแชทโดยไม่ส่งคำขอ KIE ซ้ำ", outcomeUnknown=True)
+            _save_candidate(run, context, previous_candidate, pending, attempt + 1)
         try:
-            film = ref_flow.check(Film, result)
-            film.validate_story(seconds, script, question)
+            result = await kie_reference.ask_json(instructions, json.dumps(brief, ensure_ascii=False), sheets, api_key=key)
+        except ValueError as exc:
+            if run is None:
+                raise
+            record = _save_candidate(run, context, None, _plan_problem(exc, None, seconds), attempt + 1)
+            return await _repair_plan(run, context, record, task, checkpoint, script, question)
+        if run is not None:
+            _save_candidate(run, context, result, {"error": "กำลังตรวจบทและแผนฉาก"}, attempt + 1)
+        try:
+            film = _validate_plan(result, seconds, script, question, preset)
+            if run is not None:
+                _save_candidate(run, context, result, {"ok": True}, attempt + 1)
             return film
         except ValueError as exc:
+            problem = _plan_problem(exc, result, seconds)
+            previous_candidate, previous_problem = result, problem
+            if run is not None:
+                record = _save_candidate(run, context, result, problem, attempt + 1)
             if attempt:
+                if run is not None:
+                    return await _repair_plan(run, context, record, task, checkpoint, script, question)
                 raise
-            brief["แก้คำตอบรอบแรก"] = str(exc)
+            brief["แก้คำตอบรอบแรก"] = dict(error=problem, previousPlan=result,
+                instructions="แก้จากแผนเดิมนี้โดยรักษาเรื่องและเวลาที่ตั้งไว้ นับคำพากย์รวมเว้นวรรคให้ผ่านก่อนส่ง")
 
+
+
+async def _stage_reply(run, stage, instructions, brief, sheets, key):
+    """Keep an uncertain paid request fenced until chat repairs its saved files."""
+    path = run / f"{stage}-request.json"
+    context = dict(instructions=instructions, brief=brief,
+                   referenceImages=[str(Path(sheet).resolve()) for sheet in sheets])
+    fingerprint = _fingerprint(context)
+    waiting = f"รอแชทตรวจขั้นตอน {stage} และแก้ไฟล์ในโฟลเดอร์งานก่อนทำต่อ"
+    if path.is_file():
+        try:
+            record = core.read(path)
+        except (OSError, ValueError):
+            raise ValueError(waiting + " · อ่านบันทึกคำขอเดิมไม่ได้") from None
+        if not isinstance(record, dict) or record.get("fingerprint") != fingerprint:
+            raise ValueError(waiting + " · โจทย์ปัจจุบันไม่ตรงกับคำขอที่บันทึกไว้")
+        if "reply" in record and record.get("outcomeUnknown") is False:
+            return record["reply"]
+        raise ValueError(waiting + " · ยังไม่ทราบผลคำขอ KIE เดิม จึงไม่ส่งคำขอซ้ำ")
+    record = dict(version=1, stage=stage, fingerprint=fingerprint, context=context, outcomeUnknown=True)
+    core.write(path, record)
+    try:
+        data = await kie_reference.ask_json(instructions, brief, sheets, api_key=key)
+    except ValueError as exc:
+        record["error"] = str(exc)
+        core.write(path, record)
+        raise ValueError(waiting + " · " + str(exc)) from None
+    record.update(outcomeUnknown=False, reply=data)
+    core.write(path, record)
+    return data
 
 
 async def make_clip(key, config, task, folder, checkpoint, balance):
@@ -161,51 +407,178 @@ async def make_clip(key, config, task, folder, checkpoint, balance):
     review.mkdir(parents=True, exist_ok=True)
     movie = run / "clip.mp4"
     plan = run / "plan.json"
-    sheets = ref_flow.style_images(config)
-    if plan.is_file():
-        film = ref_flow.check(Film, core.read(plan)["director"])
-    else:
-        status("KIE GPT 6.3 Astra · เขียนบทและกำกับช็อตจาก Ref")
-        film = await plan_episode(key, config, task, sheets, checkpoint)
-        core.write(plan, film.manifest())
-    task["caption"] = film.caption
     seconds = task["seconds"]
     if movie.is_file():
         await asyncio.to_thread(ref_stage.verify_time, movie, seconds)
+        try:
+            cached = core.read(plan)
+            if isinstance(cached, dict) and isinstance(cached.get("caption"), str):
+                task["caption"] = cached["caption"]
+        except (OSError, ValueError):
+            pass
         return str(movie)
+    preset = motion_presets.mode(config)
+    # Keep the original run directory and paid work on resume, even across profile upgrades.
+    binding = run / "map-reference.json"
+    fresh = not plan.exists() and not (run / "plan-candidate.json").exists()
+    if preset == "map" and (fresh or binding.is_file()):
+        config = motion_presets.with_reference(folder, config)
+        profile = config.get("_mapReference")
+        if binding.is_file():
+            if not profile or core.read(binding) != _fingerprint(profile):
+                raise ValueError("ผลแกะ Ref ของงานนี้เปลี่ยนไป ตรวจต้นฉบับก่อนทำต่อ")
+        elif profile:
+            core.write(binding, _fingerprint(profile))
+    linked = config.get("_mapReference")
+    if linked:
+        sheets = [config["_mapSheet"]]
+    else:
+        sheets = [motion_presets.board(preset)] if preset else ref_flow.style_images(config)
+    status("อ่านบทและแผนฉากที่บันทึกไว้" if plan.is_file() else
+           "KIE GPT 6.3 Astra · เขียนบทและกำกับช็อตจาก" + (" Ref " + linked["name"] if linked else "เทมเพลต" if preset else " Ref"))
+    film = await plan_episode(key, config, task, sheets, checkpoint, run=run)
+    use_photos = preset == "map" if preset else bool(
+        config.get("motionReference") and photo_documentary(ref_flow.shot_outline(config)))
+    if use_photos and film.mode != "map":
+        raise ValueError("Ref เป็นสารคดีภาพถ่ายแผนที่ แก้แผนเป็น mode=map และใช้พิกัดจริงตามบทเดิม")
+    manifest = film.manifest()
+    if linked:
+        manifest["reference"] = linked["reference"]
+    candidate_file = run / "plan-candidate.json"
+    try:
+        candidate = core.read(candidate_file)
+    except (OSError, ValueError):
+        candidate = None
+    repaired = isinstance(candidate, dict) and candidate.get("source") == "chat"
+    if repaired:
+        manifest.update(provider="codex", model=None,
+                        repairedFrom=dict(provider="kie", model=kie_reference.MODEL))
+    core.write(plan, manifest)
+    if repaired:
+        import render_recovery
+        render_recovery.mark_consumed(run, "plan")
+    task["caption"] = film.caption
 
     assets = run / "drawing.json"
-    if assets.is_file():
+    if film.mode == "map":
+        status("เตรียมภาพสถานที่จริง เส้นทาง และขอบเขตแผนที่" if use_photos else "เตรียมภาพแผนที่และตรวจพิกัดสถานที่")
+        map_assets = run / "map-assets.json"
+        if preset == "map" and not map_assets.is_file():
+            import preset_map
+            generated = await asyncio.to_thread(preset_map.prepare, film.map)
+            ref_stage.artwork(film, generated)
+            core.write(map_assets, generated)
+            checkpoint()
+        if not map_assets.is_file():
+            raise ValueError("ไม่พบภาพแผนที่ที่ตรวจพิกัดแล้ว ส่งให้แชทจัดเตรียมภาพและเส้นทางจริงก่อนทำต่อ")
+        drawings = core.read(map_assets)
+        if preset == "map" and isinstance(drawings, dict) and "locations" in drawings:
+            if drawings["locations"] != film.map.model_dump()["pins"]:
+                raise ValueError("หมุดแผนที่เปลี่ยนแล้ว ให้ตรวจเส้นทางและภาพใหม่ก่อนทำต่อ")
+        if preset == "map" and isinstance(drawings, dict) and "road" in drawings:
+            film.map = MapData.model_validate(dict(film.map.model_dump(), route=drawings["road"],
+                                                    attribution=drawings["attribution"]))
+            film.map.validate_geo()
+            motion_presets.validate(film, preset)
+            manifest["director"] = film.model_dump()
+            core.write(plan, manifest)
+        if linked:
+            import preset_map
+            ref_stage.artwork(film, drawings)
+            if drawings.get("referenceEdit") is not True:
+                status("ตรวจภาพจริงแต่ละหมุดและจัดจังหวะภาพตาม Ref")
+                await asyncio.to_thread(preset_map.arrange, film, drawings, seconds)
+                ref_stage.artwork(film, drawings)
+                core.write(map_assets, drawings)
+                checkpoint()
+            preset_map.check_coverage(film, drawings, seconds)
+        checked = ref_stage.artwork(film, drawings)
+        if use_photos and film.map.pins.keys() - checked.get("photos", {}).keys():
+            raise ValueError("แผนที่ยังขาดภาพจริงของหมุดใน map-assets.json ให้จัดภาพพร้อมแหล่งที่มาแล้วทำต่อ")
+    elif assets.is_file():
         drawings = core.read(assets)
+        ref_stage.artwork(film, drawings)
     elif film.sets or film.props:
         status("KIE GPT 6.3 Astra · วาดฉากและพร็อพตามเรื่อง")
-        data = await kie_reference.ask_json(
+        data = await _stage_reply(run, "drawing",
             'วาด SVG ตามโทนเส้นและสีจากภาพอ้างอิง ตอบ {"art":{"id":"SVG fragment"}} ให้ครบทุก id '
             'sets เต็มพื้นที่ 720x1280 มีพื้นและฉากหลัง ไม่มีคน props ชิ้นเดียวพื้นใส 400x400 '
             'ใช้ path rect circle ellipse polygon line g และสี fill stroke เท่านั้น ห้าม svg ครอบ '
             'ห้ามข้อความ ภาพภายนอก สคริปต์ ตัวย่อ หรือ CSS',
-            json.dumps(dict(sets=film.sets, props=film.props), ensure_ascii=False), sheets, api_key=key)
-        drawings = data.get("art")
+            json.dumps(dict(sets=film.sets, props=film.props), ensure_ascii=False), sheets, key)
+        drawings = data.get("art") if isinstance(data, dict) else None
         ref_stage.artwork(film, drawings)
         core.write(assets, drawings)
     else:
         drawings = {}
 
     verdict = review / "style.json"
-    if not verdict.is_file():
-        status("ตรวจตัวละคร ลายเส้น และซับเทียบกับ Ref ก่อนพากย์")
+    map_review = (_fingerprint(dict(plan=film.model_dump(),
+        imageDigest=_fingerprint(drawings) if drawings.get("photos") else hashlib.sha256(drawings["image"].encode("ascii")).hexdigest()))
+        if film.mode == "map" else None)
+    cached_verdict = None
+    if verdict.is_file():
+        try:
+            cached_verdict = core.read(verdict)
+        except (ValueError, OSError):
+            pass
+    preset_review = None
+    review_checks = dict(motion_presets.CHECKS[preset]) if preset else {}
+    if linked:
+        review_checks["original"] = "เปิดและปิดด้วยหมุดเดียวกัน ภาพจริงในกรอบ เปลี่ยนมุมตามเรื่องโดยยังเห็นแผนที่"
+    if preset:
+        preset_review = _fingerprint(dict(
+            board=hashlib.sha256(sheets[0].read_bytes()).hexdigest(), checks=review_checks,
+            content=map_review or _fingerprint([film.model_dump(), drawings])))
+    reusable = (motion_presets.approved(cached_verdict, preset)
+                and (not map_review or cached_verdict.get("mapFingerprint") == map_review)
+                and (not preset or cached_verdict.get("presetFingerprint") == preset_review))
+    if not reusable:
+        status("ตรวจภาพแผนที่ หมุด และซับเทียบกับ Ref ก่อนพากย์" if film.mode == "map"
+               else "ตรวจตัวละคร ลายเส้น และซับเทียบกับ Ref ก่อนพากย์")
         proof = review / "proof.jpg"
         await asyncio.to_thread(ref_stage.proof, film, drawings, proof)
         checkpoint()
-        result = await kie_reference.ask_json(
+        review_instructions = (
+            'เทียบภาพสุดท้าย 9 ช่องกับ Ref ก่อนหน้า เป็นสารคดีแผนที่ ไม่ต้องมีคนหรือการ์ตูน '
+            'ตรวจภาพดาวเทียมเป็นหลัก หมุดสถานที่ เส้นทางตามเรื่อง ตัวหนังสือและซับอ่านชัด '
+            'ปฏิเสธภาพว่าง แผนที่ที่อ่านไม่ได้ หรือภาพหลุดเป็นการ์ตูนคู่สนทนา '
+            if film.mode == "map" else
             'เทียบภาพสุดท้าย 9 ช่องกับ Ref ก่อนหน้า ตรวจสัดส่วนตัวการ์ตูน สีหน้า เส้น ฉาก และซับ '
             'เปลี่ยนตัวละคร เสื้อผ้าและสถานที่ได้ตามเรื่อง ปฏิเสธเมื่อสไตล์ผิดชัดเจน '
-            'อวัยวะผิดรูป ภาพว่าง หรือข้อความอ่านไม่ออก ตอบ {"ok":true,"reason":"เหตุผลภาษาไทย"}',
-            task["title"], [*sheets, proof], api_key=key)
+            'อวัยวะผิดรูป ภาพว่าง หรือข้อความอ่านไม่ออก ')
+        style_stage = "style-map-" + map_review[:16] if map_review else "style"
+        if film.mode == "map" and drawings.get("photos"):
+            review_instructions += ("เทียบภาพถ่ายเปิดเรื่อง ภาพสถานที่ในกรอบ เส้นทางบนแผนที่ "
+                                    "หัวเรื่องส้มขาวและซับสองภาษา ตรวจว่าป้ายไม่บังภาพและไม่มีกรอบว่าง ")
+        answer = dict(ok=True, reason="เหตุผลภาษาไทย")
+        if preset:
+            style_stage = f"style-{preset}-{preset_review[:16]}"
+            checks = review_checks
+            if linked:
+                review_instructions = review_instructions.replace("9 ช่อง", "ทุกช่องเรียงตามเวลา")
+                review_instructions += "เทียบกับภาพต้นฉบับและวิธีวางภาพ " + linked["visual"]
+            review_instructions += ("ตรวจแต่ละข้อ ใส่ false เมื่อไม่เห็นหลักฐานหรือไม่ผ่าน และให้ ok=false เมื่อมีข้อไม่ผ่าน "
+                                    + json.dumps(checks, ensure_ascii=False))
+            answer["checks"] = dict.fromkeys(checks, True)
+        output_format = json.dumps(answer, ensure_ascii=False, separators=(",", ":"))
+        result = await _stage_reply(run, style_stage, review_instructions + 'ตอบ ' + output_format,
+            task["title"], [*sheets, proof], key)
+        if preset and isinstance(result, dict):
+            result = dict(result, presetFingerprint=preset_review)
+            if linked and (not isinstance(result.get("checks"), dict) or result["checks"].get("original") is not True):
+                result.update(ok=False, reason=review_checks["original"] + " " + str(result.get("reason", "")))
+        if map_review and isinstance(result, dict):
+            result = dict(result, mapFingerprint=map_review)
         core.write(verdict, result)
     result = core.read(verdict)
-    if result.get("ok") is not True:
-        raise ValueError("ตรวจภาพก่อนพากย์ไม่ผ่าน · " + str(result.get("reason", ""))[:240] + " กรุณาปรับคำกำกับภาพ")
+    if not motion_presets.approved(result, preset):
+        reason = result.get("reason", "") if isinstance(result, dict) else "คำตอบผิดรูปแบบ"
+        if preset and isinstance(result, dict):
+            checks = result.get("checks")
+            reason = " ".join(v for k,v in motion_presets.CHECKS[preset].items()
+                              if not isinstance(checks, dict) or checks.get(k) is not True) + " " + str(reason)
+        raise ValueError("ตรวจภาพก่อนพากย์ไม่ผ่าน · " + str(reason)[:240] + " กรุณาปรับคำกำกับภาพ")
 
     status("กำลังสร้างเสียงพากย์ 6 ช่วงต่อเนื่องผ่าน KIE")
     client = VoiceClient(key, task.get("_source", task))
@@ -213,7 +586,8 @@ async def make_clip(key, config, task, folder, checkpoint, balance):
     stopped = lambda: client.source.get("stopRequested")
     try:
         await voice_jobs.make_voice(client, lines, run, voice_id(config["voice"]), seconds,
-                                    lambda: balance(key), stopped)
+                                    lambda: balance(key), stopped,
+                                    progress=status)
     finally:
         checkpoint()
     status(f"จัดซับตามเสียง เรนเดอร์และตรวจไฟล์ {seconds} วินาที")

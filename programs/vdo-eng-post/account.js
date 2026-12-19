@@ -25,9 +25,10 @@
     ACCOUNT=a
     $('#regLink').href=a.registerUrl
     $('#acctPill').hidden=!a.loggedIn
-    $('#acctPill').textContent='👤 '+(a.email||'')+' · '+(a.allowed?'ตัวเต็ม':'ยังไม่มีสิทธิ์')
+    const accountLabel=document.documentElement.hasAttribute('data-guide-workspace')?'บัญชีของฉัน':(a.email||'')
+    $('#acctPill').textContent='👤 '+accountLabel+' · '+(a.allowed?'ตัวเต็ม':'ยังไม่มีสิทธิ์')
     $('#recheckPill').hidden=!a.loggedIn
-    $('#licenseEmail').textContent=a.email||''
+    $('#licenseEmail').textContent=accountLabel
     $('#buyLink').href=a.buyUrl
     if(!a.loggedIn){
       lock(true);closeModal('licenseModal');openModal('loginModal')
@@ -60,15 +61,17 @@
     $('#loginBtn').disabled=false
   }
   async function googleLogin(){
-    $('#loginErr').textContent=''
-    let url
-    try{({url}=await api('/google'))}catch(err){$('#loginErr').textContent=err.message;return}
-    const parsed=new URL(url)
-    if(parsed.origin!=='https://accounts.google.com'){$('#loginErr').textContent='ลิงก์ Google ไม่ถูกต้อง';return}
-    window.open(url,'_blank','noopener')
-    $('#loginErr').textContent='เลือกบัญชี Google ในแท็บใหม่ แล้วกลับมาที่หน้านี้'
+    const button=$('#googleBtn')
+    if(button.disabled)return
+    button.disabled=true
+    $('#loginErr').textContent='กำลังเปิด Google Chrome…'
+    let result
+    try{result=await api('/google',{})}
+    catch(err){$('#loginErr').textContent=err.message;return}
+    finally{button.disabled=false}
+    $('#loginErr').textContent='เลือกบัญชี Google ใน Chrome แล้วกลับมาที่นี่ โปรแกรมจะเข้าใช้งานให้อัตโนมัติ'
     clearTimeout(googleWait)
-    const until=Date.now()+5*60*1000
+    const until=Date.now()+result.expiresIn*1000
     const wait=async()=>{
       try{
         const a=await api('')
@@ -78,6 +81,7 @@
         }
       }catch{}
       if(Date.now()<until)googleWait=setTimeout(wait,1500)
+      else $('#loginErr').textContent='หมดเวลาล็อกอิน กดเข้าสู่ระบบด้วย Google อีกครั้ง'
     }
     googleWait=setTimeout(wait,1500)
   }

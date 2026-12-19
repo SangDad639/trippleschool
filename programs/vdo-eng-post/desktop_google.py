@@ -5,6 +5,7 @@ import json
 import os
 import re
 import secrets
+import subprocess
 import urllib.parse
 from pathlib import Path
 
@@ -15,6 +16,44 @@ class CloudError(ValueError):
 
 GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
+
+
+def chrome_command(url):
+    """Open Chrome's normal Windows profile, independent of publishing profiles."""
+    if not url.startswith(GOOGLE_AUTH_URL + "?"):
+        raise ValueError("ลิงก์ Google ไม่ถูกต้อง")
+    for var in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA"):
+        folder = os.getenv(var)
+        if not folder or not Path(folder).is_absolute():
+            continue
+        exe = Path(folder) / "Google/Chrome/Application/chrome.exe"
+        if exe.is_file():
+            break
+    else:
+        raise ValueError("ไม่พบ Google Chrome กรุณาติดตั้ง Chrome แล้วลองอีกครั้ง")
+    args = [str(exe)]
+    local = os.getenv("LOCALAPPDATA")
+    if local and Path(local).is_absolute():
+        data = Path(local) / "Google/Chrome/User Data"
+        try:
+            state = json.loads((data / "Local State").read_text(encoding="utf-8-sig"))
+            profile = state.get("profile", {}).get("last_used")
+            if (isinstance(profile, str) and re.fullmatch(r"Default|Profile [0-9]+", profile)
+                    and (data / profile).is_dir()):
+                args.append("--profile-directory=" + profile)
+        except (OSError, ValueError, AttributeError):
+            # Chrome can choose its own last-used profile on first run or while saving state.
+            pass
+    return [*args, "--new-tab", url]
+
+
+def open_chrome(url):
+    try:
+        subprocess.Popen(chrome_command(url), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, shell=False)
+    except OSError:
+        raise ValueError("เปิด Google Chrome ไม่สำเร็จ กรุณาเปิด Chrome แล้วลองอีกครั้ง") from None
+
 GOOGLE_CONFIG = Path(__file__).with_name("auth-config.local.json")
 _CLIENT_ID_RE = re.compile(r"[A-Za-z0-9_-]{1,256}\.apps\.googleusercontent\.com")
 _CLIENT_SECRET_RE = re.compile(r"[A-Za-z0-9._~-]{1,512}")
@@ -49,3 +88,4 @@ def google_start(redirect_uri):
                                     "scope": "openid email", "state": state, "code_challenge": challenge,
                                     "code_challenge_method": "S256", "prompt": "select_account"})
     return f"{GOOGLE_AUTH_URL}?{query}", state, verifier
+

@@ -21,7 +21,7 @@ import core
 import engine as db
 import video_library
 
-VERSION = "0.3.4"
+VERSION = (Path(__file__).resolve().parent / "VERSION").read_text(encoding="utf-8-sig").strip()
 DEST = (db.ROOT / 'exports' if os.getenv('VDO_ENG_DATA_DIR') else
         Path.home() / 'Desktop' / 'ผลลัพธ์ Auto Motion Post')
 status = {'exported': 0, 'error': '', 'backup': ''}
@@ -350,3 +350,4 @@ def install(app,verify_page,verified_kie):
         except Exception as exc:
             logging.warning('Operation %s failed: %s',action,type(exc).__name__)
             return JSONResponse({'error':redact(db.error(exc))},400)
+

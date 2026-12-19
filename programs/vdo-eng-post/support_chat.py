@@ -289,9 +289,9 @@ async def remote(method, path, data=None, token=""):
     except httpx.HTTPError:
         raise ValueError("ติดต่อ Triple School ไม่ได้ ลองใหม่อีกครั้ง") from None
     if res.status_code in (401,403):
-        raise ValueError("เข้าสู่ระบบ Triple School ใหม่เพื่อตรวจสิทธิ์")
+        raise ValueError("เข้าสู่ระบบ Triple School ใหม่เพื่อตรวจสิทธิ์") 
     if not res.is_success:
-        raise ValueError("Triple School ยังไม่รับรายงาน กรุณาลองใหม่")
+        raise ValueError("Triple School ยังไม่รับรายงาน กรุณาลองใหม่") 
     try:
         return res.json()
     except ValueError:
@@ -349,3 +349,4 @@ async def status():
     rows = await remote("GET", "/mvstudio/feedback/mine", token=providers.secret(saved["token"], True))
     sent = {str(m.get("sent")) for m in read() if m.get("owner")==saved["email"]}
     return [r for r in rows if str(r.get("id")) in sent]
+

@@ -397,7 +397,8 @@ async def make_clip(key, config, task, folder, checkpoint, balance):
     lines = voice.lines(plan)
     try:
         await voice_jobs.make_voice(client, lines, run, voice_id(config["voice"]), task["seconds"],
-                                    lambda: balance(key), lambda: client.source.get("stopRequested"))
+                                    lambda: balance(key), lambda: client.source.get("stopRequested"),
+                                    progress=status)
     finally:
         checkpoint()
     status("กำลังเรนเดอร์ Motion Toon ในเครื่อง")

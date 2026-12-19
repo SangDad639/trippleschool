@@ -1,4 +1,5 @@
 import math
+import sys
 import asyncio
 import re
 import time
@@ -9,7 +10,7 @@ from datetime import datetime
 from playwright.sync_api import TimeoutError as BrowserTimeout
 import uvicorn
 from fastapi import FastAPI, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, HTMLResponse
 from pydantic import BaseModel, Field, ValidationError
 
 import studio_steps
@@ -20,12 +21,35 @@ import accounts
 import concept_library as concepts
 import facebook_accounts as fb
 import operations as ops
+import social_accounts
+import native_publishing
 import support_chat
 import desktop_auth
 
 connecting = set()
 
 URL = "http://127.0.0.1:8863"
+
+
+def guide_saved_key(source):
+    """Use a single unambiguous verified key, never a deleted channel's key."""
+    from core import read
+    encrypted = None
+    for path in source.glob("*/state.json"):
+        row = read(path)
+        if row.get("deletedAt") or not row.get("kieVerified") or not row.get("kie"):
+            continue
+        if encrypted and api.secret(encrypted, True) != api.secret(row["kie"], True):
+            return None
+        encrypted = row["kie"]
+    return encrypted
+
+
+def guide_key():
+    user = desktop_auth.session.get("user") or {}
+    if (db.GUIDE_SOURCE and desktop_auth.allowed() and user.get("id") is not None
+            and user["id"] == getattr(app.state, "guide_owner", None)):
+        return getattr(app.state, "guide_kie", None)
 
 
 @asynccontextmanager
@@ -35,7 +59,14 @@ async def lifespan(app):
     except Exception:
         ops.logging.exception("Startup backup failed")
     db.load()
+    owner_email = desktop_auth.saved().get("email") if db.GUIDE_SOURCE else None
     await desktop_auth.check(force=True)
+    if db.GUIDE_SOURCE and desktop_auth.allowed() and owner_email and desktop_auth.session["user"]["email"] == owner_email:
+        app.state.guide_owner = desktop_auth.session["user"]["id"]
+        try:
+            app.state.guide_kie = guide_saved_key(db.GUIDE_SOURCE)
+        except (OSError, ValueError, TypeError):
+            app.state.guide_kie = None
     account_worker = asyncio.create_task(desktop_auth.background())
     for channel in db.channels.values():
         if not channel.get("draftStep") and not channel.get("rolling"):
@@ -93,6 +124,9 @@ class Config(BaseModel):
     facebook_person: str = Field(default="", max_length=140)
     facebook_page: str = Field(default="", max_length=32)
     platforms: list[str] = Field(min_length=1, max_length=4)
+    social_accounts: dict[str, str] = Field(default_factory=dict, max_length=2)
+    social_targets: dict[str, str] = Field(default_factory=dict, max_length=2)
+    platform_metadata: dict[str, dict] = Field(default_factory=dict, max_length=2)
     theme: str = Field(min_length=1)
     narration: str = Field(default="", max_length=12000)
     narrationName: str = Field(default="", max_length=100)
@@ -128,34 +162,68 @@ def config(body):
                 or any(len(cfg[k]) != len(set(cfg[k])) for k in ("times", "days", "platforms"))
                 or any(not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", x) for x in cfg["times"])):
             raise ValueError()
-        if cfg["method"] == "chrome" and (cfg["platforms"] != ["facebook"]
-                or not cfg["facebook_person"].strip() or not cfg["facebook_page"].isdigit()):
-            raise ValueError("เชื่อม Facebook และเลือกเพจก่อนสร้าง Task")
+        if cfg["method"] == "chrome":
+            if not set(cfg["platforms"]) <= {"facebook", "tiktok", "youtube"}:
+                raise ValueError("เลือก Facebook, TikTok หรือ YouTube")
+            if "facebook" in cfg["platforms"] and (not cfg["facebook_person"].strip() or not cfg["facebook_page"].isdigit()):
+                raise ValueError("เชื่อม Facebook และเลือกเพจก่อนสร้าง Task")
+            for field in ("social_accounts", "social_targets", "platform_metadata"):
+                if not set(cfg[field]) <= native_publishing.SOCIAL:
+                    raise ValueError("ข้อมูลบัญชีแพลตฟอร์มไม่ถูกต้อง")
+            for platform in native_publishing.SOCIAL.intersection(cfg["platforms"]):
+                if (not re.fullmatch(r"[a-f0-9]{32}", cfg["social_accounts"].get(platform, ""))
+                        or not 1 <= len(cfg["social_targets"].get(platform, "")) <= 128):
+                    raise ValueError("เชื่อมบัญชีและเลือกช่อง TikTok/YouTube ให้ครบ")
+            if len(db.json.dumps(cfg["platform_metadata"], ensure_ascii=False)) > 16000:
+                raise ValueError("ข้อมูลแคปชันยาวเกินไป")
         return cfg
     except ValidationError:
         raise ValueError("ตรวจชื่อช่อง โปรไฟล์ ธีม ความยาว วัน และเวลาโพสต์ที่ไม่ซ้ำกัน")
+
+def shared_page_ids(snapshot):
+    return sorted({str(page["id"]) for page in snapshot.get("pages", [])})
+
 
 def remember_shared_pages(result):
     from core import write
     if not result.get("pages"):
         raise ValueError("ยังโหลดรายชื่อเพจไม่ได้ เก็บรายการเดิมไว้แล้ว")
-    write(db.ROOT / "facebook-pages-cache.json", {
-        "profile":str(api.shared_facebook.profile().resolve()), "paginated":True,
-        "account":{"id":"existing",**{k:result[k] for k in ("person","pages","owner")}}})
+    snapshot = api.shared_facebook.snapshot()
+    if not snapshot:
+        raise ValueError("การเชื่อมต่อ Facebook เปลี่ยน กรุณาตรวจบัญชีอีกครั้ง")
+    # If the load-more control never appeared, the first batch can look
+    # complete. Do not replace a verified multi-batch list with that prefix.
+    previous = facebook_inventory().get("existing", {})
+    if previous.get("cached") and previous.get("owner") == result["owner"]:
+        old_ids = [p["id"] for p in previous["pages"]]
+        new_ids = [p["id"] for p in result["pages"]]
+        if (len(new_ids) <= len(snapshot.get("pages", [])) < len(old_ids)
+                and new_ids == old_ids[:len(new_ids)]):
+            raise ValueError("Facebook ส่งมาเฉพาะเพจชุดแรก เก็บรายการเดิมไว้ กรุณาโหลดเพจใหม่")
+    write((db.GUIDE_SOURCE or db.ROOT) / "facebook-pages-cache.json", {
+        "profile": str(api.shared_facebook.profile().resolve()),
+        "paginated": True, "syncedAt": time.time(), "sourceIds": shared_page_ids(snapshot),
+        "account": {"id": "existing", **{k: result[k] for k in ("person", "pages", "owner")}}})
 
 
 def facebook_inventory():
     rows = fb.inventory(db.ROOT, db.trash | db.channels, api.shared_facebook.snapshot())
-    cache = db.ROOT / "facebook-pages-cache.json"
-    if "existing" in rows and cache.is_file():
-        try:
-            saved = db.json.loads(cache.read_text(encoding="utf8"))
-            if saved.get("profile") == str(api.shared_facebook.profile().resolve()):
-                cached = saved["account"]
-                if saved.get("paginated") and cached.get("pages"):
-                    rows["existing"] = {**rows["existing"], **cached, "cached":False}
-        except (OSError, ValueError, KeyError, TypeError):
-            pass
+    if "existing" not in rows:
+        return rows
+    # Shopee's snapshot may only contain the first batch. It is a fallback,
+    # never evidence that we finished reading the managed pages.
+    row = rows["existing"]
+    row["needsRefresh"] = True
+    try:
+        from core import read
+        saved = read((db.GUIDE_SOURCE or db.ROOT) / "facebook-pages-cache.json")
+        if (saved.get("paginated") and saved.get("profile") == str(api.shared_facebook.profile().resolve())
+                and saved.get("sourceIds") == shared_page_ids(row) and saved["account"].get("pages")):
+            age = time.time() - float(saved["syncedAt"])
+            rows["existing"] = {**row, **saved["account"], "cached": True,
+                                "needsRefresh": not 0 <= age < 3600}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        pass
     return rows
 
 
@@ -164,11 +232,17 @@ def facebook_account_list():
     return list(facebook_inventory().values())
 
 
+@app.get("/social-accounts")
+def social_account_list():
+    return social_accounts.inventory(db.ROOT)
+
+
 def account_settings(account, channel):
     row = facebook_inventory().get(account)
     if account and not row:
         raise ValueError("บัญชี Facebook นี้ใช้งานไม่ได้ กรุณาเลือกอีกครั้ง")
     return fb.folder(db.ROOT, account, channel), {
+        "person": (row or {}).get("person", ""),
         "shared": account == "existing", "owner": (row or {}).get("owner", "")}
 
 
@@ -185,7 +259,8 @@ async def deleted_channels():
 
 @app.get("/concept-library")
 def concept_library():
-    return {"voices": concepts.VOICE_CHOICES, "breakdowns": concepts.previous_breakdowns(),
+    return {"voices": concepts.VOICE_CHOICES, "breakdowns": [] if db.GUIDE_SOURCE else concepts.previous_breakdowns(),
+            "hasGuideKey": bool(guide_key()),
             "references": api.reference_style.history()}
 
 
@@ -228,7 +303,13 @@ async def check_kie(c, body):
         raise ValueError("ไม่พบช่อง")
     if c and c["active"]:
         raise ValueError("พักช่องก่อนตรวจสอบหรือเปลี่ยนคีย์")
-    candidate = key(c or {}, body, "kie")
+    if body.get("useGuideKey") is True and not body.get("kie") and not (c or {}).get("kie"):
+        encrypted = guide_key()
+        if not encrypted:
+            raise ValueError("ไม่พบคีย์ที่บันทึกไว้ กรุณาตรวจสอบบัญชีอีกครั้ง")
+        candidate = api.secret(encrypted, True)
+    else:
+        candidate = key(c or {}, body, "kie")
     previous = c.get("kie") if c else None
     try:
         balance = await api.balance(candidate)
@@ -266,6 +347,22 @@ async def verify_page(cfg, c):
                 api.chat_agent.report("verifyPage", exc)
                 raise ValueError("ตรวจเพจ Facebook ไม่ทันเวลา · ยังไม่เริ่มโพสต์ สร้างคลิปเก็บไว้ก่อนได้") from exc
             await asyncio.sleep(1)
+
+
+async def verify_destinations(cfg, c, *, verify=True):
+    pages = c.get("pages", [])
+    if "facebook" in cfg["platforms"]:
+        if verify:
+            pages = await verify_page(cfg, c)
+        else:
+            cfg["accounts"] = {"facebook": cfg.get("profile") or cfg["name"]}
+    else:
+        cfg["accounts"] = {}
+    if native_publishing.enabled(cfg):
+        updated = await social_accounts.validate_config(db.ROOT, cfg, verify=verify)
+        cfg.update(updated)
+    cfg["profile"] = cfg.get("profile") or cfg["name"]
+    return pages
 
 
 async def discover_page(cfg, c):
@@ -441,7 +538,7 @@ async def pilot_action(c, action, body):
         for _ in range(3):
             remaining = 10 - len(items)
             recent = history + items
-            items.extend(await api.topics(idea_key, dict(cfg, history=recent, referenceStudio=studio,
+            items.extend(await api.topics(idea_key, dict(db.story_config(c, cfg), history=recent, referenceStudio=studio,
                                                      directionOffset=offset + len(items)),
                                           [t["title"] for t in recent], remaining))
             if len(items) == 10:
@@ -483,7 +580,7 @@ async def pilot_action(c, action, body):
                 return db.public(c)
         if not same or pilot["state"] != "queued":
             video_library.archive_pilot(c)
-            pilot = db.new_episode(cfg, item, index=c.get("trialCursor", 0))
+            pilot = db.new_episode(cfg, item, draw=c.setdefault("trialDurationDraw", {}))
             c["trialCursor"] = c.get("trialCursor", 0) + 1
             pilot.update(deck=lab["id"], index=index, pilotNotes=notes,
                          ideaVersion=lab["items"][index].get("editVersion", 0))
@@ -597,6 +694,14 @@ async def handle(action: str, request: Request):
                 return await api.analyze(kie, form.get("url", ""), form.get("video"), field,
                                          form.get("reference", ""), refresh=form.get("refresh") == "1")
         body = await request.json()
+        if action in ("socialConnect", "socialVerify"):
+            platform = body.get("platform")
+            account = body.get("account") or ""
+            if platform not in native_publishing.SOCIAL or (account and not re.fullmatch(r"[a-f0-9]{32}", str(account))):
+                raise ValueError("เลือกบัญชี TikTok หรือ YouTube ให้ถูกต้อง")
+            if action == "socialConnect":
+                return await social_accounts.connect(db.ROOT, platform, account)
+            return await social_accounts.verify(db.ROOT, platform, account)
         if action == "directions":
             if body.get("references") and not body.get("idea"):
                 return await api.suggest_directions(body, api_key=verified_kie(db.channels.get(body.get("id")), body))
@@ -611,7 +716,8 @@ async def handle(action: str, request: Request):
             async with fb.lock(account, "inventory"):
                 folder = fb.folder(db.ROOT, account, "facebook-inventory")
                 result = await asyncio.to_thread(accounts.connect, folder, "facebookPages",
-                    {"shared":account=="existing","owner":"" if account=="existing" else row.get("owner","")}, folder)
+                    {"shared":account=="existing","owner":"" if account=="existing" else row.get("owner",""),
+                     "inventory_refresh":True,"person":row.get("person")}, folder)
                 if account != "existing":
                     fb.remember(folder,result)
                 else:
@@ -675,7 +781,7 @@ async def handle(action: str, request: Request):
                         verified = dict(c["config"])
                         connecting.add(c["id"])
                         try:
-                            await verify_page(verified, c)
+                            await verify_destinations(verified, c)
                         finally:
                             connecting.discard(c["id"])
                         if (c["active"] or c["revision"] != body["revision"] or any(k[0] == c["id"] for k in db.workers)
@@ -697,6 +803,7 @@ async def handle(action: str, request: Request):
                     task.pop("adaptedScript", None)
                 if at != task["at"]:
                     task["fixedTime"] = True
+                task.pop("deliveryClaimedAt", None)
                 task.update(postText=text.strip(),settings={k:cfg[k] for k in allowed},seconds=seconds,at=at)
                 if resizing:
                     db.request_story(task, "resize")
@@ -736,7 +843,7 @@ async def handle(action: str, request: Request):
                 try:
                     if c["config"].get("method") == "chrome":
                         verified = dict(c["config"])
-                        await verify_page(verified, c)
+                        await verify_destinations(verified, c)
                         if not db.same_destination(verified, c["config"]):
                             raise ValueError(db.DESTINATION_WARNING)
                         if verified.get("facebook_owner"):
@@ -784,8 +891,9 @@ async def handle(action: str, request: Request):
         if action == "facebookLogin":
             account = "local:" + db.uid()
             folder = fb.folder(db.ROOT, account, "")
-            result = await asyncio.to_thread(accounts.connect, folder, action, {})
-            fb.remember(folder, result)
+            async with fb.lock(account, "inventory"):
+                result = await asyncio.to_thread(accounts.connect, folder, action, {})
+                fb.remember(folder, result)
             return {**result, "id": account}
         if action in ("facebookPages", "pagePreview", "brand", "makePage"):
             if c["active"] or any(k[0] == c["id"] for k in db.workers):
@@ -812,7 +920,7 @@ async def handle(action: str, request: Request):
                         action, {**body, **settings}, folder)
                     if account.startswith("local:"):
                         fb.remember(folder, result)
-                    elif account=="existing" and action=="facebookPages":
+                    elif account == "existing" and action == "facebookPages":
                         remember_shared_pages(result)
                 return result
             finally:
@@ -844,6 +952,53 @@ async def handle(action: str, request: Request):
                 lab["config"].update({k: draft[k] for k in ("voice", "low", "high") if k in draft})
             db.save(c)
             db.channels[c["id"]] = c
+            return db.public(c)
+        if action in ("retry", "checkPost", "resolvePost") and c and native_publishing.enabled(c["config"]):
+            task = next((t for t in c["tasks"] if t["id"] == body.get("task")), None)
+            platform = body.get("platform")
+            if task is None or not task.get("nativePublishing") or platform not in task["platforms"]:
+                raise ValueError("เลือกปลายทางของ Task ที่ส่งแล้ว")
+            if (c["active"] and action != "checkPost") or any(k[0] == c["id"] for k in db.workers):
+                raise ValueError("พักช่องและรอให้งานที่กำลังส่งเสร็จก่อนตรวจหรือส่งใหม่")
+            if not db.same_destination(c["config"], task.get("config")):
+                raise ValueError(db.DESTINATION_WARNING)
+            if action == "checkPost":
+                await native_publishing.check(db.ROOT / c["id"], c["config"], task, lambda: db.save(c), platform=platform)
+            elif action == "resolvePost":
+                if body.get("confirm") is not True or body.get("outcome") not in ("not_found", "found"):
+                    raise ValueError("ยืนยันหลังตรวจหน้า Posts/Studio รวมงานที่กำลังประมวลผลและฉบับร่างก่อน")
+                if body["outcome"] == "found":
+                    native_publishing.resolve_found(db.ROOT / c["id"], c["config"], task,
+                        platform, body.get("url", ""), lambda: db.save(c))
+                else:
+                    native_publishing.resolve_not_found(db.ROOT / c["id"], c["config"], task,
+                        platform, lambda: db.save(c))
+            else:
+                if not native_publishing.retryable(task.get("results", {}).get(platform, {})):
+                    raise ValueError("ส่งใหม่ได้เฉพาะปลายทางที่ยืนยันว่าล้มเหลวแล้ว")
+                revision = c["revision"]
+                connecting.add(c["id"])
+                try:
+                    if platform in native_publishing.SOCIAL:
+                        if native_publishing.account_key(c["config"], platform) in db.blocked_social_accounts(exclude=task):
+                            raise ValueError("บัญชีนี้มีงานที่ยังไม่ทราบผล ตรวจงานเดิมก่อนส่งเพิ่ม")
+                        await social_accounts.verify(db.ROOT, platform, c["config"]["social_accounts"][platform])
+                    if (c["active"] or c["revision"] != revision or any(k[0] == c["id"] for k in db.workers)
+                            or not db.same_destination(c["config"], task.get("config"))
+                            or not native_publishing.retryable(task.get("results", {}).get(platform, {}))):
+                        raise ValueError("คิวเปลี่ยนแล้ว กรุณาเปิดผลการส่งอีกครั้ง")
+                finally:
+                    connecting.discard(c["id"])
+                task["state"] = "sending"
+                job = asyncio.create_task(db.perform(c, "publish", task, manual=True, platform=platform, retry=True))
+                db.workers[(c["id"], task["id"])] = job
+                def release(completed):
+                    key = (c["id"], task["id"])
+                    if db.workers.get(key) is completed:
+                        db.workers.pop(key)
+                job.add_done_callback(release)
+            c["revision"] += 1
+            db.save(c)
             return db.public(c)
         if action == "retry":
             task = next((t for t in c["tasks"] if t["id"] == body.get("task")), None)
@@ -944,7 +1099,8 @@ async def handle(action: str, request: Request):
         elif action == "stop":
             c.update(active=False)
             for task in c["tasks"]:
-                if task["state"] == "making":
+                task.pop("deliveryClaimedAt", None)
+                if task["state"] == "making" or task.get("repairContinuation"):
                     await db.pause_clip(c,task)
         elif action == "plan":
             cfg = config(body["config"])
@@ -961,12 +1117,7 @@ async def handle(action: str, request: Request):
             pilot = approved_pilot(c, body, cfg)
             social = ""
             if cfg["method"] == "chrome":
-                if quick:
-                    cfg.update(profile=cfg["profile"] or cfg["name"])
-                    cfg["accounts"] = {"facebook": cfg["profile"]}
-                    pages = c.get("pages", [])
-                else:
-                    pages = await verify_page(cfg, c)
+                pages = await verify_destinations(cfg, c, verify=not quick)
             else:
                 social = key(c, body, "social")
                 cfg["accounts"] = await api.accounts(social, cfg["profile"], cfg["platforms"])
@@ -998,7 +1149,7 @@ async def handle(action: str, request: Request):
             elif quick:
                 topics = preview_topics(dict(cfg, directionOffset=offset), previous, count)
             while not quick and len(topics) < count:
-                batch = await api.topics(kie, dict(cfg, directionOffset=offset + len(topics), history=c["tasks"] + topics), previous + [t["title"] for t in topics],
+                batch = await api.topics(kie, dict(db.story_config(c, cfg), directionOffset=offset + len(topics), history=c["tasks"] + topics), previous + [t["title"] for t in topics],
                                          min(12, count - len(topics)))
                 topics.extend(batch[:count - len(topics)])
             if c["active"] or revision != c["revision"]:
@@ -1006,7 +1157,7 @@ async def handle(action: str, request: Request):
             for t in c["tasks"]:
                 if "config" not in t:
                     t["config"] = db.copy.deepcopy(c["config"])
-            if cfg["method"] == "chrome" and not quick:
+            if cfg["method"] == "chrome" and "facebook" in cfg["platforms"] and not quick:
                 previous_account = facebook_inventory().get("channel:" + c["id"])
                 if previous_account and cfg["facebook_account"]:
                     previous_folder = db.ROOT / c["id"]
@@ -1050,7 +1201,7 @@ async def handle(action: str, request: Request):
                         credit = await asyncio.wait_for(api.balance(key(c, {}, "kie")), 30)
                         if credit <= 0:
                             raise ValueError("เครดิต KIE หมด")
-                    pages = await verify_page(settings, c)
+                    pages = await verify_destinations(settings, c)
                 finally:
                     connecting.discard(c["id"])
                 if c["active"] or c["revision"] != body["revision"]:
@@ -1060,7 +1211,7 @@ async def handle(action: str, request: Request):
                 for task in c["tasks"]:
                     if task["state"] in ("queued", "ready"):
                         task.update(profile=settings["profile"], accounts=settings["accounts"])
-            if "person" in c and c["config"].get("method") == "chrome" and (
+            if "person" in c and c["config"].get("method") == "chrome" and "facebook" in c["config"]["platforms"] and (
                     not c["person"] or c["person"] != c["config"].get("facebook_person")
                     or not any(p["id"] == c["config"].get("facebook_page") for p in c["pages"])):
                 raise ValueError("ตรวจเพจและสร้างแผนใหม่ก่อนเริ่มงาน")
@@ -1105,7 +1256,7 @@ async def handle(action: str, request: Request):
         return JSONResponse({"error": db.error(e)}, 400)
 
 
-ops.install(app, verify_page, verified_kie)
+ops.install(app, verify_destinations, verified_kie)
 
 
 @app.get("/feedback/{name}")
@@ -1184,6 +1335,8 @@ def static(name: str):
     if name in ("", "account.js", "account.css", "account-view.html", "support.js", "operations.js", "operations.css", "app.js", "style.css", "studio.css", "Kanit-Regular.ttf", "Kanit-Medium.ttf", "Kanit-SemiBold.ttf",
                 "hero.svg", "toon-room.jpg", "toon-stage.jpg", "approved-paper.png") or re.fullmatch(r"previews/(?:[0-9]{1,2}\.gif|picks[12]\.png)", name) or re.fullmatch(r"kie_g\d+a?_[a-z]+\.jpg", name):
         path = api.HERE / (name or "index.html")
+        if not name and db.GUIDE_SOURCE:
+            return HTMLResponse(path.read_text(encoding="utf8").replace('<html lang="th">', '<html lang="th" data-guide-workspace>', 1))
         if path.is_file():
             return FileResponse(path)
     return JSONResponse({}, 404)
@@ -1191,7 +1344,10 @@ def static(name: str):
 
 if __name__ == "__main__":
     import socket
-    import sys
+    if "--guide" in sys.argv:
+        db.GUIDE_SOURCE = db.ROOT
+        db.ROOT = db.GUIDE_SOURCE / "guide-workspace"
+        ops.DEST = db.ROOT / "exports"
     app.state.open_browser = "--open" in sys.argv
     # Own the port before loading any queues, including on a second double-click.
     with socket.socket() as listener:

@@ -123,3 +123,4 @@
     try{await api('/logout',{});remote=[];await poll()}catch(e){status(e.message)}
   }
 })()
+

@@ -1,0 +1,66 @@
+"""The throwaway clip the YouTube hybrid mint uploads, carried inside the program.
+
+The mint attaches a clip to a real Studio upload only to make Studio issue a createvideo token; the
+createvideo call is aborted, so nothing is ever published. This clip used to be made with ffmpeg
+when the app started, but the exe ships no ffmpeg (app/bin has adb only, and the download happens
+on first use elsewhere) and that check also wanted ffprobe, in folders the bundled copy is not in.
+So on a customer's machine the file was usually missing, every post logged "ไม่พบคลิปสำหรับ mint
+token" and fell through to the browser wizard. A machine with ffmpeg on PATH never saw it. The
+build must not depend on the build machine, and neither should this.
+
+The bytes are that same clip: 1 s of black, 256x144, H.264, 2,290 bytes. They minted a real token
+on a real channel on 2026-11-04. [[youtube-innertube-pure-api-spike]]
+"""
+from __future__ import annotations
+
+import base64
+from pathlib import Path
+
+_MINT_CLIP_B64 = (
+    "AAAAIGZ0eXBpc29tAAACAGlzb21pc28yYXZjMW1wNDEAAAAIZnJlZQAABGNtZGF0AAACrgYF//+q3EXpvebZSLeW"
+    "LNgg2SPu73gyNjQgLSBjb3JlIDE2NSByMzIyMyAwNDgwY2IwIC0gSC4yNjQvTVBFRy00IEFWQyBjb2RlYyAtIENv"
+    "cHlsZWZ0IDIwMDMtMjAyNSAtIGh0dHA6Ly93d3cudmlkZW9sYW4ub3JnL3gyNjQuaHRtbCAtIG9wdGlvbnM6IGNh"
+    "YmFjPTEgcmVmPTMgZGVibG9jaz0xOjA6MCBhbmFseXNlPTB4MzoweDExMyBtZT1oZXggc3VibWU9NyBwc3k9MSBw"
+    "c3lfcmQ9MS4wMDowLjAwIG1peGVkX3JlZj0xIG1lX3JhbmdlPTE2IGNocm9tYV9tZT0xIHRyZWxsaXM9MSA4eDhk"
+    "Y3Q9MSBjcW09MCBkZWFkem9uZT0yMSwxMSBmYXN0X3Bza2lwPTEgY2hyb21hX3FwX29mZnNldD0tMiB0aHJlYWRz"
+    "PTQgbG9va2FoZWFkX3RocmVhZHM9MSBzbGljZWRfdGhyZWFkcz0wIG5yPTAgZGVjaW1hdGU9MSBpbnRlcmxhY2Vk"
+    "PTAgYmx1cmF5X2NvbXBhdD0wIGNvbnN0cmFpbmVkX2ludHJhPTAgYmZyYW1lcz0zIGJfcHlyYW1pZD0yIGJfYWRh"
+    "cHQ9MSBiX2JpYXM9MCBkaXJlY3Q9MSB3ZWlnaHRiPTEgb3Blbl9nb3A9MCB3ZWlnaHRwPTIga2V5aW50PTI1MCBr"
+    "ZXlpbnRfbWluPTI1IHNjZW5lY3V0PTQwIGludHJhX3JlZnJlc2g9MCByY19sb29rYWhlYWQ9NDAgcmM9Y3JmIG1i"
+    "dHJlZT0xIGNyZj0yMy4wIHFjb21wPTAuNjAgcXBtaW49MCBxcG1heD02OSBxcHN0ZXA9NCBpcF9yYXRpbz0xLjQw"
+    "IGFxPTE6MS4wMACAAAAANGWIhAA7//73Tr8Cm1TCKgOSVwr2yqQmWblSawHypwB8IJdHAJkfHYHUAAADAgQD0eV6"
+    "N5sAAAAMQZokbEO//qmWABgwAAAACUGeQniF/wAccQAAAAkBnmF0Qr8AJuAAAAAJAZ5jakK/ACbhAAAAEkGaaEmo"
+    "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"
+)
+
+
+def ensure_mint_clip(path: Path | str) -> Path:
+    """``path``, holding the clip. Written only when missing or empty; safe to call before every
+    mint, so a clip a disk cleaner removed comes back instead of ending the path for good."""
+    path = Path(path)
+    if path.is_file() and path.stat().st_size > 0:
+        return path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(base64.b64decode(_MINT_CLIP_B64))
+    return path

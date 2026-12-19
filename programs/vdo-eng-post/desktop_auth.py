@@ -28,7 +28,7 @@ GOOGLE_TTL = 600
 
 
 def directory():
-    return engine.ROOT / "desktop-account"
+    return (engine.GUIDE_SOURCE or engine.ROOT) / "desktop-account"
 
 
 def saved():
@@ -187,7 +187,8 @@ async def recheck():
 
 
 @router.get("/google")
-async def google_start():
+@router.post("/google")
+async def google_start(request: Request):
     try:
         redirect = "http://127.0.0.1:8863/oauth/google/callback"
         url, state, verifier = desktop_google.google_start(redirect)
@@ -196,6 +197,13 @@ async def google_start():
             if now-pending["at"] > GOOGLE_TTL:
                 google_pending.pop(key, None)
         google_pending[state] = dict(verifier=verifier,redirect=redirect,at=now)
+        if request.method == "POST":
+            try:
+                await asyncio.to_thread(desktop_google.open_chrome, url)
+            except ValueError:
+                google_pending.pop(state, None)
+                raise
+            return {"opened": True, "expiresIn": GOOGLE_TTL}
         return {"url":url}
     except ValueError as exc:
         return JSONResponse({"error":str(exc)},400)
@@ -269,7 +277,8 @@ def install(app):
         public_asset = request.method=="GET" and (
             path in assets or re.fullmatch(r"/(?:Kanit-[A-Za-z]+[.]ttf|previews/[A-Za-z0-9_.-]+|kie_g[0-9]+[a-z]?_[a-z]+[.]jpg)",path))
         public_account = path in ("/api/account","/api/account/login","/api/account/recheck","/api/account/logout")
-        public_oauth = request.method=="GET" and path in ("/api/account/google","/oauth/google/callback")
+        public_oauth = (request.method in ("GET","POST") and path=="/api/account/google"
+                        or request.method=="GET" and path=="/oauth/google/callback")
         if not public_account and not public_oauth and not public_asset:
             if not allowed():
                 return JSONResponse({"error":"เข้าสู่ระบบและตรวจสิทธิ์ Auto Motion Post ก่อนใช้งาน","code":"ACCOUNT_REQUIRED"},401)
@@ -307,11 +316,11 @@ def install(app):
             raise asyncio.CancelledError()
         return checkpoint(channel,task)
 
-    async def guarded_perform(channel, action, task, manual=False):
+    async def guarded_perform(channel, action, task, manual=False, **kwargs):
         if action!="poll" and not allowed():
             pause()
             return
-        return await perform(channel,action,task,manual=manual)
+        return await perform(channel,action,task,manual=manual,**kwargs)
 
     engine.tick = guarded_tick
     engine.schedule_drafts = guarded_schedule

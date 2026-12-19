@@ -2,7 +2,7 @@
  if (demo) {document.querySelector('#ops-open').hidden=true;return}
  document.body.insertAdjacentHTML('beforeend',`
  <dialog id="ops" class="amp">
- <header><strong>สรุปงาน · 0.3.4</strong><button data-close aria-label="ปิด">×</button></header>
+ <header><strong>สรุปงาน · 0.3.5</strong><button data-close aria-label="ปิด">×</button></header>
  <div class="tools"><button id="folder">เปิดโฟลเดอร์ผลงาน</button><button id="sync">รวมคลิปตอนนี้</button><button id="alerts">แจ้งเตือน</button><button id="reload">รีเฟรช</button></div>
  <p id="health"></p><div id="metrics"></div>
  <div class="tools"><select id="scope" aria-label="ช่อง"></select><select id="period" aria-label="ช่วงเวลา"><option value="all">ทุกช่วงเวลา</option><option value="night">เมื่อคืน 18.00–06.00</option><option value="today">วันนี้</option><option value="week">7 วันล่าสุด</option></select><input type="search" id="query" placeholder="ค้นหาชื่อเรื่อง"></div>
@@ -155,8 +155,7 @@
      if(confirm('ส่งข้อมูลรายงานนี้และภาพแนบให้ Codex วิเคราะห์?'))run(desk,async()=>{await call('assist',{key:b.dataset.ai});await messages()},b)
      return
    }
-   if(b.matches('#help,[data-issue]')){e.preventDefault();e.stopImmediatePropagation();window.openSupportChat();return}
-   if(!b.matches('[data-repeat]'))return
+   if(!b.matches('#help,[data-issue],[data-repeat]'))return
    e.stopImmediatePropagation()
    const d=b.closest('article[data-job]')?.dataset|| (monitor.contains(b)?monitor.dataset:{})
    const id=d.channel||current?.id,task=d.job||d.task
