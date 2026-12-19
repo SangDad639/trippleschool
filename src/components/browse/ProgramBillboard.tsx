@@ -74,7 +74,7 @@ const ProgramBillboard = () => {
 export default ProgramBillboard;
 
 /** การ์ดใบใหญ่ในแถว "มาใหม่ล่าสุด" (mosaic hero cell) — รายละเอียดชุดเดียวกับ billboard ย่อขนาด */
-export const ProgramNewestTile = () => {
+export const ProgramNewestTile = ({ compact = false }: { compact?: boolean }) => {
   const navigate = useNavigate();
   const open = (source: string) => {
     track('mvs_home_newest_click', { source });
@@ -86,38 +86,38 @@ export const ProgramNewestTile = () => {
       tabIndex={0}
       onClick={() => open('tile')}
       onKeyDown={(e) => { if (e.key === 'Enter') open('tile'); }}
-      className="min-h-[300px] lg:h-full w-full dark-stage relative rounded-md overflow-hidden bg-gray-800 cursor-pointer group/card transition-transform duration-300 hover:scale-[1.02] hover:z-10 hover:shadow-2xl hover:shadow-black/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#ff9a1f]"
+      className={`${compact ? 'min-h-full' : 'min-h-[300px] aspect-video'} w-full dark-stage relative rounded-md overflow-hidden bg-gray-800 cursor-pointer group/card transition-transform duration-300 hover:scale-[1.02] hover:z-10 hover:shadow-2xl hover:shadow-black/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#ff9a1f]`}
     >
-      <img src="/programs/mv-studio-hero.jpg" alt="MV Studio" loading="lazy" className="absolute inset-0 h-full w-full object-cover object-right" />
+      <img src="/programs/mv-studio-hero.jpg" alt="MV Studio" loading="lazy" className="absolute inset-0 h-full w-full object-contain" />
       <div className="absolute inset-0 bg-gradient-to-r from-black/95 via-black/70 to-transparent" />
       <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent" />
-      <div className="relative flex h-full min-h-[300px] flex-col justify-end gap-2 p-4 md:p-6">
+      <div className={`relative flex flex-col justify-end ${compact ? 'min-h-full gap-1 p-2.5' : 'h-full min-h-[300px] gap-2 p-4 md:p-6'}`}>
         <div className="flex items-center gap-2">
-          <Badge className="bg-red-600 text-white text-xs">ใหม่</Badge>
-          <Badge className="bg-[#ff9a1f] text-black text-xs">โปรแกรม</Badge>
+          <Badge className={`bg-red-600 text-white ${compact ? 'text-[8px] px-1.5 py-0' : 'text-xs'}`}>ใหม่</Badge>
+          <Badge className={`bg-[#ff9a1f] text-black ${compact ? 'text-[8px] px-1.5 py-0' : 'text-xs'}`}>โปรแกรม</Badge>
         </div>
         <div className="flex items-center gap-2">
-          <img src="/programs/mv-studio-mark.svg" alt="" className="h-8 w-8 md:h-10 md:w-10" />
-          <p className="text-white text-2xl md:text-4xl font-extrabold leading-tight">MV Studio</p>
+          <img src="/programs/mv-studio-mark.svg" alt="" className={compact ? 'size-5' : 'h-8 w-8 md:h-10 md:w-10'} />
+          <p className={`text-white font-extrabold leading-tight ${compact ? 'text-base md:text-xl' : 'text-2xl md:text-4xl'}`}>MV Studio</p>
         </div>
-        <p lang="th" className="text-[#ff9a1f] text-base md:text-xl font-bold leading-snug text-balance">
+        <p lang="th" className={`text-[#ff9a1f] font-bold leading-snug text-balance ${compact ? 'text-[10px]' : 'text-base md:text-xl'}`}>
           โปรแกรมทำ MV ด้วย AI เหมือนมีผู้กำกับระดับโลกเป็นผู้ช่วย
         </p>
-        <p className="text-gray-200 text-xs md:text-sm">กดไม่ถึง 10 คลิก ได้ MV เต็มเพลง · ไม่ต้องตัดต่อเอง · ใช้ได้ทั้ง Windows และ Mac</p>
+        <p className={`text-gray-200 ${compact ? 'text-[8px] leading-snug' : 'text-xs md:text-sm'}`}>กดไม่ถึง 10 คลิก ได้ MV เต็มเพลง · ไม่ต้องตัดต่อเอง · ใช้ได้ทั้ง Windows และ Mac</p>
         <div className="flex flex-wrap gap-2 pt-1">
           <Button
             size="sm"
             onClick={(e) => { e.stopPropagation(); open('download'); }}
-            className="bg-[#ff9a1f] bg-none hover:bg-[#ffad4a] text-black font-bold h-9 px-4"
+            className={`bg-[#ff9a1f] bg-none hover:bg-[#ffad4a] text-black font-bold ${compact ? 'h-6 px-2 text-[9px] gap-0' : 'h-9 px-4'}`}
           >
-            <Download className="h-4 w-4 mr-1.5" />ดาวน์โหลดฟรี
+            <Download className={compact ? 'size-3 mr-1' : 'h-4 w-4 mr-1.5'} />ดาวน์โหลดฟรี
           </Button>
           <Button
             size="sm"
             onClick={(e) => { e.stopPropagation(); open('info'); }}
-            className="bg-gray-600/60 bg-none hover:bg-gray-600/80 text-white font-semibold h-9 px-4 backdrop-blur-sm"
+            className={`bg-gray-600/60 bg-none hover:bg-gray-600/80 text-white font-semibold backdrop-blur-sm ${compact ? 'h-6 px-2 text-[9px] gap-0' : 'h-9 px-4'}`}
           >
-            <Info className="h-4 w-4 mr-1.5" />ดูรายละเอียด
+            <Info className={compact ? 'size-3 mr-1' : 'h-4 w-4 mr-1.5'} />ดูรายละเอียด
           </Button>
         </div>
       </div>

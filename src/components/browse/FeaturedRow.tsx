@@ -12,6 +12,8 @@ interface FeaturedRowProps {
   coverPick?: 'lesson';
   /** การ์ดใบใหญ่ที่ไม่ใช่คอร์ส (เช่น โปรแกรมใหม่) — มี = ใบนี้กิน hero cell แล้วคอร์สเรียงใบเล็กทั้งหมด */
   lead?: ReactNode;
+  /** รายการถัดจากการ์ดใหญ่ เช่น โปรแกรมก่อนหน้า */
+  afterLead?: ReactNode;
 }
 
 /**
@@ -20,7 +22,7 @@ interface FeaturedRowProps {
  * remaining columns — the small cards' aspect ratio defines the row heights and
  * the hero cell stretches to match (NetflixCard fill).
  */
-const FeaturedRow = ({ title, courses, onOpen, action, coverPick, lead }: FeaturedRowProps) => {
+const FeaturedRow = ({ title, courses, onOpen, action, coverPick, lead, afterLead }: FeaturedRowProps) => {
   if (courses.length === 0 && !lead) return null;
   return (
     <section className="mb-7 px-4 md:px-12 xl:px-36">
@@ -34,6 +36,7 @@ const FeaturedRow = ({ title, courses, onOpen, action, coverPick, lead }: Featur
           จะเรียง 2×2 พอดีไม่มีใบโดดแถวสุดท้าย */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 md:gap-3">
         {lead && <div className="col-span-2 lg:row-span-2">{lead}</div>}
+        {afterLead}
         {courses.map((course, i) => {
           const isHero = !lead && i === 0 && courses.length > 1;
           return (

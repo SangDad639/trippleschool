@@ -1,0 +1,9 @@
+{
+  "source": "programs/mv-studio/ui/index.html",
+  "sha256": "c65dc65e383688862a92ec3979a2b664eabee1943d52507efc70cdc12e9fa8cd",
+  "modal": "loginModal",
+  "adaptations": [
+    "scoped CSS selectors",
+    "event listeners instead of inline handlers"
+  ]
+}

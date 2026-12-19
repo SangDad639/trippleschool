@@ -11,10 +11,38 @@
 import { Router, Response } from 'express';
 import type { PoolClient } from 'pg';
 import pool from '../db.js';
-import { authenticate, requireAdmin, AuthRequest } from '../middleware/auth.js';
+import { authenticate, optionalAuth, requireAdmin, AuthRequest } from '../middleware/auth.js';
+import { motionDownload, motionProduct } from '../services/autoMotionPost.js';
+import { getFileSize, getSignedFileUrl } from '../utils/s3.js';
 import { isProgramSlug, parseVideoId, readProgramVideoBody, PROGRAM_VIDEOS_MAX } from '../utils/programVideos.js';
+import motionAuth from './motionAuth.js';
 
 const router = Router();
+router.use('/vdo-eng-post/auth', motionAuth);
+const motionKey = process.env.VDO_ENG_POST_WIN_KEY?.trim() || 'vdo-eng-post/windows/latest.zip';
+
+router.get('/vdo-eng-post/product', optionalAuth, async (req: AuthRequest, res: Response) => {
+  res.set('Cache-Control', 'no-store');
+  try {
+    const item = await motionProduct(pool, req.userId);
+    if (!item) return res.status(404).json({ error: 'ยังไม่เปิดขาย Auto Motion Post' });
+    return res.json({ ...item, downloadReady: !!(await getFileSize(motionKey)) });
+  } catch (err) {
+    console.error('[programs] Auto Motion Post product failed', err);
+    return res.status(500).json({ error: 'โหลดข้อมูลโปรแกรมไม่สำเร็จ' });
+  }
+});
+
+router.get('/vdo-eng-post/download', authenticate, async (req: AuthRequest, res: Response) => {
+  res.set('Cache-Control', 'no-store');
+  try {
+    const result = await motionDownload(pool, req.userId!, motionKey, getSignedFileUrl, getFileSize);
+    return res.status(result.status).json(result.body);
+  } catch (err) {
+    console.error('[programs] Auto Motion Post download failed', err);
+    return res.status(500).json({ error: 'สร้างลิงก์ดาวน์โหลดไม่สำเร็จ' });
+  }
+});
 
 /** links = manual buttons under the clip: [{ label, url }] (migration 076) */
 const VIDEO_COLUMNS = `id, program_slug, title, url, links, is_active, display_order`;

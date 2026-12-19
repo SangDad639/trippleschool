@@ -15,6 +15,8 @@ process.env.DATABASE_URL = 'postgres://nobody:nobody@127.0.0.1:1/none';
 delete process.env.MVSTUDIO_COURSE_SLUG;
 
 const { mvstudioHandlers } = await import('../mvstudio.js');
+const { motionAuthHandlers } = await import('../motionAuthHandlers.js');
+const { motionProduct, motionDownload } = await import('../../services/autoMotionPost.js');
 const {
   DEFAULT_MVSTUDIO_COURSE_SLUG,
   mvstudioCourseSlug,
@@ -124,6 +126,44 @@ const GOOGLE_OK = async (credential: string) => {
   if (credential !== 'good-id-token') throw new Error('bad token');
   return { email: 'aet@example.com', googleId: 'sub-1' };
 };
+
+test('Auto Motion Post uses its own product, order and paid download access', async () => {
+  const slug = 'vdo-eng-post';
+  const state: State = {
+    user: user(),
+    product: { id: 74, name: 'Auto Motion Post', slug, price: 990, is_free: false },
+    enrollments: [{ user_id: 42, slug: 'mv-studio', status: 'approved' }],
+    order: { status: 'pending', paid_amount: 990 },
+  };
+  const { db } = fakeDb(state);
+  const guest = await motionProduct(db);
+  assert.equal(guest?.owned, false);
+  assert.equal(guest?.enrollment, null);
+  const item = await motionProduct(db, 42);
+  assert.equal(item?.courseId, 74);
+  assert.equal(item?.enrollment?.status, 'pending');
+  assert.equal(item?.owned, false);
+  assert.equal(withVat(item!.price), 1059.30);
+  let signed = 0;
+  const download = (size: number | null = 80) => motionDownload(db, 42, 'private.zip', async (key, ttl) => {
+    signed++;
+    assert.equal(ttl, 600);
+    return 'signed/' + key;
+  }, async () => size);
+  assert.equal((await download()).status, 403);
+  state.membership = { expires: '2099-01-01', plan_type: 'monthly', plan_days: 30 };
+  assert.equal((await download()).status, 403);
+  state.membership = { expires: '2099-01-01', plan_type: 'yearly', plan_days: 365 };
+  assert.equal((await motionProduct(db, 42))?.owned, true);
+  assert.equal((await download(null)).status, 404);
+  assert.equal(signed, 0);
+  assert.equal((await download()).status, 200);
+  state.membership.expires = '2020-01-01';
+  assert.equal((await download()).status, 403);
+  state.enrollments = [{ user_id: 42, slug, status: 'approved' }];
+  assert.deepEqual(await download(), { status: 200, body: { url: 'signed/private.zip' } });
+  assert.equal(signed, 2);
+});
 
 function handlers(state: State) {
   const { db, calls } = fakeDb(state);
@@ -757,4 +797,119 @@ test('download: ยังไม่มีรุ่น (ไม่มี manifest) 
   await h.download(req(), r.res);
   assert.equal(r.state.statusCode, 404);
   assert.equal((r.state.body as { code: string }).code, 'NO_RELEASE');
+});
+test('Auto Motion Post desktop auth uses its own entitlement and device binding', async () => {
+  const state: State = {
+    user: user(), device: 'motion-device',
+    enrollments: [{user_id:42,slug:'mv-studio',status:'approved'}],
+  };
+  const {db,calls}=fakeDb(state);
+  const h=motionAuthHandlers(db);
+  const login=res();
+  await h.login(req({email:'aet@example.com',password:'442285',device_id:'motion-device'}),login.res);
+  const initial=login.state.body as {token:string,user:{edition:string}};
+  assert.equal(initial.user.edition,'free');
+  assert.equal((jwt.verify(initial.token,'test-secret') as {app:string}).app,'vdo-eng-post');
+  assert.ok(calls.some(c=>c.sql.includes('INSERT INTO desktop_app_access')&&c.params[1]==='vdo-eng-post'));
+  state.enrollments=[{user_id:42,slug:'vdo-eng-post',status:'approved'}];
+  const entitled=res();await h.me(req({}, {'x-device-id':'motion-device'},42),entitled.res);
+  assert.equal((entitled.state.body as {user:{edition:string}}).user.edition,'full');
+  state.enrollments=[];
+  state.membership={expires:FUTURE,plan_type:'yearly',plan_days:365};
+  const yearly=res();await h.refresh(req({}, {'x-device-id':'motion-device'},42),yearly.res);
+  assert.equal((yearly.state.body as {user:{edition:string}}).user.edition,'full');
+  state.membership.expires=PAST;
+  const expired=res();await h.me(req({}, {'x-device-id':'motion-device'},42),expired.res);
+  assert.equal((expired.state.body as {user:{edition:string}}).user.edition,'free');
+  const changed=res();await h.me(req({}, {'x-device-id':'another-device'},42),changed.res);
+  assert.equal(changed.state.statusCode,401);
+  state.device=null;
+  const loggedOut=res();await h.me(req({}, {'x-device-id':'motion-device'},42),loggedOut.res);
+  assert.equal(loggedOut.state.statusCode,401);
+});
+test('Auto Motion Post login and logout leave the MV Studio device session unchanged', async () => {
+  const state: State = {user:user(), enrollments:[{user_id:42,slug:'vdo-eng-post',status:'approved'}]};
+  const {db}=fakeDb(state);
+  const devices=new Map<string,string|null>([['mvstudio','mv-device'],['vdo-eng-post','old-motion-device']]);
+  const query=db.query.bind(db);
+  db.query=async(sql:string,params:unknown[]=[])=>{
+    const key=String(params[1]);
+    if(sql.includes('FROM desktop_app_access'))return {rows:[{device_id:devices.get(key)??null}]};
+    if(sql.trimStart().startsWith('INSERT INTO desktop_app_access')){devices.set(key,String(params[2]));return {rows:[]};}
+    if(sql.trimStart().startsWith('UPDATE desktop_app_access')){
+      if(params[2]==null||devices.get(key)==null||devices.get(key)===params[2])devices.set(key,null);
+      return {rows:[]};
+    }
+    return query(sql,params);
+  };
+  const motion=motionAuthHandlers(db,{verifyGoogle:GOOGLE_OK});
+  const mv=mvstudioHandlers(db,{version:versionDeps().deps});
+  const login=res();
+  await motion.login(req({email:'aet@example.com',password:'442285',device_id:'new-motion-device'}),login.res);
+  assert.equal(devices.get('vdo-eng-post'),'new-motion-device');
+  assert.equal(devices.get('mvstudio'),'mv-device');
+  const before=res();await mv.me(req({}, {'x-device-id':'mv-device'},42),before.res);
+  assert.equal(before.state.statusCode,200);
+  assert.equal((before.state.body as {user:{edition:string}}).user.edition,'free');
+  const google=res();await motion.google(req({credential:'good-id-token',device_id:'google-motion-device'}),google.res);
+  assert.equal(google.state.statusCode,200);
+  assert.equal(devices.get('mvstudio'),'mv-device');
+  assert.equal(devices.get('vdo-eng-post'),'google-motion-device');
+  assert.equal((jwt.verify((google.state.body as {token:string}).token,'test-secret') as {app:string}).app,'vdo-eng-post');
+  const out=res();await motion.logout(req({}, {'x-device-id':'google-motion-device'},42),out.res);
+  assert.equal(devices.get('vdo-eng-post'),null);
+  assert.equal(devices.get('mvstudio'),'mv-device');
+  const after=res();await mv.me(req({}, {'x-device-id':'mv-device'},42),after.res);
+  assert.equal(after.state.statusCode,200);
+});
+test('Rejected Google credentials cannot bind an Auto Motion Post device', async()=>{
+  const {db,calls}=fakeDb({user:user()});
+  const motion=motionAuthHandlers(db,{verifyGoogle:async()=>{throw Error('invalid')}});
+  const r=res();
+  const warn=console.warn;console.warn=()=>{};
+  try{await motion.google(req({credential:'invalid-google',device_id:'motion-device'}),r.res);}
+  finally{console.warn=warn;}
+  assert.equal(r.state.statusCode,401);
+  assert.equal(calls.filter(c=>c.sql.includes('desktop_app_access')).length,0);
+});
+test('MV Studio and website tokens cannot authorize Auto Motion Post account endpoints', async()=>{
+  const {requireMotionToken}=await import('../motionAuth.js');
+  for(const app of ['mvstudio','website',undefined]){
+    const token=jwt.sign({userId:42,...(app?{app}:{})},'test-secret');
+    const r=res();let passed=false;
+    requireMotionToken(req({}, {authorization:'Bearer '+token}),r.res,()=>{passed=true;});
+    assert.equal(passed,false);
+    assert.equal(r.state.statusCode,401);
+  }
+  const token=jwt.sign({userId:42,app:'vdo-eng-post'},'test-secret');
+  const r=res();let passed=false;
+  requireMotionToken(req({}, {authorization:'Bearer '+token}),r.res,()=>{passed=true;});
+  assert.equal(passed,true);
+});
+test('Auto Motion Post desktop and download enforce the same package matrix', async()=>{
+  const cases: Array<{name:string;member?:Membership;enrollments?:Enrollment[];admin?:Record<string,unknown>;full:boolean}>=[
+    {name:'no purchase or membership',full:false},
+    {name:'active monthly',member:{expires:FUTURE,plan_type:'monthly',plan_days:30},full:false},
+    {name:'active yearly',member:{expires:FUTURE,plan_type:'yearly',plan_days:365},full:true},
+    {name:'custom yearly plan',member:{expires:FUTURE,plan_type:'school-annual',plan_days:365},full:true},
+    {name:'custom shorter plan',member:{expires:FUTURE,plan_type:'school-half-year',plan_days:180},full:false},
+    {name:'expired yearly',member:{expires:PAST,plan_type:'yearly',plan_days:365},full:false},
+    {name:'approved Auto Motion Post purchase',enrollments:[{user_id:42,slug:'vdo-eng-post',status:'approved'}],full:true},
+    {name:'purchase remains after membership expires',member:{expires:PAST,plan_type:'yearly',plan_days:365},enrollments:[{user_id:42,slug:'vdo-eng-post',status:'approved'}],full:true},
+    {name:'pending purchase',enrollments:[{user_id:42,slug:'vdo-eng-post',status:'pending'}],full:false},
+    {name:'rejected purchase',enrollments:[{user_id:42,slug:'vdo-eng-post',status:'rejected'}],full:false},
+    {name:'expired subscription enrollment alone',enrollments:[{user_id:42,slug:'vdo-eng-post',status:'approved',source:'subscription'}],full:false},
+    {name:'MV Studio purchase only',enrollments:[{user_id:42,slug:'mv-studio',status:'approved'}],full:false},
+    {name:'administrator',admin:{is_admin:true},full:true},
+    {name:'super administrator',admin:{is_super_admin:true},full:true},
+  ];
+  for(const item of cases){
+    const {db}=fakeDb({user:user(item.admin),device:'auto-device',membership:item.member,enrollments:item.enrollments});
+    const h=motionAuthHandlers(db);
+    const r=res();await h.me(req({}, {'x-device-id':'auto-device'},42),r.res);
+    assert.equal(r.state.statusCode,200,item.name);
+    assert.equal((r.state.body as {user:{edition:string}}).user.edition,item.full?'full':'free',item.name);
+    const download=await motionDownload(db,42,'private.zip',async()=> 'signed-example',async()=>123);
+    assert.equal(download.status,item.full?200:403,item.name);
+  }
 });

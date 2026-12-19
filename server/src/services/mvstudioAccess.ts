@@ -73,9 +73,9 @@ export async function isActiveYearlyMember(db: Db, userId: number): Promise<bool
 }
 
 /** กติกาเดียวใช้ทั้ง /auth/* (user.edition) และ /version/pro */
-export async function mvstudioEdition(db: Db, row: MvStudioUserRow): Promise<MvStudioEdition> {
+export async function mvstudioEdition(db: Db, row: MvStudioUserRow, slug = mvstudioCourseSlug()): Promise<MvStudioEdition> {
   if (isAdminRow(row)) return 'full';
-  if (await hasPurchasedMvStudio(db, row.id)) return 'full';
+  if (await hasPurchasedMvStudio(db, row.id, slug)) return 'full';
   return (await isActiveYearlyMember(db, row.id)) ? 'full' : 'free';
 }
 

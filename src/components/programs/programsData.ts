@@ -46,6 +46,8 @@ export type Program = {
   logo: string;
   /** ภาพหน้าปกบนการ์ดในหน้า /programs */
   thumbnail: string;
+  /** แสดงสถานะรอเปิดตัวแทนปุ่มซื้อและดาวน์โหลด */
+  comingSoon?: boolean;
   /**
    * ลิงก์วิดีโอสำรอง — คลิปคู่มือตัวจริงแอดมินใส่ที่ /admin/programs (ตาราง program_videos)
    * ค่านี้ใช้เฉพาะตอนที่ยังไม่มีคลิปใน DB หรือโหลด API ไม่ได้
@@ -66,7 +68,7 @@ export type Program = {
    * ใครโหลดได้: ไม่ใส่ = 'member' (แจกเฉพาะสมาชิก ป้าย 👑) · 'free' = ทุกคนโหลดได้ (ป้าย 🎁 แจกฟรี)
    * มีผลกับป้ายบนการ์ด/หน้ารายละเอียด บรรทัดรอง (เติม "ฟรี") และแถบล่างเริ่มต้น
    */
-  access?: 'member' | 'free';
+  access?: 'member' | 'free' | 'paid';
   /**
    * แถบล่างของหน้ารายละเอียด: ไม่ใส่ = member→'member' (ชวนสมัครสมาชิก → /pricing), free→'course'
    * 'course' = ชวนดูคอร์ส (ข้อความ/ปุ่มจาก footerText/footerCta) · 'specs' = ชวนเช็กสเปก (ปุ่มเลื่อนไปส่วน #specs)
@@ -408,6 +410,38 @@ export const PROGRAMS: Program[] = [
         icon: Monitor,
         // ลิงก์มาจาก env เท่านั้น (ดู MVSTUDIO_DOWNLOAD_URL ด้านบน)
         url: MVSTUDIO_DOWNLOAD_URL,
+      },
+    ],
+  },
+  {
+    slug: 'vdo-eng-post',
+    name: 'Auto Motion Post',
+    access: 'paid',
+    tagline: 'จาก 1 คน สู่กองทัพ 100 เพจ',
+    version: '0.3.4',
+    logo: '/programs/vdo-eng-post-mark.png',
+    thumbnail: '/programs/vdo-eng-post/templates/cover.jpg',
+    screenshots: [
+      { src: '/programs/vdo-eng-post-home.png', alt: 'หน้าแรกและรายการช่องของ Auto Motion Post' },
+      { src: '/programs/vdo-eng-post-schedule.png', alt: 'หน้าตั้งวันและเวลาโพสต์ของ Auto Motion Post' },
+    ],
+    summary: 'สร้างคลิปเล่าเรื่องแนวตั้งด้วย Motion Toon จาก Triple Viral ตั้งวันและเวลาโพสต์รายสัปดาห์ ตรวจหัวข้อชุดแรก แล้วเปิดให้ระบบผลิตล่วงหน้า 2 ชั่วโมงและโพสต์อัตโนมัติ',
+    features: [
+      { icon: Users, text: 'แยกบัญชี ตาราง และคิวตามช่อง' },
+      { icon: Sparkles, text: 'เลือกเทมเพลต เสียงพากย์ และความยาวคลิป' },
+      { icon: CalendarClock, text: 'ตั้งเวลาโพสต์รายสัปดาห์และวนต่อเนื่อง' },
+      { icon: Share2, text: 'เข้าสู่ระบบผ่าน Chrome และโพสต์ Reels ลงเพจ Facebook' },
+    ],
+    highlights: [{ label: '2 ชม.', sub: 'เริ่มผลิตก่อนเวลาโพสต์' }],
+    requirements: ['Windows พร้อม Python 3.13, FFmpeg, Chrome และ Codex CLI', 'KIE API Key และบัญชี Facebook ที่จัดการเพจได้'],
+    downloads: [
+      {
+        key: 'windows',
+        label: 'ดาวน์โหลดสำหรับ Windows',
+        platform: 'Windows',
+        icon: Monitor,
+        // The server checks purchase access before issuing a download link.
+        url: '',
       },
     ],
   },

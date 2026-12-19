@@ -31,7 +31,17 @@ export function useMvStudioPurchase(): Ctx {
   return ctx;
 }
 
-export function MvStudioPurchaseProvider({ children }: { children: ReactNode }) {
+type PurchaseProps = { children: ReactNode; program?: 'mv-studio' | 'vdo-eng-post' };
+
+export function MvStudioPurchaseProvider({ children, program = 'mv-studio' }: PurchaseProps) {
+  const { user } = useAuth();
+  return <PurchaseSession key={program + ':' + (user?.id ?? 'guest')} program={program}>{children}</PurchaseSession>;
+}
+
+function PurchaseSession({ children, program }: PurchaseProps) {
+  const motion = program === 'vdo-eng-post';
+  const productName = motion ? 'Auto Motion Post' : 'MV Studio ตัวเต็ม';
+  const prefix = motion ? 'amp' : 'mvs';
   const navigate = useNavigate();
   const location = useLocation();
   const { user } = useAuth();
@@ -44,14 +54,14 @@ export function MvStudioPurchaseProvider({ children }: { children: ReactNode }) 
   const load = useCallback(async () => {
     try {
       setFailed(false);
-      setProduct(await api.getMvStudioProduct());
+      setProduct(await (motion ? api.getAutoMotionPostProduct() : api.getMvStudioProduct()));
     } catch (error) {
-      console.error('Failed to load MV Studio product:', error);
+      console.error('Failed to load program product:', error);
       setFailed(true);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [motion]);
 
   // ล็อกอิน/ออกจากระบบแล้วสถานะเปลี่ยน → โหลดใหม่ (ครั้งเดียวต่อหน้า ไม่ใช่ต่อปุ่ม)
   useEffect(() => {
@@ -61,22 +71,22 @@ export function MvStudioPurchaseProvider({ children }: { children: ReactNode }) 
   const price = product ? Number(product.discountPrice ?? product.price) : null;
 
   const openBuy = useCallback((source: string) => {
-    track('mvs_cta_click', { source, logged_in: !!user });
+    track(prefix + '_cta_click', { source, logged_in: !!user });
     if (!user) {
-      track('mvs_login_redirect', { source });
+      track(prefix + '_login_redirect', { source });
       navigate(`/login?redirect=${encodeURIComponent(location.pathname)}`);
       return;
     }
     if (!product) return;
-    track('mvs_dialog_open', { source }, { event: 'InitiateCheckout' });
+    track(prefix + '_dialog_open', { source }, { event: 'InitiateCheckout' });
     setDialogOpen(true);
-  }, [user, product, navigate, location.pathname]);
+  }, [user, product, navigate, location.pathname, prefix]);
 
   const handlePurchased = async (result: PurchaseResult) => {
-    track('mvs_slip_submit', { resubmit: result.wasResubmit }, { event: 'AddPaymentInfo' });
+    track(prefix + '_slip_submit', { resubmit: result.wasResubmit }, { event: 'AddPaymentInfo' });
     if (result.status === 'approved') {
       setJustApproved(true);
-      track('mvs_auto_approved', { value: price ?? 0, currency: 'THB' }, { event: 'Purchase' });
+      track(prefix + '_auto_approved', { value: price ?? 0, currency: 'THB' }, { event: 'Purchase' });
       toast.success('ชำระเงินสำเร็จ ปลดล็อกตัวเต็มแล้ว');
     } else {
       toast.success('ส่งสลิปแล้ว รอแอดมินตรวจสอบ');
@@ -103,7 +113,7 @@ export function MvStudioPurchaseProvider({ children }: { children: ReactNode }) 
         <CoursePurchaseDialog
           open={dialogOpen}
           onOpenChange={setDialogOpen}
-          title="ปลดล็อก MV Studio ตัวเต็ม"
+          title={'ปลดล็อก ' + productName}
           course={{
             id: product.courseId,
             name: product.name,

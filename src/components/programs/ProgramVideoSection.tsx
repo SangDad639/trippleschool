@@ -12,11 +12,12 @@ const isSafeHref = (url: string) => /^https?:\/\//i.test(url) || /^\/(?!\/)/.tes
 
 interface ProgramVideoSectionProps {
   program: Program;
+  hideWhenEmpty?: boolean;
 }
 
 // คลิปคู่มือบนหน้า /programs/:slug — แอดมินใส่เองที่ /admin/programs (ตาราง program_videos)
 // มีคลิปเดียว = โชว์เหมือนเดิม · หลายคลิป = มีรายการให้กดสลับใต้ตัวเล่น
-const ProgramVideoSection = ({ program }: ProgramVideoSectionProps) => {
+const ProgramVideoSection = ({ program, hideWhenEmpty }: ProgramVideoSectionProps) => {
   const [clips, setClips] = useState<Clip[] | null>(null);
   const [activeId, setActiveId] = useState<Clip['id'] | null>(null);
 
@@ -56,6 +57,7 @@ const ProgramVideoSection = ({ program }: ProgramVideoSectionProps) => {
     };
   }, [program.slug, program.videoUrl]);
 
+  if (hideWhenEmpty && !clips?.length) return null;
   // กรอบเปล่าระหว่างโหลด — ไม่โชว์ "เร็วๆ นี้" แวบขึ้นมาก่อนคลิปจริง
   if (clips === null) {
     return <div className="w-full aspect-video rounded-lg border border-gray-800 bg-gray-900/40 animate-pulse" />;

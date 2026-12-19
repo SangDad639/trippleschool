@@ -1,0 +1,25 @@
+#ops-open{font:500 14px Kanit,sans-serif;white-space:nowrap;color:#ffbd69;border:1px solid #875623;background:#30251b;border-radius:9px;padding:6px 14px;cursor:pointer}
+dialog.amp{box-sizing:border-box;background:#191b20;color:#f5f5f6;border:1px solid #42454d;border-radius:18px;padding:20px;width:min(870px,95vw);max-height:90dvh;overflow:auto;font:15px/1.55 Kanit,system-ui;box-shadow:0 18px 65px #0009;overflow-wrap:anywhere}
+dialog.amp[open]{display:block}dialog.amp::backdrop{background:#030406b5}
+dialog#desk{width:min(510px,96vw);margin:auto 3vw auto auto}
+.amp header,.amp .tools,#pictures{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:8px 0}
+.amp header{justify-content:space-between;font-size:19px;margin-top:0}
+.amp button,.amp select,.amp textarea,.amp input[type=search],.amp .attach{box-sizing:border-box;background:#282b32;color:inherit;border:1px solid #444954;border-radius:9px;padding:7px 12px;font:inherit;max-width:100%}
+.amp button,.amp summary,.amp .attach{cursor:pointer}.amp button:hover,.amp .attach:hover{border-color:#ffa222}
+.amp button:disabled{opacity:.6;cursor:wait}.amp textarea{display:block;width:100%;min-height:76px;margin:8px 0;resize:vertical;background:#121418}
+.amp .primary{background:#ffa425;color:#171717;font-weight:600;margin-left:auto}
+.amp article,.amp details{background:#22252b;border-radius:12px;padding:14px;margin:9px 0}
+.amp article strong,.amp small{display:block}.amp small,#health{color:#bfc4cf}
+.amp a,.amp .info,.amp span,.amp summary{color:#ffbb64}
+.amp input{accent-color:#ffa523}.amp #metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.amp #metrics div{padding:12px;background:#292b32;border-radius:12px}
+.amp #metrics b{display:block;color:#ffac37;font-size:25px}
+.amp #messages{overflow:auto;max-height:34vh;min-height:75px;white-space:pre-wrap}
+.amp #pictures img{width:50px;height:46px;object-fit:cover;vertical-align:middle}
+.amp #messages p{background:#19352f;padding:10px;border-radius:10px}
+@media(max-width:600px){.amp #metrics{grid-template-columns:1fr 1fr}dialog.amp{padding:12px}#ops-open{padding:4px;font-size:12px}}
+
+#aff9 .page-list button[hidden]{display:none!important}
+#aff9 #page-search{flex:1;min-width:0}#aff9 #page-count{white-space:nowrap}
+
+#aff9 .account-layout>.block:has(#page-search){grid-template-rows:auto auto minmax(0,1fr)}
