@@ -1,0 +1,185 @@
+{
+  "schemaVersion": 1,
+  "sourceRepository": "Triple-Bot",
+  "sourceHead": "5b585ba68ce1ffcc07587b2b5e62db36359ff4c0",
+  "rootModules": [
+    "cdp_login",
+    "cdp_publish",
+    "tiktok_public",
+    "youtube_hybrid",
+    "youtube_innertube",
+    "youtube_capture",
+    "youtube_publish"
+  ],
+  "files": {
+    "__init__.py": {
+      "sha256": "e1d90fc662ace966e6a8621e50380a316b5cfb1952df1e63c2deb4e360a46a25"
+    },
+    "cdp_login.py": {
+      "upstreamPath": "app/triple_bot_app/cdp_login.py",
+      "upstreamSha256": "93c2175de8943f05f1918f465e710e13beb4e9bf8a82061261b3f6f7c94bd971",
+      "sha256": "93c2175de8943f05f1918f465e710e13beb4e9bf8a82061261b3f6f7c94bd971",
+      "workingTreeModified": false
+    },
+    "cdp_publish.py": {
+      "upstreamPath": "app/triple_bot_app/cdp_publish.py",
+      "upstreamSha256": "e5f3969939d66dddc74849ff77b23624ba97d4c4366365f36db2fb24ddea4718",
+      "sha256": "e5f3969939d66dddc74849ff77b23624ba97d4c4366365f36db2fb24ddea4718",
+      "workingTreeModified": true
+    },
+    "chrome_clean_exit.py": {
+      "upstreamPath": "app/triple_bot_app/chrome_clean_exit.py",
+      "upstreamSha256": "300a8d7e9ea02d86b635698a9de3d0b362510f805164bb235329b0a46712e051",
+      "sha256": "300a8d7e9ea02d86b635698a9de3d0b362510f805164bb235329b0a46712e051",
+      "workingTreeModified": true
+    },
+    "chrome_temp.py": {
+      "upstreamPath": "app/triple_bot_app/chrome_temp.py",
+      "upstreamSha256": "1c81d21b75a3f9913a147e6390aeb2b0656d6b5c56b2655a5245ac18e3aec8c4",
+      "sha256": "1c81d21b75a3f9913a147e6390aeb2b0656d6b5c56b2655a5245ac18e3aec8c4",
+      "workingTreeModified": true
+    },
+    "chrome_window_icon.py": {
+      "upstreamPath": "app/triple_bot_app/chrome_window_icon.py",
+      "upstreamSha256": "36ffe341c6ec0a9ddc7c8350df740d3cb651ef904ddff59f6bab36f3f065dbd9",
+      "sha256": "68515926610215d1cbecfef9ecc1a87bab1abece6d5a91aa053cd988b257fd3b",
+      "workingTreeModified": true,
+      "adaptation": "Keep native Chrome window discovery; omit Triple Bot extension badging."
+    },
+    "config.py": {
+      "upstreamPath": "app/triple_bot_app/config.py",
+      "upstreamSha256": "4e2f0c5a09d21ec1478778cc3716d5dec113795f79042b5d4db04c12c4417524",
+      "sha256": "613162ac56a4aa4e18ef623aaac4dbb86a2376c6d8ef8396164ce29d129875c4",
+      "workingTreeModified": true,
+      "adaptation": "Use Auto Motion Post's data root for temporary public-check profiles."
+    },
+    "facebook_cdp_dom.py": {
+      "upstreamPath": "app/triple_bot_app/facebook_cdp_dom.py",
+      "upstreamSha256": "416592ca2e3baff1bd7e764d688c8969d8355700561cd7572b7668cb6678a79a",
+      "sha256": "416592ca2e3baff1bd7e764d688c8969d8355700561cd7572b7668cb6678a79a",
+      "workingTreeModified": true
+    },
+    "facebook_reel_schedule.py": {
+      "upstreamPath": "app/triple_bot_app/facebook_reel_schedule.py",
+      "upstreamSha256": "13a628513b8599297d55c7a2f3c30ae0c2bd5beb56d82052f156b4b74c318935",
+      "sha256": "13a628513b8599297d55c7a2f3c30ae0c2bd5beb56d82052f156b4b74c318935",
+      "workingTreeModified": true
+    },
+    "launcher.py": {
+      "upstreamPath": "app/triple_bot_app/launcher.py",
+      "upstreamSha256": "06ac222d510f7456385cbad0621f43151ee1407deb31179a00642b0df1c2ad36",
+      "sha256": "06ac222d510f7456385cbad0621f43151ee1407deb31179a00642b0df1c2ad36",
+      "workingTreeModified": true
+    },
+    "mac_chrome.py": {
+      "upstreamPath": "app/triple_bot_app/mac_chrome.py",
+      "upstreamSha256": "dbc6b9888219c2abcde769401502a9b20a33392d4bb32f8069a4369092eafdcb",
+      "sha256": "dbc6b9888219c2abcde769401502a9b20a33392d4bb32f8069a4369092eafdcb",
+      "workingTreeModified": true
+    },
+    "models.py": {
+      "upstreamPath": "app/triple_bot_app/models.py",
+      "upstreamSha256": "4be938be1beba1217f60d15dd5967c77eae3645fb2941fc7cdba1611426b8b8b",
+      "sha256": "70e34479316c555eec531b8289e3c476a8b8424b97d3e5d653551cac0d520238",
+      "workingTreeModified": true,
+      "adaptation": "Extract only parse_schedule_at and its format constant; no job/product models."
+    },
+    "native_host.py": {
+      "upstreamPath": "app/triple_bot_app/native_host.py",
+      "upstreamSha256": "72522434892808cf3bbdb536c52fae68696c5d355155e3bb0b586f5c4566dbdd",
+      "sha256": "a3194b82d30d3952942e5ae9f73c4da886231b553901b84cd8ec71dc030810fe",
+      "workingTreeModified": true,
+      "adaptation": "Extract only clean_relaunch_env; no native host, extension, or app startup."
+    },
+    "text_cut.py": {
+      "upstreamPath": "app/triple_bot_app/text_cut.py",
+      "upstreamSha256": "409211f6be0a1bbcc596c0b226b6437d7362c98d0b8bf40e581bd48c640dd001",
+      "sha256": "409211f6be0a1bbcc596c0b226b6437d7362c98d0b8bf40e581bd48c640dd001",
+      "workingTreeModified": true
+    },
+    "text_sanitize.py": {
+      "upstreamPath": "app/triple_bot_app/text_sanitize.py",
+      "upstreamSha256": "3c72d6d91c4ba961b276b361b8345e4ca88b2d088eecba8e1d74029383388aa0",
+      "sha256": "3c72d6d91c4ba961b276b361b8345e4ca88b2d088eecba8e1d74029383388aa0",
+      "workingTreeModified": true
+    },
+    "tiktok_confirm.py": {
+      "upstreamPath": "app/triple_bot_app/tiktok_confirm.py",
+      "upstreamSha256": "e2ab0f98eb15b98161fc2a7665ade4466eac574953fc5cf2d459c333540659a2",
+      "sha256": "e2ab0f98eb15b98161fc2a7665ade4466eac574953fc5cf2d459c333540659a2",
+      "workingTreeModified": true
+    },
+    "tiktok_continue_watch.py": {
+      "upstreamPath": "app/triple_bot_app/tiktok_continue_watch.py",
+      "upstreamSha256": "09494538e33bab84f427c8ffe3a0988022ccf9ed235142dcdd4a73fff65aa2b8",
+      "sha256": "09494538e33bab84f427c8ffe3a0988022ccf9ed235142dcdd4a73fff65aa2b8",
+      "workingTreeModified": true
+    },
+    "tiktok_post_flow.py": {
+      "upstreamPath": "app/triple_bot_app/tiktok_post_flow.py",
+      "upstreamSha256": "c3d318ece2966bb5c010ee147905ed2d8c977addfaf9b3df89ad9745107b64df",
+      "sha256": "c3d318ece2966bb5c010ee147905ed2d8c977addfaf9b3df89ad9745107b64df",
+      "workingTreeModified": true
+    },
+    "tiktok_post_truth.py": {
+      "upstreamPath": "app/triple_bot_app/tiktok_post_truth.py",
+      "upstreamSha256": "eeeaaf55abcec9dc01b5f7ea80277f4af39981c3271e212360ea3d2ad1d593a5",
+      "sha256": "eeeaaf55abcec9dc01b5f7ea80277f4af39981c3271e212360ea3d2ad1d593a5",
+      "workingTreeModified": true
+    },
+    "tiktok_public.py": {
+      "upstreamPath": "app/triple_bot_app/tiktok_public.py",
+      "upstreamSha256": "7b6e5b947102469844c5d63b3450ca3a42da2fd4c8020218740e40fd0affa22a",
+      "sha256": "7b6e5b947102469844c5d63b3450ca3a42da2fd4c8020218740e40fd0affa22a",
+      "workingTreeModified": true
+    },
+    "tiktok_schedule.py": {
+      "upstreamPath": "app/triple_bot_app/tiktok_schedule.py",
+      "upstreamSha256": "34a26ad63c9a7b3abc910daec697a1e495e18e21e9922c4b1d71ffb5a043afaf",
+      "sha256": "34a26ad63c9a7b3abc910daec697a1e495e18e21e9922c4b1d71ffb5a043afaf",
+      "workingTreeModified": true
+    },
+    "youtube_capture.py": {
+      "upstreamPath": "app/triple_bot_app/youtube_capture.py",
+      "upstreamSha256": "40e168a3535c6c446e397fb38317b6dca3207525eca4506facf74f7386ab3b5d",
+      "sha256": "40e168a3535c6c446e397fb38317b6dca3207525eca4506facf74f7386ab3b5d",
+      "workingTreeModified": true
+    },
+    "youtube_hybrid.py": {
+      "upstreamPath": "app/triple_bot_app/youtube_hybrid.py",
+      "upstreamSha256": "bfda913ac35f754e1ec93bd873b9f8dd4774e8b297afda3d87bbc0567b040731",
+      "sha256": "bfda913ac35f754e1ec93bd873b9f8dd4774e8b297afda3d87bbc0567b040731",
+      "workingTreeModified": true
+    },
+    "youtube_innertube.py": {
+      "upstreamPath": "app/triple_bot_app/youtube_innertube.py",
+      "upstreamSha256": "742aa7f6c871595ac711b87fb66f6b96142ca96a0ad14dfe2beba49e20a32a9c",
+      "sha256": "742aa7f6c871595ac711b87fb66f6b96142ca96a0ad14dfe2beba49e20a32a9c",
+      "workingTreeModified": true
+    },
+    "youtube_mint_clip.py": {
+      "upstreamPath": "app/triple_bot_app/youtube_mint_clip.py",
+      "upstreamSha256": "e0d1b5386de0c81700cdb7b5d93d1b8bc313f7558d60dc074374f93f211d68b4",
+      "sha256": "e0d1b5386de0c81700cdb7b5d93d1b8bc313f7558d60dc074374f93f211d68b4",
+      "workingTreeModified": true
+    },
+    "youtube_publish.py": {
+      "upstreamPath": "app/triple_bot_app/youtube_publish.py",
+      "upstreamSha256": "98f2d182e40f20771cf4447d612d292354289ae1d91e2364b2da7be9b9cc4e45",
+      "sha256": "98f2d182e40f20771cf4447d612d292354289ae1d91e2364b2da7be9b9cc4e45",
+      "workingTreeModified": true
+    },
+    "youtube_session.py": {
+      "upstreamPath": "app/triple_bot_app/youtube_session.py",
+      "upstreamSha256": "53f22df2a1f70b89352a67b321e94a4c0198007500e9ce53bf3f1f0a45a1d232",
+      "sha256": "53f22df2a1f70b89352a67b321e94a4c0198007500e9ce53bf3f1f0a45a1d232",
+      "workingTreeModified": true
+    },
+    "youtube_wizard.py": {
+      "upstreamPath": "app/triple_bot_app/youtube_wizard.py",
+      "upstreamSha256": "273d21878152b8cbf3ad4f91e27c97939e88c4e3ecdc4098794351fb2f727232",
+      "sha256": "273d21878152b8cbf3ad4f91e27c97939e88c4e3ecdc4098794351fb2f727232",
+      "workingTreeModified": true
+    }
+  }
+}

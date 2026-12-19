@@ -456,6 +456,11 @@ body{background:#101113}
 #aff9 .cp-layout{display:grid;grid-template-columns:minmax(0,1.17fr) minmax(0,1fr);gap:16px;align-items:stretch}
 #aff9 .cp-layout>.block{margin:0;padding:17px 20px;min-width:0;display:flex;flex-direction:column}
 #aff9 .cp-settings{gap:10px}
+#aff9 .cp-presets{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(190px,100%),1fr));gap:8px;margin-bottom:6px}
+#aff9 .cp-presets button{display:flex;align-items:center;justify-content:flex-start;gap:10px;padding:7px;text-align:left;white-space:normal;height:auto;line-height:1.35}
+#aff9 .cp-presets img{width:45px;height:80px;border-radius:5px;object-fit:cover;flex:none}
+#aff9 .cp-presets small{display:block;margin-top:4px;font-size:12px}
+#aff9 .cp-presets button:is(:hover,:focus-visible){border-color:var(--gold)}
 #aff9 .cp-ref-layout .cp-drop{min-height:126px;position:relative;display:grid;place-content:center;text-align:center;color:var(--gold);border:1px dashed #93612d;border-radius:12px;background:#28221c;cursor:pointer;gap:7px;font-size:16px;padding:10px;overflow-wrap:anywhere}
 #aff9 .cp-drop:focus-within,#aff9 .cp-drop:hover{outline:2px solid var(--gold)}
 #aff9 .cp-ref-layout .cp-drop input{position:absolute;inset:0;opacity:0;width:100%;height:100%;margin:0;cursor:pointer}
@@ -498,10 +503,23 @@ body{background:#101113}
 #aff9 .cp-layout .cp-status{border-radius:20px;padding:3px 10px;background:#27332f;color:#91e6c6}
 #aff9 .cp-layout .cp-picker{font-size:14px;text-align:left;border-color:#7c5223;background:#2c241c}
 #aff9 .cp-picker b{color:var(--gold);white-space:nowrap}
+#aff9 .clip-frame{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none}
+#aff9 .library-card .clip-frame,#aff9 .library-card video{grid-column:1;grid-row:3;position:relative;height:260px;min-width:0}
+#aff9 :is(.task-poster,.version-frame) .clip-frame{object-fit:cover}
+#aff9 .version-screen{position:relative;isolation:isolate;background:#070809;border-radius:10px;overflow:hidden}
+#aff9 .version-screen .version-player{position:relative}
+#aff9 .work-popup .clip-frame + video:not(:fullscreen),#aff9 .clip-frame + video:not(:fullscreen){background:transparent;object-position:-10000px 0}
 #aff9 .cp-media{flex:1;min-height:255px;position:relative;display:grid;place-items:center;background:#101114;border:1px solid #2b2d32;border-radius:12px;overflow:hidden}
-#aff9 .cp-media video,#aff9 .cp-placeholder,#aff9 .cp-text{position:absolute;inset:0;height:100%;width:100%;object-fit:contain;max-height:none;margin:0}
-#aff9 .cp-placeholder{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:12px}
-#aff9 .cp-placeholder img{height:84%;border-radius:9px}
+#aff9 .cp-media video,#aff9 .cp-text{position:absolute;inset:0;height:100%;width:100%;object-fit:contain;max-height:none;margin:0}
+#aff9 .cp-layout .cp-wait{color:var(--gold);background:#33291e}
+#aff9 .cp-start{align-content:center;text-align:center;gap:6px;padding:26px 18px;background:radial-gradient(ellipse at 50% 35%,#2a231b,transparent 63%),#101114}
+#aff9 .cp-start h3{font-size:21px;margin:14px 0 0}
+#aff9 .cp-start small{max-width:310px;font-size:14px;text-wrap:balance}
+#aff9 .cp-stack{position:relative;isolation:isolate;width:81px;height:144px;display:grid;place-items:center;background:#33291e;border-radius:10px;color:var(--gold);font-size:36px}
+#aff9 .cp-stack::before,#aff9 .cp-stack::after{content:"";position:absolute;inset:3px;z-index:-1;background:#30291f;border:1px solid #805727;border-radius:10px;transform:translateX(-21px) rotate(-12deg)}
+#aff9 .cp-stack::after{transform:translateX(21px) rotate(12deg)}
+#aff9 .cp-stack img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:inherit;box-shadow:0 5px 15px #0008}
+#aff9 .cp-start+.cp-actions button{font-size:17px;min-height:46px}
 #aff9 .cp-text{padding:16px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
 #aff9 .cp-text h3,#aff9 .cp-ideas h3{margin:8px 0;font-size:18px}
 #aff9 .cp-text p,#aff9 .cp-ideas p{margin:4px 0 14px;line-height:1.7}
@@ -603,4 +621,34 @@ body:has(.home-intro){background:#0b0b0b}
 }
 @media(prefers-reduced-motion:reduce){
  #aff9 .home-motion-preview figure{transform:none}
+}
+#aff9 .home-motion-preview:has(figure:only-child){grid-template-columns:minmax(0,152px);justify-content:center;justify-self:center;padding:0}
+#aff9 .home-motion-preview figure:only-child{display:block;border:2px solid #ffa324}
+#aff9 .home-motion-preview figure:only-child figcaption{font-size:13px}
+#aff9 :is(#motion-picker,.task-look-grid) .motion-library:has(.look-tile:only-child){grid-template-columns:minmax(0,190px)}
+@media(max-width:600px){
+ #aff9 .home-motion-preview:has(figure:only-child){grid-template-columns:minmax(0,104px)}
+}
+
+#aff9 .platform-choice{display:inline-flex;align-items:center;gap:10px;min-height:38px;cursor:pointer;margin:0}
+#aff9 .platform-choice input{flex:none;width:20px;height:20px;margin:0}
+#aff9 .social-account-card{padding:16px;border:1px solid #3b3d43;border-radius:12px;min-width:0;background:#202126}
+#aff9 .social-account-card.selected{border-color:#89662c}
+#aff9 .social-account-card>label{display:block;margin:10px 0 6px}
+#aff9 .social-account-card>small{display:block;overflow-wrap:anywhere;margin:6px 0}
+#aff9 .social-account-card .line{margin-top:10px}
+#aff9 .social-account-card .pair>span{font-size:12px}
+#aff9 .task-deliveries{display:grid;gap:6px;margin:12px 0}
+#aff9 .delivery-row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 12px;border:1px solid #444046;border-radius:8px;font-size:13px;min-width:0;margin:6px 0}
+#aff9 .delivery-row>div:first-child{min-width:0;flex:1}
+#aff9 .delivery-row b{display:inline-block;margin-right:10px;color:#e5e5e7}
+#aff9 .delivery-row span{color:#ffc292}
+#aff9 .delivery-row.ok span{color:var(--good)}
+#aff9 .delivery-row.waiting span{color:var(--gold)}
+#aff9 .delivery-row small{display:block;overflow-wrap:anywhere;margin-top:3px}
+#aff9 .delivery-actions{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+#aff9 .delivery-actions button,#aff9 .delivery-actions a{font-size:12px;padding:6px 9px;min-height:36px}
+@media(max-width:620px){
+ #aff9 .delivery-row{align-items:flex-start;flex-direction:column;gap:6px}
+ #aff9 .delivery-actions{width:100%}
 }

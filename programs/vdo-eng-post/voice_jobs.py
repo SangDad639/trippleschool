@@ -15,6 +15,19 @@ import core
 
 CREDITS_PER_THOUSAND = 15
 RATE = CREDITS_PER_THOUSAND / 1000
+RETRY_DELAYS = (3, 10)
+
+
+class VoiceIssue(ValueError):
+    """The audio service needs attention, not a rewrite of the script."""
+
+
+class DownloadError(ValueError):
+    """Retry retrieval of an accepted task without paying for a new one."""
+
+
+class RejectedLine(ValueError):
+    """KIE explicitly returned a terminal failure for an accepted job."""
 
 
 class Refused(ValueError):
@@ -122,8 +135,23 @@ class Line:
         except Exception as exc:
             raise ValueError(f"ไม่ทราบผลการส่งเสียง {self.path.stem} ตรวจใน KIE ก่อน ระบบไม่ส่งซ้ำ") from exc
 
+    def retries_used(self):
+        return sum(1 for _ in self.path.parent.glob(f"{self.path.stem}.job.*.failed"))
+
+    def archive_rejection(self):
+        saved = core.read(self.receipt)
+        if saved.get("taskId") != self.task_id or saved.get("request") != self.fingerprint:
+            raise VoiceIssue("รหัสงานเสียงเปลี่ยนแล้ว ระบบไม่ส่งงานซ้ำ")
+        # Same directory, same job ID. The history also caps retries after a restart.
+        key = hashlib.sha256(self.task_id.encode()).hexdigest()[:24]
+        target = self.receipt.with_suffix(f".{key}.failed")
+        if target.exists():
+            raise VoiceIssue("KIE ส่งรหัสงานที่ล้มเหลวซ้ำ")
+        self.receipt.rename(target)
+        self.task_id = ""
+
     async def collect(self, client, http):
-        from triple_bot_app.kie import KieTaskFailed
+        from triple_bot_app.kie import KieError, KieTaskFailed
         tmp = self.path.with_suffix("." + uuid.uuid4().hex + ".part")
         try:
             result = await client.poll_task(self.task_id)
@@ -140,52 +168,119 @@ class Line:
             core.write(self.receipt, dict(request=self.fingerprint, taskId=self.task_id, sha256=digest))
             tmp.replace(self.path)
         except KieTaskFailed as exc:
-            raise ValueError(f"KIE แจ้งว่างานเสียง {self.path.stem} ล้มเหลว โปรดตรวจงานเดิมก่อนส่งใหม่") from exc
+            raise RejectedLine(self.path.stem) from exc
+        except (KieError, httpx.HTTPError, TimeoutError):
+            raise
         except Exception as exc:
-            raise ValueError(f"รับเสียง {self.path.stem} ไม่สำเร็จ ลองอีกครั้งเพื่อดึงงาน KIE เดิม") from exc
+            raise DownloadError(self.path.stem) from exc
         finally:
             tmp.unlink(missing_ok=True)
 
 
-async def make_voice(client, lines, run, speaker, seconds, get_balance, stopped, *, transport=None):
+async def make_voice(client, lines, run, speaker, seconds, get_balance, stopped, *, transport=None,
+                     progress=None):
+    try:
+        await _make_voice(client, list(lines), run, speaker, seconds, get_balance, stopped,
+                          transport, progress)
+    except VoiceIssue:
+        raise
+    except ValueError as exc:
+        raise VoiceIssue(str(exc)) from exc
+    except (OSError, httpx.HTTPError) as exc:
+        raise VoiceIssue("รับหรือบันทึกไฟล์เสียงไม่ได้ · ตรวจการเชื่อมต่อและพื้นที่เก็บไฟล์") from exc
+
+
+async def _make_voice(client, lines, run, speaker, seconds, get_balance, stopped, transport, progress):
+    from triple_bot_app.kie import KieError
     from triple_bot_app.motion_toon import voice
     vox = run / "voice"
     vox.mkdir(exist_ok=True)
     resumed, fresh = [], []
+    positions = {stem: n for n, (stem, _) in enumerate(lines, 1)}
     for stem, text in lines:
         line = Line(vox / f"{stem}.mp3", voice.TTS_MODEL, dict(
             stability=0.5, language_code="th", dialogue=[dict(text=text, voice=speaker)]))
         if not await asyncio.to_thread(line.inspect):
             (resumed if line.task_id else fresh).append(line)
+    complete = len(lines) - len(resumed) - len(fresh)
+    def report(detail):
+        if progress and not stopped():
+            progress(f"สร้างเสียงพากย์ · ได้แล้ว {complete}/{len(lines)} ช่วง · {detail}")
+
+    report("ตรวจงาน KIE เดิม" if resumed else "ตรวจไฟล์เสียง")
     if not resumed and not fresh:
         return
 
     async with httpx.AsyncClient(timeout=120, follow_redirects=True, transport=transport) as http:
         async def one(line):
+            nonlocal complete
+            number = positions[line.path.stem]
+            if stopped():
+                raise VoiceIssue("หยุดสร้างเสียงแล้ว")
             if not line.task_id:
                 await line.submit(client)
-            await line.collect(client, http)
+            # Never retry create_task on a timeout. Only check the already accepted id.
+            for attempt in range(3):
+                try:
+                    await line.collect(client, http)
+                    complete += 1
+                    report("รับไฟล์ครบแล้ว" if complete == len(lines) else "รอรับเสียงที่เหลือจาก KIE")
+                    return
+                except (KieError, httpx.HTTPError, TimeoutError, DownloadError) as exc:
+                    if stopped() or attempt == 2:
+                        raise VoiceIssue(f"ดึงงาน KIE เดิมช่วงที่ {number} ไม่สำเร็จ · เก็บรหัสงานไว้แล้ว") from exc
+                    report(f"รอ KIE ช่วงที่ {number} · ตรวจงานเดิมอีกครั้ง {attempt+1}/2")
+                    await asyncio.sleep(3 * (attempt + 1))
+                    if stopped():
+                        raise VoiceIssue("หยุดสร้างเสียงแล้ว")
+
+        async def check_budget(group):
+            if sum(len(text) for _, text in lines) > character_limit(seconds):
+                raise ValueError("บทพากย์เกินงบความยาว กรุณาย่อบทก่อนสร้างเสียง")
+            due = sum(len(item.text) for item in group) * RATE
+            try:
+                balance = await get_balance()
+            except (KieError, httpx.HTTPError, TimeoutError) as exc:
+                raise VoiceIssue("ตรวจยอด KIE ไม่สำเร็จ ยังไม่ได้ส่งงานเสียงใหม่") from exc
+            if not math.isfinite(balance) or balance < due:
+                raise ValueError("เครดิต KIE ไม่พอสำหรับเสียงพากย์")
 
         async def collect_group(group):
-            # Drain accepted jobs before returning control to the render worker.
             for i in range(0, len(group), voice.AT_ONCE):
-                if stopped():
-                    raise ValueError("หยุดสร้างเสียงแล้ว")
-                results = await asyncio.gather(*(one(item) for item in group[i:i+voice.AT_ONCE]),
-                                               return_exceptions=True)
-                for result in results:
-                    if isinstance(result, BaseException):
-                        raise result
+                batch = group[i:i+voice.AT_ONCE]
+                while batch:
+                    if stopped():
+                        raise VoiceIssue("หยุดสร้างเสียงแล้ว")
+                    results = await asyncio.gather(*(one(item) for item in batch), return_exceptions=True)
+                    failed = []
+                    prefix = f"สร้างเสียงพากย์ · ได้แล้ว {complete}/{len(lines)} ช่วง · "
+                    for line, result in zip(batch, results):
+                        if isinstance(result, RejectedLine):
+                            failed.append(line)
+                        elif isinstance(result, ValueError):
+                            raise VoiceIssue(prefix + str(result)) from result
+                        elif isinstance(result, BaseException):
+                            raise result
+                    if not failed:
+                        break
+                    parts = ", ".join(str(positions[line.path.stem]) for line in failed)
+                    used = max(line.retries_used() for line in failed)
+                    if used >= len(RETRY_DELAYS):
+                        raise VoiceIssue(prefix + f"KIE สร้างช่วงที่ {parts} ไม่สำเร็จหลังลองซ้ำ {used} ครั้ง")
+                    report(f"กำลังลองช่วงที่ {parts} ใหม่อัตโนมัติ {used+1}/{len(RETRY_DELAYS)}")
+                    await asyncio.sleep(RETRY_DELAYS[used])
+                    if stopped():
+                        raise VoiceIssue("หยุดสร้างเสียงแล้ว")
+                    await check_budget(failed)
+                    if stopped():
+                        raise VoiceIssue("หยุดสร้างเสียงแล้ว")
+                    for line in failed:
+                        line.archive_rejection()
+                    batch = failed
 
         await collect_group(resumed)
-        if not fresh:
-            return
-        if stopped():
-            raise ValueError("หยุดสร้างเสียงแล้ว")
-        if sum(len(text) for _, text in lines) > character_limit(seconds):
-            raise ValueError("บทพากย์เกินงบความยาว กรุณาย่อบทก่อนสร้างเสียง")
-        due = sum(len(item.text) for item in fresh) * RATE
-        balance = await get_balance()
-        if not math.isfinite(balance) or balance < due:
-            raise ValueError("เครดิต KIE ไม่พอสำหรับเสียงพากย์")
-        await collect_group(fresh)
+        if fresh:
+            if stopped():
+                raise VoiceIssue("หยุดสร้างเสียงแล้ว")
+            await check_budget(fresh)
+            await collect_group(fresh)

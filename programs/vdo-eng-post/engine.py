@@ -3,6 +3,7 @@ import copy
 import json
 import logging
 import os
+import random
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -11,10 +12,14 @@ from pathlib import Path
 import providers as api
 import chat_agent
 import studio_steps
+import motion_presets
 import voice_jobs
+import native_publishing
+import render_recovery
 
 ROOT = (Path(os.environ["VDO_ENG_DATA_DIR"]) if os.getenv("VDO_ENG_DATA_DIR")
         else Path(os.getenv("LOCALAPPDATA", Path.home())) / "TripleSchool" / "VdoEngPost")
+GUIDE_SOURCE = None
 BKK = timezone(timedelta(hours=7))
 LEAD = 7200
 WEEK = 7 * 86400
@@ -58,6 +63,7 @@ def load():
             continue
         channels[c["id"]] = c
         for task in c["tasks"] + ([c["pilot"]] if c.get("pilot") else []):
+            task.pop("deliveryClaimedAt", None)
             editor = task.get("editor", {})
             if editor.get("mode") == "resize":
                 editor.pop("retryAt", None)
@@ -75,7 +81,7 @@ def load():
                 if task["state"] in ("queued", "ready", "making"):
                     task["note"] = "ยืนยันเพจเดิมไม่ได้ · กรุณาลบ Task นี้ก่อนวางแผนใหม่"
                 c.update(active=False, warning=DESTINATION_WARNING)
-            task.pop("stopRequested", None)
+            stop_requested = task.pop("stopRequested", None)
             # Recover completed local renders hidden by edits in earlier releases.
             if task["state"] == "queued" and not task.get("previousPath") and not task.get("file"):
                 runs = path.parent / "chat-motion"
@@ -86,10 +92,39 @@ def load():
                     task["previousPath"] = str(previous)
             if task.get("preview") == "done" and task["state"] == "queued" and Path(task.get("previewPath", "")).is_file():
                 task.update(state="ready", file=task["previewPath"])
-            if task.get("preview") in ("working", "waiting", "pending"):
-                task.update(preview="paused", previewNote="หยุดสร้างเมื่อปิดโปรแกรม")
+            # Resume interrupted previews from their saved receipts. Never replay a post or user stop.
+            legacy_voice = task.pop("voiceRetry", None)
+            if (task is c.get("pilot") and task["state"] == "queued" and not stop_requested
+                    and not task.get("renderRepair")
+                    and ((legacy_voice and task.get("preview") == "paused" and task.get("previewError"))
+                         or (task.get("preview") == "working" and "สร้างเสียงพากย์" in task.get("previewNote", "")))):
+                task.pop("previewError", None)
+                task.pop("pausedAt", None)
+                task.update(preview="waiting", repairContinuation=True,
+                            previewNote="สร้างเสียงพากย์ · กำลังตรวจงาน KIE เดิม")
+            # Older builds sent failed audio retrieval to chat. Resume the saved job IDs instead.
+            repair = task.get("renderRepair") or {}
+            if (task.get("state") == "queued" and task.get("repairContinuation")
+                    and task.get("preview") in ("working", "waiting", "pending")
+                    and "สร้างเสียงพากย์" in repair.get("stage", "")
+                    and repair.get("error", "").startswith(("รับเสียง ", "KIE แจ้งว่างานเสียง "))):
+                task.pop("renderRepair", None)
+                task.pop("renderRecovery", None)
+                task.update(preview="waiting", previewNote="สร้างเสียงพากย์ · กำลังตรวจงาน KIE เดิม")
+                task.pop("awaitingRepair", None)
+            elif task.get("preview") in ("working", "waiting", "pending"):
+                if task.get("repairContinuation"):
+                    if "สร้างเสียงพากย์" not in task.get("previewNote", ""):
+                        task.update(preview="waiting", previewNote="กำลังรับงานแก้จากแชทและทำต่อจากขั้นเดิม")
+                else:
+                    task.update(preview="paused", previewNote="หยุดสร้างเมื่อปิดโปรแกรม")
             if task["state"] == "making":
                 task["state"] = "queued"
+            if task.get("nativePublishing"):
+                native_publishing.recover(path.parent, task.get("config") or c.get("config", {}), task)
+                if any(native_publishing.row_state(r) == "unknown" for r in task.get("results", {}).values()):
+                    flag_post_issue(task)
+                continue
             if task["state"] in ("sending", "unknown"):
                 proof = api.saved_facebook_post(path.parent, c.get("config", {}), task)
                 if proof:
@@ -166,33 +201,44 @@ async def create_and_post(c, task):
         save(c)
 
 
-def episode_seconds(config, index):
-    """Spread targets across the range. Each consecutive pair averages the midpoint."""
+def episode_seconds(config, *, draw=None):
+    """Draw every whole-second target once in random order, then start a fresh cycle."""
     low, high = config["low"], config["high"]
-    width = high - low
-    if not width:
-        return low
-    # Interleave the centre and the edges. Each whole second occurs once per cycle.
-    pairs = (width + 1) // 2
-    pos = index % (width + 1)
-    if pos == pairs * 2:
-        return low + width // 2
-    pair = pos // 2
-    offset = pair // 2 if pair % 2 else pairs - 1 - pair // 2
-    return low + offset if pos % 2 else high - offset
+    if type(low) is not int or type(high) is not int or not 15 <= low <= high <= 180:
+        raise ValueError("กำหนดความยาวสั้นสุดและยาวสุด 15–180 วินาทีให้ถูกต้อง")
+    draw = {} if draw is None else draw
+    remaining = draw.get("remaining")
+    valid = (draw.get("bounds") == [low, high] and isinstance(remaining, list)
+             and all(type(value) is int and low <= value <= high for value in remaining)
+             and len(remaining) == len(set(remaining)))
+    choices = list(remaining) if valid else []
+    if not choices:
+        choices = list(range(low, high + 1))
+        random.shuffle(choices)
+        if len(choices) > 1 and choices[-1] == draw.get("last"):
+            choices[0], choices[-1] = choices[-1], choices[0]
+    seconds = choices.pop()
+    draw.update(bounds=[low, high], remaining=choices, last=seconds)
+    return seconds
 
 
-def new_episode(config, item, *, index=0):
-    return dict(id=uid(), seconds=episode_seconds(config, index),
+def map_story(item):
+    return {k: item[k] for k in ("title", "story", "opening", "turn", "question", "pins", "evidence") if k in item}
+
+
+def new_episode(config, item, *, draw=None):
+    return dict(id=uid(), seconds=episode_seconds(config, draw=draw),
                 title=item["title"], story=item["story"], postText=post_text(item), direction=item.get("direction", ""),
                 angle=item.get("angle", ""), state="queued", results={},
+                **({"mapStory": map_story(item)} if item.get("evidence") else {}),
                 config=copy.deepcopy(config),
-                platforms=config["platforms"], profile=config["profile"], accounts=config.get("accounts"))
+                platforms=list(config["platforms"]), profile=config["profile"], accounts=copy.deepcopy(config.get("accounts")))
 
 
 def new_tasks(config, topics, start):
     available = slots(config, start)
-    return [dict(new_episode(config, item, index=i), at=at) for i, (at, item) in enumerate(zip(available, topics))]
+    draw = {}
+    return [dict(new_episode(config, item, draw=draw), at=at) for at, item in zip(available, topics)]
 
 
 def has_motion_sample(c, task):
@@ -220,20 +266,41 @@ def safe_retry(c, t):
         and Path(t.get("file") or "").is_file())
 
 
+def clip_version(task):
+    """A finished render may be replaced in place without changing the task."""
+    if task.get("file"):
+        try:
+            stat = Path(task["file"]).stat()
+            return f"{stat.st_mtime_ns:x}-{stat.st_size:x}"
+        except (OSError, ValueError, TypeError):
+            pass
+    return ""
+
+
 def public(c):
     out = {k: v for k, v in c.items() if k not in ("kie", "social", "ideas", "pilot", "pilotVideos")}
     if pilot := c.get("pilot"):
         out["pilot"] = {k: pilot[k] for k in ("id", "index", "deck", "title", "story", "seconds", "state",
-                         "preview", "previewNote", "stopRequested", "pilotNotes", "angle", "ideaVersion") if k in pilot}
-    out["tasks"] = [{**{k: v for k, v in t.items() if k not in ("file", "script", "previewPath", "previousPath")},
+                         "preview", "previewNote", "pausedAt", "previewError", "renderRecovery", "stopRequested", "pilotNotes", "angle", "ideaVersion") if k in pilot}
+        if pilot.get("file"):
+            out["pilot"]["clipVersion"] = clip_version(pilot)
+    out["tasks"] = [{**{k: v for k, v in t.items() if k not in ("file", "script", "previewPath", "previousPath", "renderRepair")},
+                     **({"clipVersion": clip_version(t)} if t.get("file") else {}),
                      "postText": post_text(t),
                      "hasClip": bool(t.get("file")), "safeRetry":safe_retry(c,t),
                      "hasMotionSample": has_motion_sample(c, t),
                      "hasPrevious": bool(t.get("previousPath")),
-                     "retryable": t["state"] in ("failed", "partial") and bool(t.get("request"))
-                     and any(not r["ok"] and not r.get("draft") for r in t.get("results", {}).values())}
+                     "retryable": (any(native_publishing.retryable(r) for r in t.get("results", {}).values())
+                         if t.get("nativePublishing") else t["state"] in ("failed", "partial") and bool(t.get("request"))
+                         and any(not r["ok"] and not r.get("draft") for r in t.get("results", {}).values()))}
                     for t in c["tasks"] if t["state"] not in ("cancelled", "reserve")]
     out["reserveCount"] = sum(t["state"] == "reserve" for t in c["tasks"])
+    try:
+        ref = motion_presets.channel_profile(ROOT / c["id"])
+        if ref:
+            out["mapGuide"] = {k: ref[k] for k in ("name", "focus", "theme", "previous") if k in ref}
+    except ValueError:
+        out["mapGuideError"] = True
     out["hasKey"] = bool(c.get("kie"))
     out["hasSocial"] = bool(c.get("social"))
     out["creditLow"] = c.get("balance") is not None and c["balance"] < c.get("creditFloor", 0)
@@ -241,6 +308,8 @@ def public(c):
 
 
 def error(e):
+    if isinstance(e, ValueError) and str(e).startswith(("Codex ยังไม่พร้อมใช้งาน", "ไม่พบ Codex CLI", "ส่งงานเข้า Codex ไม่สำเร็จ")):
+        return str(e)[:180]
     if any(word in str(e).lower() for word in ("เครดิต", "insufficient credit", "payment required")):
         return "เครดิต KIE ไม่เพียงพอ"
     if any(word in str(e).lower() for word in ("captcha", "เข้าสู่ระบบ", "login", "unauthorized", "401")):
@@ -322,6 +391,10 @@ def schedule_post_issue(c, t, now):
     job.add_done_callback(lambda _: recovery_jobs.discard(issue["id"]))
 
 
+def story_config(c, cfg):
+    return motion_presets.with_reference(ROOT / c["id"], cfg)
+
+
 def task_config(c, task):
     snapshot = task.get("config") or {}
     # Old snapshots predate the tone field. Never inject a later channel tone into an existing clip.
@@ -341,9 +414,11 @@ async def produce(c, task):
     async with render_lock:
         if not c["active"]:
             return
-        if time.time() >= task["at"]:
+        if time.time() >= task["at"] and not task.get("repairContinuation"):
             task["state"] = "missed"
             return
+        if task.get("renderRepair"):
+            await resolve_render_repair(c, task)
         key = api.secret(c["kie"], True)
         resume = render_progress(c, task)
         if not resume:
@@ -359,12 +434,15 @@ async def produce(c, task):
         task.pop("pausedAt", None)
         task.pop("preview", None)
         task["state"] = "making"
+        task.pop("voiceRetry", None)
+        task.pop("previewError", None)
         save(c)
         rendered = await api.render(key, task_config(c, task), task, ROOT / c["id"], lambda: production_checkpoint(c, task))
         production_checkpoint(c, task)
         task["file"] = rendered
         task["state"] = "ready"
         task["note"] = "สร้างคลิปเสร็จแล้ว · รอเวลาโพสต์"
+        clear_render_repair(task)
         if resume:
             return
         try:
@@ -382,13 +460,30 @@ def same_destination(settings, original):
     original = original or {}
     if settings.get("method") != "chrome":
         return original.get("method") != "chrome"
+    if native_publishing.enabled(settings) or native_publishing.enabled(original):
+        return native_publishing.same_destination(settings, original)
     page = settings.get("facebook_page")
     return bool(page) and original.get("method") == "chrome" and original.get("facebook_page") == page
 
 
+def blocked_social_accounts(exclude=None):
+    """An uncertain commit blocks more uploads on that account across content channels."""
+    blocked = set()
+    for channel in channels.values():
+        for task in channel["tasks"]:
+            if task is exclude:
+                continue
+            for platform, row in task.get("results", {}).items():
+                if platform in native_publishing.SOCIAL and native_publishing.row_state(row) == "unknown":
+                    blocked.add(native_publishing.account_key(task.get("config", {}), platform))
+    return blocked
+
+
 def check_queue_destination(c, settings):
     for task in c["tasks"]:
-        if task["state"] in OPEN_STATES | {"reserve"} and not same_destination(
+        unresolved = task.get("nativePublishing") and any(
+            native_publishing.row_state(row) == "unknown" for row in task.get("results", {}).values())
+        if (task["state"] in OPEN_STATES | {"reserve"} or unresolved) and not same_destination(
                 settings, task.get("config")):
             raise ValueError(DESTINATION_WARNING)
 
@@ -451,6 +546,7 @@ def align_queue(c, now, *, reschedule=False):
         if t["id"] not in selected and t["at"] < now + LEAD:
             assignments[t["id"]] = next(remaining)
     for t in movable:
+        t.pop("deliveryClaimedAt", None)
         if t.pop("fixedTime", False):
             c["warning"] = "เลยเวลาเฉพาะ Task ขณะพักช่อง ระบบเลื่อนเข้าตารางใหม่แล้ว"
         if t["id"] in assignments:
@@ -464,6 +560,7 @@ def change_schedule(c, checked, now):
     """Commit via save() first, keeping task objects held by in-flight story writers."""
     staged = dict(c, config=dict(c["config"], days=checked["days"], times=checked["times"]),
                   tasks=[dict(task) for task in c["tasks"]], ideas=list(c.get("ideas", [])),
+                  durationDraw=copy.deepcopy(c.get("durationDraw", {})),
                   rolling=True, revision=c["revision"] + 1)
     # Reconsider reserved clips together with visible tasks, before assigning near slots.
     for task in staged["tasks"]:
@@ -498,7 +595,8 @@ def fill_queue(c, now, *, drafts=True):
     count = missing_tasks(c)
     ideas = c.setdefault("ideas", [])
     cursor = c.get("durationCursor", 0)
-    added = [dict(new_episode(cfg, item, index=cursor+i), at=next(times)) for i, item in enumerate(ideas[:count])]
+    draw = copy.deepcopy(c.get("durationDraw", {}))
+    added = [dict(new_episode(cfg, item, draw=draw), at=next(times)) for item in ideas[:count]]
     for task, item in zip(added, ideas):
         if item.get("pilotNotes"):
             task["stepNotes"] = {"ข้อแก้ต้นแบบ": item["pilotNotes"]}
@@ -511,12 +609,13 @@ def fill_queue(c, now, *, drafts=True):
         for direction, angle in api.episode_slots(dict(cfg, directionOffset=offset), count - len(added)):
             item = dict(title="กำลังคิดตอนใหม่ · " + (angle or direction.split(" · ")[0])[:90],
                         story="", direction=direction, angle=angle)
-            task = dict(new_episode(cfg, item, index=cursor+len(added)), at=next(times))
+            task = dict(new_episode(cfg, item, draw=draw), at=next(times))
             request_story(task, "draft")
             added.append(task)
             offset += 1
         c["directionOffset"] = offset
     c["durationCursor"] = cursor + len(added)
+    c["durationDraw"] = draw
     c["tasks"].extend(added)
     c["tasks"].sort(key=lambda t:t["at"])
     return added
@@ -555,7 +654,7 @@ async def refill(c):
         return
     offset = c.get("directionOffset", 0)
     idea_key = api.secret(c["kie"], True) if api.uses_reference(config) else None
-    ideas = await api.topics(idea_key, dict(config, directionOffset=offset, history=c["tasks"]), [t["title"] for t in c["tasks"]], 6)
+    ideas = await api.topics(idea_key, dict(story_config(c, config), directionOffset=offset, history=c["tasks"]), [t["title"] for t in c["tasks"]], 6)
     if not c["active"] or c.get("directionOffset", 0) != offset:
         return
     c["ideas"] = ideas
@@ -577,14 +676,25 @@ def flow_blocked(c):
 async def pause_clip(c, task):
     worker = workers.get((c["id"], task["id"]))
     auto = task["state"] == "making"
+    if not worker and task.get("repairContinuation"):
+        c.update(active=False)
+        for field in ("repairContinuation", "awaitingRepair", "renderRecovery", "stopRequested"):
+            task.pop(field, None)
+        task.update(state="queued", preview="paused", previewNote="หยุดสร้างแล้ว", note="หยุดสร้างแล้ว")
+        save(c)
+        return
     if not worker or (not auto and not manual_render(task)):
         raise ValueError("คลิปนี้ไม่ได้กำลังสร้าง")
     # Stop-and-edit must also keep Flow from immediately restarting this clip.
     c.update(active=False)
+    task.pop("repairContinuation", None)
+    task.pop("awaitingRepair", None)
+    task.pop("previewError", None)
+    task.pop("renderRecovery", None)
     note = task.get("note" if auto else "previewNote", "")
     task["pausedAt"] = note
     # Let already submitted voice jobs and native render threads finish safely.
-    if "สร้างเสียงพากย์" in note or "เรนเดอร์" in note:
+    if not task.get("renderRepair") and ("สร้างเสียงพากย์" in note or "เรนเดอร์" in note):
         task["stopRequested"] = True
     else:
         worker.cancel()
@@ -596,33 +706,125 @@ async def pause_clip(c, task):
 def production_checkpoint(c, task):
     if task.pop("stopRequested", False):
         task.update(state="queued", preview="paused", previewNote="หยุดสร้างแล้ว", note="หยุดสร้างแล้ว")
+        task.pop("repairContinuation", None)
+        task.pop("awaitingRepair", None)
+        task.pop("renderRecovery", None)
         save(c)
         raise asyncio.CancelledError()
     save(c)
 
 
+def pause_voice(c, task, issue):
+    """Preserve completed audio after automatic recovery has been exhausted."""
+    for key in ("renderRepair", "renderRecovery", "repairContinuation", "awaitingRepair", "voiceRetry",
+                "postAfterRender", "resumeAt", "stopRequested"):
+        task.pop(key, None)
+    message = str(issue)
+    task.update(state="queued", preview="paused", previewError=True, pausedAt="สร้างเสียงพากย์",
+                previewNote=message, note=message)
+    if c["active"]:
+        c.update(active=False, warning=message)
+
+
 def clear_preview(t):
+    t.pop("voiceRetry", None)
     if t.get("file"):
         t["previousPath"] = t["file"]
     if t["state"] == "ready":
         t.update(state="queued", note="")
         for field in ("file", "caption", "script"):
             t.pop(field, None)
-    for field in ("preview", "previewPath", "previewNote", "previewSpent", "pausedAt", "stopRequested", "reviewedRun"):
+    for field in ("preview", "previewPath", "previewNote", "previewSpent", "pausedAt", "stopRequested", "reviewedRun",
+                  "previewError", "renderRecovery", "renderRepair", "repairContinuation", "awaitingRepair"):
         t.pop(field, None)
+
+
+def clear_render_repair(task):
+    for name in ("renderRepair", "renderRecovery", "repairContinuation", "awaitingRepair", "previewError"):
+        task.pop(name, None)
+
+
+def waiting_for_repair(c, task):
+    cfg = task_config(c, task)
+    run = studio_steps.run_folder(ROOT / c["id"], cfg, task, production=True)
+    stage = "render" if task.get("renderRepair") else "plan"
+    summary = render_recovery.metadata(run, stage)
+    note = "รอแชทแก้ไข แล้วทำต่อจากขั้นเดิมอัตโนมัติ"
+    if summary and summary.get("delivery") not in ("sent", "queued"):
+        note = "กำลังส่งงานเข้าแชทเพื่อแก้ไข · ระบบจะลองส่งต่อให้อัตโนมัติ"
+    task.update(awaitingRepair=True, repairContinuation=True, preview="waiting", previewNote=note,
+                renderRecovery=dict(status="waiting", stage=stage, phase=task.get("renderRepair", {}).get("stage", ""),
+                                    attempts=(summary or {}).get("attempts", 0), note=note))
+    task.pop("previewError", None)
+    save(c)
+
+
+async def resolve_render_repair(c, task, exc=None, stage_note=""):
+    cfg = task_config(c, task)
+    run = studio_steps.run_folder(ROOT / c["id"], cfg, task, production=True)
+    if exc is not None:
+        task["renderRepair"] = dict(error=error(exc), stage=stage_note, diagnostic=chat_agent.diagnostic(exc))
+    repair = task["renderRepair"]
+    task["repairContinuation"] = True
+    task["awaitingRepair"] = True
+    save(c)
+    # A repair can change source/artifacts, but only the renderer can certify a finished video.
+    schema = dict(type="object", required=["action"], additionalProperties=False,
+                  properties=dict(action=dict(type="string", enum=["retry"])))
+    extra = {}
+    if (run / "map-reference.json").is_file():
+        settings = story_config(c, cfg)
+        if settings.get("_mapReference"):
+            extra.update(original=motion_presets.reference_brief(settings), board=str(settings["_mapSheet"]),
+                         mapRules="Preserve the opening and closing map. Match photos to verified pins. "
+                                  "Use print or panorama angles over the map. Keep the saved voice and script.")
+            cfg = dict(cfg, narration=settings["narration"], tone=settings["tone"])
+    if studio_steps.directed(cfg) and ("แผนที่" in repair["stage"] or "แผนที่" in repair["error"]):
+        extra["mapAssets"] = dict(
+            file="map-assets.json", bounds="match plan.json director.map.bounds", image="satellite JPEG/PNG data URI",
+            photos={"<pin id>": dict(image="real local JPEG/PNG data URI", credit="author", source="source URL")},
+            hero="opening pin id", heading="place name", question="episode question",
+            angles="For long stays, add distinct real views under photos[pin].angles as a list of image/credit/source objects.",
+            cutaways="Optional sorted non-overlapping {pin, angle, start, end, layout, label} rows. "
+                     "Use 0-based shots [start,end), angle 0 for the main photo or 1+ for angles. "
+                     "Choose wide, detail, panorama, print or fact. Match the spoken topic and preserve the route.",
+            zones="optional array of verified GeoJSON Polygon coordinates", zoneCredit="required with zones",
+            output="Use ref_stage and the original run folder. Leave final encoding and clip.mp4 to the app.")
+    result = await render_recovery.exchange(run, stage="render", context=dict(
+        channelId=c["id"], taskId=task["id"], title=task["title"], story=task["story"],
+        seconds=task["seconds"], step=repair["stage"], diagnostic=repair["diagnostic"],
+        config=clean_draft(cfg), sourceFolder=str(api.HERE), runFolder=str(run), **extra),
+        candidate=repair.get("candidate"), error=repair["error"],
+        schema=schema, checkpoint=lambda: production_checkpoint(c, task))
+    if result != {"action": "retry"}:
+        repair.update(error="ตอบ action=retry หลังแก้และตรวจแล้วเท่านั้น", candidate=result)
+        render_recovery.reject(run, stage="render", error=repair["error"], candidate=result)
+        save(c)
+        raise chat_agent.WaitingForChat()
+    render_recovery.mark_consumed(run, "render")
+    task.pop("renderRepair", None)
+    task.pop("awaitingRepair", None)
+    task.pop("previewError", None)
+    task["renderRecovery"] = dict(status="fixing", stage="render", note="แชทแก้แล้ว กำลังทำต่อจากขั้นเดิม")
+    save(c)
 
 
 async def preview(c, task, preview_key=None):
     # Use the same content fingerprint as production, without touching publish state.
     token = chat_agent.scheduled.set(True)
-    draft = dict(task, note="ตรวจเครดิตเสียงพากย์", _source=task)
+    previous_phase = (task.get("renderRepair") or {}).get("stage") or task.get("previewNote", "")
+    draft = dict(task, note=previous_phase if task.get("repairContinuation") and previous_phase
+                 else "ตรวจเครดิตเสียงพากย์", _source=task)
     def checkpoint():
         task.update(preview="working", previewNote=draft["note"])
+        task.pop("awaitingRepair", None)
         production_checkpoint(c, task)
     try:
         while True:
             try:
                 async with render_lock:
+                    if task.get("renderRepair"):
+                        await resolve_render_repair(c, task)
                     checkpoint()
                     key = preview_key or api.secret(c["kie"], True)
                     if not render_progress(c, task):
@@ -632,6 +834,7 @@ async def preview(c, task, preview_key=None):
                     import operations
                     await operations.check_story(c,task)
                     checkpoint()
+                    draft["_renderStarted"] = True
                     path = await api.render(key, task_config(c, task), draft, ROOT / c["id"], checkpoint)
                     production_checkpoint(c, task)
                     if not Path(path).is_file():
@@ -642,18 +845,34 @@ async def preview(c, task, preview_key=None):
                                 previewNote=ready_note, note=ready_note)
                     task.pop("resumeAt", None)
                     task.pop("attempts", None)
+                    clear_render_repair(task)
                     return
             except chat_agent.WaitingForChat:
-                task.update(preview="waiting", previewNote=draft["note"] + " · รอผลจากแชต")
-                save(c)
+                waiting_for_repair(c, task)
                 await asyncio.sleep(10)
+            except voice_jobs.VoiceIssue:
+                raise
+            except Exception as exc:
+                if not studio_steps.directed(task_config(c, task)) or not draft.get("_renderStarted"):
+                    raise
+                chat_agent.report("preview", exc)
+                try:
+                    await resolve_render_repair(c, task, exc, draft["note"])
+                except chat_agent.WaitingForChat:
+                    waiting_for_repair(c, task)
+                    await asyncio.sleep(10)
+    except voice_jobs.VoiceIssue as exc:
+        pause_voice(c, task, exc)
     except asyncio.CancelledError:
-        task.update(preview="paused", previewNote="หยุดสร้างคลิปแล้ว")
+        if task.get("repairContinuation"):
+            task.update(preview="waiting", previewNote="รอแชทแก้ไขและทำต่อเมื่อเปิดโปรแกรม")
+        else:
+            task.update(preview="paused", previewNote="หยุดสร้างคลิปแล้ว")
         raise
     except Exception as exc:
         task.pop("stopRequested", None)
         chat_agent.report("preview", exc)
-        task.update(preview="paused", previewNote=error(exc) if isinstance(exc, ValueError)
+        task.update(preview="paused", previewError=True, previewNote=error(exc) if isinstance(exc, ValueError)
                     else "สร้างคลิปไม่สำเร็จในขั้น" + draft["note"])
         if c["active"]:
             c.update(active=False, warning=task["previewNote"])
@@ -668,13 +887,16 @@ def start_preview(c, task, preview_key=None):
         raise ValueError("เลือกงานที่รอผลิตและสรุปเรื่องแล้ว")
     task.pop("stopRequested", None)
     task.pop("pausedAt", None)
-    task.update(preview="pending", previewNote="เข้าคิวสร้างแล้ว")
+    task.pop("previewError", None)
+    if not task.get("repairContinuation"):
+        task.update(preview="pending", previewNote="เข้าคิวสร้างแล้ว")
+    task.pop("voiceRetry", None)
     job = asyncio.create_task(preview(c, task, preview_key))
     workers[key] = job
     job.add_done_callback(lambda _: workers.pop(key, None))
 
 
-async def perform(c, action, task, manual=False):
+async def perform(c, action, task, manual=False, *, platform=None, retry=False):
     token = chat_agent.scheduled.set(True)
     owner = task if task is not None else c
     try:
@@ -691,20 +913,29 @@ async def perform(c, action, task, manual=False):
                 task["note"] = DESTINATION_WARNING
                 c.update(active=False, warning=DESTINATION_WARNING)
                 return
+            task.pop("deliveryClaimedAt", None)
             task["caption"] = post_text(task)
             task.pop("notSubmitted",None)
             task["publishStage"] = "publish"
             task["sentAt"] = time.time()
             task["state"] = "sending"
             save(c)
-            if c["config"].get("method") == "chrome":
+            if native_publishing.enabled(c["config"]):
+                await native_publishing.publish(ROOT / c["id"], c["config"], task,
+                    api.facebook_publish, lambda: save(c), platform=platform, retry=retry,
+                    blocked_accounts=lambda: blocked_social_accounts(exclude=task))
+            elif c["config"].get("method") == "chrome":
                 response = await api.facebook_publish(ROOT / c["id"], c["config"], task)
             else:
                 response = await api.publish(api.secret(c["social"], True), c["config"], task)
-            results(task, response)
+            if not native_publishing.enabled(c["config"]):
+                results(task, response)
         else:
-            response = await api.status(api.secret(c["social"], True), task["request"])
-            results(task, response)
+            if task.get("nativePublishing"):
+                await native_publishing.check(ROOT / c["id"], c["config"], task, lambda: save(c), platform=platform)
+            else:
+                response = await api.status(api.secret(c["social"], True), task["request"])
+                results(task, response)
         if action in ("publish", "poll") and task["state"] == "posted":
             if c["active"]:
                 launch(c, "refill")
@@ -715,15 +946,30 @@ async def perform(c, action, task, manual=False):
         if task and task["state"] in ("unknown", "failed", "partial"):
             flag_post_issue(task)
             c["warning"] = "ตรวจสอบผลการส่งใน Report"
-            if task["state"] == "unknown":
+            if task["state"] == "unknown" and not task.get("nativePublishing"):
                 c["active"] = False
     except chat_agent.WaitingForChat:
+        if task:
+            production_checkpoint(c, task)
         owner["resumeAt"] = time.time() + 30
         if task:
             task.update(state="queued", note="กำลังเตรียมเนื้อหา")
+            if action == "produce" or task.get("renderRepair") or task.get("repairContinuation"):
+                waiting_for_repair(c, task)
+    except voice_jobs.VoiceIssue as exc:
+        pause_voice(c, task, exc)
     except Exception as e:
         if task and task.get("stopRequested"):
             production_checkpoint(c, task)
+        if action == "produce" and task and task["state"] == "making" and studio_steps.directed(task_config(c,task)) and not task.get("editor"):
+            try:
+                await resolve_render_repair(c, task, e, task.get("note", "กำลังสร้างคลิป"))
+            except chat_agent.WaitingForChat:
+                task.update(state="queued", resumeAt=time.time() + 30)
+                waiting_for_repair(c, task)
+                return
+            task.update(state="queued", resumeAt=time.time() + 1)
+            return
         requires_user = error(e) in ("เครดิต KIE ไม่เพียงพอ", "ตรวจสอบการเข้าสู่ระบบหรือยืนยันตัวตน")
         if not requires_user:
             chat_agent.report(action, e)
@@ -735,7 +981,12 @@ async def perform(c, action, task, manual=False):
             if task:
                 task.update(state="queued", note="กำลังเตรียมคลิปต่อ")
             return
-        if action in ("publish","poll") and task["state"] == "posted":
+        if task and task.get("nativePublishing") and action in ("publish", "poll"):
+            native_publishing.recover(ROOT / c["id"], task.get("config", {}), task)
+            if task["state"] != "posted":
+                flag_post_issue(task, e)
+                c["warning"] = "ตรวจผลแยกแพลตฟอร์มก่อนส่งซ้ำ"
+        elif action in ("publish","poll") and task["state"] == "posted":
             c.update(active=False, warning="โพสต์แล้ว · ตรวจการเติมคิว")
         elif action == "poll" and time.time() - task.get("retry_started", task.get("sentAt",task["at"])) < 3600:
             task["note"] = "รอตรวจผลอีกครั้ง"
@@ -769,11 +1020,20 @@ def launch(c, action, task=None):
 
 def tick(c, now):
     maintain_paused(c, now)
+    pilot = c.get("pilot")
+    for candidate in ([pilot] if pilot else []) + ([] if c["active"] else c["tasks"]):
+        if (candidate.get("repairContinuation") and candidate.get("preview") == "waiting"
+                and candidate["state"] == "queued" and not candidate.get("editor")
+                and (c["id"], candidate["id"]) not in workers and not c["active"]):
+            start_preview(c, candidate)
     publishing = any(t["state"] == "sending" for t in c["tasks"])
     for t in c["tasks"]:
         state = t["state"]
         if state == "pending" and now >= t.get("poll", 0):
             t["poll"] = now + 45
+            if t.get("nativePublishing"):
+                launch(c, "poll", t)
+                continue
             if now - t.get("retry_started", t.get("sentAt", t["at"])) > 86400:
                 t.update(state="unknown", note="ปลายทางไม่ยืนยันภายใน 24 ชั่วโมง")
                 flag_post_issue(t)
@@ -791,9 +1051,13 @@ def tick(c, now):
             c.update(active=False, warning="กรุณาตรวจเรื่องที่ยังค้างแก้ไขก่อนรันอีกครั้ง")
             save(c)
             continue
-        if manual_render(t):
+        if manual_render(t) and not t.get("repairContinuation"):
             continue
-        if state != "making" and now > t["at"] + (300 if state == "ready" else 0):
+        if (native_publishing.enabled(c["config"]) and state == "ready" and not t.get("editor")
+                and t["at"] <= now <= t["at"] + 300 and not t.get("deliveryClaimedAt")):
+            t["deliveryClaimedAt"] = now
+            save(c)
+        if state != "making" and not t.get("deliveryClaimedAt") and not t.get("repairContinuation") and now > t["at"] + (300 if state == "ready" else 0):
             t.update(state="missed", note="เลยเวลาโพสต์แล้ว")
             t.pop("editor", None)
             save(c)
@@ -850,6 +1114,14 @@ def read_idea_batch(reply):
     return ordered
 
 
+def editorial_context(c, cfg):
+    settings = story_config(c, cfg)
+    idea = chat_agent.idea_brief(settings)
+    if settings.get("_mapReference"):
+        idea += motion_presets.MAP_STORY + json.dumps(motion_presets.reference_brief(settings), ensure_ascii=False)
+    return dict(narration=settings.get("narration", ""), tone=settings.get("tone", ""), idea=idea)
+
+
 def queue_idea_batch(folder, c, pending):
     lab = c.get("pilotLab", {})
     edit = lab.get("editor")
@@ -868,8 +1140,7 @@ def queue_idea_batch(folder, c, pending):
     import ref_flow
     cfg = lab["config"]
     pending.append(dict(job=job, mode="discuss", scope="all", step="เรื่อง", channelId=c["id"],
-                        channel=cfg["name"], narration=cfg.get("narration", ""), tone=cfg.get("tone", ""),
-                        idea=chat_agent.idea_brief(dict(cfg, referenceStudio=ref_flow.idea_studio(lab, cfg))),
+                        channel=cfg["name"], **editorial_context(c, dict(cfg, referenceStudio=ref_flow.idea_studio(lab, cfg))),
                         seconds=cfg["high"], items=edit["items"]))
 
 
@@ -919,9 +1190,8 @@ def story_queue(folder):
                     reply.unlink(missing_ok=True)
                     continue
             pending.append(dict(job=job, mode=edit["mode"], step=edit.get("step", "เรื่อง"), task=t["id"], channelId=c["id"], channel=c["config"]["name"],
-                                narration=task_config(c, t).get("narration", ""), tone=task_config(c, t).get("tone", ""),
-                                direction=t.get("direction") or task_config(c, t).get("theme", ""),
-                                idea=chat_agent.idea_brief(task_config(c, t)), angle=t.get("angle", ""),
+                                **editorial_context(c, task_config(c, t)),
+                                direction=t.get("direction") or task_config(c, t).get("theme", ""), angle=t.get("angle", ""),
                                 title=t["title"], story=t["story"], seconds=t["seconds"]))
     inbox = folder / "inbox.json"
     if not pending and not inbox.exists():
@@ -954,22 +1224,31 @@ async def draft_stories(c, batch):
                      originalStory=t["editor"].get("originalStory"),
                      originalScript=t["editor"].get("originalScript"),
                      story=t["story"] if t["editor"]["mode"] == "resize" else "") for t in batch]
-        cfg = task_config(c, batch[0])
+        cfg = story_config(c, task_config(c, batch[0]))
+        if cfg.get("_mapReference"):
+            for row, task in zip(rows, batch):
+                settings = story_config(c, task_config(c, task))
+                row.update(narration=settings["narration"], tone=settings["tone"])
         idea_key = api.secret(c["kie"], True) if api.uses_reference(cfg) else None
         length_rule = ('ความยาวประมาณ seconds*10 ตัวอักษรรวมเว้นวรรค จบในฉากตามโจทย์ ไม่เติมการ์ดหรือคำชวนติดตาม '
                        if studio_steps.directed(cfg) else
                        'ความยาวประมาณ (seconds-6)*11 ตัวอักษรรวมเว้นวรรค เผื่อการ์ดจบ 6 วินาที ไม่ใส่คำชวนติดตามท้าย ')
-        answer = await api.story_request(idea_key, cfg,
-            'เขียนเรื่องย่อไทยไม่เกิน 1200 ตัวอักษรต่อคลิป ให้เห็นเหตุเปิด สิ่งที่ทำ ข้อมูลใหม่กลางเรื่องที่มีผลต่อคำตอบ และตอนจบที่รับกับตอนเปิด '
-            + chat_agent.story_guide("\n".join(row["direction"] for row in rows)) +
-            chat_agent.EPISODE_RULES +
-            'ยึดโจทย์ idea กับวิธีเล่า narration ของแต่ละงาน ใช้ tone ของงานนั้นกำหนดคำพูด จังหวะ มุก และแคปชัน สรุปให้เห็นคำตอบจริง เว้นแต่โจทย์ให้คนดูตอบเอง ไม่ต้องเขียนบทเต็ม '
-            'สำหรับรายการ resize=true ให้ปรับเรื่องเดิมตาม originalStory และ originalScript รักษาหัวข้อ ตัวละคร เหตุการณ์หลัก คำตอบและมุก '
-            'ห้ามเปลี่ยนเรื่องใหม่ ให้ย่อหรือขยายตาม seconds และวิธีเล่า narration ใช้ชื่อเดิม '
-            'เพิ่มช่อง script เฉพาะรายการ resize เป็นบทพากย์เต็มที่อ่านต่อเนื่องเข้าใจทันที ไม่มีคำกำกับภาพ '
-            + length_rule +
-            'แต่ละเรื่องแตกต่างกัน ห้ามแต่งแหล่งข้อมูล ตอบ {"stories":[{"job":"รหัสเดิม","title":"ชื่อ","story":"เรื่องย่อ","script":"บทพากย์สำหรับ resize เท่านั้น","caption":"แคปชันไทยชวนคุยพร้อมแฮชแท็กเฉพาะเรื่อง 3 คำ"}]}',
-            json.dumps(dict(tasks=rows, recentEpisodes=history.brief()), ensure_ascii=False))
+        if cfg.get("_mapReference") and all(not row["resize"] for row in rows):
+            slots = [(row["direction"], row["angle"]) for row in rows]
+            stories = await api.map_topics(idea_key, cfg, api.EpisodeHistory(c["tasks"]), slots)
+            answer = dict(stories=[dict(item, job=row["job"]) for row, item in zip(rows, stories)])
+        else:
+            answer = await api.story_request(idea_key, cfg,
+                'เขียนเรื่องย่อไทยไม่เกิน 1200 ตัวอักษรต่อคลิป ให้เห็นเหตุเปิด สิ่งที่ทำ ข้อมูลใหม่กลางเรื่องที่มีผลต่อคำตอบ และตอนจบที่รับกับตอนเปิด '
+                + chat_agent.story_guide("\n".join(row["direction"] for row in rows)) +
+                chat_agent.EPISODE_RULES +
+                'ยึดโจทย์ idea กับวิธีเล่า narration ของแต่ละงาน ใช้ tone ของงานนั้นกำหนดคำพูด จังหวะ มุก และแคปชัน สรุปให้เห็นคำตอบจริง เว้นแต่โจทย์ให้คนดูตอบเอง ไม่ต้องเขียนบทเต็ม '
+                'สำหรับรายการ resize=true ให้ปรับเรื่องเดิมตาม originalStory และ originalScript รักษาหัวข้อ ตัวละคร เหตุการณ์หลัก คำตอบและมุก '
+                'ห้ามเปลี่ยนเรื่องใหม่ ให้ย่อหรือขยายตาม seconds และวิธีเล่า narration ใช้ชื่อเดิม '
+                'เพิ่มช่อง script เฉพาะรายการ resize เป็นบทพากย์เต็มที่อ่านต่อเนื่องเข้าใจทันที ไม่มีคำกำกับภาพ '
+                + length_rule +
+                'แต่ละเรื่องแตกต่างกัน ห้ามแต่งแหล่งข้อมูล ตอบ {"stories":[{"job":"รหัสเดิม","title":"ชื่อ","story":"เรื่องย่อ","script":"บทพากย์สำหรับ resize เท่านั้น","caption":"แคปชันไทยชวนคุยพร้อมแฮชแท็กเฉพาะเรื่อง 3 คำ"}]}',
+                json.dumps(dict(tasks=rows, recentEpisodes=history.brief()), ensure_ascii=False))
         results = {r["job"]: r for r in answer["stories"]}
         if c.get("deletedAt"):
             return
@@ -992,6 +1271,8 @@ async def draft_stories(c, batch):
                 if resizing:
                     task["adaptedScript"] = dict(title=task["title"], story=task["story"], seconds=task["seconds"], text=item["script"].strip())
                 else:
+                    if item.get("evidence"):
+                        task["mapStory"] = map_story(item)
                     task["postText"] = post_text({**item,"direction":task.get("direction")})
                 task.pop("editor")
                 c["revision"] = c.get("revision", 0) + 1
@@ -1034,7 +1315,8 @@ def schedule_drafts(c):
     if batch:
         def source(t):
             cfg = task_config(c, t)
-            return (api.uses_reference(cfg), cfg.get("motionReference"), cfg.get("referenceIds"), studio_steps.directed(cfg))
+            return (api.uses_reference(cfg), cfg.get("motionReference"), cfg.get("referenceIds"), studio_steps.directed(cfg),
+                    cfg.get("theme"), cfg.get("template"), cfg.get("narration"), cfg.get("tone"), t["editor"]["mode"])
         batch = [t for t in batch if source(t) == source(batch[0])]
         for task in batch:
             task["editor"]["retryAt"] = time.time() + 120

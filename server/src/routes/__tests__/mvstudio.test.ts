@@ -16,7 +16,7 @@ delete process.env.MVSTUDIO_COURSE_SLUG;
 
 const { mvstudioHandlers } = await import('../mvstudio.js');
 const { motionAuthHandlers } = await import('../motionAuthHandlers.js');
-const { motionProduct, motionDownload } = await import('../../services/autoMotionPost.js');
+const { motionProduct, motionDownload, motionCanUpdate } = await import('../../services/autoMotionPost.js');
 const {
   DEFAULT_MVSTUDIO_COURSE_SLUG,
   mvstudioCourseSlug,
@@ -911,5 +911,6 @@ test('Auto Motion Post desktop and download enforce the same package matrix', as
     assert.equal((r.state.body as {user:{edition:string}}).user.edition,item.full?'full':'free',item.name);
     const download=await motionDownload(db,42,'private.zip',async()=> 'signed-example',async()=>123);
     assert.equal(download.status,item.full?200:403,item.name);
+    assert.equal(await motionCanUpdate(db,42),item.full,item.name+' (update feed)');
   }
 });

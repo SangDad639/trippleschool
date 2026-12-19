@@ -4,7 +4,7 @@
   const $=s=>root.querySelector(s)
   const panel=$('#support')
   const escape=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
-  let files=[],rows=[],kind='bug',timer,loading=false,remote=[],account='',signature=''
+  let files=[],rows=[],kind='bug',timer,loading=false,remote=[],account='',signature='',about={}
   const waiting=()=>rows.some(m=>m.status==='pending')
   async function api(path,body){
     const r=await fetch('/api/support'+path,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
@@ -29,9 +29,7 @@
     }).join(''):'<p class="support-empty">เล่าปัญหาหรือเสนอไอเดียได้ที่นี่ แนบรูปหรือวางรูปจากคลิปบอร์ดได้ AI จะช่วยตรวจให้ก่อน คุณเลือกส่งสรุปให้ทีมงานได้ภายหลัง</p>'
     if(nearBottom)box.scrollTop=box.scrollHeight
     $('#support-send').disabled=loading||waiting()
-    $('#support-account-name').textContent=account||'บัญชี Triple School สำหรับส่งให้ทีมงาน'
-    $('#support-login').hidden=!!account
-    $('#support-logout').hidden=!account
+    $('#support-account-name').textContent=account?'ส่งให้ทีมงานในชื่อ '+account:'เข้าสู่ระบบ Triple School ในโปรแกรมก่อน จึงจะส่งให้ทีมงานได้'
   }
   async function poll(){
     if(!panel.open)return
@@ -45,7 +43,9 @@
     clearTimeout(timer)
     if(panel.open)timer=setTimeout(poll,2500)
   }
-  window.openSupportChat=async()=>{
+  // about = {channel, task} of the job whose แจ้งปัญหา button was pressed; the 💬 button sends none.
+  window.openSupportChat=async(context)=>{
+    about=context&&typeof context==='object'?context:{}
     if(!panel.open)panel.show()
     $('#support-text').focus()
     if(demo){status('ตัวอย่างหน้าแชท เปิดโปรแกรมจริงเพื่อให้ AI ช่วยตอบ');render();return}
@@ -53,6 +53,7 @@
     try{remote=await api('/remote');signature='';render()}catch(e){status(e.message)}
   }
   $('#close').onclick=()=>{panel.close();clearTimeout(timer)}
+  $('#help').onclick=()=>window.openSupportChat()  // always opens, even while the app is busy
   panel.addEventListener('close',()=>clearTimeout(timer))
   root.addEventListener('click',async e=>{
     const b=e.target.closest('button')
@@ -66,9 +67,7 @@
     const id=b.dataset.supportRetry||b.dataset.supportTeam
     if(!id)return
     if(b.dataset.supportTeam&&!account){
-      $('.support-account').open=true
-      $('#support-login [name=email]').focus()
-      status('เข้าสู่ระบบ Triple School แล้วกดส่งรายงานนี้อีกครั้ง')
+      status('เข้าสู่ระบบ Triple School ในโปรแกรมก่อน แล้วกดส่งรายงานนี้อีกครั้ง')
       return
     }
     b.disabled=true
@@ -103,23 +102,11 @@
     if(!text&&!files.length)return
     loading=true;render();status('กำลังส่งให้ AI…')
     try{
-      await api('/message',{text,kind,channel:current?.id,step:labels[step],
+      await api('/message',{text,kind,channel:about.channel||current?.id,task:about.task,step:labels[step],
         images:files.map(f=>({data:f.uri.split(',')[1]}))})
       $('#support-text').value='';files=[];attachments()
       await poll()
     }catch(err){status(err.message)}finally{loading=false;render()}
   }
-  $('#support-login').onsubmit=async e=>{
-    e.preventDefault()
-    const form=e.target,button=form.querySelector('button')
-    button.disabled=true
-    try{
-      await api('/login',{email:form.elements.email.value,password:form.elements.password.value})
-      form.elements.password.value=''
-      await poll()
-    }catch(err){status(err.message)}finally{button.disabled=false}
-  }
-  $('#support-logout').onclick=async()=>{
-    try{await api('/logout',{});remote=[];await poll()}catch(e){status(e.message)}
-  }
 })()
+

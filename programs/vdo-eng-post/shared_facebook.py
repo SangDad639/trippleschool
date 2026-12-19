@@ -10,7 +10,18 @@ from urllib.request import build_opener, ProxyHandler
 
 from core import read
 
-SHOPEE = Path(__file__).resolve().parent.parent / "shopee-to-facebook-ads-affiliate"
+def shopee_installation(app):
+    """A local build lives under vdo-eng-post/build/<version>/vdo-eng-post."""
+    sibling = app.parent / "shopee-to-facebook-ads-affiliate"
+    if sibling.exists():
+        return sibling
+    build = app.parent.parent
+    if app.name == "vdo-eng-post" and build.name == "build" and build.parent.name == app.name:
+        return build.parent.parent / sibling.name
+    return sibling
+
+
+SHOPEE = shopee_installation(Path(__file__).resolve().parent)
 
 
 def profiles():

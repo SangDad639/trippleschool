@@ -106,8 +106,11 @@ def public(messages):
 def snapshot(body):
     channel = engine.channels.get(body.get("channel"))
     tasks = channel.get("tasks", []) if channel else []
+    task = next((t for t in tasks if t.get("id") == body.get("task")), None)
     return dict(step=str(body.get("step", ""))[:50],
                 version=(providers.HERE / "VERSION").read_text(encoding="utf-8-sig").strip(),
+                task=dict(title=scrub(task.get("title", ""))[:200], state=task.get("state"),
+                          note=scrub(task.get("note", ""))[:300]) if task else None,
                 active=bool(channel and channel.get("active")),
                 tasks=[dict(state=t["state"], seconds=t["seconds"], note=scrub(t.get("note", ""))[:200])
                        for t in tasks[-12:]],
@@ -185,8 +188,8 @@ def payload(identifier):
         raise ValueError("ต้องตรวจสรุปรายงานก่อนส่ง")
     user = find(messages, rep["about"])
     result = {k:scrub(v) for k,v in rep["report"].items()}
-    result["title"] = "[Auto Motion Post] " + result["title"][:180]
-    result.update(kind=rep["kind"], requestId=rep["requestId"], userMessage=scrub(user["text"]),
+    result["title"] = result["title"][:200]  # the team's email subject says [Auto Motion Post]
+    result.update(product="vdo-eng-post", kind=rep["kind"], requestId=rep["requestId"], userMessage=scrub(user["text"]),
                   log="", app=dict(version=user["context"]["version"], os=platform.system(),
                                    agent="Auto Motion Post / Codex"),
                   images=[dict(type="image/jpeg",data=base64.b64encode(
@@ -289,32 +292,13 @@ async def remote(method, path, data=None, token=""):
     except httpx.HTTPError:
         raise ValueError("ติดต่อ Triple School ไม่ได้ ลองใหม่อีกครั้ง") from None
     if res.status_code in (401,403):
-        raise ValueError("เข้าสู่ระบบ Triple School ใหม่เพื่อตรวจสิทธิ์")
+        raise ValueError("เข้าสู่ระบบ Triple School ใหม่เพื่อตรวจสิทธิ์") 
     if not res.is_success:
-        raise ValueError("Triple School ยังไม่รับรายงาน กรุณาลองใหม่")
+        raise ValueError("Triple School ยังไม่รับรายงาน กรุณาลองใหม่") 
     try:
         return res.json()
     except ValueError:
         raise ValueError("Triple School ตอบข้อมูลไม่ครบ") from None
-
-
-@router.post("/login")
-async def login(request: Request):
-    body = await limited_body(request)
-    email, password = body.get("email"), body.get("password")
-    if not isinstance(email, str) or len(email)>254 or "@" not in email or not isinstance(password, str) or not 1<=len(password)<=512:
-        raise ValueError("กรอกอีเมลและรหัสผ่าน Triple School")
-    data = await remote("POST", "/auth/login", {"email":email,"password":password})
-    if not isinstance(data.get("token"), str) or not isinstance(data.get("user", {}).get("email"), str):
-        raise ValueError("ข้อมูลบัญชีไม่ครบ")
-    core.write(folder() / "account.json", dict(email=data["user"]["email"],token=providers.secret(data["token"])))
-    return {"ok":True}
-
-
-@router.post("/logout")
-async def logout():
-    (folder() / "account.json").unlink(missing_ok=True)
-    return {"ok":True}
 
 
 @router.post("/send")
@@ -346,6 +330,7 @@ async def status():
     saved = account()
     if not saved.get("token"):
         return []
-    rows = await remote("GET", "/mvstudio/feedback/mine", token=providers.secret(saved["token"], True))
+    rows = await remote("GET", "/mvstudio/feedback/mine?product=vdo-eng-post", token=providers.secret(saved["token"], True))
     sent = {str(m.get("sent")) for m in read() if m.get("owner")==saved["email"]}
     return [r for r in rows if str(r.get("id")) in sent]
+

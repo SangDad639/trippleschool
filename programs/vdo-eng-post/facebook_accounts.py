@@ -44,4 +44,11 @@ def inventory(root, channels, existing):
 
 
 def remember(path, result):
-    write(path / "account.json", {k: result[k] for k in ("person", "pages", "owner")})
+    record = {k: result[k] for k in ("person", "pages", "owner")}
+    if result.get("warning"):
+        previous = read(path / "account.json") if (path / "account.json").exists() else {}
+        if previous.get("owner") == result["owner"] and previous.get("pages"):
+            if {p["id"] for p in previous["pages"]} - {p["id"] for p in result["pages"]}:
+                raise ValueError("โหลดเพจไม่ครบ เก็บรายชื่อเดิมไว้ กดโหลดเพจใหม่อีกครั้ง")
+        record["warning"] = result["warning"]
+    write(path / "account.json", record)

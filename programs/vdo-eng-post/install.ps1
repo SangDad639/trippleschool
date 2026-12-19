@@ -10,6 +10,11 @@ from pathlib import Path
 try:
     import start, chat_clip, faster_whisper
     from triple_bot_app.launcher import find_chrome
+    from triple_publish_runtime.cdp_login import CdpLogin
+    from triple_publish_runtime.cdp_publish import CdpPublish
+    from triple_publish_runtime.youtube_hybrid import YouTubeHybridPublish
+    from triple_publish_runtime.youtube_publish import YouTubePublish
+    from triple_publish_runtime.tiktok_public import video_is_public
 except (ImportError, OSError) as exc:
     print(f'Python dependency or runtime missing ({exc}). Run install.ps1 from the extracted program folder.')
     sys.exit(2)
@@ -75,7 +80,7 @@ if ($StartWithWindows) {
     $shell = New-Object -ComObject WScript.Shell
     $shortcut = $shell.CreateShortcut($shortcutPath)
     $shortcut.TargetPath = (Resolve-Path -LiteralPath ".venv/Scripts/pythonw.exe").Path
-    $shortcut.Arguments = '"' + (Join-Path $PSScriptRoot "start.py") + '"'
+    $shortcut.Arguments = '"' + (Join-Path $PSScriptRoot "launch.py") + '"'
     $shortcut.WorkingDirectory = $PSScriptRoot
     $shortcut.Save()
 }

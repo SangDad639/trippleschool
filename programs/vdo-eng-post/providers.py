@@ -1,4 +1,6 @@
 import json
+import re
+import motion_presets
 import asyncio
 import base64
 import ctypes as ct
@@ -423,6 +425,10 @@ def uses_reference(config):
 
 
 async def story_request(key, config, instructions, brief):
+    if config.get("_mapReference"):
+        evidence = json.dumps(motion_presets.reference_brief(config), ensure_ascii=False)
+        return await chat_agent.ask_json(motion_presets.MAP_STORY + instructions,
+                                         evidence + "\n" + brief, [config["_mapSheet"]])
     if not uses_reference(config):
         return await chat_agent.ask_json(instructions, brief)
     import ref_flow
@@ -438,11 +444,108 @@ async def story_request(key, config, instructions, brief):
     return await ref_flow.kie_reference.ask_json(instructions, brief, sheets, api_key=key, text_only=not sheets)
 
 
+MAP_PITCH = """คิดสองทางเลือกต่อ slot เรียงตามความน่าสนใจ ใช้แหล่งที่ตรวจสอบได้ ระบุชื่อเอกสารหรือหน่วยงานและข้อเท็จจริงที่รองรับใน evidence แยกจากเรื่องเล่า
+ค้นเว็บและเปิดหน้าต้นทางก่อนเสนอแต่ละเรื่อง ใส่ source เป็น HTTPS ของหน้าที่เปิดจริงและ evidence เป็นชื่อแหล่งพร้อมชื่อสถานที่และข้อเท็จจริงที่อธิบายหมุดอย่างน้อยหนึ่งจุด
+ถ้าเปิดตรวจไม่ได้ ให้ข้ามเรื่องนั้น ห้ามแต่ง URL ห้ามอ้างหน้าค้นหา อย่าใส่ลิงก์ในบทพากย์หรือแคปชัน
+เลือกสถานที่คุ้นตาที่ภาพวันนี้ดูขัดกับอดีต เส้นทางต้องช่วยไขปริศนา ลองตัดแผนที่ออก ถ้ายังเล่าได้เหมือนเดิมให้คิดใหม่
+เปลี่ยนทั้งสถานที่ ปริศนา และวิธีเฉลยในแต่ละตอน ใช้ angle เท่าที่เข้ากับ Ref อย่าตั้งคำถามซ้ำแล้วสลับชื่อ
+title มีชื่อ place และคำถามเฉพาะเรื่อง opening ต้องเปิดด้วยคำถามที่ระบุสถานที่ จบด้วย question ที่คนพื้นที่ตอบได้
+story ย่อให้ครบตั้งแต่ต้นจนเฉลย ใช้ชื่อสองหมุดในเรื่องจริง turn อธิบายสิ่งที่พบ ณ หมุดใดหมุดหนึ่งและคลี่คลายปริศนา
+ตอบ JSON {"ideas":[{"slot":1,"place":"ชื่อสั้น","title":"ชื่อ","pins":["จุดเริ่ม","จุดเฉลย"],
+"opening":"คำถามเปิด","turn":"หลักฐานพลิกความเข้าใจ","question":"ชวนคนพื้นที่ต่อเรื่อง",
+"story":"เรื่องพร้อมเฉลย","source":"HTTPS ของหน้าหลักฐาน","evidence":"ชื่อแหล่งกับข้อมูลที่ยืนยัน","caption":"แคปชันและแฮชแท็ก 3 คำ"}]}
+"""
+
+
+MAP_QUESTION = re.compile(r"ทำไม|เหตุใด|แค่ไหน|ไหน|อย่างไร|ยังไง|ใคร|เมื่อไ[รห]|อะไร|หรือเปล่า|กี่|เท่าไร|[?？]")
+MAP_PLACEHOLDER = re.compile(r"ไม่มีหลักฐาน|ไม่พบหลักฐาน|ยังไม่ยืนยัน|ไม่สามารถตรวจ|รอตรวจ|ไม่ทราบที่มา|ไม่มีข้อมูล|ข้อมูลสมมติ|ตัวอย่างสมมุติ|placeholder|^N/?A$", re.I)
+
+
+def map_candidate(item, history):
+    if not isinstance(item, dict) or type(item.get("slot")) is not int:
+        return
+    fields = ("title", "story", "place", "evidence", "source", "opening", "turn", "question")
+    if not all(isinstance(item.get(k), str) and item[k].strip() for k in fields):
+        return
+    row = {k: " ".join(item[k].split()) for k in fields}
+    title, story, place = row["title"], row["story"], row["place"]
+    pins = item.get("pins")
+    # The source is provenance, never a URL for the renderer to fetch.
+    if (not re.fullmatch(r"https://(?:[\w-]+\.)+[^\W\d_]{2,}/[^\s]+", row["source"], re.I)
+            or len(row["source"]) > 1800 or MAP_PLACEHOLDER.search(row["evidence"])
+            or not all(MAP_QUESTION.search(row[k]) for k in ("title", "opening", "question"))
+            or len(row["turn"]) < 12 or len(row["evidence"]) > 500):
+        return
+    if (len(title) > 120 or len(story) > 1200 or len(place) < 3 or place not in title
+            or not isinstance(pins, list) or not 2 <= len(pins) <= 8
+            or not all(isinstance(p, str) and len(p.strip()) >= 3 and p in story for p in pins)
+            or len(set(map(episode_key, pins))) != len(pins)
+            or not all(any(p in row[k] for p in [place, *pins]) for k in ("opening", "turn", "evidence"))
+            or re.search(r"จริงหรือมั่ว|จริงไหม|จริงหรือไม่|รู้หรือไม่|https?://|\]\(",
+                         " ".join(row[k] for k in ("title","story","opening","turn","question")), re.I)
+            or len(row["evidence"]) < 12 or history.repeated(title, story)):
+        return
+    row.update(pins=pins, caption=str(item.get("caption") or "")[:1500])
+    score = (3 * (place in row["opening"]) + 2 * (place in story)
+             + 2 * any(p in row["turn"] for p in pins)
+             + any(p in row["question"] for p in pins)
+             + int(any(p in row["evidence"] for p in pins)))
+    return score, row
+
+
+async def map_topics(key, cfg, history, slots):
+    selected, patterns, rejected = {}, set(), []
+    recent = set(history.titles)
+    for _ in range(2):
+        schedule = [dict(slot=i, direction=d, angle=a)
+                    for i, (d, a) in enumerate(slots, 1) if i not in selected]
+        brief = dict(schedule=schedule, notes=cfg.get("seriesNotes", ""), recent=history.brief(),
+                     retry=rejected[-15:], avoidPatterns=sorted(patterns))
+        reply = await story_request(key, cfg, MAP_PITCH, json.dumps(brief, ensure_ascii=False))
+        groups = {s["slot"]: [] for s in schedule}
+        ideas = reply.get("ideas") if isinstance(reply, dict) else None
+        for item in ideas if isinstance(ideas, list) else []:
+            candidate = map_candidate(item, history)
+            if candidate and item["slot"] in groups:
+                groups[item["slot"]].append(candidate)
+            elif isinstance(item, dict):
+                rejected.append(str(item.get("title", ""))[:120])
+        for slot, choices in groups.items():
+            for _, row in sorted(choices, key=lambda pair: -pair[0]):
+                place = episode_key(row["place"])
+                pattern = re.sub(r"\d+", "", episode_key(row["title"]).replace(place, ""))
+                if (not pattern or pattern in patterns or any(place in old for old in recent)
+                        or history.repeated(row["title"], row["story"])):
+                    rejected.append(row["title"])
+                    continue
+                direction, angle = slots[slot - 1]
+                row["evidence"] += " (" + row.pop("source") + ")"
+                row.update(angle=angle, direction=direction if cfg.get("selectedDirections") else "")
+                history.remember(row["title"], row["story"])
+                recent.add(episode_key(row["title"]))
+                patterns.add(pattern)
+                selected[slot] = row
+                break
+        if len(selected) == len(slots):
+            return [selected[i] for i in range(1, len(slots)+1)]
+    # Keep the original direction/angle alignment if the caller requests a refill.
+    result = []
+    for i in range(1, len(slots)+1):
+        if i not in selected:
+            break
+        result.append(selected[i])
+    if not result:
+        raise ValueError("ยังไม่ได้เรื่องตาม Ref ที่มีหมุดและที่มาครบ")
+    return result
+
+
 async def topics(key, config, previous, count=3):
     slots = list(episode_slots(config, count))
     order = [direction for direction, _ in slots]
     schedule = "\n".join(f"{i}. direction={direction} angle={angle}" for i, (direction, angle) in enumerate(slots, 1))
     history = EpisodeHistory(config.get("history", []), previous)
+    if config.get("_mapReference"):
+        return await map_topics(key, config, history, slots)
     prompt = (chat_agent.idea_brief(config) + f"แนวทางตามลำดับตอน ห้ามสลับหรือรวมกัน\n{schedule}\nวิธีเล่า {config.get('narration', '')}"
               f"\nโทนภาษา บทสนทนา และแคปชัน {config.get('tone', '')}\nหลีกเลี่ยงเรื่องเดิม {previous[-60:]}\nเหตุการณ์ที่ผ่านมา {history.brief()}")
     ideas = await story_request(key, config, chat_agent.EPISODE_RULES + f'คิดเรื่องคลิปสั้นภาษาไทย {count} เรื่องต่างกัน ชวนคนดูคอมเมนต์ '

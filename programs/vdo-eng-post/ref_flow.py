@@ -290,3 +290,4 @@ def shot_outline(config):
     # Keep every transition, including the ending, within the planning prompt.
     limit = min(650, 30000 // len(shots))
     return [s[:limit] for s in shots]
+

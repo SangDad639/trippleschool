@@ -2,25 +2,16 @@
  if (demo) {document.querySelector('#ops-open').hidden=true;return}
  document.body.insertAdjacentHTML('beforeend',`
  <dialog id="ops" class="amp">
- <header><strong>สรุปงาน · 0.3.4</strong><button data-close aria-label="ปิด">×</button></header>
+ <header><strong>สรุปงาน · 0.3.5</strong><button data-close aria-label="ปิด">×</button></header>
  <div class="tools"><button id="folder">เปิดโฟลเดอร์ผลงาน</button><button id="sync">รวมคลิปตอนนี้</button><button id="alerts">แจ้งเตือน</button><button id="reload">รีเฟรช</button></div>
  <p id="health"></p><div id="metrics"></div>
  <div class="tools"><select id="scope" aria-label="ช่อง"></select><select id="period" aria-label="ช่วงเวลา"><option value="all">ทุกช่วงเวลา</option><option value="night">เมื่อคืน 18.00–06.00</option><option value="today">วันนี้</option><option value="week">7 วันล่าสุด</option></select><input type="search" id="query" placeholder="ค้นหาชื่อเรื่อง"></div>
  <details id="gallery"></details><details id="settings"><summary>ตั้งค่าความชอบและตรวจความพร้อมของช่อง</summary><div id="preferences"></div></details>
  <p role="status" class="info"></p><div id="jobs"></div>
- </dialog>
- <dialog id="desk" class="amp">
- <header><strong>แจ้งปัญหา · เสนอความคิดเห็น</strong><button data-close aria-label="ปิด">×</button></header>
- <small id="context"></small><div id="messages"></div>
- <form id="ticket"><div class="tools"><label><input type="radio" name="kind" value="bug" checked> แจ้งปัญหา</label><label><input type="radio" name="kind" value="idea"> เสนอความคิดเห็น</label></div>
- <textarea required maxlength="2600" placeholder="เล่าปัญหาหรือไอเดีย วางภาพได้สูงสุด 5 รูป · กรุณาปิดบังข้อมูลส่วนตัว"></textarea>
- <div id="pictures"></div><label><input type="checkbox" name="log"> แนบสถานะและข้อความผิดพลาดของงาน</label>
- <div class="tools"><label class="attach">＋ แนบรูป<input type="file" accept="image/*" multiple hidden></label><button class="primary">บันทึกในเครื่อง</button></div></form>
- <small>ยังไม่เชื่อมศูนย์รับเรื่องของทีมงาน · ดาวน์โหลด ZIP เพื่อส่งเอง</small><p role="status" class="info"></p>
  </dialog>`)
- const el=id=>document.getElementById(id), ops=el('ops'),desk=el('desk')
+ const el=id=>document.getElementById(id), ops=el('ops')
  const call=(name,body)=>request('ops/'+name,body)
- let clips=[],rows=[],context={},pics=[],last
+ let clips=[],rows=[],last
  const info=(dlg,msg)=>dlg.querySelector('.info').textContent=msg
  async function run(dlg,fn,b){
    if(b)b.disabled=true
@@ -114,49 +105,13 @@
      },b)
    }
  })
- function showPics(){
-   el('pictures').innerHTML=pics.map((p,i)=>`<button type="button" data-remove="${i}" aria-label="ลบภาพ ${i+1}"><img src="data:image/jpeg;base64,${p}" alt=""> ×</button>`).join('')
- }
- async function add(files){
-   for(const f of files){
-     if(pics.length>=5)throw Error('แนบได้สูงสุด 5 รูป')
-     if(!f.type.startsWith('image/')||f.size>12000000)throw Error('เลือกภาพขนาดไม่เกิน 12 MB')
-     const im=await createImageBitmap(f),canvas=document.createElement('canvas')
-     const ratio=Math.min(1,1400/Math.max(im.width,im.height))
-     canvas.width=im.width*ratio;canvas.height=im.height*ratio
-     canvas.getContext('2d').drawImage(im,0,0,canvas.width,canvas.height)
-     im.close();pics.push(canvas.toDataURL('image/jpeg',.84).split(',')[1]);showPics()
-   }
- }
- const form=el('ticket'),input=form.querySelector('textarea'),file=form.querySelector('[type=file]')
- file.onchange=()=>{const files=[...file.files];file.value='';run(desk,()=>add(files))}
- desk.onpaste=e=>{if(e.clipboardData.files.length){e.preventDefault();run(desk,()=>add([...e.clipboardData.files]))}}
- async function messages(){
-   const items=await call('history')
-   el('messages').innerHTML=items.reverse().map(x=>`<article><small>${fmt(x.at)} · ${x.kind==='idea'?'ไอเดีย':'ปัญหา'} · ${esc(x.channel)} ${esc(x.title)}</small><div>${esc(x.text)}</div>
-   <small>แนบ ${x.images} รูป ${x.diagnostic?' · มีข้อมูลวิเคราะห์':''}</small>
-   <div class="tools"><a download href="/ops/report/${x.id}">ดาวน์โหลด ZIP</a>${x.answer?'':'<button data-ai="'+x.id+'">ให้ AI ช่วยดู</button>'}</div>
-   ${x.answer?'<p>'+esc(x.answer)+'</p>':''}</article>`).join('')||'เล่าอาการและขั้นตอนที่พบปัญหาได้เลย'
-   el('messages').scrollTop=el('messages').scrollHeight
- }
- form.onsubmit=e=>{
-   e.preventDefault()
-   run(desk,async()=>{
-     await call('report',{...context,text:input.value,kind:form.elements.kind.value,log:form.elements.log.checked,images:pics})
-     input.value='';pics=[];showPics();await messages();return 'บันทึกในเครื่องแล้ว'
-   },form.querySelector('.primary'))
- }
+ // 💬 แจ้งปัญหา goes to the one support chat (support.js), like MV Studio: AI answers first,
+ // then the customer sends the summary to the Triple School team. #help is left to app.js.
  document.addEventListener('click',e=>{
    const b=e.target.closest('button')
    if(!b)return
    if(b.hasAttribute('data-close')&&b.closest('.amp')){b.closest('dialog').close();return}
-   if(b.dataset.remove!==undefined&&desk.contains(b)){pics.splice(+b.dataset.remove,1);showPics();return}
-   if(b.dataset.ai&&desk.contains(b)){
-     if(confirm('ส่งข้อมูลรายงานนี้และภาพแนบให้ Codex วิเคราะห์?'))run(desk,async()=>{await call('assist',{key:b.dataset.ai});await messages()},b)
-     return
-   }
-   if(b.matches('#help,[data-issue]')){e.preventDefault();e.stopImmediatePropagation();window.openSupportChat();return}
-   if(!b.matches('[data-repeat]'))return
+   if(!b.matches('[data-issue],[data-repeat]'))return
    e.stopImmediatePropagation()
    const d=b.closest('article[data-job]')?.dataset|| (monitor.contains(b)?monitor.dataset:{})
    const id=d.channel||current?.id,task=d.job||d.task
@@ -165,14 +120,9 @@
      else repeat(id,task).catch(err=>alert(err.message))
      return
    }
-   const c=list.find(x=>x.id===id)||rows.find(x=>x.id===id)
-   if((context.id!==id||context.task!==task)&&(input.value||pics.length)){
-     if(!confirm('เปลี่ยนงานและล้างข้อความร่างเดิม?'))return
-     input.value='';pics=[];showPics()
-   }
-   context={id,task}
-   el('context').textContent=[c?.name||c?.config?.name,c?.tasks.find(t=>t.id===task)?.title].filter(Boolean).join(' · ')||'ทั่วไป'
-   desk.showModal();run(desk,messages);input.focus()
+   if(ops.open)ops.close()
+   if(monitor.open)monitor.close()
+   window.openSupportChat({channel:id,task})
  },true)
  async function notify(){
    if(localStorage.ampAlerts!=='on'||!('Notification' in window)||Notification.permission!=='granted')return
