@@ -106,8 +106,11 @@ def public(messages):
 def snapshot(body):
     channel = engine.channels.get(body.get("channel"))
     tasks = channel.get("tasks", []) if channel else []
+    task = next((t for t in tasks if t.get("id") == body.get("task")), None)
     return dict(step=str(body.get("step", ""))[:50],
                 version=(providers.HERE / "VERSION").read_text(encoding="utf-8-sig").strip(),
+                task=dict(title=scrub(task.get("title", ""))[:200], state=task.get("state"),
+                          note=scrub(task.get("note", ""))[:300]) if task else None,
                 active=bool(channel and channel.get("active")),
                 tasks=[dict(state=t["state"], seconds=t["seconds"], note=scrub(t.get("note", ""))[:200])
                        for t in tasks[-12:]],
@@ -296,25 +299,6 @@ async def remote(method, path, data=None, token=""):
         return res.json()
     except ValueError:
         raise ValueError("Triple School ตอบข้อมูลไม่ครบ") from None
-
-
-@router.post("/login")
-async def login(request: Request):
-    body = await limited_body(request)
-    email, password = body.get("email"), body.get("password")
-    if not isinstance(email, str) or len(email)>254 or "@" not in email or not isinstance(password, str) or not 1<=len(password)<=512:
-        raise ValueError("กรอกอีเมลและรหัสผ่าน Triple School")
-    data = await remote("POST", "/auth/login", {"email":email,"password":password})
-    if not isinstance(data.get("token"), str) or not isinstance(data.get("user", {}).get("email"), str):
-        raise ValueError("ข้อมูลบัญชีไม่ครบ")
-    core.write(folder() / "account.json", dict(email=data["user"]["email"],token=providers.secret(data["token"])))
-    return {"ok":True}
-
-
-@router.post("/logout")
-async def logout():
-    (folder() / "account.json").unlink(missing_ok=True)
-    return {"ok":True}
 
 
 @router.post("/send")

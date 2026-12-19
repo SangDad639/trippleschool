@@ -2455,7 +2455,6 @@ document.body.addEventListener('click',async e=>{
     rememberProgress()
   })
   if(d.do?.startsWith('go:'))d.tab=d.do.slice(3)
-  if(b.id==='help')return window.openSupportChat()
   if(a==='exit'&&!offlineDemo){location.assign(location.pathname);return}
   if(a==='clearCover'){cfg.cover='';dirty=true;draw();return}
   if(a==='changeKey'){
