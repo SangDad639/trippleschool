@@ -80,7 +80,7 @@ if ($StartWithWindows) {
     $shell = New-Object -ComObject WScript.Shell
     $shortcut = $shell.CreateShortcut($shortcutPath)
     $shortcut.TargetPath = (Resolve-Path -LiteralPath ".venv/Scripts/pythonw.exe").Path
-    $shortcut.Arguments = '"' + (Join-Path $PSScriptRoot "start.py") + '"'
+    $shortcut.Arguments = '"' + (Join-Path $PSScriptRoot "launch.py") + '"'
     $shortcut.WorkingDirectory = $PSScriptRoot
     $shortcut.Save()
 }

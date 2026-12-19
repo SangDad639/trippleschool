@@ -1,11 +1,20 @@
-"""Build the Windows patch using 0.3.3's verified offline demo and patched Triple Viral runtime.
+"""Build the Windows release zip + build/manifest.json for publish.py (in-app updates, like MV Studio).
 
-Place vdo-eng-post-0.3.3.zip in build/ and provide the public installed client
-in auth-config.local.json. No account state or developer overrides are packaged.
+  py build.py      -> build/vdo-eng-post-<VERSION>.zip and build/manifest.json
+
+The program files are exactly what git tracks in this folder (minus the developer-only files below),
+so a release can never drift from the repo again (0.3.5-0.3.6 were edited in the installed folder
+and never committed). Uncommitted changes in this folder stop the build.
+
+From the verified 0.3.3 archive in build/ it still takes the offline demo page and the patched Triple
+Viral runtime/. auth-config.local.json must hold the public installed Google client; no account
+state or developer overrides are packaged.
 """
 import hashlib
 import json
-from pathlib import Path
+import subprocess
+from datetime import datetime, timezone
+from pathlib import Path, PurePosixPath
 from zipfile import ZIP_DEFLATED, ZipFile
 
 ROOT = Path(__file__).resolve().parent
@@ -13,20 +22,30 @@ BASE = ROOT / "build/vdo-eng-post-0.3.3.zip"
 BASE_SHA256 = "4e35c89037cb5f6cbe508a518f6ef36186ed47955189bed34e3c4b6aedfff752"
 PREFIX = "vdo-eng-post/"
 DEMO = "VDO ENG Post Demo.html"
-KIE_IMAGES = ("kie_g1_signup.jpg", "kie_g2_explore.jpg", "kie_g3_billing.jpg", "kie_g4_topup.jpg", "kie_g5a_apikeys.jpg", "kie_g5_newkey.jpg", "kie_g6_name.jpg", "kie_g7_days.jpg", "kie_g8_anyip.jpg", "kie_g9_create.jpg", "kie_g10_paste.jpg")
-PREVIEWS = tuple(sorted((ROOT / "previews").glob("*.gif")))
-FILES = (
-    "account-view.html", "account.js", "account.css", "account-source.json", "desktop_auth.py", "desktop_google.py",
-    "operations.py", "operations.js", "operations.css", "support_chat.py", "support.js",
-    "ref_director.py", "ref_flow.py", "ref_stage.js", "ref_stage.py", "kie_reference.py",
-    "render_review.py", "voice_jobs.py", "opus/box-rig.js", "Kanit-Bold.ttf",
-    "thinking_stage.py", "thinking_stage.js", "skills/story-direction/SKILL.md", "skills/story-direction/SOURCES.md",
-    "opus_stages.py", "opus/LICENSE", "opus/THIRD_PARTY_NOTICES.md", "opus/SOURCES.md", "motion_style.py", "visual_story.py", "video_library.py", "approved-paper.png", "cut_renderer.py", "toon-room.jpg", "toon-stage.jpg", "reference_style.py", "studio_steps.py",
-    "VERSION", "README.md", "story-guide.md", "requirements.txt", "install.ps1", "VDO ENG Post.cmd",
-    "start.py", "engine.py", "browser.py", "shared_facebook.py", "facebook_accounts.py", "chat_agent.py", "chat_clip.py", "concept_library.py", "core.py", "page_setup.py", "accounts.py", "providers.py", "index.html", "app.js", "style.css", "studio.css",
-    "Kanit-OFL.txt", "Kanit-Regular.ttf", "Kanit-Medium.ttf", "Kanit-SemiBold.ttf",
-    "hero.svg",
-) + tuple("opus/" + p.name for p in sorted((ROOT / "opus").glob("*.webp"))) + KIE_IMAGES + ("previews/picks1.png", "previews/picks2.png") + tuple("previews/" + p.name for p in PREVIEWS) + tuple("samples/" + p.name for p in (ROOT / "samples").glob("*.mp3"))
+# Tracked here but never shipped: build/release tooling, tests, developer tools, provenance notes.
+DEV_ONLY = {".gitignore", "build.py", "publish.py", "account-source.json"}
+DEV_DIRS = {"tools"}
+S3_PREFIX = "vdo-eng-post"
+
+
+def shipped(name):
+    path = PurePosixPath(name)
+    return (name not in DEV_ONLY and path.parts[0] not in DEV_DIRS
+            and not (len(path.parts) == 1 and path.name.startswith("test_") and path.suffix == ".py"))
+
+
+def git(*args):
+    return subprocess.run(["git", *args], cwd=ROOT, check=True, capture_output=True, text=True).stdout
+
+
+# What a release ships (test_program.py reads this too).
+FILES = tuple(name for name in git("ls-files", "-z", "--", ".").split("\0") if name and shipped(name))
+
+
+def program_files():
+    if git("status", "--porcelain", "--", ".").strip():
+        raise SystemExit("Uncommitted changes in programs/vdo-eng-post: commit them before building")
+    return FILES
 
 
 def baseline():
@@ -52,22 +71,41 @@ def public_client():
     return json.dumps(config, sort_keys=True).encode("utf-8")
 
 
+def sha256(path):
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def main():
     version = (ROOT / "VERSION").read_text(encoding="utf-8-sig").strip()
     if version == "0.3.3":
         raise ValueError("Cannot overwrite the baseline")
+    files = program_files()
+    if not {"VERSION", "start.py", "launch.py"} <= set(files):
+        raise SystemExit("VERSION, start.py and launch.py must be committed")
     target = ROOT / "build" / f"vdo-eng-post-{version}.zip"
     config = public_client()
     with baseline() as source, ZipFile(target, "w", ZIP_DEFLATED) as archive:
         for name in source.namelist():
             if name.startswith(PREFIX + "runtime/") or name == PREFIX + DEMO:
                 archive.writestr(name, source.read(name))
-        for name in FILES:
+        for name in files:
             archive.write(ROOT / name, PREFIX + name)
         archive.writestr(PREFIX + "auth-config.local.json", config)
         if set(source.namelist()) - set(archive.namelist()):
             raise ValueError("Release is missing files from the previous version")
-    print(target, hashlib.sha256(target.read_bytes()).hexdigest())
+    digest = sha256(target)
+    manifest = {
+        "latest": version, "key": f"{S3_PREFIX}/{version}/{digest}/{target.name}", "sha256": digest,
+        "signature": "", "notes": "", "mandatory": False, "min_supported_version": None,
+        "size": target.stat().st_size, "platform": "win-x64",
+        "published_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    }
+    (ROOT / "build" / "manifest.json").write_text(json.dumps(manifest, indent=1), encoding="utf-8")
+    print(target, digest)
 
 
 if __name__ == "__main__":

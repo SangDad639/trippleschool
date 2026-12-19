@@ -32,3 +32,8 @@ export async function motionDownload(db: Db, userId: number, key: string,
   if (!(await size(key))) return { status: 404, body: { error: 'ยังไม่มีไฟล์ติดตั้งให้ดาวน์โหลด' } };
   return { status: 200, body: { url: await sign(key, 600) } };
 }
+
+/** Update feed (GET /api/programs/vdo-eng-post/version): the same paid access as the download. */
+export async function motionCanUpdate(db: Db, userId: number) {
+  return (await viewer(db, userId))?.edition === 'full';
+}

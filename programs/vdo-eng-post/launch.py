@@ -1,0 +1,195 @@
+"""Open Auto Motion Post, updating it first when Triple School has a newer release (like MV Studio).
+
+  VDO ENG Post.cmd and the start-with-Windows shortcut run this instead of start.py.
+
+1. Read the signed-in account (desktop-account/account.json, written by desktop_auth.py).
+2. GET /api/programs/vdo-eng-post/version  -> {latest, url (presigned zip), sha256, ...}.
+3. Newer than VERSION: download, check sha256, replace the program files (zip entries
+   "vdo-eng-post/..."), keeping .venv, build/ and the local runtime override. Customer data lives
+   in %LOCALAPPDATA%\\TripleSchool\\VdoEngPost and is never touched.
+4. pip install the (maybe new) requirements, then run start.py from the files now on disk.
+
+Any failure only prints a Thai line and opens the version already installed. A source checkout
+(build.py beside this file) never updates itself; neither does VDO_ENG_NO_UPDATE=1.
+This file imports no program module: start.py must load the new files, not ones cached here.
+"""
+import base64
+import ctypes as ct
+import hashlib
+import json
+import os
+import runpy
+import subprocess
+import sys
+import urllib.error
+import urllib.request
+import zipfile
+from pathlib import Path, PurePosixPath
+
+HERE = Path(__file__).resolve().parent
+API = (os.getenv("VDO_ENG_API", "https://be-production-0eef4.up.railway.app").rstrip("/")
+       + "/api/programs/vdo-eng-post/version")
+PREFIX = "vdo-eng-post/"
+KEEP = {".venv", "build", "install.log", "triple-viral-app.local.txt"}
+CMD = "VDO ENG Post.cmd"  # cmd.exe is reading this file while we run: written beside it, swapped on next open
+CHECK_TIMEOUT = 10
+DOWNLOAD_TIMEOUT = 300
+SHA256_HEX = 64
+
+
+class UpdateError(Exception):
+    pass
+
+
+def data_root():
+    if os.getenv("VDO_ENG_DATA_DIR"):
+        return Path(os.environ["VDO_ENG_DATA_DIR"])
+    return Path(os.getenv("LOCALAPPDATA", Path.home())) / "TripleSchool" / "VdoEngPost"
+
+
+def version_tuple(text):
+    try:
+        return tuple(int(x) for x in str(text).strip().split("."))
+    except ValueError:
+        return ()
+
+
+def is_newer(latest, current):
+    return bool(version_tuple(latest)) and version_tuple(latest) > version_tuple(current)
+
+
+def dpapi_decrypt(value):
+    """Same Windows DPAPI scope as providers.secret(value, True); copied so no program module is imported."""
+    class Blob(ct.Structure):
+        _fields_ = [("size", ct.c_uint32), ("ptr", ct.c_void_p)]
+    raw = base64.b64decode(value)
+    buf = ct.create_string_buffer(raw)
+    src, dst = Blob(len(raw), ct.addressof(buf)), Blob()
+    if not ct.windll.crypt32.CryptUnprotectData(ct.byref(src), None, None, None, None, 1, ct.byref(dst)):
+        raise UpdateError("เปิดข้อมูลบัญชีไม่ได้")
+    try:
+        return ct.string_at(dst.ptr, dst.size).decode()
+    finally:
+        ct.windll.kernel32.LocalFree(ct.c_void_p(dst.ptr))
+
+
+def account():
+    """(token, device id) of the signed-in Triple School account, or None before the first sign-in."""
+    folder = data_root() / "desktop-account"
+    try:
+        saved = json.loads((folder / "account.json").read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return None
+    if not saved.get("token"):
+        return None
+    try:
+        device = json.loads((folder / "device.json").read_text(encoding="utf-8-sig")).get("id", "")
+    except (OSError, ValueError):
+        device = ""
+    return dpapi_decrypt(saved["token"]), device
+
+
+def check(token, device, current):
+    """Release info, or None when this account gets no update (not signed in / not bought / none published)."""
+    req = urllib.request.Request(API, headers={
+        "Authorization": "Bearer " + token, "X-App-Version": current,
+        "X-App-Platform": "win-x64", "X-Device-Id": device})
+    try:
+        with urllib.request.urlopen(req, timeout=CHECK_TIMEOUT) as r:
+            info = json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        if e.code in (401, 403):
+            return None
+        raise UpdateError(f"Triple School ตอบรหัส {e.code}") from None
+    return info if isinstance(info, dict) and info.get("latest") else None
+
+
+def download(info, target):
+    url, expected = info.get("url"), str(info.get("sha256") or "").lower()
+    if not isinstance(url, str) or not url.startswith("https://"):
+        raise UpdateError("ลิงก์รุ่นใหม่ไม่ถูกต้อง")
+    if len(expected) != SHA256_HEX:
+        raise UpdateError("รุ่นใหม่ไม่มีรหัสตรวจไฟล์")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    digest = hashlib.sha256()
+    with urllib.request.urlopen(url, timeout=DOWNLOAD_TIMEOUT) as r, open(target, "wb") as out:
+        for chunk in iter(lambda: r.read(1 << 20), b""):
+            digest.update(chunk)
+            out.write(chunk)
+    if digest.hexdigest() != expected:
+        target.unlink(missing_ok=True)
+        raise UpdateError("ไฟล์รุ่นใหม่เสียระหว่างดาวน์โหลด (sha256 ไม่ตรง)")
+
+
+def members(z):
+    """(member, relative path) of every file under PREFIX; refuses absolute paths and '..' (zip-slip)."""
+    out = []
+    for m in z.infolist():
+        if m.is_dir() or not m.filename.startswith(PREFIX):
+            continue
+        rel = PurePosixPath(m.filename[len(PREFIX):])
+        if not rel.parts or rel.is_absolute() or ".." in rel.parts or ":" in rel.parts[0]:
+            raise UpdateError("ไฟล์รุ่นใหม่ผิดรูปแบบ")
+        out.append((m, rel))
+    names = {str(rel) for _, rel in out}
+    if not {"VERSION", "start.py", "launch.py"} <= names:
+        raise UpdateError("ไฟล์รุ่นใหม่ไม่ครบ")
+    return out
+
+
+def apply(zip_path, dest):
+    """Write the release over dest. Everything is checked before the first file is written."""
+    with zipfile.ZipFile(zip_path) as z:
+        files = members(z)
+        if z.testzip() is not None:
+            raise UpdateError("ไฟล์รุ่นใหม่เสีย")
+        for m, rel in files:
+            if rel.parts[0] in KEEP:
+                continue
+            target = dest / Path(*rel.parts)
+            if str(rel) == CMD:
+                target = target.with_name(CMD + ".next")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(z.read(m))
+
+
+def install_requirements():
+    r = subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "--disable-pip-version-check",
+                        "-r", str(HERE / "requirements.txt")], cwd=HERE)
+    if r.returncode != 0:
+        print("ติดตั้งส่วนเสริมของรุ่นใหม่ไม่ครบ ถ้าเปิดไม่ได้ให้รัน install.ps1 อีกครั้ง")
+
+
+def update():
+    if os.getenv("VDO_ENG_NO_UPDATE") == "1" or (HERE / "build.py").exists():
+        return None
+    signed_in = account()
+    if not signed_in:
+        return None
+    current = (HERE / "VERSION").read_text(encoding="utf-8-sig").strip()
+    info = check(*signed_in, current)
+    if not info or not is_newer(info["latest"], current):
+        return None
+    print(f"กำลังอัปเดต Auto Motion Post เป็นรุ่น {info['latest']} ...")
+    zip_path = HERE / "build" / "update.zip"
+    download(info, zip_path)
+    try:
+        apply(zip_path, HERE)
+    finally:
+        zip_path.unlink(missing_ok=True)
+    install_requirements()
+    print(f"อัปเดตเป็นรุ่น {info['latest']} แล้ว")
+    return info["latest"]
+
+
+def main():
+    try:
+        update()
+    except Exception as e:  # never block opening the installed version
+        print(f"ตรวจรุ่นใหม่ไม่สำเร็จ ({e}) จะเปิดรุ่นเดิมก่อน")
+    sys.argv[0] = str(HERE / "start.py")
+    runpy.run_path(str(HERE / "start.py"), run_name="__main__")
+
+
+if __name__ == "__main__":
+    main()

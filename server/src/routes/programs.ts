@@ -12,14 +12,19 @@ import { Router, Response } from 'express';
 import type { PoolClient } from 'pg';
 import pool from '../db.js';
 import { authenticate, optionalAuth, requireAdmin, AuthRequest } from '../middleware/auth.js';
-import { motionDownload, motionProduct } from '../services/autoMotionPost.js';
-import { getFileSize, getSignedFileUrl } from '../utils/s3.js';
+import { motionCanUpdate, motionDownload, motionProduct } from '../services/autoMotionPost.js';
+import { getFileSize, getObjectBuffer, getSignedFileUrl } from '../utils/s3.js';
+import { desktopVersionHandler } from './desktopVersion.js';
 import { isProgramSlug, parseVideoId, readProgramVideoBody, PROGRAM_VIDEOS_MAX } from '../utils/programVideos.js';
 import motionAuth from './motionAuth.js';
 
 const router = Router();
 router.use('/vdo-eng-post/auth', motionAuth);
 const motionKey = process.env.VDO_ENG_POST_WIN_KEY?.trim() || 'vdo-eng-post/windows/latest.zip';
+// In-app updates, like MV Studio: the app reads S3 vdo-eng-post/manifest.json (programs/vdo-eng-post/publish.py
+// writes it) and downloads the presigned zip. Telemetry rows use app_key 'vdo-eng-post'.
+const motionFeed = desktopVersionHandler(
+  { app: 'vdo-eng-post' }, { readObject: getObjectBuffer, signUrl: getSignedFileUrl, db: pool });
 
 router.get('/vdo-eng-post/product', optionalAuth, async (req: AuthRequest, res: Response) => {
   res.set('Cache-Control', 'no-store');
@@ -41,6 +46,19 @@ router.get('/vdo-eng-post/download', authenticate, async (req: AuthRequest, res:
   } catch (err) {
     console.error('[programs] Auto Motion Post download failed', err);
     return res.status(500).json({ error: 'สร้างลิงก์ดาวน์โหลดไม่สำเร็จ' });
+  }
+});
+
+router.get('/vdo-eng-post/version', authenticate, async (req: AuthRequest, res: Response) => {
+  try {
+    if (!(await motionCanUpdate(pool, req.userId!))) {
+      res.set('Cache-Control', 'no-store');
+      return res.status(403).json({ error: 'บัญชีนี้ยังไม่มีสิทธิ์อัปเดต Auto Motion Post', code: 'NOT_PURCHASED' });
+    }
+    return await motionFeed(req, res);
+  } catch (err) {
+    console.error('[programs] Auto Motion Post version failed', err);
+    return res.status(500).json({ error: 'ตรวจรุ่นใหม่ไม่สำเร็จ' });
   }
 });
 
