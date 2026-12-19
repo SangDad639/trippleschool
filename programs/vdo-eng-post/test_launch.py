@@ -22,6 +22,7 @@ def release(files):
 
 
 GOOD = {"vdo-eng-post/VERSION": "0.3.7\n", "vdo-eng-post/start.py": "new start",
+        "vdo-eng-post/requirements.txt": "fastapi\n",
         "vdo-eng-post/launch.py": "new launch", "vdo-eng-post/VDO ENG Post.cmd": "new cmd",
         "vdo-eng-post/.venv/Scripts/python.exe": "must not land", "vdo-eng-post/runtime/app/x.py": "rt"}
 
@@ -57,23 +58,46 @@ class Launch(TestCase):
         self.assertFalse(launch.is_newer("", "0.3.6"))
         self.assertFalse(launch.is_newer("bad", "0.3.6"))
 
-    def test_apply_replaces_program_keeps_venv_and_defers_cmd(self):
-        launch.apply(self.write_zip(GOOD), self.dir)
+    def staged(self, files, latest="0.3.7"):
+        staging = self.dir / "build/staging"
+        launch.stage(self.write_zip(files), staging, latest)
+        return staging
+
+    def test_stage_then_swap_replaces_program_keeps_venv_and_defers_cmd(self):
+        staging = self.staged({**GOOD, "vdo-eng-post/.VENV/x.py": "case variant", "vdo-eng-post/Build/y": "b",
+                               "vdo-eng-post/.venv\\z.py": "backslash"})
+        self.assertEqual((self.dir / "VERSION").read_text(), "0.3.6\n")  # staging never touches the live folder
+        launch.swap(staging, self.dir)
         self.assertEqual((self.dir / "VERSION").read_text(), "0.3.7\n")
         self.assertEqual((self.dir / "start.py").read_text(), "new start")
         self.assertEqual((self.dir / "runtime/app/x.py").read_text(), "rt")
         self.assertEqual((self.dir / ".venv/keep.txt").read_text(), "venv")
         self.assertFalse((self.dir / ".venv/Scripts/python.exe").exists())
+        self.assertFalse((self.dir / ".venv/x.py").exists())
+        self.assertFalse((self.dir / ".venv/z.py").exists())
+        self.assertFalse((self.dir / "build/y").exists())
         self.assertEqual((self.dir / "VDO ENG Post.cmd").read_text(), "old cmd")
         self.assertEqual((self.dir / "VDO ENG Post.cmd.next").read_text(), "new cmd")
 
-    def test_apply_refuses_zip_slip_and_incomplete_release_before_writing(self):
+    def test_swap_moves_version_last(self):
+        staging = self.staged(GOOD)
+        order = []
+        real = launch.os.replace
+        with patch.object(launch.os, "replace", side_effect=lambda a, b: (order.append(Path(b).name), real(a, b))):
+            launch.swap(staging, self.dir)
+        self.assertEqual(order[-1], "VERSION")
+
+    def test_stage_refuses_unsafe_names_incomplete_and_mismatched_release(self):
         for bad in ({**GOOD, "vdo-eng-post/../evil.py": "x"}, {**GOOD, "vdo-eng-post/C:/evil.py": "x"},
+                    {**GOOD, "vdo-eng-post/..\\..\\evil.py": "x"},
+                    {**GOOD, "vdo-eng-post/a/b.txt:stream": "x"}, {**GOOD, "vdo-eng-post/CON.txt": "x"},
                     {"vdo-eng-post/VERSION": "0.3.7", "vdo-eng-post/start.py": "s"}):
             with self.subTest(bad=list(bad)[-1]):
                 with self.assertRaises(launch.UpdateError):
-                    launch.apply(self.write_zip(bad), self.dir)
-                self.assertEqual((self.dir / "VERSION").read_text(), "0.3.6\n")
+                    self.staged(bad)
+        with self.assertRaises(launch.UpdateError):
+            self.staged(GOOD, latest="0.3.8")
+        self.assertEqual((self.dir / "VERSION").read_text(), "0.3.6\n")
 
     def test_download_checks_sha256_and_https(self):
         data = release(GOOD)
@@ -111,10 +135,14 @@ class Launch(TestCase):
         self.assertEqual(seen["Authorization"], "Bearer tok")
         self.assertEqual(seen["X-app-version"], "0.3.6")
 
-    def test_update_skips_source_checkout_and_signed_out(self):
+    def test_update_skips_source_checkout_running_app_and_signed_out(self):
+        with patch.object(launch, "HERE", self.dir), patch.object(launch, "running", return_value=True), \
+                patch.object(launch, "account", side_effect=AssertionError("app is open: no update")):
+            self.assertIsNone(launch.update())
         with patch.object(launch, "account", side_effect=AssertionError("must not read the account")):
             self.assertIsNone(launch.update())  # this folder has build.py: a source checkout
-        with patch.object(launch, "HERE", self.dir), patch.object(launch, "account", return_value=None), \
+        with patch.object(launch, "HERE", self.dir), patch.object(launch, "running", return_value=False), \
+                patch.object(launch, "account", return_value=None), \
                 patch.object(launch, "check", side_effect=AssertionError("no feed when signed out")):
             self.assertIsNone(launch.update())
         with patch.dict(os.environ, {"VDO_ENG_NO_UPDATE": "1"}), patch.object(launch, "HERE", self.dir), \
@@ -124,15 +152,27 @@ class Launch(TestCase):
     def test_update_end_to_end(self):
         data = release(GOOD)
         info = {"latest": "0.3.7", "url": "https://s3.example/x.zip", "sha256": hashlib.sha256(data).hexdigest()}
-        with patch.object(launch, "HERE", self.dir), patch.object(launch, "account", return_value=("t", "d")), \
-                patch.object(launch, "check", return_value=info), \
-                patch.object(launch.urllib.request, "urlopen", return_value=Response(data)), \
-                patch.object(launch, "install_requirements") as pip:
-            self.assertEqual(launch.update(), "0.3.7")
-        pip.assert_called_once()
+
+        def run(**extra):
+            with patch.object(launch, "HERE", self.dir), patch.object(launch, "running", return_value=False), \
+                    patch.object(launch, "account", return_value=("t", "d")), \
+                    patch.object(launch, "check", return_value=info), \
+                    patch.object(launch.urllib.request, "urlopen", side_effect=lambda *a, **k: Response(data)), \
+                    patch.object(launch, "install_requirements", **extra) as pip:
+                return launch.update(), pip
+        with self.assertRaises(launch.UpdateError):  # pip fails: nothing of the new release is on disk
+            run(side_effect=launch.UpdateError("pip"))
+        self.assertEqual((self.dir / "VERSION").read_text(), "0.3.6\n")
+        self.assertFalse((self.dir / "start.py").exists())
+        self.assertFalse((self.dir / "build/staging").exists())
+        version, pip = run()
+        self.assertEqual(version, "0.3.7")
+        pip.assert_called_once_with(self.dir / "build/staging/requirements.txt")
         self.assertEqual((self.dir / "VERSION").read_text(), "0.3.7\n")
         self.assertFalse((self.dir / "build/update.zip").exists())
-        with patch.object(launch, "HERE", self.dir), patch.object(launch, "account", return_value=("t", "d")), \
+        self.assertFalse((self.dir / "build/staging").exists())
+        with patch.object(launch, "HERE", self.dir), patch.object(launch, "running", return_value=False), \
+                patch.object(launch, "account", return_value=("t", "d")), \
                 patch.object(launch, "check", return_value=info), \
                 patch.object(launch, "download", side_effect=AssertionError("already on 0.3.7")):
             self.assertIsNone(launch.update())

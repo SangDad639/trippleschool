@@ -4,10 +4,14 @@
 
 1. Read the signed-in account (desktop-account/account.json, written by desktop_auth.py).
 2. GET /api/programs/vdo-eng-post/version  -> {latest, url (presigned zip), sha256, ...}.
-3. Newer than VERSION: download, check sha256, replace the program files (zip entries
-   "vdo-eng-post/..."), keeping .venv, build/ and the local runtime override. Customer data lives
-   in %LOCALAPPDATA%\\TripleSchool\\VdoEngPost and is never touched.
-4. pip install the (maybe new) requirements, then run start.py from the files now on disk.
+3. Newer than VERSION: download, check sha256, unpack into build/staging (zip entries
+   "vdo-eng-post/...", every name checked; .venv, build/ and the local runtime override are never
+   shipped over). The staged VERSION must equal the announced one.
+4. pip install the staged requirements, and only then move the files in, VERSION last: a failure
+   before that leaves the installed version as it was, one during the swap is redone on the next
+   open. Customer data lives in %LOCALAPPDATA%\\TripleSchool\\VdoEngPost and is never touched.
+5. Run start.py from the files now on disk. While Auto Motion Post already runs (started with
+   Windows), nothing is updated: start.py just opens the running one.
 
 Any failure only prints a Thai line and opens the version already installed. A source checkout
 (build.py beside this file) never updates itself; neither does VDO_ENG_NO_UPDATE=1.
@@ -19,6 +23,8 @@ import hashlib
 import json
 import os
 import runpy
+import shutil
+import socket
 import subprocess
 import sys
 import urllib.error
@@ -30,10 +36,13 @@ HERE = Path(__file__).resolve().parent
 API = (os.getenv("VDO_ENG_API", "https://be-production-0eef4.up.railway.app").rstrip("/")
        + "/api/programs/vdo-eng-post/version")
 PREFIX = "vdo-eng-post/"
-KEEP = {".venv", "build", "install.log", "triple-viral-app.local.txt"}
+KEEP = {".venv", "build", "install.log", "triple-viral-app.local.txt"}  # compared lower-case (NTFS)
 CMD = "VDO ENG Post.cmd"  # cmd.exe is reading this file while we run: written beside it, swapped on next open
+RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
+PORT = 8863  # start.py's fixed port
 CHECK_TIMEOUT = 10
 DOWNLOAD_TIMEOUT = 300
+PIP_TIMEOUT = 900
 SHA256_HEX = 64
 
 
@@ -121,47 +130,90 @@ def download(info, target):
         raise UpdateError("ไฟล์รุ่นใหม่เสียระหว่างดาวน์โหลด (sha256 ไม่ตรง)")
 
 
+def safe_name(name):
+    """A plain relative path: no backslash, drive or stream colon, empty/'.'/'..' part or device name."""
+    parts = name.split("/")
+    return ("\\" not in name and ":" not in name and not name.startswith("/")
+            and all(p not in ("", ".", "..") and p.split(".")[0].upper() not in RESERVED for p in parts))
+
+
 def members(z):
-    """(member, relative path) of every file under PREFIX; refuses absolute paths and '..' (zip-slip)."""
+    """(member, relative path) of every file under PREFIX; refuses anything that could land outside (zip-slip)."""
     out = []
     for m in z.infolist():
         if m.is_dir() or not m.filename.startswith(PREFIX):
             continue
-        rel = PurePosixPath(m.filename[len(PREFIX):])
-        if not rel.parts or rel.is_absolute() or ".." in rel.parts or ":" in rel.parts[0]:
+        name = m.filename[len(PREFIX):]
+        if not safe_name(name):
             raise UpdateError("ไฟล์รุ่นใหม่ผิดรูปแบบ")
-        out.append((m, rel))
+        out.append((m, PurePosixPath(name)))
     names = {str(rel) for _, rel in out}
     if not {"VERSION", "start.py", "launch.py"} <= names:
         raise UpdateError("ไฟล์รุ่นใหม่ไม่ครบ")
     return out
 
 
-def apply(zip_path, dest):
-    """Write the release over dest. Everything is checked before the first file is written."""
+def inside(path, root):
+    return path.resolve().is_relative_to(root.resolve())
+
+
+def stage(zip_path, staging, latest):
+    """Unpack the release into staging (never the live folder). Its VERSION must be the one announced."""
+    shutil.rmtree(staging, ignore_errors=True)
     with zipfile.ZipFile(zip_path) as z:
         files = members(z)
         if z.testzip() is not None:
             raise UpdateError("ไฟล์รุ่นใหม่เสีย")
         for m, rel in files:
-            if rel.parts[0] in KEEP:
+            if rel.parts[0].lower() in KEEP:
                 continue
-            target = dest / Path(*rel.parts)
-            if str(rel) == CMD:
-                target = target.with_name(CMD + ".next")
+            target = staging / Path(*rel.parts)
+            if not inside(target, staging):
+                raise UpdateError("ไฟล์รุ่นใหม่ผิดรูปแบบ")
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(z.read(m))
+    if (staging / "VERSION").read_text(encoding="utf-8-sig").strip() != latest:
+        raise UpdateError("รุ่นในไฟล์ไม่ตรงกับที่ประกาศ")
 
 
-def install_requirements():
-    r = subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "--disable-pip-version-check",
-                        "-r", str(HERE / "requirements.txt")], cwd=HERE)
+def install_requirements(requirements):
+    """New packages go in BEFORE the new code does: a failure here leaves the installed version untouched."""
+    try:
+        r = subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "--disable-pip-version-check",
+                            "-r", str(requirements)], cwd=HERE, stdin=subprocess.DEVNULL,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), timeout=PIP_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        raise UpdateError("ติดตั้งส่วนเสริมของรุ่นใหม่นานเกินไป") from None
     if r.returncode != 0:
-        print("ติดตั้งส่วนเสริมของรุ่นใหม่ไม่ครบ ถ้าเปิดไม่ได้ให้รัน install.ps1 อีกครั้ง")
+        raise UpdateError("ติดตั้งส่วนเสริมของรุ่นใหม่ไม่สำเร็จ")
+
+
+def swap(staging, dest):
+    """Move every staged file into dest, VERSION last: an interrupted swap keeps the old VERSION, so the
+    next open downloads and applies the release again. The .cmd waits beside itself (see CMD)."""
+    files = sorted((p for p in staging.rglob("*") if p.is_file()), key=lambda p: p.name == "VERSION")
+    for src in files:
+        rel = src.relative_to(staging)
+        target = dest / rel
+        if str(rel.as_posix()) == CMD:
+            target = target.with_name(CMD + ".next")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        os.replace(src, target)
+
+
+def running():
+    """True when Auto Motion Post already serves on its port (e.g. started with Windows)."""
+    with socket.socket() as s:
+        s.settimeout(0.5)
+        return s.connect_ex(("127.0.0.1", PORT)) == 0
 
 
 def update():
     if os.getenv("VDO_ENG_NO_UPDATE") == "1" or (HERE / "build.py").exists():
+        return None
+    if not API.startswith("https://"):
+        raise UpdateError("ที่อยู่ตรวจรุ่นใหม่ต้องเป็น https")
+    if running():  # files of a live server are never swapped; start.py just opens the running one
         return None
     signed_in = account()
     if not signed_in:
@@ -171,13 +223,15 @@ def update():
     if not info or not is_newer(info["latest"], current):
         return None
     print(f"กำลังอัปเดต Auto Motion Post เป็นรุ่น {info['latest']} ...")
-    zip_path = HERE / "build" / "update.zip"
-    download(info, zip_path)
+    zip_path, staging = HERE / "build" / "update.zip", HERE / "build" / "staging"
     try:
-        apply(zip_path, HERE)
+        download(info, zip_path)
+        stage(zip_path, staging, info["latest"])
+        install_requirements(staging / "requirements.txt")
+        swap(staging, HERE)
     finally:
         zip_path.unlink(missing_ok=True)
-    install_requirements()
+        shutil.rmtree(staging, ignore_errors=True)
     print(f"อัปเดตเป็นรุ่น {info['latest']} แล้ว")
     return info["latest"]
 
