@@ -1257,8 +1257,10 @@ class ApiClient {
     return this.request(`/api/admin/revenue?period=${period}`);
   }
 
-  async getAdminRevenueReport(range: string = '7d') {
-    return this.request(`/api/admin/revenue-report?range=${range}`);
+  async getAdminRevenueReport(range: string = '7d', scope?: 'program') {
+    const query = new URLSearchParams({ range });
+    if (scope) query.set('scope', scope);
+    return this.request(`/api/admin/revenue-report?${query}`, { cache: 'no-store' });
   }
 
   // Admin Notifications

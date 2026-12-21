@@ -89,16 +89,35 @@ async function settleAffiliateOnApprove(row: { id: number; user_id: number; cour
  */
 async function autoApproveIfEnabled(
   course: { auto_approve_slip?: boolean | null; is_free?: boolean | null; content_type?: string | null },
-  enrollment: { id: number; user_id: number; course_id: number; paid_amount: number | string | null } | undefined,
+  enrollment: { id: number; user_id: number; course_id: number; paid_amount: number | string | null; slip_url: string | null } | undefined,
   file: Express.Multer.File | undefined
 ): Promise<Record<string, unknown> | null> {
   if (course.auto_approve_slip !== true || !enrollment || !file) return null;
+  let slipAmount: number | undefined;
   const result = await tryAutoApproveCourseSlip(
     pool,
     { enrollment, course, slip: { buffer: file.buffer, mimetype: file.mimetype } },
-    { verify: verifySlipImage }
+    { verify: async (buffer, mime) => {
+      const data = await verifySlipImage(buffer, mime);
+      slipAmount = Number(data.amountInSlip);
+      return data;
+    } }
   );
   if (!result.approved) {
+    // Only the amount mismatch path has passed the duplicate and receiver
+    // checks. Store evidence for reporting; the admin still decides access.
+    if (course.content_type === 'program' && enrollment.slip_url && result.reason === 'INVALID_AMOUNT'
+      && slipAmount != null && Number.isFinite(slipAmount) && slipAmount > 0) {
+      try {
+        await pool.query(
+          `INSERT INTO program_sale_receipts (enrollment_id, slip_url, amount, source)
+           VALUES ($1, $2, $3, 'thunder') ON CONFLICT DO NOTHING`,
+          [enrollment.id, enrollment.slip_url, slipAmount]
+        );
+      } catch (err) {
+        console.error('[ProgramSales] failed to record slip amount for enrollment', enrollment.id, err);
+      }
+    }
     console.log(`[CourseAutoApprove] enrollment #${enrollment.id} → pending (${result.reason})`);
     return null;
   }

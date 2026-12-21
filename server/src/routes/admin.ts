@@ -16,6 +16,7 @@ import { hasSubscriptionHistory } from '../services/affiliateRules.js';
 import { maybePromoteOnPurchase } from '../services/tierAssignmentService.js';
 import * as commissionService from '../services/commissionService.js';
 import * as taxInvoiceService from '../services/taxInvoiceService.js';
+import { buildRevenueReport, revenueQuery, type RevenueRow } from '../services/revenueReport.js';
 
 // Multer for slip upload
 const slipUpload = multer({
@@ -1369,247 +1370,29 @@ router.get('/users/:id/extension-history', authenticate, requireAdmin, async (re
 
 /**
  * GET /api/admin/revenue-report
- * Revenue report with source breakdown (admin, autoapprove, stripe)
- * range: today, yesterday, 7d, 30d, 90d, 1y
- *
- * Timezone strategy:
- *   - DB session TZ is UTC (see db.ts -c timezone=UTC).
- *   - subscription_extension_logs.created_at is TIMESTAMP without TZ, but its
- *     values are *UTC wall-clock* (because session TZ was UTC at INSERT time).
- *   - All boundaries (start/end), all GROUP BY buckets, and all labels are
- *     computed in **Asia/Bangkok** so the report aligns with what the admin
- *     sees on their wall clock. A transaction at 00:30 Bangkok 6-May
- *     correctly appears under "6 พ.ค." rather than "5 พ.ค." (which would
- *     be its UTC date).
- *
- * Range boundaries (calendar-anchored, not rolling):
- *   today      = [00:00 Bangkok today, NOW()]
- *   yesterday  = [00:00 Bangkok yesterday, 00:00 Bangkok today)
- *   7d         = [00:00 Bangkok 6 days ago, NOW()]    -> 7 calendar days incl. today
- *   30d        = [00:00 Bangkok 29 days ago, NOW()]   -> 30 calendar days incl. today
- *   90d        = [00:00 Bangkok 89 days ago, NOW()]   -> 90 calendar days incl. today
- *   1y         = [00:00 Bangkok 1st of (current month - 11), NOW()] -> 12 months incl. current
+ * Unified membership, course and program purchases, grouped by Bangkok calendar
+ * periods. One SELECT supplies the detail and totals from the same DB snapshot.
  */
 router.get('/revenue-report', authenticate, requireAdmin, async (req: AuthRequest, res: Response) => {
-  // Use a single connection + REPEATABLE READ so the 3 read queries see the
-  // exact same DB snapshot (otherwise a row inserted between queries can make
-  // the period rows, summary, and transaction list disagree).
-  const client = await pool.connect();
   try {
-    const range = (req.query.range as string) || '7d';
-
-    // SQL expressions for boundary + grouping. Values are SQL-safe (only
-    // come from a hardcoded switch statement).
-    let startExpr: string;
-    let endExpr: string = 'NOW()';
-    let groupByExpr: string;
-    let labelFormat: string;
-
-    const TZ = 'Asia/Bangkok';
-    // Start of today in Bangkok, expressed as timestamptz.
-    const TODAY_BKK = `(DATE_TRUNC('day', NOW() AT TIME ZONE '${TZ}')) AT TIME ZONE '${TZ}'`;
-    // Convert a timestamp-without-tz column to Bangkok wall clock (used in GROUP BY).
-    const BKK_LOCAL = `(sel.created_at AT TIME ZONE 'UTC' AT TIME ZONE '${TZ}')`;
-
-    // NOTE about subtraction: TODAY_BKK is already a timestamptz, so
-    // `TODAY_BKK - INTERVAL '...'` returns timestamptz directly. We must NOT
-    // append `::timestamptz` here — `::` cast binds to the right-most token
-    // (`'Asia/Bangkok'`), which would attempt to cast the literal string and
-    // fail with "invalid input syntax for type timestamp with time zone".
-    switch (range) {
-      case 'today':
-        startExpr = TODAY_BKK;
-        groupByExpr = `DATE_TRUNC('hour', ${BKK_LOCAL})`;
-        labelFormat = 'HH24":00"';
-        break;
-      case 'yesterday':
-        startExpr = `(${TODAY_BKK} - INTERVAL '1 day')`;
-        endExpr = TODAY_BKK;
-        groupByExpr = `DATE_TRUNC('hour', ${BKK_LOCAL})`;
-        labelFormat = 'HH24":00"';
-        break;
-      case '30d':
-        startExpr = `(${TODAY_BKK} - INTERVAL '29 days')`;
-        groupByExpr = `DATE_TRUNC('day', ${BKK_LOCAL})`;
-        labelFormat = 'YYYY-MM-DD';
-        break;
-      case '90d':
-        startExpr = `(${TODAY_BKK} - INTERVAL '89 days')`;
-        groupByExpr = `DATE_TRUNC('week', ${BKK_LOCAL})`;
-        labelFormat = 'YYYY-MM-DD';
-        break;
-      case '1y':
-        // 12 months including current month (start = 1st of (current - 11 months) Bangkok).
-        startExpr = `((DATE_TRUNC('month', NOW() AT TIME ZONE '${TZ}') - INTERVAL '11 months') AT TIME ZONE '${TZ}')`;
-        groupByExpr = `DATE_TRUNC('month', ${BKK_LOCAL})`;
-        labelFormat = 'YYYY-MM';
-        break;
-      case '7d':
-      default:
-        startExpr = `(${TODAY_BKK} - INTERVAL '6 days')`;
-        groupByExpr = `DATE_TRUNC('day', ${BKK_LOCAL})`;
-        labelFormat = 'YYYY-MM-DD';
-        break;
-    }
-
-    // periodStart returned as timestamptz (Bangkok-anchored bucket converted
-    // back to UTC instant) so `new Date(periodStart)` on the client yields
-    // the correct moment regardless of the browser's TZ.
-    const periodStartExpr = `((${groupByExpr}) AT TIME ZONE '${TZ}')`;
-
-    await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
-
-    // Revenue-bearing approval_methods. Audit-only entries (admin_reduce,
-    // admin_plan_change, admin_approve, admin_set_referrer) are excluded
-    // from revenue stats — they have NULL/0 amounts and would skew counts.
-    const REVENUE_FILTER = `sel.approval_method IN ('admin', 'autoapprove', 'stripe')`;
-
-    // 1) Period rows
-    const result = await client.query(`
-      SELECT
-        TO_CHAR(${groupByExpr}, '${labelFormat}') as period_label,
-        ${periodStartExpr} as period_start,
-        COUNT(*) FILTER (WHERE sel.approval_method = 'admin') as admin_count,
-        COUNT(*) FILTER (WHERE sel.approval_method = 'autoapprove' AND u.referrer_id IS NULL) as web_direct_count,
-        COUNT(*) FILTER (WHERE sel.approval_method = 'autoapprove' AND u.referrer_id IS NOT NULL) as web_aff_count,
-        COUNT(*) FILTER (WHERE sel.approval_method = 'stripe') as stripe_count,
-        COUNT(*) FILTER (WHERE sel.days_added < 365) as monthly_count,
-        COUNT(*) FILTER (WHERE sel.days_added >= 365) as yearly_count,
-        COALESCE(SUM(CASE WHEN sel.approval_method = 'admin' THEN CAST(NULLIF(sel.amount, '') AS NUMERIC) ELSE 0 END), 0) as admin_revenue,
-        COALESCE(SUM(CASE WHEN sel.approval_method = 'autoapprove' AND u.referrer_id IS NULL THEN CAST(NULLIF(sel.amount, '') AS NUMERIC) ELSE 0 END), 0) as web_direct_revenue,
-        COALESCE(SUM(CASE WHEN sel.approval_method = 'autoapprove' AND u.referrer_id IS NOT NULL THEN CAST(NULLIF(sel.amount, '') AS NUMERIC) ELSE 0 END), 0) as web_aff_revenue,
-        COALESCE(SUM(CASE WHEN sel.approval_method = 'stripe' THEN CAST(NULLIF(sel.amount, '') AS NUMERIC) ELSE 0 END), 0) as stripe_revenue,
-        COALESCE(SUM(CAST(NULLIF(sel.amount, '') AS NUMERIC)), 0) as total_revenue,
-        COALESCE(SUM(CASE WHEN sel.days_added < 365 THEN CAST(NULLIF(sel.amount, '') AS NUMERIC) ELSE 0 END), 0) as monthly_revenue,
-        COALESCE(SUM(CASE WHEN sel.days_added >= 365 THEN CAST(NULLIF(sel.amount, '') AS NUMERIC) ELSE 0 END), 0) as yearly_revenue
-      FROM subscription_extension_logs sel
-      LEFT JOIN users u ON u.id = sel.user_id
-      WHERE sel.created_at >= ${startExpr}
-        AND sel.created_at <  ${endExpr}
-        AND ${REVENUE_FILTER}
-      GROUP BY ${groupByExpr}
-      ORDER BY ${groupByExpr} ASC
-    `);
-
-    // 2) Summary for the selected range
-    const summaryResult = await client.query(`
-      SELECT
-        COUNT(*) as total_transactions,
-        COUNT(*) FILTER (WHERE sel.approval_method = 'admin') as total_admin,
-        COUNT(*) FILTER (WHERE sel.approval_method = 'autoapprove' AND u.referrer_id IS NULL) as total_web_direct,
-        COUNT(*) FILTER (WHERE sel.approval_method = 'autoapprove' AND u.referrer_id IS NOT NULL) as total_web_aff,
-        COUNT(*) FILTER (WHERE sel.approval_method = 'stripe') as total_stripe,
-        COUNT(*) FILTER (WHERE sel.days_added < 365) as total_monthly,
-        COUNT(*) FILTER (WHERE sel.days_added >= 365) as total_yearly,
-        COALESCE(SUM(CAST(NULLIF(sel.amount, '') AS NUMERIC)), 0) as total_revenue,
-        COALESCE(SUM(CASE WHEN sel.approval_method = 'admin' THEN CAST(NULLIF(sel.amount, '') AS NUMERIC) ELSE 0 END), 0) as total_admin_revenue,
-        COALESCE(SUM(CASE WHEN sel.approval_method = 'autoapprove' AND u.referrer_id IS NULL THEN CAST(NULLIF(sel.amount, '') AS NUMERIC) ELSE 0 END), 0) as total_web_direct_revenue,
-        COALESCE(SUM(CASE WHEN sel.approval_method = 'autoapprove' AND u.referrer_id IS NOT NULL THEN CAST(NULLIF(sel.amount, '') AS NUMERIC) ELSE 0 END), 0) as total_web_aff_revenue,
-        COALESCE(SUM(CASE WHEN sel.approval_method = 'stripe' THEN CAST(NULLIF(sel.amount, '') AS NUMERIC) ELSE 0 END), 0) as total_stripe_revenue,
-        COALESCE(SUM(CASE WHEN sel.days_added < 365 THEN CAST(NULLIF(sel.amount, '') AS NUMERIC) ELSE 0 END), 0) as total_monthly_revenue,
-        COALESCE(SUM(CASE WHEN sel.days_added >= 365 THEN CAST(NULLIF(sel.amount, '') AS NUMERIC) ELSE 0 END), 0) as total_yearly_revenue
-      FROM subscription_extension_logs sel
-      LEFT JOIN users u ON u.id = sel.user_id
-      WHERE sel.created_at >= ${startExpr}
-        AND sel.created_at <  ${endExpr}
-        AND ${REVENUE_FILTER}
-    `);
-
-    // 3) Individual transactions with email & slip — also include the
-    //    admin who approved (for 'admin' rows) so the UI can attribute revenue.
-    const txResult = await client.query(`
-      SELECT
-        sel.id, sel.user_id, u.email, sel.days_added, sel.amount,
-        sel.slip_url, sel.approval_method, sel.created_at,
-        sel.admin_id, a.email AS admin_email, a.is_super_admin AS admin_is_super,
-        CASE WHEN u.referrer_id IS NOT NULL THEN true ELSE false END as from_affiliate,
-        (SELECT ru.email FROM users ru WHERE ru.id = u.referrer_id) as referrer_email
-      FROM subscription_extension_logs sel
-      LEFT JOIN users u ON u.id = sel.user_id
-      LEFT JOIN users a ON a.id = sel.admin_id
-      WHERE sel.created_at >= ${startExpr}
-        AND sel.created_at <  ${endExpr}
-        AND ${REVENUE_FILTER}
-      ORDER BY sel.created_at DESC
-    `);
-
-    await client.query('COMMIT');
-
-    // Generate signed URLs for slips
-    const transactions = await Promise.all(txResult.rows.map(async (row) => {
-      let slipSignedUrl = null;
-      if (row.slip_url) {
-        if (row.slip_url.startsWith('extend-slips/')) {
-          try {
-            slipSignedUrl = await getSignedFileUrl(row.slip_url);
-          } catch (err) {
-            console.error('Failed to get signed URL:', row.slip_url);
-          }
-        } else {
-          slipSignedUrl = row.slip_url;
-        }
+    res.setHeader('Cache-Control', 'private, no-store');
+    const programsOnly = req.query.scope === 'program';
+    const { range, sql } = revenueQuery(req.query.range, programsOnly);
+    const result = await pool.query<RevenueRow>(sql);
+    const report = buildRevenueReport(result.rows, range);
+    const transactions = await Promise.all(report.transactions.map(async (tx) => {
+      if (!tx.slipUrl?.startsWith('extend-slips/')) return tx;
+      try {
+        return { ...tx, slipUrl: await getSignedFileUrl(tx.slipUrl) };
+      } catch (error) {
+        console.error('Failed to sign revenue slip:', tx.id, error);
+        return { ...tx, slipUrl: null };
       }
-      return {
-        id: row.id,
-        email: row.email,
-        daysAdded: row.days_added,
-        amount: row.amount,
-        slipUrl: slipSignedUrl,
-        source: row.approval_method || 'admin',
-        createdAt: row.created_at,
-        fromAffiliate: row.from_affiliate,
-        referrerEmail: row.referrer_email || null,
-        adminId: row.admin_id || null,
-        adminEmail: row.admin_email || null,
-        adminIsSuper: !!row.admin_is_super,
-      };
     }));
-
-    const s = summaryResult.rows[0];
-
-    res.json({
-      range,
-      transactions,
-      data: result.rows.map(row => ({
-        label: row.period_label,
-        periodStart: row.period_start,
-        adminCount: parseInt(row.admin_count),
-        webDirectCount: parseInt(row.web_direct_count),
-        webAffCount: parseInt(row.web_aff_count),
-        stripeCount: parseInt(row.stripe_count),
-        monthlyCount: parseInt(row.monthly_count),
-        yearlyCount: parseInt(row.yearly_count),
-        adminRevenue: parseFloat(row.admin_revenue),
-        webDirectRevenue: parseFloat(row.web_direct_revenue),
-        webAffRevenue: parseFloat(row.web_aff_revenue),
-        stripeRevenue: parseFloat(row.stripe_revenue),
-        totalRevenue: parseFloat(row.total_revenue),
-        monthlyRevenue: parseFloat(row.monthly_revenue),
-        yearlyRevenue: parseFloat(row.yearly_revenue),
-      })),
-      summary: {
-        totalTransactions: parseInt(s.total_transactions),
-        totalAdmin: parseInt(s.total_admin),
-        totalWebDirect: parseInt(s.total_web_direct),
-        totalWebAff: parseInt(s.total_web_aff),
-        totalStripe: parseInt(s.total_stripe),
-        totalMonthly: parseInt(s.total_monthly),
-        totalYearly: parseInt(s.total_yearly),
-        totalRevenue: parseFloat(s.total_revenue),
-        totalAdminRevenue: parseFloat(s.total_admin_revenue),
-        totalWebDirectRevenue: parseFloat(s.total_web_direct_revenue),
-        totalWebAffRevenue: parseFloat(s.total_web_aff_revenue),
-        totalStripeRevenue: parseFloat(s.total_stripe_revenue),
-        totalMonthlyRevenue: parseFloat(s.total_monthly_revenue),
-        totalYearlyRevenue: parseFloat(s.total_yearly_revenue),
-      },
-    });
+    res.json({ ...report, scope: programsOnly ? 'program' : 'all', transactions });
   } catch (error) {
-    try { await client.query('ROLLBACK'); } catch {}
     console.error('Get revenue report error:', error);
     res.status(500).json({ error: 'Failed to get revenue report' });
-  } finally {
-    client.release();
   }
 });
 

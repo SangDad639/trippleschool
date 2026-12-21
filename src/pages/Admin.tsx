@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -15,9 +15,10 @@ import {
   Trash2, Minus, ChevronDown, MoreVertical,
   Bell, Plus, Pencil, Send, ImageIcon,
   ArrowUp, ArrowDown, Wallet, Building2, Globe, Search,
-  Package, Percent, FileText,
+  Package, Percent, FileText, RefreshCcw,
 } from 'lucide-react';
 import AdminPackagesPanel from '@/components/admin/AdminPackagesPanel';
+import ProgramSalesPanel from '@/components/admin/ProgramSalesPanel';
 import AdminTiersPanel from '@/components/admin/AdminTiersPanel';
 import AdminTaxInvoicesPanel from '@/components/admin/AdminTaxInvoicesPanel';
 import UserCommissionDialog from '@/components/admin/UserCommissionDialog';
@@ -147,6 +148,8 @@ interface ReportDataPoint {
   stripeCount: number;
   monthlyCount: number;
   yearlyCount: number;
+  courseCount: number;
+  programCount: number;
   adminRevenue: number;
   webDirectRevenue: number;
   webAffRevenue: number;
@@ -154,16 +157,23 @@ interface ReportDataPoint {
   totalRevenue: number;
   monthlyRevenue: number;
   yearlyRevenue: number;
+  courseRevenue: number;
+  programRevenue: number;
 }
 
 interface ReportSummary {
   totalTransactions: number;
+  totalBuyers: number;
+  unknownAmountCount: number;
   totalAdmin: number;
   totalWebDirect: number;
   totalWebAff: number;
   totalStripe: number;
   totalMonthly: number;
   totalYearly: number;
+  totalCourses: number;
+  totalPrograms: number;
+  totalProgramBuyers: number;
   totalRevenue: number;
   totalAdminRevenue: number;
   totalWebDirectRevenue: number;
@@ -171,16 +181,23 @@ interface ReportSummary {
   totalStripeRevenue: number;
   totalMonthlyRevenue: number;
   totalYearlyRevenue: number;
+  totalCourseRevenue: number;
+  totalProgramRevenue: number;
 }
 
 interface ReportTransaction {
-  id: number;
+  id: string;
   email: string;
-  daysAdded: number;
-  amount: string;
+  productType: 'subscription' | 'course' | 'program';
+  productName: string;
+  daysAdded: number | null;
+  amount: number | null;
+  subtotal: number | null;
+  vatAmount: number | null;
   slipUrl: string | null;
   source: 'admin' | 'autoapprove' | 'stripe';
   createdAt: string;
+  periodLabel: string;
   fromAffiliate: boolean;
   referrerEmail: string | null;
   adminId: number | null;
@@ -190,7 +207,12 @@ interface ReportTransaction {
 
 type ReportRange = 'today' | 'yesterday' | '7d' | '30d' | '90d' | '1y';
 
-type AdminTab = 'revenue' | 'users' | 'notifications' | 'packages' | 'tiers' | 'tax-invoices';
+type AdminTab = 'revenue' | 'program-sales' | 'users' | 'notifications' | 'packages' | 'tiers' | 'tax-invoices';
+
+function reportTab(value: string | null): AdminTab {
+  return value === 'program-sales' || value === 'revenue' || value === 'notifications'
+    || value === 'packages' || value === 'tax-invoices' ? value : 'users';
+}
 // R2 (docs/AFFILIATE-SYSTEM.md): ค่าคอม % คงที่ทุกคน — ซ่อน UI tier/commission รายคน (backend ไม่ใช้ค่าพวกนี้แล้ว)
 const TIERS_UI_ENABLED = false;
 
@@ -216,7 +238,16 @@ const Admin = () => {
   const navigate = useNavigate();
   const { user } = useAuth();
   const { t, language } = useLanguage();
-  const [activeTab, setActiveTab] = useState<AdminTab>('users');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [menuOpen, setMenuOpen] = useState(false);
+  const activeTab = reportTab(searchParams.get('tab'));
+  const setActiveTab = (tab: AdminTab) => {
+    const next = new URLSearchParams(searchParams);
+    if (tab === 'users') next.delete('tab');
+    else next.set('tab', tab);
+    setMenuOpen(false);
+    setSearchParams(next, { replace: true });
+  };
   // Paginated, server-filtered list (current tab)
   const [users, setUsers] = useState<AdminUser[]>([]);
   // Pending box (always shown at top, loaded once on mount + after relevant actions)
@@ -249,6 +280,22 @@ const Admin = () => {
     if (!full.includes('/api/subscription/slips/')) return full;
     const token = localStorage.getItem('auth_token');
     return token ? `${full}${full.includes('?') ? '&' : '?'}token=${encodeURIComponent(token)}` : full;
+  };
+  useEffect(() => () => {
+    if (viewSlipUrl?.startsWith('blob:')) URL.revokeObjectURL(viewSlipUrl);
+  }, [viewSlipUrl]);
+  const openReportSlip = async (url: string) => {
+    if (!url.startsWith('/api/enrollments/slips/')) {
+      setViewSlipUrl(slipSrc(url));
+      return;
+    }
+    try {
+      const blob = await api.getProtectedFileBlobUrl(url);
+      if (blob) setViewSlipUrl(blob);
+      else toast.error('ไม่พบสลิป');
+    } catch {
+      toast.error('เปิดสลิปไม่สำเร็จ');
+    }
   };
   const [searchQuery, setSearchQuery] = useState('');
   // Debounced search — drives the actual server query (300ms after user stops typing)
@@ -382,18 +429,23 @@ const Admin = () => {
       .catch(() => {/* non-fatal — falls back to no dropdown options */});
   }, [user, loadPending, loadCounts]);
 
+  const reportRequest = React.useRef(0);
+  const [reportError, setReportError] = useState(false);
   const loadReport = useCallback(async (range: ReportRange) => {
+    const request = ++reportRequest.current;
+    setReportError(false);
     setReportLoading(true);
     try {
       const data = await api.getAdminRevenueReport(range);
+      if (request !== reportRequest.current) return;
       setReportData(data.data);
       setReportSummary(data.summary);
       setReportTransactions(data.transactions || []);
       setExpandedPeriod(null);
     } catch {
-      toast.error('Failed to load revenue report');
+      if (request === reportRequest.current) setReportError(true);
     } finally {
-      setReportLoading(false);
+      if (request === reportRequest.current) setReportLoading(false);
     }
   }, []);
 
@@ -410,10 +462,10 @@ const Admin = () => {
   }, [t]);
 
   useEffect(() => {
-    if (user?.isAdmin) {
+    if (user?.isAdmin && activeTab === 'revenue') {
       loadReport(reportRange);
     }
-  }, [reportRange, user, loadReport]);
+  }, [activeTab, reportRange, user, loadReport]);
 
   useEffect(() => {
     if (user?.isAdmin) {
@@ -926,7 +978,7 @@ const Admin = () => {
   // Currency formatter for THB
   const fmt = (amount: number) => formatCurrency(amount, 'THB');
 
-  if (loading) {
+  if (!user?.isAdmin || (loading && activeTab === 'users')) {
     return (
       <div className="page-wrapper flex items-center justify-center">
         <Loader2 className="h-8 w-8 animate-spin text-[#FFB300]" />
@@ -952,8 +1004,8 @@ const Admin = () => {
       <main className="container mx-auto px-4 py-8">
         <div className="max-w-6xl mx-auto space-y-8">
           {/* Header */}
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-4">
+          <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+            <div className="flex items-center gap-2 lg:shrink-0">
               <Button variant="ghost" size="icon" onClick={() => navigate('/')}>
                 <ArrowLeft className="h-5 w-5" />
               </Button>
@@ -962,11 +1014,15 @@ const Admin = () => {
                   <Shield className="h-6 w-6 sm:h-8 sm:w-8 text-[#FFB300]" />
                   Admin Panel
                 </h1>
-                <p className="text-muted-foreground">Manage users and subscriptions</p>
+                <p className="hidden lg:block text-sm text-muted-foreground">จัดการสมาชิกและยอดขาย</p>
               </div>
+              <Button className="ml-auto lg:hidden" size="sm" variant="outline" aria-expanded={menuOpen}
+                aria-controls="admin-shortcuts" onClick={() => setMenuOpen(open => !open)}>
+                เมนู <ChevronDown className="w-4 h-4 ml-1" />
+              </Button>
             </div>
             {/* ปุ่มเมนูแอดมิน — ให้ขึ้นบรรทัดใหม่ได้ (จอ 1366 ปุ่มท้าย ๆ เคยล้นขอบขวาจนกดไม่ถึง) */}
-            <div className="flex flex-wrap items-center justify-end gap-2">
+            <div id="admin-shortcuts" className={`${menuOpen ? 'flex' : 'hidden'} lg:flex flex-wrap items-center lg:justify-end gap-2`}>
               <Button
                 variant="outline"
                 onClick={() => navigate('/admin/affiliate')}
@@ -1025,7 +1081,7 @@ const Admin = () => {
                 variant="outline"
                 onClick={() => navigate('/admin/enrollments')}
               >
-                อนุมัติสมัครเรียน
+                อนุมัติคอร์สและโปรแกรม
               </Button>
               <Button
                 variant="outline"
@@ -1049,9 +1105,10 @@ const Admin = () => {
           </div>
 
           {/* Tabs */}
-          <div className="flex gap-1 border-b border-border pb-0">
+          <div className="flex flex-wrap gap-1 border-b border-border pb-0">
             {([
               { key: 'users' as AdminTab, label: 'Users', icon: <Users className="h-4 w-4" /> },
+              { key: 'program-sales' as AdminTab, label: 'ยอดขายโปรแกรม', icon: <Package className="h-4 w-4" /> },
               { key: 'revenue' as AdminTab, label: 'รายงานรายได้', icon: <Wallet className="h-4 w-4" /> },
               { key: 'notifications' as AdminTab, label: 'การแจ้งเตือน', icon: <Bell className="h-4 w-4" /> },
               { key: 'packages' as AdminTab, label: language === 'th' ? 'แพ็กเกจ' : 'Packages', icon: <Package className="h-4 w-4" /> },
@@ -1543,6 +1600,8 @@ const Admin = () => {
 
           </>)}
 
+          {activeTab === 'program-sales' && <ProgramSalesPanel onSlip={openReportSlip} />}
+
           {/* === Revenue Tab === */}
           {activeTab === 'revenue' && (
           <Card>
@@ -1553,7 +1612,11 @@ const Admin = () => {
                     <Wallet className="h-5 w-5 text-[#FFB300]" />
                     รายงานรายได้
                   </CardTitle>
+                  <Button variant="outline" size="sm" onClick={() => loadReport(reportRange)} disabled={reportLoading}>
+                    <RefreshCcw className="h-4 w-4 mr-1" /> รีเฟรช
+                  </Button>
                 </div>
+                <p className="text-xs text-muted-foreground">รวมสมาชิก คอร์ส และโปรแกรมที่อนุมัติแล้ว · ยอดรวม VAT ตามรายการซื้อ · เวลาไทย</p>
                 <div className="flex flex-wrap gap-2">
                   {([
                     { key: 'today' as ReportRange, label: 'วันนี้' },
@@ -1577,7 +1640,7 @@ const Admin = () => {
               </div>
             </CardHeader>
             <CardContent>
-              {reportLoading ? (
+              {reportError ? <p role="alert">โหลดรายงานไม่สำเร็จ กรุณากดรีเฟรชอีกครั้ง</p> : reportLoading ? (
                 <div className="flex justify-center py-8">
                   <Loader2 className="h-6 w-6 animate-spin text-[#FFB300]" />
                 </div>
@@ -1589,42 +1652,61 @@ const Admin = () => {
                       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
                         <div className="p-3 bg-green-500/10 border border-green-500/20 rounded-lg">
                           <p className="text-2xl font-bold text-green-500">{fmt(reportSummary.totalRevenue)}</p>
-                          <p className="text-xs text-muted-foreground">รายได้รวม ({reportSummary.totalTransactions} รายการ)</p>
+                          <p className="text-xs text-muted-foreground">รายได้รวม ({reportSummary.totalTransactions} รายการ · {reportSummary.totalBuyers} บัญชี)</p>
                         </div>
                         <div className="p-3 bg-blue-500/10 border border-blue-500/20 rounded-lg">
                           <p className="text-lg font-bold text-blue-400">{fmt(reportSummary.totalWebDirectRevenue)}</p>
-                          <p className="text-xs text-muted-foreground">ซื้อตรง ({reportSummary.totalWebDirect} คน)</p>
+                          <p className="text-xs text-muted-foreground">ซื้อตรง ({reportSummary.totalWebDirect} รายการ)</p>
                         </div>
                         <div className="p-3 bg-yellow-500/10 border border-yellow-500/20 rounded-lg">
                           <p className="text-lg font-bold text-yellow-400">{fmt(reportSummary.totalWebAffRevenue)}</p>
-                          <p className="text-xs text-muted-foreground">ซื้อผ่าน Aff ({reportSummary.totalWebAff} คน)</p>
+                          <p className="text-xs text-muted-foreground">ซื้อผ่าน Aff ({reportSummary.totalWebAff} รายการ)</p>
                         </div>
                         <div className="p-3 bg-purple-500/10 border border-purple-500/20 rounded-lg">
                           <p className="text-lg font-bold text-purple-400">{fmt(reportSummary.totalAdminRevenue)}</p>
-                          <p className="text-xs text-muted-foreground">Admin เพิ่มให้ ({reportSummary.totalAdmin} คน)</p>
+                          <p className="text-xs text-muted-foreground">แอดมินอนุมัติ ({reportSummary.totalAdmin} รายการ)</p>
                         </div>
                       </div>
-                      <div className="grid grid-cols-2 gap-3 mt-3">
+                      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mt-3">
                         <div className="p-3 bg-card border rounded-lg flex items-center justify-between">
                           <div>
                             <p className="text-sm font-medium text-blue-400">Monthly</p>
-                            <p className="text-xs text-muted-foreground">{reportSummary.totalMonthly} คน</p>
+                            <p className="text-xs text-muted-foreground">{reportSummary.totalMonthly} รายการ</p>
                           </div>
                           <p className="text-lg font-bold text-blue-400">{fmt(reportSummary.totalMonthlyRevenue)}</p>
                         </div>
                         <div className="p-3 bg-card border rounded-lg flex items-center justify-between">
                           <div>
                             <p className="text-sm font-medium text-purple-400">Yearly</p>
-                            <p className="text-xs text-muted-foreground">{reportSummary.totalYearly} คน</p>
+                            <p className="text-xs text-muted-foreground">{reportSummary.totalYearly} รายการ</p>
                           </div>
                           <p className="text-lg font-bold text-purple-400">{fmt(reportSummary.totalYearlyRevenue)}</p>
                         </div>
+                        <div className="p-3 bg-card border rounded-lg flex items-center justify-between gap-2">
+                          <div>
+                            <p className="text-sm font-medium text-cyan-400">คอร์ส</p>
+                            <p className="text-xs text-muted-foreground">{reportSummary.totalCourses} รายการ</p>
+                          </div>
+                          <p className="text-lg font-bold text-cyan-400">{fmt(reportSummary.totalCourseRevenue)}</p>
+                        </div>
+                        <button type="button" onClick={() => setActiveTab('program-sales')} className="text-left p-3 bg-card border rounded-lg flex flex-wrap items-center justify-between gap-2 hover:border-orange-400">
+                          <div>
+                            <p className="text-sm font-medium text-orange-400">โปรแกรม · ดูรายชื่อทั้งหมด</p>
+                            <p className="text-xs text-muted-foreground">{reportSummary.totalProgramBuyers} บัญชี · {reportSummary.totalPrograms} รายการ</p>
+                          </div>
+                          <p className="text-lg font-bold text-orange-400">{fmt(reportSummary.totalProgramRevenue)}</p>
+                        </button>
                       </div>
+                      {reportSummary.unknownAmountCount > 0 && (
+                        <p role="status" className="mt-3 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-400">
+                          มี {reportSummary.unknownAmountCount} รายการที่ไม่บันทึกยอดเงิน แสดงในรายละเอียด แต่ไม่นำมาบวกรายได้
+                        </p>
+                      )}
                       {reportSummary.totalStripe > 0 && (
                         <div className="mt-3 p-3 bg-indigo-500/10 border border-indigo-500/20 rounded-lg flex items-center justify-between">
                           <div>
                             <p className="text-sm font-medium text-indigo-400">Stripe</p>
-                            <p className="text-xs text-muted-foreground">{reportSummary.totalStripe} คน</p>
+                            <p className="text-xs text-muted-foreground">{reportSummary.totalStripe} รายการ</p>
                           </div>
                           <p className="text-lg font-bold text-indigo-400">{fmt(reportSummary.totalStripeRevenue)}</p>
                         </div>
@@ -1656,42 +1738,22 @@ const Admin = () => {
                             <th className="text-right p-2 font-medium">
                               <span className="text-purple-400">Admin</span>
                             </th>
+                            {(reportSummary?.totalStripe ?? 0) > 0 && <th className="text-right p-2 font-medium text-indigo-400">Stripe</th>}
                             <th className="text-right p-2 font-medium">
                               <span className="text-blue-400">Monthly</span>
                             </th>
                             <th className="text-right p-2 font-medium">
                               <span className="text-purple-400">Yearly</span>
                             </th>
+                            <th className="text-right p-2 font-medium text-cyan-400">คอร์ส</th>
+                            <th className="text-right p-2 font-medium text-orange-400">โปรแกรม</th>
                             <th className="text-right p-2 font-medium text-green-500">รายได้</th>
                           </tr>
                         </thead>
                         <tbody>
                           {reportData.map((d, i) => {
                             const isExpanded = expandedPeriod === d.label;
-                            const periodTxs = reportTransactions.filter(tx => {
-                              const txDate = new Date(tx.createdAt);
-                              if (reportRange === 'today' || reportRange === 'yesterday') {
-                                // Group by hour in Bangkok TZ. Use 'en-GB' to avoid the
-                                // en-US 24-hour quirk where midnight returns "24" — BE
-                                // labels midnight as "00:00" via TO_CHAR(HH24).
-                                const h = txDate.toLocaleTimeString('en-GB', { hour: '2-digit', hour12: false, timeZone: 'Asia/Bangkok' });
-                                return `${h}:00` === d.label;
-                              } else if (reportRange === '1y') {
-                                // Group by month YYYY-MM (Bangkok)
-                                const m = txDate.toLocaleDateString('en-CA', { year: 'numeric', month: '2-digit', timeZone: 'Asia/Bangkok' }).slice(0, 7);
-                                return m === d.label;
-                              } else if (reportRange === '90d') {
-                                // Group by week — periodStart is the Monday 00:00 Bangkok
-                                // returned as a real timestamptz from BE.
-                                const pStart = new Date(d.periodStart).getTime();
-                                const pEnd = pStart + 7 * 24 * 60 * 60 * 1000;
-                                return txDate.getTime() >= pStart && txDate.getTime() < pEnd;
-                              } else {
-                                // Group by Bangkok calendar day YYYY-MM-DD
-                                const day = txDate.toLocaleDateString('en-CA', { timeZone: 'Asia/Bangkok' });
-                                return day === d.label;
-                              }
-                            });
+                            const periodTxs = reportTransactions.filter(tx => tx.periodLabel === d.label);
                             return (
                               <React.Fragment key={i}>
                                 <tr
@@ -1719,6 +1781,11 @@ const Admin = () => {
                                       <span className="text-purple-400">{d.adminCount} <span className="text-xs text-muted-foreground">({fmt(d.adminRevenue)})</span></span>
                                     )}
                                   </td>
+                                  {(reportSummary?.totalStripe ?? 0) > 0 && (
+                                    <td className="p-2 text-right text-indigo-400">
+                                      {d.stripeCount > 0 && <>{d.stripeCount} <span className="text-xs text-muted-foreground">({fmt(d.stripeRevenue)})</span></>}
+                                    </td>
+                                  )}
                                   <td className="p-2 text-right">
                                     {d.monthlyCount > 0 && (
                                       <span className="text-blue-400">{d.monthlyCount} <span className="text-xs text-muted-foreground">({fmt(d.monthlyRevenue)})</span></span>
@@ -1729,11 +1796,17 @@ const Admin = () => {
                                       <span className="text-purple-400">{d.yearlyCount} <span className="text-xs text-muted-foreground">({fmt(d.yearlyRevenue)})</span></span>
                                     )}
                                   </td>
+                                  <td className="p-2 text-right text-cyan-400">
+                                    {d.courseCount > 0 && <>{d.courseCount} <span className="text-xs text-muted-foreground">({fmt(d.courseRevenue)})</span></>}
+                                  </td>
+                                  <td className="p-2 text-right text-orange-400">
+                                    {d.programCount > 0 && <>{d.programCount} <span className="text-xs text-muted-foreground">({fmt(d.programRevenue)})</span></>}
+                                  </td>
                                   <td className="p-2 text-right font-medium text-green-500">{fmt(d.totalRevenue)}</td>
                                 </tr>
                                 {isExpanded && (
                                   <tr>
-                                    <td colSpan={7} className="p-0">
+                                    <td colSpan={(reportSummary?.totalStripe ?? 0) > 0 ? 10 : 9} className="p-0">
                                       <div className="bg-muted/20 border-t border-b border-border/50 px-4 py-3 space-y-2">
                                         {periodTxs.length === 0 ? (
                                           <p className="text-xs text-muted-foreground text-center py-2">ไม่พบรายการ</p>
@@ -1753,13 +1826,17 @@ const Admin = () => {
                                                 </span>
                                                 <div className="min-w-0">
                                                   <p className="text-sm truncate">{tx.email}</p>
+                                                  <p className={`text-xs ${tx.productType === 'program' ? 'text-orange-400' : tx.productType === 'course' ? 'text-cyan-400' : 'text-muted-foreground'}`}>
+                                                    {tx.productType === 'program' ? 'โปรแกรม' : tx.productType === 'course' ? 'คอร์ส' : 'สมาชิก'} · {tx.productName}
+                                                  </p>
                                                   <div className="flex items-center gap-2 flex-wrap">
                                                     <span className="text-[11px] text-muted-foreground">
-                                                      {new Date(tx.createdAt).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })}
+                                                      {new Date(tx.createdAt).toLocaleString('th-TH', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Bangkok' })}
                                                     </span>
-                                                    <span className="text-[11px] text-muted-foreground">
-                                                      +{tx.daysAdded}d ({tx.daysAdded >= 365 ? 'Yearly' : 'Monthly'})
-                                                    </span>
+                                                    {tx.daysAdded != null && <span className="text-[11px] text-muted-foreground">+{tx.daysAdded} วัน</span>}
+                                                    {tx.productType === 'program' && tx.subtotal != null && tx.vatAmount != null && (
+                                                      <span className="text-[11px] text-muted-foreground">ก่อน VAT {fmt(tx.subtotal)} + VAT {fmt(tx.vatAmount)}</span>
+                                                    )}
                                                     {tx.fromAffiliate && tx.referrerEmail && (
                                                       <span className="text-[10px] px-1 py-0.5 rounded bg-yellow-500/10 text-yellow-400">
                                                         ref: {tx.referrerEmail}
@@ -1776,13 +1853,13 @@ const Admin = () => {
                                               </div>
                                               <div className="flex items-center gap-2">
                                                 <span className="text-sm font-semibold text-green-500 whitespace-nowrap">
-                                                  {tx.amount ? `฿${tx.amount}` : '-'}
+                                                  {tx.amount != null ? fmt(tx.amount) : <span className="text-amber-400">ไม่ทราบยอด</span>}
                                                 </span>
                                                 {tx.slipUrl && (
                                                   <Button
                                                     variant="outline"
                                                     size="sm"
-                                                    onClick={(e) => { e.stopPropagation(); setViewSlipUrl(slipSrc(tx.slipUrl!)); }}
+                                                    onClick={(e) => { e.stopPropagation(); void openReportSlip(tx.slipUrl!); }}
                                                     className="h-6 text-[10px] border-green-500/30 text-green-400 hover:bg-green-500/10 px-2"
                                                   >
                                                     <ImageIcon className="h-3 w-3 mr-1" />
@@ -1811,12 +1888,15 @@ const Admin = () => {
                             <td className="p-2 text-right text-purple-400">
                               {reportData.reduce((s, d) => s + d.adminCount, 0)}
                             </td>
+                            {(reportSummary?.totalStripe ?? 0) > 0 && <td className="p-2 text-right text-indigo-400">{reportSummary.totalStripe}</td>}
                             <td className="p-2 text-right text-blue-400">
                               {reportData.reduce((s, d) => s + d.monthlyCount, 0)}
                             </td>
                             <td className="p-2 text-right text-purple-400">
                               {reportData.reduce((s, d) => s + d.yearlyCount, 0)}
                             </td>
+                            <td className="p-2 text-right text-cyan-400">{reportData.reduce((s, d) => s + d.courseCount, 0)}</td>
+                            <td className="p-2 text-right text-orange-400">{reportData.reduce((s, d) => s + d.programCount, 0)}</td>
                             <td className="p-2 text-right text-green-500">
                               {fmt(reportData.reduce((s, d) => s + d.totalRevenue, 0))}
                             </td>
