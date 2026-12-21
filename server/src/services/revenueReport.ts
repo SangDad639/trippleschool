@@ -1,7 +1,7 @@
 import { VAT_RATE } from '../config/pricing.js';
 
 export type ReportRange = 'today' | 'yesterday' | '7d' | '30d' | '90d' | '1y' | 'all';
-type ProductType = 'subscription' | 'course' | 'program';
+type ProductType = 'subscription' | 'course' | 'program' | 'tip';
 type ApprovalMethod = 'admin' | 'autoapprove' | 'stripe';
 
 export interface RevenueRow {
@@ -31,8 +31,9 @@ export interface RevenueRow {
 const TZ = 'Asia/Bangkok';
 const TODAY = `(DATE_TRUNC('day', NOW() AT TIME ZONE '${TZ}') AT TIME ZONE '${TZ}')`;
 
-export function revenueQuery(requestedRange: unknown, programsOnly = false) {
-  const range: ReportRange = programsOnly && requestedRange === 'all' ? 'all' : typeof requestedRange === 'string'
+export function revenueQuery(requestedRange: unknown, requestedScope: unknown = 'all') {
+  const scope = requestedScope === 'program' || requestedScope === 'course' ? requestedScope : 'all';
+  const range: ReportRange = scope !== 'all' && requestedRange === 'all' ? 'all' : typeof requestedRange === 'string'
     && ['today', 'yesterday', '7d', '30d', '90d', '1y'].includes(requestedRange)
     ? requestedRange as ReportRange : '7d';
   const bucket = range === 'today' || range === 'yesterday' ? 'hour'
@@ -63,13 +64,13 @@ export function revenueQuery(requestedRange: unknown, programsOnly = false) {
         AND (NULLIF(s.amount, '') IS NULL OR NULLIF(s.amount, '')::numeric > 0)
       UNION ALL
       SELECT 'enrollment_' || e.id, e.user_id,
-        CASE WHEN c.content_type = 'program' THEN 'program' ELSE 'course' END,
+        c.content_type,
         c.name, c.id,
         CASE WHEN c.content_type = 'program' THEN ROUND(e.paid_amount * (1 + ${VAT_RATE}::numeric / 100), 2) END,
         NULL::integer,
-        CASE WHEN c.content_type = 'program' THEN COALESCE(v.amount, r.amount) ELSE e.paid_amount END,
-        CASE WHEN c.content_type <> 'program' THEN e.paid_amount END,
-        CASE WHEN c.content_type <> 'program' AND e.paid_amount IS NOT NULL THEN 0::numeric END,
+        CASE WHEN c.content_type = 'program' THEN COALESCE(v.amount, r.amount) ELSE COALESCE(v.amount, e.paid_amount) END,
+        CASE WHEN c.content_type <> 'program' THEN COALESCE(v.amount, e.paid_amount) END,
+        CASE WHEN c.content_type <> 'program' AND COALESCE(v.amount, e.paid_amount) IS NOT NULL THEN 0::numeric END,
         e.slip_url,
         CASE WHEN e.approved_by IS NULL THEN 'autoapprove' ELSE 'admin' END,
         COALESCE(e.approved_at, e.enrolled_at), e.approved_by,
@@ -82,7 +83,7 @@ export function revenueQuery(requestedRange: unknown, programsOnly = false) {
         WHERE vs.source = 'course' AND vs.user_id = e.user_id AND vs.plan_slug = 'course_' || e.course_id
           AND vs.created_at = e.approved_at
         ORDER BY vs.id DESC LIMIT 1
-      ) v ON c.content_type = 'program' AND e.approved_by IS NULL
+      ) v ON e.approved_by IS NULL
       WHERE e.source = 'purchase' AND e.status = 'approved'
         AND (e.paid_amount IS NULL OR e.paid_amount > 0)
     )
@@ -98,10 +99,10 @@ export function revenueQuery(requestedRange: unknown, programsOnly = false) {
     LEFT JOIN users ru ON ru.id = rt.referrer_user_id
     WHERE rt.created_at AT TIME ZONE 'UTC' < ${end}
       ${range === 'all' ? '' : `AND rt.created_at AT TIME ZONE 'UTC' >= ${start}`}
-      ${programsOnly ? "AND rt.product_type = 'program'" : ''}
+      ${scope === 'program' ? "AND rt.product_type = 'program'" : scope === 'course' ? "AND rt.product_type = 'course'" : ''}
     ORDER BY rt.created_at DESC, rt.id
   `;
-  return { range, sql };
+  return { range, scope, sql };
 }
 
 const iso = (value: Date | string) => new Date(value).toISOString();
@@ -109,6 +110,7 @@ const cents = (value: number | string | null) => value == null ? 0 : Math.round(
 
 function summarize(rows: RevenueRow[]) {
   const sum = (selected: RevenueRow[]) => selected.reduce((total, row) => total + cents(row.amount), 0) / 100;
+  const buyers = (selected: RevenueRow[]) => new Set(selected.map(row => row.user_id)).size;
   const admin = rows.filter(row => row.approval_method === 'admin');
   const direct = rows.filter(row => row.approval_method === 'autoapprove' && !row.from_affiliate);
   const affiliate = rows.filter(row => row.approval_method === 'autoapprove' && row.from_affiliate);
@@ -116,21 +118,25 @@ function summarize(rows: RevenueRow[]) {
   const monthly = rows.filter(row => row.product_type === 'subscription' && (row.days_added ?? 0) < 365);
   const yearly = rows.filter(row => row.product_type === 'subscription' && (row.days_added ?? 0) >= 365);
   const courses = rows.filter(row => row.product_type === 'course');
+  const tips = rows.filter(row => row.product_type === 'tip');
   const programs = rows.filter(row => row.product_type === 'program');
   return {
     totalTransactions: rows.length,
-    totalBuyers: new Set(rows.map(row => row.user_id)).size,
+    totalBuyers: buyers(rows),
     unknownAmountCount: rows.filter(row => row.amount == null).length,
     totalAdmin: admin.length, totalWebDirect: direct.length,
     totalWebAff: affiliate.length, totalStripe: stripe.length,
     totalMonthly: monthly.length, totalYearly: yearly.length,
-    totalCourses: courses.length, totalPrograms: programs.length,
-    totalProgramBuyers: new Set(programs.map(row => row.user_id)).size,
+    totalCourses: courses.length, totalPrograms: programs.length, totalTips: tips.length,
+    totalAdminBuyers: buyers(admin), totalWebDirectBuyers: buyers(direct),
+    totalWebAffBuyers: buyers(affiliate), totalStripeBuyers: buyers(stripe),
+    totalMonthlyBuyers: buyers(monthly), totalYearlyBuyers: buyers(yearly),
+    totalProgramBuyers: buyers(programs), totalCourseBuyers: buyers(courses),
     totalRevenue: sum(rows), totalAdminRevenue: sum(admin),
     totalWebDirectRevenue: sum(direct), totalWebAffRevenue: sum(affiliate),
     totalStripeRevenue: sum(stripe), totalMonthlyRevenue: sum(monthly),
     totalYearlyRevenue: sum(yearly), totalCourseRevenue: sum(courses),
-    totalProgramRevenue: sum(programs),
+    totalProgramRevenue: sum(programs), totalTipRevenue: sum(tips),
   };
 }
 
@@ -151,12 +157,12 @@ export function buildRevenueReport(rows: RevenueRow[], range: ReportRange) {
         adminCount: s.totalAdmin, webDirectCount: s.totalWebDirect,
         webAffCount: s.totalWebAff, stripeCount: s.totalStripe,
         monthlyCount: s.totalMonthly, yearlyCount: s.totalYearly,
-        courseCount: s.totalCourses, programCount: s.totalPrograms,
+        courseCount: s.totalCourses, programCount: s.totalPrograms, tipCount: s.totalTips,
         unknownAmountCount: s.unknownAmountCount,
         adminRevenue: s.totalAdminRevenue, webDirectRevenue: s.totalWebDirectRevenue,
         webAffRevenue: s.totalWebAffRevenue, stripeRevenue: s.totalStripeRevenue,
         monthlyRevenue: s.totalMonthlyRevenue, yearlyRevenue: s.totalYearlyRevenue,
-        courseRevenue: s.totalCourseRevenue, programRevenue: s.totalProgramRevenue,
+        courseRevenue: s.totalCourseRevenue, programRevenue: s.totalProgramRevenue, tipRevenue: s.totalTipRevenue,
         totalRevenue: s.totalRevenue,
       };
     }),

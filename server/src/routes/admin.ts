@@ -1376,8 +1376,7 @@ router.get('/users/:id/extension-history', authenticate, requireAdmin, async (re
 router.get('/revenue-report', authenticate, requireAdmin, async (req: AuthRequest, res: Response) => {
   try {
     res.setHeader('Cache-Control', 'private, no-store');
-    const programsOnly = req.query.scope === 'program';
-    const { range, sql } = revenueQuery(req.query.range, programsOnly);
+    const { range, scope, sql } = revenueQuery(req.query.range, req.query.scope);
     const result = await pool.query<RevenueRow>(sql);
     const report = buildRevenueReport(result.rows, range);
     const transactions = await Promise.all(report.transactions.map(async (tx) => {
@@ -1389,7 +1388,7 @@ router.get('/revenue-report', authenticate, requireAdmin, async (req: AuthReques
         return { ...tx, slipUrl: null };
       }
     }));
-    res.json({ ...report, scope: programsOnly ? 'program' : 'all', transactions });
+    res.json({ ...report, scope, transactions });
   } catch (error) {
     console.error('Get revenue report error:', error);
     res.status(500).json({ error: 'Failed to get revenue report' });

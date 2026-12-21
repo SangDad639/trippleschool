@@ -158,17 +158,22 @@ interface ReportDataPoint {
 }
 
 interface ReportSummary {
+  totalBuyers: number;
+  totalCourses: number;
+  totalCourseBuyers: number;
+  totalCourseRevenue: number;
   totalPrograms: number;
   totalProgramBuyers: number;
   totalProgramRevenue: number;
   unknownAmountCount: number;
   totalTransactions: number;
-  totalAdmin: number;
-  totalWebDirect: number;
-  totalWebAff: number;
+  totalAdminBuyers: number;
+  totalWebDirectBuyers: number;
+  totalWebAffBuyers: number;
   totalStripe: number;
-  totalMonthly: number;
-  totalYearly: number;
+  totalStripeBuyers: number;
+  totalMonthlyBuyers: number;
+  totalYearlyBuyers: number;
   totalRevenue: number;
   totalAdminRevenue: number;
   totalWebDirectRevenue: number;
@@ -180,8 +185,9 @@ interface ReportSummary {
 
 interface ReportTransaction {
   id: string;
+  userId: number;
   email: string | null;
-  productType: 'subscription' | 'course' | 'program';
+  productType: 'subscription' | 'course' | 'program' | 'tip';
   productName: string;
   periodLabel: string;
   daysAdded: number | null;
@@ -228,7 +234,7 @@ const Admin = () => {
     const tab = new URLSearchParams(window.location.search).get('tab');
     return tab === 'program-sales' || tab === 'revenue' ? 'revenue' : 'users';
   });
-  const [showProgramSales, setShowProgramSales] = useState(false);
+  const [salesScope, setSalesScope] = useState<'program' | 'course' | null>(null);
   // Paginated, server-filtered list (current tab)
   const [users, setUsers] = useState<AdminUser[]>([]);
   // Pending box (always shown at top, loaded once on mount + after relevant actions)
@@ -1581,16 +1587,20 @@ const Admin = () => {
           <Card>
             <CardHeader>
               <div className="flex flex-col gap-3">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <CardTitle className="flex items-center gap-2">
                     <Wallet className="h-5 w-5 text-[#FFB300]" />
                     รายงานรายได้
                   </CardTitle>
                   {reportSummary && !reportLoading && !reportError && (
-                    <button type="button" className="text-right text-xs text-muted-foreground hover:underline"
-                      onClick={() => setShowProgramSales(true)}>
-                      โปรแกรม {reportSummary.totalProgramBuyers} คน · {reportSummary.totalPrograms} รายการ · {fmt(reportSummary.totalProgramRevenue)}
-                    </button>
+                    <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+                      <button type="button" className="hover:underline" onClick={() => setSalesScope('course')}>
+                        คอร์ส {reportSummary.totalCourseBuyers} คน · {reportSummary.totalCourses} รายการ · {fmt(reportSummary.totalCourseRevenue)}
+                      </button>
+                      <button type="button" className="hover:underline" onClick={() => setSalesScope('program')}>
+                        โปรแกรม {reportSummary.totalProgramBuyers} คน · {reportSummary.totalPrograms} รายการ · {fmt(reportSummary.totalProgramRevenue)}
+                      </button>
+                    </div>
                   )}
                 </div>
                 <div className="flex flex-wrap gap-2">
@@ -1630,33 +1640,33 @@ const Admin = () => {
                       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
                         <div className="p-3 bg-green-500/10 border border-green-500/20 rounded-lg">
                           <p className="text-2xl font-bold text-green-500">{fmt(reportSummary.totalRevenue)}</p>
-                          <p className="text-xs text-muted-foreground">รายได้รวม ({reportSummary.totalTransactions} รายการ)</p>
+                          <p className="text-xs text-muted-foreground">รายได้รวม ({reportSummary.totalBuyers} คน · {reportSummary.totalTransactions} รายการ)</p>
                         </div>
                         <div className="p-3 bg-blue-500/10 border border-blue-500/20 rounded-lg">
                           <p className="text-lg font-bold text-blue-400">{fmt(reportSummary.totalWebDirectRevenue)}</p>
-                          <p className="text-xs text-muted-foreground">ซื้อตรง ({reportSummary.totalWebDirect} คน)</p>
+                          <p className="text-xs text-muted-foreground">ซื้อตรง ({reportSummary.totalWebDirectBuyers} คน)</p>
                         </div>
                         <div className="p-3 bg-yellow-500/10 border border-yellow-500/20 rounded-lg">
                           <p className="text-lg font-bold text-yellow-400">{fmt(reportSummary.totalWebAffRevenue)}</p>
-                          <p className="text-xs text-muted-foreground">ซื้อผ่าน Aff ({reportSummary.totalWebAff} คน)</p>
+                          <p className="text-xs text-muted-foreground">ซื้อผ่าน Aff ({reportSummary.totalWebAffBuyers} คน)</p>
                         </div>
                         <div className="p-3 bg-purple-500/10 border border-purple-500/20 rounded-lg">
                           <p className="text-lg font-bold text-purple-400">{fmt(reportSummary.totalAdminRevenue)}</p>
-                          <p className="text-xs text-muted-foreground">Admin เพิ่มให้ ({reportSummary.totalAdmin} คน)</p>
+                          <p className="text-xs text-muted-foreground">Admin เพิ่มให้ ({reportSummary.totalAdminBuyers} คน)</p>
                         </div>
                       </div>
                       <div className="grid grid-cols-2 gap-3 mt-3">
                         <div className="p-3 bg-card border rounded-lg flex items-center justify-between">
                           <div>
                             <p className="text-sm font-medium text-blue-400">Monthly</p>
-                            <p className="text-xs text-muted-foreground">{reportSummary.totalMonthly} คน</p>
+                            <p className="text-xs text-muted-foreground">{reportSummary.totalMonthlyBuyers} คน</p>
                           </div>
                           <p className="text-lg font-bold text-blue-400">{fmt(reportSummary.totalMonthlyRevenue)}</p>
                         </div>
                         <div className="p-3 bg-card border rounded-lg flex items-center justify-between">
                           <div>
                             <p className="text-sm font-medium text-purple-400">Yearly</p>
-                            <p className="text-xs text-muted-foreground">{reportSummary.totalYearly} คน</p>
+                            <p className="text-xs text-muted-foreground">{reportSummary.totalYearlyBuyers} คน</p>
                           </div>
                           <p className="text-lg font-bold text-purple-400">{fmt(reportSummary.totalYearlyRevenue)}</p>
                         </div>
@@ -1668,7 +1678,7 @@ const Admin = () => {
                         <div className="mt-3 p-3 bg-indigo-500/10 border border-indigo-500/20 rounded-lg flex items-center justify-between">
                           <div>
                             <p className="text-sm font-medium text-indigo-400">Stripe</p>
-                            <p className="text-xs text-muted-foreground">{reportSummary.totalStripe} คน</p>
+                            <p className="text-xs text-muted-foreground">{reportSummary.totalStripeBuyers} คน</p>
                           </div>
                           <p className="text-lg font-bold text-indigo-400">{fmt(reportSummary.totalStripeRevenue)}</p>
                         </div>
@@ -1773,7 +1783,7 @@ const Admin = () => {
                                                    tx.source === 'stripe' ? 'Stripe' : 'Admin'}
                                                 </span>
                                                 <div className="min-w-0">
-                                                  <p className="text-sm truncate">{tx.email}</p>
+                                                  <p className="text-sm truncate">{tx.email || `บัญชี #${tx.userId}`}</p>
                                                   <div className="flex items-center gap-2 flex-wrap">
                                                     <span className="text-[11px] text-muted-foreground">
                                                       {new Date(tx.createdAt).toLocaleTimeString('th-TH', { timeZone: 'Asia/Bangkok', hour: '2-digit', minute: '2-digit' })}
@@ -1781,7 +1791,7 @@ const Admin = () => {
                                                     <span className="text-[11px] text-muted-foreground">
                                                       {tx.productType === 'subscription'
                                                         ? `+${tx.daysAdded}d (${(tx.daysAdded ?? 0) >= 365 ? 'Yearly' : 'Monthly'})`
-                                                        : `${tx.productType === 'program' ? 'โปรแกรม' : 'คอร์ส'} · ${tx.productName}`}
+                                                        : `${tx.productType === 'program' ? 'โปรแกรม' : tx.productType === 'tip' ? 'Tip' : 'คอร์ส'} · ${tx.productName}`}
                                                     </span>
                                                     {tx.fromAffiliate && tx.referrerEmail && (
                                                       <span className="text-[10px] px-1 py-0.5 rounded bg-yellow-500/10 text-yellow-400">
@@ -2204,10 +2214,10 @@ const Admin = () => {
         onOpenChange={(o) => !o && setCommissionUser(null)}
       />
 
-      <Dialog open={showProgramSales} onOpenChange={setShowProgramSales}>
+      <Dialog open={salesScope !== null} onOpenChange={open => { if (!open) setSalesScope(null); }}>
         <DialogContent className="max-w-4xl p-0">
-          <DialogTitle className="sr-only">รายชื่อผู้ซื้อโปรแกรม</DialogTitle>
-          <ProgramSalesPanel initialRange={reportRange} onSlip={openReportSlip} />
+          <DialogTitle className="sr-only">รายชื่อผู้ซื้อ{salesScope === 'course' ? 'คอร์ส' : 'โปรแกรม'}</DialogTitle>
+          {salesScope && <ProgramSalesPanel key={salesScope} scope={salesScope} initialRange={reportRange} onSlip={openReportSlip} />}
         </DialogContent>
       </Dialog>
 

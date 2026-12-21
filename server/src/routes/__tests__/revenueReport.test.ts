@@ -54,6 +54,12 @@ test('all channels and product categories reconcile in cents; distinct buyers ar
   const s = report.summary;
   assert.equal(s.totalRevenue, 8462.61);
   assert.equal(s.totalAdmin, 2); // Do not silently discard possible duplicate admin entries.
+  assert.equal(s.totalAdminBuyers, 1);
+  assert.equal(s.totalYearlyBuyers, 1);
+  assert.equal(s.totalMonthlyBuyers, 1);
+  assert.equal(s.totalWebAffBuyers, 1);
+  assert.equal(s.totalWebDirectBuyers, 1);
+  assert.equal(s.totalStripeBuyers, 1);
   assert.equal(s.totalTransactions, 5);
   assert.equal(s.totalBuyers, 1);
   assert.equal(s.totalWebAffRevenue, 0.20);
@@ -95,8 +101,42 @@ test('manual program discounts use slip totals, not checkout prices, and count d
   assert.equal(unknown.vatAmount, null);
 });
 
+test('a repeat course buyer counts once across periods, and a single lesson is separate', () => {
+  const course = row({ id: 'enrollment_1', product_type: 'course', days_added: null, amount: '990', approval_method: 'admin' });
+  const report = buildRevenueReport([
+    course,
+    { ...course, id: 'enrollment_2', amount: null, period_label: '2026-12-17', period_start: '2026-12-16T17:00:00Z' },
+    { ...course, id: 'enrollment_3', product_type: 'tip', user_id: 2, amount: '100' },
+    row({ amount: '20.10' }),
+  ], '7d');
+  const s = report.summary;
+  assert.equal(s.totalTransactions, 4);
+  assert.equal(s.totalBuyers, 2);
+  assert.equal(s.totalAdminBuyers, 2);
+  assert.equal(s.totalCourseBuyers, 1);
+  assert.equal(s.totalCourses, 2);
+  assert.equal(s.totalTips, 1);
+  assert.equal(s.unknownAmountCount, 1);
+  assert.equal(s.totalCourseRevenue, 990);
+  assert.equal(s.totalTipRevenue, 100);
+  assert.equal(s.totalRevenue, 1110.10);
+  assert.equal(report.data[0].courseCount, 1);
+  assert.equal(report.data[0].tipCount, 1);
+  assert.equal(report.data[1].unknownAmountCount, 1);
+});
+
+test('course details exclude subscription access, free purchases and other products', () => {
+  const { range, sql } = revenueQuery('all', 'course');
+  assert.equal(range, 'all');
+  assert.match(sql, /rt.product_type = 'course'/);
+  assert.match(sql, /e.source = 'purchase' AND e.status = 'approved'/);
+  assert.match(sql, /e.paid_amount IS NULL OR e.paid_amount > 0/);
+  assert.match(sql, /COALESCE\(v.amount, e.paid_amount\)/);
+  assert.doesNotMatch(sql, /rt.created_at AT TIME ZONE 'UTC' >=/);
+});
+
 test('all-time scope only includes approved direct program purchases with evidence tied to the same payment', () => {
-  const { sql, range } = revenueQuery('all', true);
+  const { sql, range } = revenueQuery('all', 'program');
   assert.equal(range, 'all');
   assert.equal(revenueQuery('all').range, '7d');
   assert.match(sql, /rt.product_type = 'program'/);
