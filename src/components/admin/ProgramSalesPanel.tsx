@@ -34,8 +34,8 @@ const countBuyers = (sales: Sale[]) => new Set(sales.map(sale => sale.userId)).s
 const sum = (sales: Sale[]) => sales.reduce((n, sale) => n + Math.round((sale.amount ?? 0) * 100), 0) / 100;
 const pageSize = 25;
 
-export default function ProgramSalesPanel({ onSlip }: { onSlip: (url: string) => void }) {
-  const [range, setRange] = useState('all');
+export default function ProgramSalesPanel({ initialRange, onSlip }: { initialRange: string; onSlip: (url: string) => void }) {
+  const [range, setRange] = useState(initialRange);
   const [refresh, setRefresh] = useState(0);
   const [sales, setSales] = useState<Sale[] | null>(null);
   const [error, setError] = useState(false);
@@ -72,7 +72,7 @@ export default function ProgramSalesPanel({ onSlip }: { onSlip: (url: string) =>
   return (
     <Card>
       <CardHeader className="gap-3">
-        <div className="flex items-center justify-between gap-2 flex-wrap">
+        <div className="flex items-center justify-between gap-2 flex-wrap pr-8">
           <CardTitle className="flex items-center gap-2">
             <ShoppingBag className="h-5 w-5 text-[#FFB300]" />ยอดขายโปรแกรม
           </CardTitle>

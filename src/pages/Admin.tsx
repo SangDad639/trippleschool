@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -15,10 +15,10 @@ import {
   Trash2, Minus, ChevronDown, MoreVertical,
   Bell, Plus, Pencil, Send, ImageIcon,
   ArrowUp, ArrowDown, Wallet, Building2, Globe, Search,
-  Package, Percent, FileText, RefreshCcw,
+  Package, Percent, FileText,
 } from 'lucide-react';
-import AdminPackagesPanel from '@/components/admin/AdminPackagesPanel';
 import ProgramSalesPanel from '@/components/admin/ProgramSalesPanel';
+import AdminPackagesPanel from '@/components/admin/AdminPackagesPanel';
 import AdminTiersPanel from '@/components/admin/AdminTiersPanel';
 import AdminTaxInvoicesPanel from '@/components/admin/AdminTaxInvoicesPanel';
 import UserCommissionDialog from '@/components/admin/UserCommissionDialog';
@@ -148,8 +148,6 @@ interface ReportDataPoint {
   stripeCount: number;
   monthlyCount: number;
   yearlyCount: number;
-  courseCount: number;
-  programCount: number;
   adminRevenue: number;
   webDirectRevenue: number;
   webAffRevenue: number;
@@ -157,23 +155,20 @@ interface ReportDataPoint {
   totalRevenue: number;
   monthlyRevenue: number;
   yearlyRevenue: number;
-  courseRevenue: number;
-  programRevenue: number;
 }
 
 interface ReportSummary {
-  totalTransactions: number;
-  totalBuyers: number;
+  totalPrograms: number;
+  totalProgramBuyers: number;
+  totalProgramRevenue: number;
   unknownAmountCount: number;
+  totalTransactions: number;
   totalAdmin: number;
   totalWebDirect: number;
   totalWebAff: number;
   totalStripe: number;
   totalMonthly: number;
   totalYearly: number;
-  totalCourses: number;
-  totalPrograms: number;
-  totalProgramBuyers: number;
   totalRevenue: number;
   totalAdminRevenue: number;
   totalWebDirectRevenue: number;
@@ -181,23 +176,19 @@ interface ReportSummary {
   totalStripeRevenue: number;
   totalMonthlyRevenue: number;
   totalYearlyRevenue: number;
-  totalCourseRevenue: number;
-  totalProgramRevenue: number;
 }
 
 interface ReportTransaction {
   id: string;
-  email: string;
+  email: string | null;
   productType: 'subscription' | 'course' | 'program';
   productName: string;
+  periodLabel: string;
   daysAdded: number | null;
   amount: number | null;
-  subtotal: number | null;
-  vatAmount: number | null;
   slipUrl: string | null;
   source: 'admin' | 'autoapprove' | 'stripe';
   createdAt: string;
-  periodLabel: string;
   fromAffiliate: boolean;
   referrerEmail: string | null;
   adminId: number | null;
@@ -207,12 +198,7 @@ interface ReportTransaction {
 
 type ReportRange = 'today' | 'yesterday' | '7d' | '30d' | '90d' | '1y';
 
-type AdminTab = 'revenue' | 'program-sales' | 'users' | 'notifications' | 'packages' | 'tiers' | 'tax-invoices';
-
-function reportTab(value: string | null): AdminTab {
-  return value === 'program-sales' || value === 'revenue' || value === 'notifications'
-    || value === 'packages' || value === 'tax-invoices' ? value : 'users';
-}
+type AdminTab = 'revenue' | 'users' | 'notifications' | 'packages' | 'tiers' | 'tax-invoices';
 // R2 (docs/AFFILIATE-SYSTEM.md): ค่าคอม % คงที่ทุกคน — ซ่อน UI tier/commission รายคน (backend ไม่ใช้ค่าพวกนี้แล้ว)
 const TIERS_UI_ENABLED = false;
 
@@ -238,16 +224,11 @@ const Admin = () => {
   const navigate = useNavigate();
   const { user } = useAuth();
   const { t, language } = useLanguage();
-  const [searchParams, setSearchParams] = useSearchParams();
-  const [menuOpen, setMenuOpen] = useState(false);
-  const activeTab = reportTab(searchParams.get('tab'));
-  const setActiveTab = (tab: AdminTab) => {
-    const next = new URLSearchParams(searchParams);
-    if (tab === 'users') next.delete('tab');
-    else next.set('tab', tab);
-    setMenuOpen(false);
-    setSearchParams(next, { replace: true });
-  };
+  const [activeTab, setActiveTab] = useState<AdminTab>(() => {
+    const tab = new URLSearchParams(window.location.search).get('tab');
+    return tab === 'program-sales' || tab === 'revenue' ? 'revenue' : 'users';
+  });
+  const [showProgramSales, setShowProgramSales] = useState(false);
   // Paginated, server-filtered list (current tab)
   const [users, setUsers] = useState<AdminUser[]>([]);
   // Pending box (always shown at top, loaded once on mount + after relevant actions)
@@ -978,7 +959,7 @@ const Admin = () => {
   // Currency formatter for THB
   const fmt = (amount: number) => formatCurrency(amount, 'THB');
 
-  if (!user?.isAdmin || (loading && activeTab === 'users')) {
+  if (loading) {
     return (
       <div className="page-wrapper flex items-center justify-center">
         <Loader2 className="h-8 w-8 animate-spin text-[#FFB300]" />
@@ -1004,8 +985,8 @@ const Admin = () => {
       <main className="container mx-auto px-4 py-8">
         <div className="max-w-6xl mx-auto space-y-8">
           {/* Header */}
-          <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-            <div className="flex items-center gap-2 lg:shrink-0">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-4">
               <Button variant="ghost" size="icon" onClick={() => navigate('/')}>
                 <ArrowLeft className="h-5 w-5" />
               </Button>
@@ -1014,15 +995,11 @@ const Admin = () => {
                   <Shield className="h-6 w-6 sm:h-8 sm:w-8 text-[#FFB300]" />
                   Admin Panel
                 </h1>
-                <p className="hidden lg:block text-sm text-muted-foreground">จัดการสมาชิกและยอดขาย</p>
+                <p className="text-muted-foreground">Manage users and subscriptions</p>
               </div>
-              <Button className="ml-auto lg:hidden" size="sm" variant="outline" aria-expanded={menuOpen}
-                aria-controls="admin-shortcuts" onClick={() => setMenuOpen(open => !open)}>
-                เมนู <ChevronDown className="w-4 h-4 ml-1" />
-              </Button>
             </div>
             {/* ปุ่มเมนูแอดมิน — ให้ขึ้นบรรทัดใหม่ได้ (จอ 1366 ปุ่มท้าย ๆ เคยล้นขอบขวาจนกดไม่ถึง) */}
-            <div id="admin-shortcuts" className={`${menuOpen ? 'flex' : 'hidden'} lg:flex flex-wrap items-center lg:justify-end gap-2`}>
+            <div className="flex flex-wrap items-center justify-end gap-2">
               <Button
                 variant="outline"
                 onClick={() => navigate('/admin/affiliate')}
@@ -1081,7 +1058,7 @@ const Admin = () => {
                 variant="outline"
                 onClick={() => navigate('/admin/enrollments')}
               >
-                อนุมัติคอร์สและโปรแกรม
+                อนุมัติสมัครเรียน
               </Button>
               <Button
                 variant="outline"
@@ -1105,10 +1082,9 @@ const Admin = () => {
           </div>
 
           {/* Tabs */}
-          <div className="flex flex-wrap gap-1 border-b border-border pb-0">
+          <div className="flex gap-1 border-b border-border pb-0">
             {([
               { key: 'users' as AdminTab, label: 'Users', icon: <Users className="h-4 w-4" /> },
-              { key: 'program-sales' as AdminTab, label: 'ยอดขายโปรแกรม', icon: <Package className="h-4 w-4" /> },
               { key: 'revenue' as AdminTab, label: 'รายงานรายได้', icon: <Wallet className="h-4 w-4" /> },
               { key: 'notifications' as AdminTab, label: 'การแจ้งเตือน', icon: <Bell className="h-4 w-4" /> },
               { key: 'packages' as AdminTab, label: language === 'th' ? 'แพ็กเกจ' : 'Packages', icon: <Package className="h-4 w-4" /> },
@@ -1600,8 +1576,6 @@ const Admin = () => {
 
           </>)}
 
-          {activeTab === 'program-sales' && <ProgramSalesPanel onSlip={openReportSlip} />}
-
           {/* === Revenue Tab === */}
           {activeTab === 'revenue' && (
           <Card>
@@ -1612,11 +1586,13 @@ const Admin = () => {
                     <Wallet className="h-5 w-5 text-[#FFB300]" />
                     รายงานรายได้
                   </CardTitle>
-                  <Button variant="outline" size="sm" onClick={() => loadReport(reportRange)} disabled={reportLoading}>
-                    <RefreshCcw className="h-4 w-4 mr-1" /> รีเฟรช
-                  </Button>
+                  {reportSummary && !reportLoading && !reportError && (
+                    <button type="button" className="text-right text-xs text-muted-foreground hover:underline"
+                      onClick={() => setShowProgramSales(true)}>
+                      โปรแกรม {reportSummary.totalProgramBuyers} คน · {reportSummary.totalPrograms} รายการ · {fmt(reportSummary.totalProgramRevenue)}
+                    </button>
+                  )}
                 </div>
-                <p className="text-xs text-muted-foreground">รวมสมาชิก คอร์ส และโปรแกรมที่อนุมัติแล้ว · ยอดรวม VAT ตามรายการซื้อ · เวลาไทย</p>
                 <div className="flex flex-wrap gap-2">
                   {([
                     { key: 'today' as ReportRange, label: 'วันนี้' },
@@ -1640,7 +1616,9 @@ const Admin = () => {
               </div>
             </CardHeader>
             <CardContent>
-              {reportError ? <p role="alert">โหลดรายงานไม่สำเร็จ กรุณากดรีเฟรชอีกครั้ง</p> : reportLoading ? (
+              {reportError ? (
+                <Button variant="outline" size="sm" onClick={() => loadReport(reportRange)}>โหลดรายงานอีกครั้ง</Button>
+              ) : reportLoading ? (
                 <div className="flex justify-center py-8">
                   <Loader2 className="h-6 w-6 animate-spin text-[#FFB300]" />
                 </div>
@@ -1652,61 +1630,45 @@ const Admin = () => {
                       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
                         <div className="p-3 bg-green-500/10 border border-green-500/20 rounded-lg">
                           <p className="text-2xl font-bold text-green-500">{fmt(reportSummary.totalRevenue)}</p>
-                          <p className="text-xs text-muted-foreground">รายได้รวม ({reportSummary.totalTransactions} รายการ · {reportSummary.totalBuyers} บัญชี)</p>
+                          <p className="text-xs text-muted-foreground">รายได้รวม ({reportSummary.totalTransactions} รายการ)</p>
                         </div>
                         <div className="p-3 bg-blue-500/10 border border-blue-500/20 rounded-lg">
                           <p className="text-lg font-bold text-blue-400">{fmt(reportSummary.totalWebDirectRevenue)}</p>
-                          <p className="text-xs text-muted-foreground">ซื้อตรง ({reportSummary.totalWebDirect} รายการ)</p>
+                          <p className="text-xs text-muted-foreground">ซื้อตรง ({reportSummary.totalWebDirect} คน)</p>
                         </div>
                         <div className="p-3 bg-yellow-500/10 border border-yellow-500/20 rounded-lg">
                           <p className="text-lg font-bold text-yellow-400">{fmt(reportSummary.totalWebAffRevenue)}</p>
-                          <p className="text-xs text-muted-foreground">ซื้อผ่าน Aff ({reportSummary.totalWebAff} รายการ)</p>
+                          <p className="text-xs text-muted-foreground">ซื้อผ่าน Aff ({reportSummary.totalWebAff} คน)</p>
                         </div>
                         <div className="p-3 bg-purple-500/10 border border-purple-500/20 rounded-lg">
                           <p className="text-lg font-bold text-purple-400">{fmt(reportSummary.totalAdminRevenue)}</p>
-                          <p className="text-xs text-muted-foreground">แอดมินอนุมัติ ({reportSummary.totalAdmin} รายการ)</p>
+                          <p className="text-xs text-muted-foreground">Admin เพิ่มให้ ({reportSummary.totalAdmin} คน)</p>
                         </div>
                       </div>
-                      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mt-3">
+                      <div className="grid grid-cols-2 gap-3 mt-3">
                         <div className="p-3 bg-card border rounded-lg flex items-center justify-between">
                           <div>
                             <p className="text-sm font-medium text-blue-400">Monthly</p>
-                            <p className="text-xs text-muted-foreground">{reportSummary.totalMonthly} รายการ</p>
+                            <p className="text-xs text-muted-foreground">{reportSummary.totalMonthly} คน</p>
                           </div>
                           <p className="text-lg font-bold text-blue-400">{fmt(reportSummary.totalMonthlyRevenue)}</p>
                         </div>
                         <div className="p-3 bg-card border rounded-lg flex items-center justify-between">
                           <div>
                             <p className="text-sm font-medium text-purple-400">Yearly</p>
-                            <p className="text-xs text-muted-foreground">{reportSummary.totalYearly} รายการ</p>
+                            <p className="text-xs text-muted-foreground">{reportSummary.totalYearly} คน</p>
                           </div>
                           <p className="text-lg font-bold text-purple-400">{fmt(reportSummary.totalYearlyRevenue)}</p>
                         </div>
-                        <div className="p-3 bg-card border rounded-lg flex items-center justify-between gap-2">
-                          <div>
-                            <p className="text-sm font-medium text-cyan-400">คอร์ส</p>
-                            <p className="text-xs text-muted-foreground">{reportSummary.totalCourses} รายการ</p>
-                          </div>
-                          <p className="text-lg font-bold text-cyan-400">{fmt(reportSummary.totalCourseRevenue)}</p>
-                        </div>
-                        <button type="button" onClick={() => setActiveTab('program-sales')} className="text-left p-3 bg-card border rounded-lg flex flex-wrap items-center justify-between gap-2 hover:border-orange-400">
-                          <div>
-                            <p className="text-sm font-medium text-orange-400">โปรแกรม · ดูรายชื่อทั้งหมด</p>
-                            <p className="text-xs text-muted-foreground">{reportSummary.totalProgramBuyers} บัญชี · {reportSummary.totalPrograms} รายการ</p>
-                          </div>
-                          <p className="text-lg font-bold text-orange-400">{fmt(reportSummary.totalProgramRevenue)}</p>
-                        </button>
                       </div>
                       {reportSummary.unknownAmountCount > 0 && (
-                        <p role="status" className="mt-3 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-400">
-                          มี {reportSummary.unknownAmountCount} รายการที่ไม่บันทึกยอดเงิน แสดงในรายละเอียด แต่ไม่นำมาบวกรายได้
-                        </p>
+                        <p className="text-xs text-muted-foreground mt-2">ไม่รวมยอดเงินที่ยังไม่บันทึก {reportSummary.unknownAmountCount} รายการ</p>
                       )}
                       {reportSummary.totalStripe > 0 && (
                         <div className="mt-3 p-3 bg-indigo-500/10 border border-indigo-500/20 rounded-lg flex items-center justify-between">
                           <div>
                             <p className="text-sm font-medium text-indigo-400">Stripe</p>
-                            <p className="text-xs text-muted-foreground">{reportSummary.totalStripe} รายการ</p>
+                            <p className="text-xs text-muted-foreground">{reportSummary.totalStripe} คน</p>
                           </div>
                           <p className="text-lg font-bold text-indigo-400">{fmt(reportSummary.totalStripeRevenue)}</p>
                         </div>
@@ -1738,15 +1700,12 @@ const Admin = () => {
                             <th className="text-right p-2 font-medium">
                               <span className="text-purple-400">Admin</span>
                             </th>
-                            {(reportSummary?.totalStripe ?? 0) > 0 && <th className="text-right p-2 font-medium text-indigo-400">Stripe</th>}
                             <th className="text-right p-2 font-medium">
                               <span className="text-blue-400">Monthly</span>
                             </th>
                             <th className="text-right p-2 font-medium">
                               <span className="text-purple-400">Yearly</span>
                             </th>
-                            <th className="text-right p-2 font-medium text-cyan-400">คอร์ส</th>
-                            <th className="text-right p-2 font-medium text-orange-400">โปรแกรม</th>
                             <th className="text-right p-2 font-medium text-green-500">รายได้</th>
                           </tr>
                         </thead>
@@ -1781,11 +1740,6 @@ const Admin = () => {
                                       <span className="text-purple-400">{d.adminCount} <span className="text-xs text-muted-foreground">({fmt(d.adminRevenue)})</span></span>
                                     )}
                                   </td>
-                                  {(reportSummary?.totalStripe ?? 0) > 0 && (
-                                    <td className="p-2 text-right text-indigo-400">
-                                      {d.stripeCount > 0 && <>{d.stripeCount} <span className="text-xs text-muted-foreground">({fmt(d.stripeRevenue)})</span></>}
-                                    </td>
-                                  )}
                                   <td className="p-2 text-right">
                                     {d.monthlyCount > 0 && (
                                       <span className="text-blue-400">{d.monthlyCount} <span className="text-xs text-muted-foreground">({fmt(d.monthlyRevenue)})</span></span>
@@ -1796,17 +1750,11 @@ const Admin = () => {
                                       <span className="text-purple-400">{d.yearlyCount} <span className="text-xs text-muted-foreground">({fmt(d.yearlyRevenue)})</span></span>
                                     )}
                                   </td>
-                                  <td className="p-2 text-right text-cyan-400">
-                                    {d.courseCount > 0 && <>{d.courseCount} <span className="text-xs text-muted-foreground">({fmt(d.courseRevenue)})</span></>}
-                                  </td>
-                                  <td className="p-2 text-right text-orange-400">
-                                    {d.programCount > 0 && <>{d.programCount} <span className="text-xs text-muted-foreground">({fmt(d.programRevenue)})</span></>}
-                                  </td>
                                   <td className="p-2 text-right font-medium text-green-500">{fmt(d.totalRevenue)}</td>
                                 </tr>
                                 {isExpanded && (
                                   <tr>
-                                    <td colSpan={(reportSummary?.totalStripe ?? 0) > 0 ? 10 : 9} className="p-0">
+                                    <td colSpan={7} className="p-0">
                                       <div className="bg-muted/20 border-t border-b border-border/50 px-4 py-3 space-y-2">
                                         {periodTxs.length === 0 ? (
                                           <p className="text-xs text-muted-foreground text-center py-2">ไม่พบรายการ</p>
@@ -1826,17 +1774,15 @@ const Admin = () => {
                                                 </span>
                                                 <div className="min-w-0">
                                                   <p className="text-sm truncate">{tx.email}</p>
-                                                  <p className={`text-xs ${tx.productType === 'program' ? 'text-orange-400' : tx.productType === 'course' ? 'text-cyan-400' : 'text-muted-foreground'}`}>
-                                                    {tx.productType === 'program' ? 'โปรแกรม' : tx.productType === 'course' ? 'คอร์ส' : 'สมาชิก'} · {tx.productName}
-                                                  </p>
                                                   <div className="flex items-center gap-2 flex-wrap">
                                                     <span className="text-[11px] text-muted-foreground">
-                                                      {new Date(tx.createdAt).toLocaleString('th-TH', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Bangkok' })}
+                                                      {new Date(tx.createdAt).toLocaleTimeString('th-TH', { timeZone: 'Asia/Bangkok', hour: '2-digit', minute: '2-digit' })}
                                                     </span>
-                                                    {tx.daysAdded != null && <span className="text-[11px] text-muted-foreground">+{tx.daysAdded} วัน</span>}
-                                                    {tx.productType === 'program' && tx.subtotal != null && tx.vatAmount != null && (
-                                                      <span className="text-[11px] text-muted-foreground">ก่อน VAT {fmt(tx.subtotal)} + VAT {fmt(tx.vatAmount)}</span>
-                                                    )}
+                                                    <span className="text-[11px] text-muted-foreground">
+                                                      {tx.productType === 'subscription'
+                                                        ? `+${tx.daysAdded}d (${(tx.daysAdded ?? 0) >= 365 ? 'Yearly' : 'Monthly'})`
+                                                        : `${tx.productType === 'program' ? 'โปรแกรม' : 'คอร์ส'} · ${tx.productName}`}
+                                                    </span>
                                                     {tx.fromAffiliate && tx.referrerEmail && (
                                                       <span className="text-[10px] px-1 py-0.5 rounded bg-yellow-500/10 text-yellow-400">
                                                         ref: {tx.referrerEmail}
@@ -1853,7 +1799,7 @@ const Admin = () => {
                                               </div>
                                               <div className="flex items-center gap-2">
                                                 <span className="text-sm font-semibold text-green-500 whitespace-nowrap">
-                                                  {tx.amount != null ? fmt(tx.amount) : <span className="text-amber-400">ไม่ทราบยอด</span>}
+                                                  {tx.amount != null ? fmt(tx.amount) : '-'}
                                                 </span>
                                                 {tx.slipUrl && (
                                                   <Button
@@ -1888,15 +1834,12 @@ const Admin = () => {
                             <td className="p-2 text-right text-purple-400">
                               {reportData.reduce((s, d) => s + d.adminCount, 0)}
                             </td>
-                            {(reportSummary?.totalStripe ?? 0) > 0 && <td className="p-2 text-right text-indigo-400">{reportSummary.totalStripe}</td>}
                             <td className="p-2 text-right text-blue-400">
                               {reportData.reduce((s, d) => s + d.monthlyCount, 0)}
                             </td>
                             <td className="p-2 text-right text-purple-400">
                               {reportData.reduce((s, d) => s + d.yearlyCount, 0)}
                             </td>
-                            <td className="p-2 text-right text-cyan-400">{reportData.reduce((s, d) => s + d.courseCount, 0)}</td>
-                            <td className="p-2 text-right text-orange-400">{reportData.reduce((s, d) => s + d.programCount, 0)}</td>
                             <td className="p-2 text-right text-green-500">
                               {fmt(reportData.reduce((s, d) => s + d.totalRevenue, 0))}
                             </td>
@@ -2260,6 +2203,13 @@ const Admin = () => {
         open={!!commissionUser}
         onOpenChange={(o) => !o && setCommissionUser(null)}
       />
+
+      <Dialog open={showProgramSales} onOpenChange={setShowProgramSales}>
+        <DialogContent className="max-w-4xl p-0">
+          <DialogTitle className="sr-only">รายชื่อผู้ซื้อโปรแกรม</DialogTitle>
+          <ProgramSalesPanel initialRange={reportRange} onSlip={openReportSlip} />
+        </DialogContent>
+      </Dialog>
 
       {/* Slip Preview Dialog */}
       <Dialog open={!!viewSlipUrl} onOpenChange={() => setViewSlipUrl(null)}>
