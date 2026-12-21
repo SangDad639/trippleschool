@@ -264,8 +264,12 @@ class ApiClient {
     return this.request('/api/mvstudio/product', {}, 1);
   }
 
-  async getAutoMotionPostProduct(): Promise<MvStudioProduct> {
-    return this.request('/api/programs/vdo-eng-post/product', {}, 1);
+  async getPostProduct(program: 'vdo-eng-post' | 'affiliate-link-post'): Promise<MvStudioProduct> {
+    return this.request(`/api/programs/${program}/product`, {}, 1);
+  }
+
+  async getAffiliateLinkPostDownload(): Promise<{ url: string }> {
+    return this.request('/api/programs/affiliate-link-post/download', {}, 1);
   }
 
   async getAutoMotionPostDownload(): Promise<{ url: string }> {

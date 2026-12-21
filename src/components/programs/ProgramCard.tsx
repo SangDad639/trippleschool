@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom';
 import { Badge } from '@/components/ui/badge';
-import { Clock, Crown, Gift, ArrowRight, Download } from 'lucide-react';
+import { Crown, Gift, ArrowRight } from 'lucide-react';
+import ComingSoon from './ComingSoon';
 import type { Program } from './programsData';
 
 interface ProgramCardProps {
@@ -12,13 +13,13 @@ interface ProgramCardProps {
 const ProgramCard = ({ program }: ProgramCardProps) => (
   <Link
     to={`/programs/${program.slug}`}
-    className="dark-stage relative block aspect-video rounded-md overflow-hidden bg-gray-800 group/card transition-transform duration-300 hover:scale-105 hover:z-10 hover:shadow-2xl hover:shadow-black/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FFB300]/70"
+    className="dark-stage relative block w-full min-w-0 aspect-video min-h-36 rounded-xl overflow-hidden bg-gray-800 group/card motion-safe:transition-transform duration-300 motion-safe:hover:scale-[1.02] hover:z-10 hover:shadow-2xl hover:shadow-black/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FFB300]/70"
   >
     <img
       src={program.thumbnail}
-      alt={program.name}
+      alt=""
       loading="lazy"
-      className="absolute inset-0 w-full h-full object-cover object-top"
+      className={`absolute inset-0 w-full h-full object-cover ${program.comingSoon ? 'object-center' : 'object-top'}`}
     />
 
     {/* Permanent bottom gradient + identity */}
@@ -27,10 +28,10 @@ const ProgramCard = ({ program }: ProgramCardProps) => (
         <img src={program.logo} alt="" className="h-5 w-auto shrink-0" />
         <h3 className="text-white text-sm font-semibold truncate drop-shadow">{program.name}</h3>
       </div>
-      <p className="text-[11px] text-gray-400 truncate mt-0.5">{program.tagline}</p>
+      <p className="text-xs text-gray-200 truncate mt-0.5">{program.tagline}</p>
 
       {/* Meta revealed on hover */}
-      <div className="max-h-0 opacity-0 group-hover/card:max-h-24 group-hover/card:opacity-100 group-hover/card:mt-2 transition-all duration-300 overflow-hidden">
+      <div className="hidden group-hover/card:block group-focus-visible/card:block mt-2">
         <div className="flex items-center gap-1.5 flex-wrap">
           {program.downloads.map((d) => (
             <span
@@ -49,18 +50,9 @@ const ProgramCard = ({ program }: ProgramCardProps) => (
       </div>
     </div>
 
-    {/* Hover download glyph — คู่ขนานกับปุ่ม play บนการ์ดคอร์ส */}
-    {!program.comingSoon && (
-      <div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover/card:opacity-100 transition-opacity duration-300 pointer-events-none">
-        <Download className="h-10 w-10 text-white/90 drop-shadow-lg -translate-y-4" />
-      </div>
-    )}
-
     {/* ป้ายมุมการ์ด: แจกฟรี (เขียว) แยกจากสมาชิก (ทอง) ให้เห็นตั้งแต่ในตะแกรง */}
     {program.comingSoon ? (
-      <Badge className="absolute top-2 left-2 bg-[#ff9a1f] text-black text-[10px] px-1.5 py-0.5">
-        <Clock className="h-2.5 w-2.5 mr-1" /> Coming Soon
-      </Badge>
+      <span className="absolute top-2 left-2 text-white"><ComingSoon placement="card" /></span>
     ) : program.access === 'free' ? (
       <Badge className="absolute top-2 left-2 bg-black/60 backdrop-blur text-emerald-400 border border-emerald-400/50 text-[10px] px-1.5 py-0.5">
         <Gift className="h-2.5 w-2.5 mr-1" /> แจกฟรี

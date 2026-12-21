@@ -1,11 +1,12 @@
 import { Fragment, useEffect } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import PublicHeader from '@/components/PublicHeader';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import ProgramVideoSection from '@/components/programs/ProgramVideoSection';
 import MvStudioPurchaseCard from '@/components/programs/MvStudioPurchaseCard';
 import MvStudioLanding from '@/pages/MvStudioLanding';
+import AffiliateLinkPostLanding from '@/pages/AffiliateLinkPostLanding';
 import AutoMotionPostLanding from '@/pages/AutoMotionPostLanding';
 import { getProgram, isDirectFileUrl } from '@/components/programs/programsData';
 import { useAuth } from '@/contexts/AuthContext';
@@ -15,16 +16,23 @@ import { Crown, Gift, ArrowRight, ArrowLeft, CheckCircle2, Download, Pencil, Cpu
 const ProgramDetail = () => {
   const navigate = useNavigate();
   const { slug } = useParams();
+  const { hash } = useLocation();
   const { user } = useAuth();
   const program = getProgram(slug);
 
   // เข้ามาจากการ์ดกลางหน้า /programs ถ้าไม่รีเซ็ต จะเปิดหน้าใหม่ค้างอยู่ตรงกลางหน้า
   useEffect(() => {
+    const section = hash ? document.getElementById(hash.slice(1)) : null;
+    if (section) {
+      section.scrollIntoView();
+      return;
+    }
     window.scrollTo(0, 0);
-  }, [slug]);
+  }, [slug, hash]);
 
   // MV Studio ขายตัวเต็ม → ใช้หน้าขายของตัวเอง (pages/MvStudioLanding.tsx) แทนแม่แบบโปรแกรมแจกฟรี
   if (slug === 'mv-studio') return <MvStudioLanding />;
+  if (slug === 'affiliate-link-post') return <AffiliateLinkPostLanding />;
   if (slug === 'vdo-eng-post') return <AutoMotionPostLanding />;
 
   if (!program) {

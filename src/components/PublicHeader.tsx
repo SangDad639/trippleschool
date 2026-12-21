@@ -158,7 +158,8 @@ const PublicHeader = ({ overlay = false, search }: PublicHeaderProps = {}) => {
         onBlur={() => {
           if (!search?.query) setSearchOpen(false);
         }}
-        placeholder="ค้นหาคอร์ส, Tip..."
+        aria-label="ค้นหาโปรแกรม คอร์ส หรือ Tip"
+        placeholder="ค้นหาโปรแกรม คอร์ส หรือ Tip…"
         className="pl-8 pr-8 h-11 md:h-9 bg-gray-800/70 border-gray-700 text-white w-full"
       />
       <button

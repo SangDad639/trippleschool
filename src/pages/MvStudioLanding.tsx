@@ -1,33 +1,30 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import PublicHeader from '@/components/PublicHeader';
+import YearlySubscriptionCard from '@/components/programs/YearlySubscriptionCard';
 import { Button } from '@/components/ui/button';
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion';
-import { getProgram } from '@/components/programs/programsData';
+import { MVSTUDIO_DOWNLOAD_URL } from '@/components/programs/programsData';
 import { MvStudioPurchaseProvider, useMvStudioPurchase } from '@/components/mvstudio/MvStudioPurchaseProvider';
 import {
   COMPARE, DEMO_CAPTION, DISCLAIMER, FAQ, FINAL, FREE_PLAN, FULL_PLAN, GALLERY, HERO, MVS, OLD_WAYS, OLD_WAYS_SOURCE,
-  CLICK_LINE, HIGHLIGHTS, KPOP_CAPTION, TUTORIALS, PROBLEMS, PROBLEMS_TITLE, REQUIREMENTS, RUNNING_COSTS, SOLUTION_HEAD, SOLUTION_NOTE, SOLUTIONS, STEPS, YEARLY_PLAN,
+  CLICK_LINE, HIGHLIGHTS, KPOP_CAPTION, TUTORIALS, PROBLEMS, PROBLEMS_TITLE, REQUIREMENTS, RUNNING_COSTS, SOLUTION_HEAD, SOLUTION_NOTE, SOLUTIONS, STEPS,
 } from '@/components/mvstudio/mvStudioContent';
 import { track } from '@/lib/track';
 import { ArrowLeft, Check, CheckCircle2, Clock, Crown, Download, Minus, Upload, X, XCircle } from 'lucide-react';
 
 // หน้าขาย MV Studio (/programs/mv-studio) — ปัญหา → ขยี้ → ทางแก้ → พิสูจน์ → ราคา
-// สีในหน้า = ส้มของ MV Studio · ม่วงของ Triple School ใช้แค่การ์ดสมาชิกรายปี · เนื้อหาทั้งหมดอยู่ใน mvStudioContent.ts
+// สีในหน้า = ส้มของ MV Studio · รายปีใช้การ์ดแพ็กเกจ Triple School
 
 // ปุ่มยาวต้องตัดบรรทัดได้ ไม่ล้นกรอบ (Button ค่าเริ่มต้นเป็น whitespace-nowrap + h-10)
 const ORANGE_BTN = 'bg-[#ff9a1f] hover:bg-[#ffad4a] text-black font-semibold whitespace-normal h-auto min-h-11 py-2.5 text-center';
-const DOWNLOAD_URL = getProgram('mv-studio')?.downloads[0]?.url || '';
 
 const scrollTo = (id: string) => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 
 function DownloadButton({ source, className = '' }: { source: string; className?: string }) {
-  if (!DOWNLOAD_URL) {
-    return <Button disabled className={`${ORANGE_BTN} ${className}`}><Download className="h-4 w-4 mr-2 shrink-0" />ดาวน์โหลดฟรี · เร็ว ๆ นี้</Button>;
-  }
   return (
     <Button asChild className={`${ORANGE_BTN} ${className}`}>
-      <a href={DOWNLOAD_URL} onClick={() => track('mvs_download_click', { source })}>
+      <a href={MVSTUDIO_DOWNLOAD_URL} onClick={() => track('mvs_download_click', { source })}>
         <Download className="h-4 w-4 mr-2 shrink-0" />ดาวน์โหลดฟรี
       </a>
     </Button>
@@ -116,7 +113,7 @@ function Landing() {
   const showSticky = !heroVisible && !pricingVisible && state !== 'owned' && state !== 'approved';
 
   return (
-    <div className="min-h-screen bg-[#0b0b0b] text-foreground overflow-x-hidden">
+    <div className="dark-stage min-h-screen bg-[#0b0b0b] text-foreground overflow-x-clip">
       <PublicHeader />
 
       {/* HERO — 2 คอลัมน์ในกรอบเดียวกับหัวเว็บ: ข้อความซ้าย ภาพขวา */}
@@ -300,23 +297,15 @@ function Landing() {
 
       {/* ราคา */}
       <section id="pricing" ref={pricingRef} className="max-w-6xl mx-auto px-4 py-9 md:py-12 scroll-mt-20">
-        <p className="text-[#ff9a1f] text-sm font-semibold mb-2">ราคา</p>
-        <h2 className="text-2xl md:text-4xl font-bold text-white mb-8">ลองฟรีก่อน ถูกใจค่อยปลดล็อก</h2>
-        <div className="grid md:grid-cols-3 gap-5 items-stretch">
-          <div className="min-w-0 rounded-2xl border border-white/10 bg-white/[0.02] p-6 flex flex-col">
-            <p className="text-gray-300 font-semibold">ตัวฟรี</p>
-            <p className="text-4xl font-extrabold text-white my-3">0 <span className="text-base font-normal text-gray-400">บาท</span></p>
-            <ul className="space-y-2 text-sm text-gray-300 mb-6 flex-1">
-              {FREE_PLAN.map((f) => <li key={f} className="flex gap-2"><Check className="h-4 w-4 text-gray-400 mt-0.5 shrink-0" />{f}</li>)}
-            </ul>
-            <DownloadButton source="pricing_free" className="w-full" />
-          </div>
+        <p className="text-[#ffb827] text-sm font-semibold mb-2">แพ็กเกจ Triple School</p>
+        <h2 className="text-2xl md:text-4xl font-bold text-white mb-10"><Words text="สมัครรายปีครั้งเดียว ใช้ได้ทุกโปรแกรมแบบบุฟเฟต์" /></h2>
+        <div className="grid md:grid-cols-2 lg:grid-cols-[1.35fr_1fr_1fr] gap-6 items-stretch">
+          <YearlySubscriptionCard onCheckoutClick={() => track('mvs_yearly_click', { source: 'pricing' })} />
 
-          <div className="relative min-w-0 rounded-2xl border-2 border-[#ff9a1f] bg-[#ff9a1f]/[0.06] p-6 flex flex-col md:-my-3 shadow-[0_0_60px_-15px_rgba(255,154,31,0.45)]">
-            <span className="absolute -top-3 left-6 rounded-full bg-[#ff9a1f] px-3 py-0.5 text-xs font-bold text-black">แนะนำ</span>
-            <p className="text-[#ff9a1f] font-semibold">ตัวเต็ม</p>
+          <div className="min-w-0 rounded-2xl border border-white/15 bg-white/[0.025] p-5 md:p-6 flex flex-col">
+            <h3 className="text-xl font-bold text-white mt-3">MV Studio ตัวเต็ม</h3>
             <p className="text-4xl font-extrabold text-white my-3">
-              {price != null ? price.toLocaleString() : '—'} <span className="text-base font-normal text-gray-300">บาท · ครั้งเดียว</span>
+              {price != null ? price.toLocaleString() : '—'} <span className="text-base font-normal text-gray-300">บาท · ซื้อขาด</span>
               <span className="block text-xs font-normal text-gray-400 mt-1">ราคายังไม่รวม VAT 7%</span>
             </p>
             <ul className="space-y-2 text-sm text-gray-200 mb-6 flex-1">
@@ -326,19 +315,25 @@ function Landing() {
             <div className="mt-2"><BuyStatusNote /></div>
           </div>
 
-          <div className="min-w-0 rounded-2xl border border-purple-500/40 bg-purple-500/[0.06] p-6 flex flex-col">
-            <p className="text-purple-300 font-semibold">สมาชิกรายปี</p>
-            <p className="text-2xl font-extrabold text-white my-3">รวมตัวเต็มแล้ว</p>
+          <div className="min-w-0 rounded-2xl border border-white/10 bg-white/[0.02] p-5 md:p-6 flex flex-col">
+            <h3 className="text-xl font-bold text-white mt-3">ตัวฟรี</h3>
+            <p className="text-4xl font-extrabold text-white my-3">0 <span className="text-base font-normal text-gray-400">บาท</span></p>
             <ul className="space-y-2 text-sm text-gray-300 mb-6 flex-1">
-              {YEARLY_PLAN.map((f) => <li key={f} className="flex gap-2"><Check className="h-4 w-4 text-purple-300 mt-0.5 shrink-0" />{f}</li>)}
+              {FREE_PLAN.map((f) => <li key={f} className="flex gap-2"><Check className="h-4 w-4 text-gray-400 mt-0.5 shrink-0" />{f}</li>)}
             </ul>
-            <Button asChild variant="outline" className="w-full min-h-11 h-auto whitespace-normal border-purple-400/50 text-purple-200 hover:bg-purple-500/10">
-              <Link to="/pricing" onClick={() => track('mvs_yearly_click')}>ดูแพ็กเกจรายปี</Link>
-            </Button>
+            <DownloadButton source="pricing_free" className="w-full" />
           </div>
         </div>
 
-        <div className="mt-8">
+        <div className="mt-8 space-y-5">
+          <img
+            src="/programs/mv-studio-costs-v2.png"
+            alt="ทำ MV ต้องจ่ายอะไรบ้าง? ใช้ AI ที่มีอยู่ได้เลย Gemini, Claude หรือ ChatGPT เลือกใช้เพียงตัวเดียว ค่าสร้างวิดีโอเริ่มต้นเพียง 150 บาท ขึ้นอยู่กับจำนวนฉากและความยาว MV"
+            width={1536}
+            height={1024}
+            loading="lazy"
+            className="block h-auto w-full rounded-2xl"
+          />
           <div className="min-w-0 rounded-xl border border-white/10 bg-white/[0.02] p-5">
             <p className="text-white font-semibold mb-2">นอกจากค่าโปรแกรม</p>
             <ul className="space-y-1.5 text-sm text-gray-300 list-disc pl-5">

@@ -18,9 +18,9 @@ const Programs = () => {
       {/* Top bar: title + member badge */}
       <div className="px-4 md:px-12 pt-8 pb-5 flex flex-col sm:flex-row sm:items-center gap-3">
         <div className="flex-1">
-          <h1 className="text-2xl md:text-3xl font-bold">Program สำหรับครีเอเตอร์</h1>
+          <h1 className="text-2xl md:text-3xl font-bold">โปรแกรมสำหรับครีเอเตอร์</h1>
           <p className="text-gray-400 text-sm mt-1">
-            แอปและเครื่องมือพิเศษ — สมาชิก Triple School ดาวน์โหลดได้ทุกตัว บางตัวแจกฟรีสำหรับทุกคน
+            เลือกโปรแกรมเพื่อดูตัวอย่างการใช้งาน ระบบที่รองรับ และสิทธิ์ดาวน์โหลด
           </p>
         </div>
         <Badge className="self-start sm:self-auto bg-[#FFB300]/15 text-[#FFB300] border border-[#FFB300]/30 shrink-0">
@@ -35,7 +35,7 @@ const Programs = () => {
         </div>
 
         {/* Program cards */}
-        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
+        <div className="grid grid-cols-1 min-[540px]:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
           {/* PROGRAMS เรียงตามวันออก (เก่า → ใหม่) — หน้านี้โชว์ใหม่สุดก่อน */}
           {[...PROGRAMS].reverse().map((program) => (
             <ProgramCard key={program.slug} program={program} />
@@ -46,7 +46,7 @@ const Programs = () => {
         <div className="mt-8 rounded-2xl border border-gray-800 bg-[#FFB300]/5 px-6 py-4 flex flex-col sm:flex-row items-center gap-3">
           <p className="flex-1 text-sm text-yellow-200/90 text-center sm:text-left">
             <Crown className="inline h-4 w-4 mr-1.5 text-[#FFB300]" />
-            โปรแกรมที่ติดป้าย 👑 แจกเฉพาะสมาชิกรายเดือนและรายปี ส่วนป้าย 🎁 ทุกคนดาวน์โหลดได้ — สมัครวันนี้ เข้าเรียนได้ทุกคอร์สพร้อมรับโปรแกรมครบทุกตัว
+            สมาชิกใช้โปรแกรมที่เปิดให้บริการตามสิทธิ์ของแต่ละแพ็กเกจ โปรแกรมที่ติดป้าย “เตรียมเปิดตัว” ยังไม่เปิดให้ดาวน์โหลด
           </p>
           <Button size="sm" onClick={() => navigate('/pricing')} className="bg-purple-600 hover:bg-purple-700 shrink-0">
             ดูแพ็กเกจสมาชิก

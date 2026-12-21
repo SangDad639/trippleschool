@@ -104,10 +104,9 @@ const TRIPLE_IDOL_MAC_URL = import.meta.env.VITE_TRIPLE_IDOL_MAC_URL || '';
 //   VITE_KLEIN_STUDIO_MAC_URL = ไฟล์ .dmg เมื่อมี build macOS → ตั้งค่าแล้วปุ่ม macOS + ชิปบนการ์ดโผล่เอง (ไม่ตั้ง = ไม่แสดงปุ่ม
 //                               เพราะสเปกปัจจุบันระบุว่าไม่รองรับ macOS — อย่าลืมแก้ข้อความ "ไม่รองรับ" ในสเปกด้วย)
 // Windows ไม่ตั้ง = ปุ่มกดไม่ได้ + โน้ตใต้ปุ่มบอกว่าลิงก์จะเปิดเร็ว ๆ นี้ (โน้ตหายเองเมื่อตั้งค่า)
-// ลิงก์ดาวน์โหลด MV Studio (ตัวติดตั้งสาธารณะตัวเดียว = รุ่นฟรี) — ตั้งผ่าน env บน Railway service frontend แล้ว redeploy:
-//   VITE_MVSTUDIO_DOWNLOAD_URL = ไฟล์ .exe / หน้าฝากไฟล์ของตัวติดตั้ง Windows (ตั้งใจไม่ hardcode ที่นี่ เหมือน Triple Idol)
-// ไม่ตั้ง = ปุ่มกดไม่ได้ + โน้ตใต้ปุ่มบอกว่าลิงก์จะเปิดเร็ว ๆ นี้ (โน้ตหายเองเมื่อตั้งค่า)
-const MVSTUDIO_DOWNLOAD_URL = import.meta.env.VITE_MVSTUDIO_DOWNLOAD_URL || '';
+// ปลายทางสาธารณะเลือก ZIP รุ่นฟรีล่าสุดเมื่อกดดาวน์โหลด ใช้ Vite proxy เมื่อรัน API ในเครื่อง
+export const MVSTUDIO_DOWNLOAD_URL = import.meta.env.VITE_MVSTUDIO_DOWNLOAD_URL?.trim()
+  || `${(import.meta.env.VITE_API_URL || '').replace(/\/+$/, '')}/api/mvstudio/download`;
 
 const KLEIN_STUDIO_WIN_URL = import.meta.env.VITE_KLEIN_STUDIO_WIN_URL || '';
 const KLEIN_STUDIO_MAC_URL = import.meta.env.VITE_KLEIN_STUDIO_MAC_URL || '';
@@ -401,14 +400,13 @@ export const PROGRAMS: Program[] = [
       'Windows 10/11 หรือ macOS + อินเทอร์เน็ต',
       'AI ผู้ช่วยที่ติดตั้งในเครื่อง เช่น Claude Code, Codex (ChatGPT), Antigravity (Gemini) หรือ Copilot',
     ],
-    downloadNote: MVSTUDIO_DOWNLOAD_URL ? 'ใช้ได้ทั้ง Windows และ Mac' : 'ลิงก์ดาวน์โหลดจะเปิดเร็ว ๆ นี้',
+    downloadNote: 'ใช้ได้ทั้ง Windows และ Mac',
     downloads: [
       {
         key: 'windows',
         label: 'ดาวน์โหลดฟรี',
         platform: 'Windows / Mac',
         icon: Monitor,
-        // ลิงก์มาจาก env เท่านั้น (ดู MVSTUDIO_DOWNLOAD_URL ด้านบน)
         url: MVSTUDIO_DOWNLOAD_URL,
       },
     ],
@@ -418,7 +416,7 @@ export const PROGRAMS: Program[] = [
     name: 'Auto Motion Post',
     access: 'paid',
     tagline: 'จาก 1 คน สู่กองทัพ 100 เพจ',
-    version: '0.3.4',
+    version: '0.3.6',
     logo: '/programs/vdo-eng-post-mark.png',
     thumbnail: '/programs/vdo-eng-post/templates/cover.jpg',
     screenshots: [
@@ -444,6 +442,28 @@ export const PROGRAMS: Program[] = [
         url: '',
       },
     ],
+  },
+  {
+    slug: 'affiliate-link-post',
+    name: 'Thaimart Affiliate Auto',
+    access: 'paid',
+    comingSoon: true,
+    tagline: 'ทำ Thaimart Affiliate ตั้งแต่หาของยันแปะลิงก์',
+    version: '0.1.0',
+    logo: '/programs/affiliate-link-post/thaimart-icon.png',
+    thumbnail: '/programs/affiliate-link-post/templates/c0aee3000080.jpg',
+    screenshots: [
+      { src: '/programs/affiliate-link-post/rules.png', alt: 'ตั้งกฎคัดสินค้า Thaimart' },
+      { src: '/programs/affiliate-link-post/schedule.png', alt: 'ตั้งเวลาโพสต์ของแต่ละเพจ' },
+    ],
+    summary: 'คัดสินค้า Thaimart Affiliate ทำภาพและแคปชันด้วย AI แล้วตั้งเวลาโพสต์พร้อมลิงก์บนเพจ Facebook',
+    features: [
+      { icon: Pencil, text: 'กรองด้วยคำค้น ราคา และค่าคอมมิชชัน' },
+      { icon: Sparkles, text: 'เลือกเทมเพลตภาพและสไตล์ข้อความ' },
+      { icon: CalendarClock, text: 'ตั้งตารางแยกเพจและเลือกตำแหน่งลิงก์' },
+    ],
+    highlights: [{ label: '1 แถว', sub: 'ต่อ 1 เพจ Facebook' }],
+    downloads: [{ key: 'windows', label: 'ดาวน์โหลดสำหรับ Windows', platform: 'Windows', icon: Monitor, url: '' }],
   },
 ];
 

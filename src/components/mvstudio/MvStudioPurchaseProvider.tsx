@@ -3,6 +3,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import { api, type MvStudioProduct } from '@/lib/api';
 import { useAuth } from '@/contexts/AuthContext';
+import { getProgram } from '@/components/programs/programsData';
 import { track } from '@/lib/track';
 import CoursePurchaseDialog, { type PurchaseResult } from '@/components/CoursePurchaseDialog';
 
@@ -31,17 +32,16 @@ export function useMvStudioPurchase(): Ctx {
   return ctx;
 }
 
-type PurchaseProps = { children: ReactNode; program?: 'mv-studio' | 'vdo-eng-post' };
+type PurchaseProps = { children: ReactNode; program?: 'mv-studio' | 'vdo-eng-post' | 'affiliate-link-post' };
 
 export function MvStudioPurchaseProvider({ children, program = 'mv-studio' }: PurchaseProps) {
   const { user } = useAuth();
   return <PurchaseSession key={program + ':' + (user?.id ?? 'guest')} program={program}>{children}</PurchaseSession>;
 }
 
-function PurchaseSession({ children, program }: PurchaseProps) {
-  const motion = program === 'vdo-eng-post';
-  const productName = motion ? 'Auto Motion Post' : 'MV Studio ตัวเต็ม';
-  const prefix = motion ? 'amp' : 'mvs';
+function PurchaseSession({ children, program = 'mv-studio' }: PurchaseProps) {
+  const productName = program === 'mv-studio' ? 'MV Studio ตัวเต็ม' : getProgram(program)!.name;
+  const prefix = { 'mv-studio': 'mvs', 'vdo-eng-post': 'amp', 'affiliate-link-post': 'alp' }[program];
   const navigate = useNavigate();
   const location = useLocation();
   const { user } = useAuth();
@@ -54,14 +54,15 @@ function PurchaseSession({ children, program }: PurchaseProps) {
   const load = useCallback(async () => {
     try {
       setFailed(false);
-      setProduct(await (motion ? api.getAutoMotionPostProduct() : api.getMvStudioProduct()));
+      if (program === 'affiliate-link-post' && getProgram(program)?.comingSoon) return;
+      setProduct(await (program === 'mv-studio' ? api.getMvStudioProduct() : api.getPostProduct(program)));
     } catch (error) {
       console.error('Failed to load program product:', error);
       setFailed(true);
     } finally {
       setLoading(false);
     }
-  }, [motion]);
+  }, [program]);
 
   // ล็อกอิน/ออกจากระบบแล้วสถานะเปลี่ยน → โหลดใหม่ (ครั้งเดียวต่อหน้า ไม่ใช่ต่อปุ่ม)
   useEffect(() => {

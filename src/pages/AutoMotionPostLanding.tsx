@@ -204,7 +204,7 @@ function Landing() {
   const showSticky = !heroVisible && !pricingVisible && showOffer;
 
   return (
-    <div className="min-h-screen bg-[#0b0b0b] text-foreground overflow-x-hidden">
+    <div className="dark-stage min-h-screen bg-[#0b0b0b] text-foreground overflow-x-clip">
       <PublicHeader />
 
       {/* HERO — 2 คอลัมน์ในกรอบเดียวกับหัวเว็บ: ข้อความซ้าย ภาพขวา */}
