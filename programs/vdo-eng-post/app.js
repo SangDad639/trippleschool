@@ -3322,9 +3322,26 @@ async function showUpdate(){
     try{
       await request('api/update/restart',{})
       bar.dataset.restarting='1'
-      bar.innerHTML='<span>กำลังอัปเดต… หน้านี้จะเปิดใหม่เองเมื่อเสร็จ (อาจใช้เวลาไม่กี่นาที) ปิดแท็บนี้ได้เลย</span>'
+      bar.innerHTML='<span>กำลังอัปเดต… หน้านี้จะโหลดใหม่เองเมื่อเสร็จ (อาจใช้เวลาไม่กี่นาที)</span>'
     }catch(error){e.target.disabled=false;say(error.message)}
   }
 }
 setTimeout(showUpdate,90*1000)
 setInterval(showUpdate,UPDATE_POLL_MS)
+
+// Tell the app this page is open, so starting it again (or an update restart) shows this page instead of
+// opening a second copy in the customer's browser. A new build after an update reloads this page.
+const PAGE_PING_MS=5000
+let pageBuild=null
+async function pingPage(){
+  if(demo)return
+  try{
+    const response=await fetch('/page',{method:'POST',cache:'no-store'})
+    if(!response.ok)return
+    const {build}=await response.json()
+    if(pageBuild&&build!==pageBuild){location.reload();return}
+    pageBuild=build
+  }catch{}
+}
+pingPage()
+setInterval(pingPage,PAGE_PING_MS)

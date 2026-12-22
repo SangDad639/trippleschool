@@ -21,7 +21,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0install.ps1" -Chec
 if "%ERRORLEVEL%"=="2" goto install
 if errorlevel 1 goto failed
 :launch
-"%VDO_PYTHON%" -X utf8 launch.py --open
+"%VDO_PYTHON%" -X utf8 launch.py --open %*
 if not errorlevel 1 exit /b 0
 :failed
 echo Auto Motion Post could not start. See the error above.

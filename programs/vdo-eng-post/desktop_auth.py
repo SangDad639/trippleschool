@@ -276,10 +276,11 @@ def install(app):
         path = request.url.path
         public_asset = request.method=="GET" and (
             path in assets or re.fullmatch(r"/(?:Kanit-[A-Za-z]+[.]ttf|previews/[A-Za-z0-9_.-]+|kie_g[0-9]+[a-z]?_[a-z]+[.]jpg)",path))
+        public_page = path == "/page" and request.method in ("GET", "POST")  # no data: a page is open or not
         public_account = path in ("/api/account","/api/account/login","/api/account/recheck","/api/account/logout")
         public_oauth = (request.method in ("GET","POST") and path=="/api/account/google"
                         or request.method=="GET" and path=="/oauth/google/callback")
-        if not public_account and not public_oauth and not public_asset:
+        if not public_account and not public_oauth and not public_asset and not public_page:
             if not allowed():
                 return JSONResponse({"error":"เข้าสู่ระบบและตรวจสิทธิ์ Auto Motion Post ก่อนใช้งาน","code":"ACCOUNT_REQUIRED"},401)
             if request.method=="POST" and path in ("/action/run","/action/postNow","/action/createPilot","/action/previewClip"):

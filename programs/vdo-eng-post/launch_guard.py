@@ -37,6 +37,14 @@ def build_info(root):
             "app": digest((root / "app.js").read_bytes())}
 
 
+def page_open():
+    """True when a page of the running app is open (start.py /page); a build without it says no."""
+    try:
+        return json.loads(get_bytes("/page")).get("open") is True
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
 def get_bytes(path):
     # Local requests must not go through a configured web proxy.
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -181,7 +189,7 @@ def prepare(root, data_root, *, open_browser=True):
                 actual.get("app") != actual_app):
             raise RuntimeError("ยืนยันตัวโปรแกรมที่กำลังทำงานไม่ได้")
         if actual.get("build") == expected["build"]:
-            if open_browser:
+            if open_browser and not page_open():
                 webbrowser.open(URL + "/?build=" + expected["build"])
             return True
         old_version = actual["version"]
