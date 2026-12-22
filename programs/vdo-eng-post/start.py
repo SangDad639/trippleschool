@@ -113,6 +113,7 @@ async def lifespan(app):
 UPDATE_FIRST_CHECK_S = 60
 UPDATE_EVERY_S = 6 * 60 * 60
 RESTART_EXIT_DELAY_S = 0.5
+SHUTDOWN_GRACE_S = 5  # an open video tab must not hold the port past launch.py's wait
 
 
 def current_version():
@@ -1399,7 +1400,7 @@ async def update_restart():
     """Close and reopen through launch.py, which installs the release before the app comes back."""
     import subprocess
     if not getattr(app.state, "update_latest", None):
-        return JSONResponse({"error": "ยังไม่มีรุ่นใหม่"}, 409)
+        return JSONResponse({"error": "ยังไม่มีเวอร์ชั่นใหม่"}, 409)
     if busy():
         return JSONResponse({"error": "มีคลิปกำลังทำอยู่ รอให้เสร็จก่อนแล้วค่อยอัปเดต"}, 409)
     exe = Path(sys.executable)
@@ -1455,5 +1456,5 @@ if __name__ == "__main__":
                 from launch_guard import main as launch_current
                 sys.exit(launch_current())
             raise
-        app.state.server = uvicorn.Server(uvicorn.Config(app, access_log=False))
+        app.state.server = uvicorn.Server(uvicorn.Config(app, access_log=False, timeout_graceful_shutdown=SHUTDOWN_GRACE_S))
         app.state.server.run(sockets=[listener])

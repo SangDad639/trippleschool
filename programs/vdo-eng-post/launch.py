@@ -253,21 +253,27 @@ def _same(a, b):
         return False
 
 
+PYTHONS = {"python.exe", "pythonw.exe"}
+SCRIPTS = {"start.py", "launch.py"}
+
+
 def _folders(link):
-    """Folders a shortcut may open: its working folder, its target's and any quoted path's."""
-    out = [link.get("workdir") or ""]
-    for path in (link.get("target") or "", *re.findall(r'"([^"]+)"', link.get("args") or "")):
-        if path:
-            out.append(str(Path(path).parent))
-    found = []
-    for folder in out:
-        if not folder:
-            continue
-        # .venv\Scripts\pythonw.exe -> the app folder two levels up
-        for candidate in (Path(folder), Path(folder).parent.parent):
-            if app_version(candidate) is not None and not any(_same(candidate, f) for f in found):
-                found.append(candidate)
-    return found
+    """The Auto Motion Post copy a shortcut launches, as [folder], else [].
+
+    Only launchers count: the copy's VDO ENG Post.cmd, or a python running its start.py/launch.py.
+    A shortcut to any other file inside a copy (a guide, an export) is not ours to change."""
+    target = Path(link.get("target") or "")
+    if target.name.lower() == CMD.lower():
+        folder = target.parent
+    elif target.name.lower() in PYTHONS:
+        scripts = [Path(a) for a in re.findall(r'"([^"]+)"', link.get("args") or "")
+                   if Path(a).name.lower() in SCRIPTS]
+        if not scripts:
+            return []
+        folder = scripts[0].parent
+    else:
+        return []
+    return [folder] if app_version(folder) is not None else []
 
 
 def plan_shortcuts(links, here, version_of=None):
@@ -288,8 +294,8 @@ def plan_shortcuts(links, here, version_of=None):
             continue
         folder = folders[0]
         elsewhere = not _same(folder, here)
-        if elsewhere and version_tuple(version_of(folder) or "") > version_tuple(mine):
-            continue  # a newer copy elsewhere owns this icon
+        if elsewhere and version_tuple(version_of(folder) or "") >= version_tuple(mine):
+            continue  # a copy elsewhere as new as this one keeps its icon (no tug of war)
         skips_updater = (link["kind"] == "startup"
                          and re.search(r'start\.py"?\s*$', link.get("args") or "", re.I) is not None)
         if not (elsewhere or skips_updater):
@@ -326,8 +332,10 @@ _WRITE_LINKS = r"""
 $ErrorActionPreference = 'Stop'
 $sh = New-Object -ComObject WScript.Shell
 foreach ($p in (Get-Content -LiteralPath $env:VDO_LINK_PLAN -Raw -Encoding UTF8 | ConvertFrom-Json)) {
-  $l = $sh.CreateShortcut($p.path); $l.TargetPath = $p.target; $l.Arguments = $p.args
-  $l.WorkingDirectory = $p.workdir; $l.Save()
+  try {
+    $l = $sh.CreateShortcut($p.path); $l.TargetPath = $p.target; $l.Arguments = $p.args
+    $l.WorkingDirectory = $p.workdir; $l.Save()
+  } catch { }
 }
 """
 
@@ -340,13 +348,22 @@ def _powershell(script, env=None):
                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     if r.returncode != 0:
         raise UpdateError("อ่านหรือแก้ทางลัดไม่ได้")
-    return r.stdout.decode("utf-8", "replace")
+    return r.stdout.decode("utf-8-sig", "replace")
 
 
-def fix_shortcuts():
-    """Point Auto Motion Post's icons and start-with-Windows shortcut at this copy (see module doc)."""
+def fix_shortcuts(today=None):
+    """Point Auto Motion Post's icons and start-with-Windows shortcut at this copy (see module doc).
+    Runs at most once a day per version: PowerShell costs a second or two on a slow PC."""
+    import datetime
     if sys.platform != "win32" or not updates_enabled():
         return []
+    stamp = f"{(HERE / 'VERSION').read_text(encoding='utf-8-sig').strip()} {today or datetime.date.today()}"
+    marker = HERE / "build" / "shortcuts-checked.txt"
+    try:
+        if marker.read_text(encoding="utf-8") == stamp:
+            return []
+    except OSError:
+        pass
     links = json.loads(_powershell(_READ_LINKS) or "[]")
     plans = plan_shortcuts([x for x in links if isinstance(x, dict) and x.get("path")], HERE)
     if plans:
@@ -357,12 +374,54 @@ def fix_shortcuts():
             _powershell(_WRITE_LINKS, {"VDO_LINK_PLAN": str(plan_file)})
         finally:
             plan_file.unlink(missing_ok=True)
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text(stamp, encoding="utf-8")
     return plans
+
+
+LOCK_WAIT_S = 30 * 60  # another updater may be in pip (PIP_TIMEOUT) plus the download
+LOCK_STALE_S = 60 * 60  # a lock older than this was left by a crash
+
+
+class update_lock:
+    """At login the start-with-Windows launch and an icon click can both start updating the same
+    folder. The second waits for the first, then finds the update already done."""
+
+    def __init__(self, path, wait=LOCK_WAIT_S, sleep=None):
+        import time
+        self.path, self.wait, self.sleep, self.time = path, wait, sleep or time.sleep, time.time
+
+    def __enter__(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        deadline = self.time() + self.wait
+        while True:
+            try:
+                os.close(os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+                return self
+            except FileExistsError:
+                try:
+                    if self.time() - self.path.stat().st_mtime > LOCK_STALE_S:
+                        self.path.unlink(missing_ok=True)
+                        continue
+                except OSError:
+                    continue
+                if self.time() >= deadline:
+                    raise UpdateError("มีการอัปเดตอีกตัวค้างอยู่") from None
+                self.sleep(1)
+
+    def __exit__(self, *exc):
+        self.path.unlink(missing_ok=True)
+        return False
 
 
 def update():
     if not updates_enabled():
         return None
+    with update_lock(HERE / "build" / "update.lock"):
+        return _update()
+
+
+def _update():
     if not API.startswith("https://"):
         raise UpdateError("ที่อยู่ตรวจรุ่นใหม่ต้องเป็น https")
     if running():  # files of a live server are never swapped; start.py just opens the running one
@@ -389,8 +448,8 @@ def update():
 
 
 def main():
-    if os.environ.pop("VDO_ENG_RESTART", None) == "1":
-        wait_for_port()
+    if os.environ.pop("VDO_ENG_RESTART", None) == "1" and not wait_for_port():
+        print("เวอร์ชั่นเดิมยังไม่ปิด จึงยังอัปเดตไม่ได้ ปิดโปรแกรมแล้วเปิดใหม่อีกครั้ง")
     try:
         update()
     except Exception as e:  # never block opening the installed version

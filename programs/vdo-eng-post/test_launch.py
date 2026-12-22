@@ -258,3 +258,65 @@ class Restart(TestCase):
                 patch("launch_guard.main", return_value=0) as run, patch.dict(os.environ, {}, clear=False):
             launch.main()
         run.assert_called_once()
+
+
+class ReviewFixes(TestCase):
+    def setUp(self):
+        self.tmp = TemporaryDirectory()
+        root = Path(self.tmp.name)
+        self.root = root
+        self.new = app_copy(root / "new" / "vdo-eng-post", "0.3.8")
+        self.same = app_copy(root / "same" / "vdo-eng-post", "0.3.8")
+        self.old = app_copy(root / "old" / "vdo-eng-post", "0.3.6")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_shortcut_to_a_file_inside_a_copy_is_not_ours(self):
+        (self.old / "docs").mkdir()
+        links = [{"path": "G.lnk", "kind": "desktop", "target": str(self.old / "docs" / "guide.pdf"),
+                  "args": "", "workdir": str(self.old / "docs")},
+                 {"path": "W.lnk", "kind": "desktop", "target": str(self.old / "exports" / "a" / "b.mp4"),
+                  "args": "", "workdir": str(self.old)}]
+        self.assertEqual(launch.plan_shortcuts(links, self.new), [])
+
+    def test_same_version_copies_keep_their_own_icons(self):
+        link = {"path": "D.lnk", "kind": "desktop", "target": str(self.same / "VDO ENG Post.cmd"),
+                "args": "", "workdir": str(self.same)}
+        self.assertEqual(launch.plan_shortcuts([link], self.new), [])
+
+    def test_second_updater_waits_for_the_first(self):
+        lock = self.root / "update.lock"
+        lock.write_text("")
+        waits = []
+
+        def sleep(s):
+            waits.append(s)
+            if len(waits) == 3:
+                lock.unlink()  # the first updater finished
+        with launch.update_lock(lock, wait=60, sleep=sleep):
+            self.assertTrue(lock.exists())
+        self.assertEqual(len(waits), 3)
+        self.assertFalse(lock.exists())
+
+    def test_lock_left_by_a_crash_is_taken_over_and_a_live_one_times_out(self):
+        lock = self.root / "update.lock"
+        lock.write_text("")
+        old = launch.LOCK_STALE_S + 10
+        os.utime(lock, (os.path.getmtime(lock) - old,) * 2)
+        with launch.update_lock(lock, wait=0, sleep=lambda s: None):
+            pass
+        lock.write_text("")
+        with self.assertRaises(launch.UpdateError):
+            with launch.update_lock(lock, wait=0, sleep=lambda s: None):
+                pass
+
+    def test_shortcut_scan_runs_once_per_version_per_day(self):
+        with patch.object(launch, "HERE", self.new), patch.object(launch.sys, "platform", "win32"), \
+                patch.object(launch, "updates_enabled", return_value=True), \
+                patch.object(launch, "_powershell", return_value="[]") as ps:
+            launch.fix_shortcuts(today="2026-12-22")
+            launch.fix_shortcuts(today="2026-12-22")
+            self.assertEqual(ps.call_count, 1)
+            launch.fix_shortcuts(today="2026-12-23")
+            self.assertEqual(ps.call_count, 2)
