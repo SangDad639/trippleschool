@@ -1,0 +1,451 @@
+{
+  "mode": "cartoon",
+  "cast": {
+    "owner": {
+      "role": "m",
+      "color": "#FF862D",
+      "shadow": "#D56526",
+      "hair": "#59362A"
+    },
+    "puppy": {
+      "role": "dog",
+      "color": "#D9A767",
+      "shadow": "#8C5E40",
+      "hair": "#2A242B"
+    }
+  },
+  "sets": {
+    "living": "ห้องนั่งเล่นสีพาสเทล โซฟาแดง พื้นไม้ หน้าต่างแสงกลางวัน ไม่มีคนหรือสัตว์",
+    "floor": "มุมระดับพื้นห้องเดิม เห็นขาเก้าอี้และพื้นที่ว่างสำหรับเบาะ ไม่มีคนหรือสัตว์"
+  },
+  "props": {
+    "bed": "เบาะสุนัขสีฟ้านุ่ม ขอบหนา พื้นใส",
+    "fan": "พัดลมตั้งพื้นสีเขียว ใบพัดอยู่ในตะแกรง พื้นใส"
+  },
+  "sections": [
+    {
+      "shots": [
+        {
+          "say": "ซื้อเบาะใหม่ให้หมา",
+          "place": "living",
+          "left": "owner",
+          "right": "puppy",
+          "speaker": "owner",
+          "focus": "reaction",
+          "pose": "think",
+          "otherPose": "rest",
+          "face": "smile",
+          "otherFace": "smile",
+          "close": false,
+          "headline": "เบาะใหม่ ทำไมไม่ยอมนอน?"
+        },
+        {
+          "say": "แต่มันกลับนอนใต้เก้าอี้",
+          "place": "living",
+          "left": "",
+          "right": "puppy",
+          "speaker": "",
+          "focus": "pet",
+          "pose": "think",
+          "otherPose": "lie",
+          "face": "smile",
+          "otherFace": "smile",
+          "close": true
+        },
+        {
+          "say": "คุณคิดว่ามันอยากอยู่ใกล้",
+          "place": "living",
+          "left": "owner",
+          "right": "puppy",
+          "speaker": "owner",
+          "focus": "reaction",
+          "pose": "think",
+          "otherPose": "rest",
+          "face": "smile",
+          "otherFace": "smile",
+          "close": false
+        },
+        {
+          "say": "เลยย้ายเบาะมาข้างโต๊ะ",
+          "place": "living",
+          "left": "",
+          "right": "puppy",
+          "speaker": "",
+          "focus": "action",
+          "pose": "think",
+          "otherPose": "rest",
+          "face": "smile",
+          "otherFace": "smile",
+          "close": true,
+          "prop": "bed"
+        },
+        {
+          "say": "เอาล่ะ คราวนี้นอนสบาย",
+          "place": "living",
+          "left": "owner",
+          "right": "puppy",
+          "speaker": "owner",
+          "focus": "action",
+          "pose": "think",
+          "otherPose": "rest",
+          "face": "smile",
+          "otherFace": "smile",
+          "close": false,
+          "prop": "bed"
+        }
+      ]
+    },
+    {
+      "shots": [
+        {
+          "say": "มันเดินมาดมเบาะ",
+          "place": "living",
+          "left": "owner",
+          "right": "puppy",
+          "speaker": "owner",
+          "focus": "pet",
+          "pose": "think",
+          "otherPose": "walk",
+          "face": "smile",
+          "otherFace": "smile",
+          "close": false
+        },
+        {
+          "say": "แล้วเดินอ้อมคุณไปเฉย",
+          "place": "living",
+          "left": "",
+          "right": "puppy",
+          "speaker": "",
+          "focus": "reaction",
+          "pose": "think",
+          "otherPose": "walk",
+          "face": "shock",
+          "otherFace": "smile",
+          "close": true
+        },
+        {
+          "say": "กลับไปใต้เก้าอี้ตัวเดิม",
+          "place": "living",
+          "left": "owner",
+          "right": "puppy",
+          "speaker": "owner",
+          "focus": "pet",
+          "pose": "think",
+          "otherPose": "lie",
+          "face": "smile",
+          "otherFace": "smile",
+          "close": false
+        },
+        {
+          "say": "คุณลองเอาเสื้อเก่าปู",
+          "place": "living",
+          "left": "",
+          "right": "puppy",
+          "speaker": "",
+          "focus": "action",
+          "pose": "think",
+          "otherPose": "rest",
+          "face": "smile",
+          "otherFace": "smile",
+          "close": true,
+          "prop": "bed"
+        },
+        {
+          "say": "มันยังไม่ยอมเข้ามา",
+          "place": "living",
+          "left": "owner",
+          "right": "puppy",
+          "speaker": "owner",
+          "focus": "pet",
+          "pose": "think",
+          "otherPose": "rest",
+          "face": "smile",
+          "otherFace": "smile",
+          "close": false
+        }
+      ]
+    },
+    {
+      "shots": [
+        {
+          "say": "แต่พอคุณลุกไปหยิบน้ำ",
+          "place": "living",
+          "left": "owner",
+          "right": "puppy",
+          "speaker": "owner",
+          "focus": "reaction",
+          "pose": "think",
+          "otherPose": "rest",
+          "face": "smile",
+          "otherFace": "smile",
+          "close": false
+        },
+        {
+          "say": "เจ้าหมาก็เงยหน้าตาม",
+          "place": "living",
+          "left": "",
+          "right": "puppy",
+          "speaker": "",
+          "focus": "pet",
+          "pose": "think",
+          "otherPose": "rest",
+          "face": "smile",
+          "otherFace": "smile",
+          "close": true
+        },
+        {
+          "say": "คุณนึกว่ามันจะเดินมาหา",
+          "place": "living",
+          "left": "owner",
+          "right": "puppy",
+          "speaker": "owner",
+          "focus": "reaction",
+          "pose": "think",
+          "otherPose": "rest",
+          "face": "smile",
+          "otherFace": "smile",
+          "close": false
+        },
+        {
+          "say": "ที่ไหนได้ มันเดินไปอีกมุม",
+          "place": "living",
+          "left": "",
+          "right": "puppy",
+          "speaker": "",
+          "focus": "pet",
+          "pose": "think",
+          "otherPose": "lie",
+          "face": "smile",
+          "otherFace": "smile",
+          "close": true
+        },
+        {
+          "say": "แล้วล้มตัวนอนอย่างไว",
+          "place": "living",
+          "left": "owner",
+          "right": "puppy",
+          "speaker": "owner",
+          "focus": "reaction",
+          "pose": "think",
+          "otherPose": "rest",
+          "face": "smile",
+          "otherFace": "smile",
+          "close": false
+        }
+      ]
+    },
+    {
+      "shots": [
+        {
+          "say": "คุณมองตามแล้วถึงบางอ้อ",
+          "place": "floor",
+          "left": "owner",
+          "right": "puppy",
+          "speaker": "owner",
+          "focus": "pet",
+          "pose": "think",
+          "otherPose": "rest",
+          "face": "smile",
+          "otherFace": "smile",
+          "close": false
+        },
+        {
+          "say": "พัดลมกำลังส่ายไปตรงนั้น",
+          "place": "floor",
+          "left": "",
+          "right": "puppy",
+          "speaker": "",
+          "focus": "clue",
+          "pose": "think",
+          "otherPose": "rest",
+          "face": "shock",
+          "otherFace": "smile",
+          "close": false,
+          "prop": "fan"
+        },
+        {
+          "say": "พอพัดลมหันกลับมาทางโต๊ะ",
+          "place": "floor",
+          "left": "owner",
+          "right": "puppy",
+          "speaker": "owner",
+          "focus": "clue",
+          "pose": "think",
+          "otherPose": "rest",
+          "face": "smile",
+          "otherFace": "smile",
+          "close": false,
+          "prop": "fan"
+        },
+        {
+          "say": "เจ้าหมาก็เดินกลับมา",
+          "place": "floor",
+          "left": "",
+          "right": "puppy",
+          "speaker": "",
+          "focus": "reaction",
+          "pose": "think",
+          "otherPose": "walk",
+          "face": "smile",
+          "otherFace": "smile",
+          "close": true
+        },
+        {
+          "say": "มันไม่ได้เลือกเก้าอี้เลย",
+          "place": "floor",
+          "left": "owner",
+          "right": "puppy",
+          "speaker": "owner",
+          "focus": "pet",
+          "pose": "think",
+          "otherPose": "rest",
+          "face": "smile",
+          "otherFace": "smile",
+          "close": false
+        }
+      ]
+    },
+    {
+      "shots": [
+        {
+          "say": "คุณเลยย้ายเบาะไปหน้าพัดลม",
+          "place": "floor",
+          "left": "owner",
+          "right": "puppy",
+          "speaker": "owner",
+          "focus": "action",
+          "pose": "point",
+          "otherPose": "walk",
+          "face": "smile",
+          "otherFace": "smile",
+          "close": false,
+          "prop": "bed"
+        },
+        {
+          "say": "คราวนี้มันรีบขึ้นไปนอน",
+          "place": "floor",
+          "left": "",
+          "right": "puppy",
+          "speaker": "",
+          "focus": "action",
+          "pose": "point",
+          "otherPose": "lie",
+          "face": "smile",
+          "otherFace": "smile",
+          "close": true,
+          "prop": "bed"
+        },
+        {
+          "say": "หลับตาพริ้มจนหูขยับ",
+          "place": "floor",
+          "left": "owner",
+          "right": "puppy",
+          "speaker": "owner",
+          "focus": "reaction",
+          "pose": "point",
+          "otherPose": "lie",
+          "face": "smile",
+          "otherFace": "smile",
+          "close": false
+        },
+        {
+          "say": "คุณยิ้ม ในที่สุดก็ยอมใช้",
+          "place": "floor",
+          "left": "",
+          "right": "puppy",
+          "speaker": "",
+          "focus": "pet",
+          "pose": "point",
+          "otherPose": "rest",
+          "face": "smile",
+          "otherFace": "smile",
+          "close": true
+        },
+        {
+          "say": "แล้วนั่งลงทำงานต่อ",
+          "place": "floor",
+          "left": "owner",
+          "right": "puppy",
+          "speaker": "owner",
+          "focus": "reaction",
+          "pose": "point",
+          "otherPose": "lie",
+          "face": "smile",
+          "otherFace": "smile",
+          "close": false
+        }
+      ]
+    },
+    {
+      "shots": [
+        {
+          "say": "ผ่านไปแค่ครู่เดียว",
+          "place": "floor",
+          "left": "owner",
+          "right": "puppy",
+          "speaker": "owner",
+          "focus": "pet",
+          "pose": "point",
+          "otherPose": "rest",
+          "face": "smile",
+          "otherFace": "smile",
+          "close": false
+        },
+        {
+          "say": "คุณเริ่มเหงื่อตก",
+          "place": "floor",
+          "left": "",
+          "right": "puppy",
+          "speaker": "",
+          "focus": "reaction",
+          "pose": "point",
+          "otherPose": "rest",
+          "face": "shock",
+          "otherFace": "smile",
+          "close": true
+        },
+        {
+          "say": "ลมทั้งตัวไปอยู่ที่หมาหมด",
+          "place": "floor",
+          "left": "owner",
+          "right": "puppy",
+          "speaker": "owner",
+          "focus": "clue",
+          "pose": "point",
+          "otherPose": "rest",
+          "face": "smile",
+          "otherFace": "smile",
+          "close": false,
+          "prop": "fan"
+        },
+        {
+          "say": "มันเงยหน้ามองคุณนิดเดียว",
+          "place": "floor",
+          "left": "",
+          "right": "puppy",
+          "speaker": "",
+          "focus": "reaction",
+          "pose": "point",
+          "otherPose": "rest",
+          "face": "smile",
+          "otherFace": "smile",
+          "close": true
+        },
+        {
+          "say": "แล้วก็นอนต่อแบบไม่เกรงใจ",
+          "place": "floor",
+          "left": "owner",
+          "right": "puppy",
+          "speaker": "owner",
+          "focus": "pet",
+          "pose": "point",
+          "otherPose": "lie",
+          "face": "smile",
+          "otherFace": "smile",
+          "close": false
+        }
+      ]
+    }
+  ],
+  "caption": "เรื่องสมมติ · เบาะใหม่ ทำไมไม่ยอมนอน? เหตุการณ์ของหมาตัวหนึ่ง ไม่ใช่ข้อสรุปพฤติกรรมสุนัขทุกตัว"
+}

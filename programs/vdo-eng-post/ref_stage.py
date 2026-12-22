@@ -122,6 +122,19 @@ def artwork(film, drawings):
         w, h = (720, 1280) if name in film.sets else (400, 400)
         xml = f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}">{clean}</svg>'
         result[name] = "data:image/svg+xml;base64," + encoded(xml.encode())
+    if (isinstance(drawings, dict) and drawings.get("_referenceStyle") == "rural-family"
+            and "_ruralBackgrounds" in drawings):
+        backdrops = drawings["_ruralBackgrounds"]
+        if (not isinstance(backdrops, dict) or set(backdrops) != set(film.sets)
+                or not all(isinstance(uri, str) for uri in backdrops.values())
+                or sum(map(len, backdrops.values())) > 32_000_000):
+            raise ValueError("ข้อมูลภาพฉากชนบทไม่ตรงกับแผน")
+        for name, uri in backdrops.items():
+            try:
+                check_map_image(uri)
+            except ValueError:
+                raise ValueError("ภาพฉากต้องเป็นข้อมูล PNG หรือ JPEG ที่ตรวจสอบได้") from None
+            result[name] = uri
     return result
 
 
@@ -142,6 +155,10 @@ def stage(film, drawings, shots, levels):
                       "ref_map_stage.js" if film.mode == "map" else
                       "ref_paper_stage.js" if paper else "ref_stage.js")
             page.add_script_tag(content=(HERE / script).read_text(encoding="utf-8-sig"))
+            if film.mode == "cartoon" and reference_style == "pet-story":
+                page.add_script_tag(content=(HERE / "ref_pet_story.js").read_text(encoding="utf8"))
+            if film.mode == "cartoon" and reference_style == "rural-family":
+                page.add_script_tag(content=(HERE / "ref_rural_stage.js").read_text(encoding="utf8"))
             if paper and reference_style != "thai-paper":
                 page.add_script_tag(content=(HERE / "ref_paper_motion.js").read_text(encoding="utf-8-sig"))
             if legend:

@@ -59,4 +59,4 @@ class BusinessTemplateTests(TestCase):
             self.assertEqual(start.static('previews/100.gif').status_code,200)
             self.assertEqual(start.static('previews/private.gif').status_code,404)
             self.assertEqual(start.static('previews/../state.json').status_code,404)
-            self.assertEqual(start.static('previews/101.gif').status_code,404)
+            self.assertEqual(start.static('previews/103.gif').status_code,404)

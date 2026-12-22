@@ -40,12 +40,19 @@ class TemplateDistributionTests(TestCase):
         spec=importlib.util.spec_from_file_location('verified_builder',ROOT/'build.py')
         builder=importlib.util.module_from_spec(spec);spec.loader.exec_module(builder)
         for name in ('launch.py','launch_guard.py','previews/99.gif','previews/100.gif',
-                     'ref_business_template.js','ref_legend_stage.js','samples/business-film.json','samples/legend-film.json'):
+                     'ref_business_template.js','ref_legend_stage.js','samples/business-film.json','samples/legend-film.json',
+                     'previews/101.gif','previews/101.jpg','previews/102.gif','previews/102.jpg',
+                     'ref_pet_story.js','ref_rural_stage.js','docs/pet-story-template.md',
+                     'docs/family-double-meaning-template.md','preset-assets/family/yard.jpg',
+                     'samples/pet-story-film.json','samples/family-double-meaning-film.json'):
             self.assertIn(name,builder.FILES)
         html=builder.offline_demo()
         self.assertIn('เรื่องเล่าตำนานพระ',html)
         self.assertIn('เรื่องเล่าธุรกิจทำเงิน',html)
+        self.assertIn('สัตว์เลี้ยงคิดอะไรอยู่?',html)
+        self.assertIn('ผัวเมียชวนคิดลึก',html)
         modes=re.search(r'const releasedModes=new Set\(\[([^\]]+)\]\)',html).group(1)
-        self.assertEqual(len(re.findall("'([^']+)'",modes)),5)
+        self.assertEqual(len(re.findall("'([^']+)'",modes)),7)
         self.assertIn('BuddhaLegend',modes);self.assertIn('BusinessStory',modes)
+        self.assertIn('PetStory',modes);self.assertIn('FamilyDoubleMeaning',modes)
         self.assertNotIn('AppData\\Local',html)
