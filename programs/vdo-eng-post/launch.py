@@ -11,7 +11,7 @@
    before that leaves the installed version as it was, one during the swap is redone on the next
    open. Customer data lives in %LOCALAPPDATA%\\TripleSchool\\VdoEngPost and is never touched.
 5. Run start.py from the files now on disk. While Auto Motion Post already runs (started with
-   Windows), nothing is updated: start.py just opens the running one.
+   Windows), nothing is updated in place. The guard reuses the same build or replaces a verified idle older build.
 
 Any failure only prints a Thai line and opens the version already installed. A source checkout
 (build.py beside this file) never updates itself; neither does VDO_ENG_NO_UPDATE=1.
@@ -22,7 +22,6 @@ import ctypes as ct
 import hashlib
 import json
 import os
-import runpy
 import shutil
 import socket
 import subprocess
@@ -241,9 +240,9 @@ def main():
         update()
     except Exception as e:  # never block opening the installed version
         print(f"ตรวจรุ่นใหม่ไม่สำเร็จ ({e}) จะเปิดรุ่นเดิมก่อน")
-    sys.argv[0] = str(HERE / "start.py")
-    runpy.run_path(str(HERE / "start.py"), run_name="__main__")
+    from launch_guard import main as launch_current
+    return launch_current(open_browser="--open" in sys.argv)
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

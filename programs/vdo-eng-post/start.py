@@ -96,6 +96,16 @@ async def lifespan(app):
 
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 app.include_router(support_chat.router)
+
+# This describes the files loaded by this process, not the latest server release.
+from launch_guard import build_info
+LOADED_BUILD = build_info(api.HERE)
+
+
+@app.get("/build-info")
+def loaded_build():
+    return LOADED_BUILD
+
 desktop_auth.install(app)
 
 
@@ -1333,7 +1343,7 @@ def ref_video(key: str):
 @app.get("/{name:path}")
 def static(name: str):
     if name in ("", "account.js", "account.css", "account-view.html", "support.js", "operations.js", "operations.css", "app.js", "style.css", "studio.css", "Kanit-Regular.ttf", "Kanit-Medium.ttf", "Kanit-SemiBold.ttf",
-                "hero.svg", "toon-room.jpg", "toon-stage.jpg", "approved-paper.png") or re.fullmatch(r"previews/(?:[0-9]{1,2}\.gif|picks[12]\.png)", name) or re.fullmatch(r"kie_g\d+a?_[a-z]+\.jpg", name):
+                "hero.svg", "toon-room.jpg", "toon-stage.jpg", "approved-paper.png") or re.fullmatch(r"previews/(?:(?:[0-9]{1,2}|100)\.gif|picks[12]\.png)", name) or re.fullmatch(r"kie_g\d+a?_[a-z]+\.jpg", name):
         path = api.HERE / (name or "index.html")
         if not name and db.GUIDE_SOURCE:
             return HTMLResponse(path.read_text(encoding="utf8").replace('<html lang="th">', '<html lang="th" data-guide-workspace>', 1))
@@ -1356,8 +1366,8 @@ if __name__ == "__main__":
         try:
             listener.bind(("127.0.0.1", 8863))
         except OSError:
-            if app.state.open_browser:
-                webbrowser.open(URL)
-                sys.exit(0)
+            if app.state.open_browser and "--require-current" not in sys.argv:
+                from launch_guard import main as launch_current
+                sys.exit(launch_current())
             raise
         uvicorn.Server(uvicorn.Config(app, access_log=False)).run(sockets=[listener])

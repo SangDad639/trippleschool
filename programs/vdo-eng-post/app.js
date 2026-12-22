@@ -76,7 +76,9 @@ const motionArchive=/*LOOKS_START*/[
   {"name": "หิ่งห้อยในทุ่ง", "category": "ธรรมชาติ", "text": "[OpusFireflyMeadowNight] ฉากเคลื่อนไหววนซ้ำ หิ่งห้อยในทุ่ง ใช้ภาพสำเร็จรูป เน้นข้อความตามเสียงพากย์ทีละวลี ไม่เปลี่ยนเนื้อเรื่องตามภาพ", "cover": "/previews/94.gif", "sampleGif": 94},
   {"name": "เรือกระดาษ", "category": "ธรรมชาติ", "text": "[OpusPaperCutoutLayers] ฉากเคลื่อนไหววนซ้ำ เรือกระดาษ ใช้ภาพสำเร็จรูป เน้นข้อความตามเสียงพากย์ทีละวลี ไม่เปลี่ยนเนื้อเรื่องตามภาพ", "cover": "/previews/95.gif", "sampleGif": 95},
   {"name":"สารคดีแผนที่","category":"เล่าเรื่องตามฉาก","text":"[MapDocumentary] แผนที่ดาวเทียม เดินทางตามเส้นทางจริง เปิดภาพสถานที่ในกรอบ หัวเรื่องส้มขาว ซับไทยและอังกฤษ","cover":"/previews/97.gif","sampleGif":97},
-  {"name":"การ์ตูนย้อนเวลา","category":"เล่าเรื่องตามฉาก","text":"[TimeTravelToon] การ์ตูน 2D ย้อนเวลาด้วยหน้าปัดนาฬิกา สลับภาพคู่กับสีหน้าใกล้ ใช้พร็อพและจบมุกในฉาก","cover":"/previews/98.gif","sampleGif":98}
+  {"name":"การ์ตูนย้อนเวลา","category":"เล่าเรื่องตามฉาก","text":"[TimeTravelToon] การ์ตูน 2D ย้อนเวลาด้วยหน้าปัดนาฬิกา สลับภาพคู่กับสีหน้าใกล้ ใช้พร็อพและจบมุกในฉาก","cover":"/previews/98.gif","sampleGif":98},
+  {"name":"เรื่องเล่าตำนานพระ","category":"เล่าเรื่องตามฉาก","text":"[BuddhaLegend] เรื่องเล่าตำนานและที่มาของพระพุทธรูป ภาพวาด 2D ซ้อนชั้น สีสดมีแสงเงา ตัวละครขยับตามเหตุการณ์ กล้องตามเบาะแส เปิดปริศนาสั้นแล้วเฉลย","cover":"/previews/99.gif","sampleGif":99},
+  {"name":"เรื่องเล่าธุรกิจทำเงิน","category":"เล่าเรื่องตามฉาก","text":"[BusinessStory] เรื่องเล่าธุรกิจใกล้ตัว เปิดด้วยธุรกิจและเม็ดเงินที่ตรวจสอบได้ ย้อนปัญหา วิธีแก้ และเฉลยจุดทำเงิน ภาพเวกเตอร์ 2D สีสด สลับคนทำงานกับภาพใกล้มือ สินค้าและบัญชี","cover":"/previews/100.gif","sampleGif":100}
 ]/*LOOKS_END*/
 // Rendered previews remain available to projects that already use them.
 const previewFiles=/*MOTION_PREVIEWS*/{}
@@ -85,7 +87,7 @@ const sampleLooks=motionArchive.filter(row=>row.sampleGif).map(row=>({
   cover:previewFiles[row.sampleGif]||'/previews/'+row.sampleGif+'.gif'
 }))
 // Curated built-ins for new channels. Keep older projects readable.
-const releasedModes=new Set(['OpusBoxBot','MapDocumentary','TimeTravelToon'])
+const releasedModes=new Set(['OpusBoxBot','MapDocumentary','TimeTravelToon','BuddhaLegend','BusinessStory'])
 const lookMode=text=>/^\[([A-Za-z0-9]+)\]/.exec(text)?.[1]
 const studioLooks=sampleLooks.filter(row=>releasedModes.has(lookMode(row.text)))
 const defaultLook=studioLooks[0]
@@ -96,10 +98,15 @@ function hiddenLook(text){
 }
 const archivedLook=text=>motionArchive.some(row=>row.text===text&&!row.sampleGif)
 const storyPresets={
+  BusinessStory:{theme:'ธุรกิจรายย่อยใกล้ตัว · ค้าขาย บริการ ของเหลือใช้ และวิธีทำเงินที่คนมองข้าม',style:'เปิดสั้นด้วยธุรกิจและเม็ดเงินที่ตรวจสอบได้ ย้อนจุดเริ่ม ปัญหา วิธีแก้ แล้วเฉลยจุดทำเงินและกลับมาตอบยอดตอนเปิด แยกยอดขายออกจากกำไร ระบุเรื่องจำลองให้ชัด ไม่แต่งรายได้หรือต้นทุน',hint:'ธุรกิจ + เม็ดเงิน · เฉลยจุดทำเงิน'},
   MapDocumentary:{theme:'เที่ยวไทยผ่านเส้นทางจริง · พาเดินทางระหว่างสถานที่สำคัญและเล่าเรื่องแต่ละจุด',style:'เปิดด้วยคำถาม พาเดินทางบนแผนที่ทีละจุด อธิบายสิ่งที่เห็นด้วยข้อเท็จจริง แล้วเฉลยด้วยภาพรวมเส้นทาง',hint:'เส้นทางจริง · ซับไทยและอังกฤษ'},
-  TimeTravelToon:{theme:'เรื่องน่ารู้ในอดีต · ย้อนเวลาไปดูที่มาของสิ่งของในชีวิตประจำวัน',style:'เปิดด้วยเรื่องชวนสงสัย ย้อนเวลาด้วยนาฬิกา ให้ตัวละครโต้ตอบกัน ใช้ของประกอบเฉลยและจบด้วยมุกในฉาก',hint:'บทสนทนา · สลับฉากตามยุค'}
+  TimeTravelToon:{theme:'เรื่องน่ารู้ในอดีต · ย้อนเวลาไปดูที่มาของสิ่งของในชีวิตประจำวัน',style:'เปิดด้วยเรื่องชวนสงสัย ย้อนเวลาด้วยนาฬิกา ให้ตัวละครโต้ตอบกัน ใช้ของประกอบเฉลยและจบด้วยมุกในฉาก',hint:'บทสนทนา · สลับฉากตามยุค'},
+  BuddhaLegend:{theme:'ตำนานและที่มาของพระพุทธรูปสำคัญ · การค้นพบ การอัญเชิญ การปกป้อง และการบูรณะ แยกตำนานออกจากประวัติศาสตร์',style:'เปิดสั้นด้วยชื่อพระและปัญหา เช่น พระแก้วมรกต ทำไมไปไม่ถึงเชียงใหม่? เล่าผ่านการกระทำและเบาะแสใหม่ สลับความพยายามกับผลที่คาดไม่ถึง เฉลยแล้วกลับภาพเปิด ระบุว่าเป็นตำนานเมื่อเกี่ยวข้อง เคารพองค์พระและไม่เติมคำชวนติดตาม',hint:'ปริศนาองค์พระ · ภาพวาดซ้อนชั้น'}
 }
-const storyPreset=text=>storyPresets[/^\[(MapDocumentary|TimeTravelToon)\]/.exec(text)?.[1]]
+const storyPreset=text=>{
+  const mode=lookMode(text)
+  return Object.hasOwn(storyPresets,mode)?storyPresets[mode]:undefined
+}
 const directedLook=row=>!!storyPreset(row.text)||row.text.startsWith('[OpusPersonThinking]')||row.text.startsWith('[OpusBoxBot]')
 function lookNote(row){
   if(storyPreset(row.text))return '<small class="look-note">'+storyPreset(row.text).hint+'</small>'
@@ -1031,9 +1038,7 @@ function motionLibrary({options=conceptOptions('template'),selected=options.find
   const group=r=>studioLooks.includes(r)?r.category:'ของฉัน'
   const available=options.filter(row=>!row.retired)
   const opusTab='Opus Motion'
-  const tabs=studioLooks.length<=3
-    ? [verifiedLooksTab,...(available.some(row=>!studioLooks.includes(row))?['ของฉัน']:[])]
-    : [betaLooksTab,verifiedLooksTab,...(available.some(r=>r.opus)?[opusTab]:[]),...new Set(available.map(group))]
+  const tabs=[verifiedLooksTab,...(available.some(row=>!studioLooks.includes(row))?['ของฉัน']:[])]
   if(!tabs.includes(filter))filter=verifiedLooksTab
   const matches=(row,tab)=>tab===betaLooksTab?betaLook(row):tab===verifiedLooksTab?studioLooks.includes(row):
     tab===opusTab?row.opus:group(row)===tab

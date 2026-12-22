@@ -1,0 +1,51 @@
+"""No production accounts, speech requests, uploads or service restarts."""
+import importlib.util
+import json
+from pathlib import Path
+import re
+import sys
+from unittest import TestCase
+from unittest.mock import patch
+
+from fastapi.testclient import TestClient
+import desktop_auth
+import launch
+import launch_guard
+import start
+
+ROOT=Path(__file__).resolve().parent
+
+
+class TemplateDistributionTests(TestCase):
+    def test_build_metadata_is_available_but_work_stays_protected(self):
+        with patch.object(desktop_auth,'session',dict(allowed=False,checked=0,user=None,error='fixture')):
+            client=TestClient(start.app,base_url=start.URL,headers={"origin":start.URL})
+            self.addCleanup(client.close)
+            response=client.get('/build-info')
+            self.assertEqual(response.status_code,200)
+            self.assertEqual(set(response.json()),{'product','version','build','app'})
+            self.assertEqual(response.json()['version'],'0.3.8')
+            self.assertEqual(client.get('/state').status_code,401)
+            self.assertEqual(client.post('/action/run',json={}).status_code,401)
+
+    def test_updater_entrypoint_keeps_manual_and_startup_browser_preferences(self):
+        for args,wants_open in [(['launch.py','--open'],True),(['launch.py'],False)]:
+            with self.subTest(args=args),patch.object(sys,'argv',args),patch.object(launch,'update') as update,patch.object(launch_guard,'main',return_value=0) as guarded:
+                self.assertEqual(launch.main(),0)
+                update.assert_called_once()
+                guarded.assert_called_once_with(open_browser=wants_open)
+        self.assertIn('launch.py --open',(ROOT/'VDO ENG Post.cmd').read_text('utf8'))
+
+    def test_offline_gallery_and_build_include_both_shared_templates(self):
+        spec=importlib.util.spec_from_file_location('verified_builder',ROOT/'build.py')
+        builder=importlib.util.module_from_spec(spec);spec.loader.exec_module(builder)
+        for name in ('launch.py','launch_guard.py','previews/99.gif','previews/100.gif',
+                     'ref_business_template.js','ref_legend_stage.js','samples/business-film.json','samples/legend-film.json'):
+            self.assertIn(name,builder.FILES)
+        html=builder.offline_demo()
+        self.assertIn('เรื่องเล่าตำนานพระ',html)
+        self.assertIn('เรื่องเล่าธุรกิจทำเงิน',html)
+        modes=re.search(r'const releasedModes=new Set\(\[([^\]]+)\]\)',html).group(1)
+        self.assertEqual(len(re.findall("'([^']+)'",modes)),5)
+        self.assertIn('BuddhaLegend',modes);self.assertIn('BusinessStory',modes)
+        self.assertNotIn('AppData\\Local',html)
