@@ -1,6 +1,6 @@
 # Approved story-pass output (Dream Theater "Forsaken", user said: ตรง ใช้วิธีนี้)
 
-Shape to copy — not content. Our MV always gets original characters/scenes/shots.
+Use this formatting example only. For a reference MV follow its measured scene and shot order and the user's cast.
 
 ## อ้างอิงจาก MV ต้นฉบับ (ดูละเอียดทุกช็อต + เนื้อร้องตามเวลา)
 ที่มา: เพลงแต่งจากเรื่องสั้นแวมไพร์ "Phantoms" ของ Turgenev ผู้กำกับย้ายไปเป็นไซไฟอนาคต

@@ -5,8 +5,8 @@ description: Break down a music video (or any edited video) shot by shot in deta
 
 # MV Breakdown (แกะ MV แบบละเอียด)
 
-Output is for the user (Thai, casual, clear) and for MV production (style reference). It analyses; it never
-recreates the video scene-for-scene.
+Output is for the user (Thai, casual, clear) and for MV production. For MV Studio match jobs,
+deliver a complete shot-by-shot production map following PRO.md. Use new footage and the user's cast.
 
 ## Input
 - A **local video file** (the user's own download/export, a file in Downloads, a project output).
@@ -26,7 +26,8 @@ camera move, brightness/saturation/warmth, 3-colour palette, cut-on-beat), `stat
 length, BPM, % cuts on beat, cuts per 30 s, move counts), `frames/` (first/middle/last frame per shot),
 `sheets/sheet_NN.jpg` (20 labelled shots each), `palette.jpg` (colour script strip).
 Tuning: too many cuts (flashes/strobes split) → `--threshold 4`; missed cuts → `--threshold 2.2`.
-The measured camera move is a hint (first→last frame flow) — confirm it visually.
+The measured camera move is a hint (first→last frame flow) — confirm it visually. Vertical (9:16) videos get portrait
+thumbnails; a video with no cut comes out as one shot.
 
 ## Step 2 — look (Claude)
 Read every contact sheet. For shots that matter (hooks, chorus hits, transitions, anything unclear) open the
@@ -38,13 +39,28 @@ a/b/c frames. Fill these fields per shot (write them into `shots.json` as `"look
 - **subject & action**, **performance vs story** shot, **VFX** (magic, particles, CG), **transition** in (hard cut,
   match cut, flash, whip, dissolve)
 - **section**: intro / verse / pre / chorus / bridge / outro (from timing + lyrics/subtitles on screen)
+- For MV Studio match jobs, keep single-line text in **size, angle, lens_feel, move, light, subject_action,
+  transition, blocking, location, props, wardrobe**. Record gaze, pose, gesture, direction, screen position,
+  camera path and speed, light source, set layout, prop state, clothes and changes. Use "none" for absent
+  elements. Compare against every source cut and update stats.json if correcting the detection.
+
+**Never skip Step 2** — size / angle / lens / move for EVERY shot is what lets an AI remake the camera style
+(skipping it once gave flat eye-level static shots the user rejected). Then write `<out_dir>/camera.md`:
+1. Counts: shot sizes, angles, lenses, moves — overall and per section (verse vs chorus vs bridge differ).
+2. 5–8 **signature shots** in one line each, with shot numbers: "#12 ECU face, 14mm ultra-wide 20 cm from the
+   lens, low angle, fast push-in on the downbeat", "#31 top-down overhead of the formation, slow rotate".
+3. A ready **"CAMERA LANGUAGE:"** paragraph (English, for the video prompt header) — e.g. "ultra-wide 14–18mm
+   lenses very close to the performers, low angles looking up, top-down overheads of formations, 0.5–1 s
+   extreme close-ups of hands, fast push-ins and crane-ups on the beat; almost never static eye-level medium shots."
+4. Per-section recipe: "chorus = 40% low-angle ultra-wide push-ins, 25% overhead formation, 20% hand ECU …".
 
 ## Step 2b — story pass (the method the user approved on "Forsaken" — follow it exactly)
 Pictures are the evidence; timed lyrics and background explain what the pictures mean. Example of the approved
 output: `references/story-example-forsaken.md`.
 1. **Timed lyrics** (Whisper, CPU, vocal EQ, VAD off — run in background, a few minutes):
-   `<PY> "<SKILLS>/mv-breakdown/scripts/lyrics.py" <out_dir>/ref.wav <out_dir>/lyrics.json --lang en`
-   (extract `ref.wav` with ffmpeg if missing; drop non-lyric hallucinations).
+   `<PY> "<SKILLS>/mv-breakdown/scripts/lyrics.py" <out_dir>/ref.mp4 <out_dir>/lyrics.json --lang en`
+   (`--lang` = the song's language: `th` for Thai, `auto` if unsure; video or audio both work; drop non-lyric
+   hallucinations).
 2. **Story strips with the sung line on each shot** — big first / middle / last frames, 8 shots per image:
    `<PY> "<SKILLS>/mv-breakdown/scripts/story_strips.py" <out_dir> --lyrics <out_dir>/lyrics.json`
 3. **Background** (while Whisper runs): 1–2 WebSearch queries, e.g. `"<artist> <title> music video story meaning director"`
@@ -67,7 +83,7 @@ output: `references/story-example-forsaken.md`.
    lyrics/background only explain it, never add events that aren't on screen.
 6. Put this section into `breakdown.md` (replace the old โครงเรื่อง). In MV Studio, the story gate shows it under
    `## อ้างอิงจาก MV ต้นฉบับ (ดูละเอียดทุกช็อต + เนื้อร้องตามเวลา)` — premise line, ที่มา, the act bullets, then one
-   line "ของเรา: …" saying what we change (original characters, scenes, shots) — before our new story.
+   line "ของเรา: …" listing user-requested changes. Keep the original story order and timings by default.
 
 ## Step 3 — write the breakdown
 Create `<out_dir>/breakdown.md` (Thai, casual) — and if an Artifact/HTML view is wanted, build it from the same data:
@@ -79,8 +95,7 @@ Create `<out_dir>/breakdown.md` (Thai, casual) — and if an Artifact/HTML view 
 5. **ตารางช็อต** — every shot: # · เวลา · ยาว · ท่อน · ขนาดภาพ · มุม · กล้องเคลื่อน · แสง · เกิดอะไรขึ้น.
 6. **ช็อตเด่น 5–8 ช็อต** — why they work (with the frame images).
 7. **สูตรทำ MV สไตล์นี้** — concrete rules for MV Studio: cut lengths per section, shot mix, camera moves, light/colour,
-   story premise type, motifs — written as style guidance, with original characters/scenes (no copying shots,
-   characters, logos).
+   story beats and motifs. For MV Studio retain every source shot, then apply explicit user choices per role.
 
 Show the user: a short Thai summary in chat (the numbers + 3–5 key takeaways), open `breakdown.md` and the first
 contact sheet. If the user is making an MV in MV Studio, save `breakdown.md` into the job folder so the story/shots

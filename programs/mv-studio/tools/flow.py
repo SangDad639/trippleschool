@@ -155,7 +155,7 @@ def analyze(d, pick, own=False):
     with ThreadPoolExecutor(1) as pool:
         beat = pool.submit(run_tool, d, "pro/craft/beatmap.py", "song/song.mp3", str(bm)) if pro(job) else None
         if own:
-            lang = {"ไทย": "th", "อังกฤษ": "en", "ญี่ปุ่น": "ja", "เกาหลี": "ko"}.get(job["song"].get("language"), "auto")
+            lang = {"ไทย": "th", "อังกฤษ": "en", "ญี่ปุ่น": "ja", "เกาหลี": "ko", "จีน": "zh"}.get(job["song"].get("language"), "auto")
             run_tool(d, "pro/craft/transcribe.py", "song/song.mp3", "song/lines.json", "--lang", lang)
         else:
             words_file = out / f"lyrics_{pick}.json"
@@ -430,3 +430,4 @@ if __name__ == "__main__":
         sys.exit(str(e))
     except Exception as e:
         sys.exit(f"Stopped: {type(e).__name__}. Check existing files and task IDs before retrying.")
+

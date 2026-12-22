@@ -2,3 +2,6 @@ librosa
 numpy
 opencv-python
 faster-whisper
+scenedetect
+demucs
+soundfile

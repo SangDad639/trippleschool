@@ -612,7 +612,7 @@
       <span class="lbl">เพลงเล่าเรื่องอะไร</span>
       <textarea class="field" id="songStory" rows="2" placeholder="เช่น ราชินีน้ำแข็งที่แอบหลงรักคู่ปรับสายไฟ ปากแข็งไม่ยอมรับ"></textarea>
       <div class="row" style="flex-wrap:wrap;gap:12px;align-items:flex-end">
-        <div><div class="lbl">ภาษา</div><div class="seg" data-k="lang"><button class="on">ไทย</button><button>อังกฤษ</button><button>ญี่ปุ่น</button><button>เกาหลี</button></div></div>
+        <div><div class="lbl">ภาษา</div><div class="seg" data-k="lang"><button class="on">ไทย</button><button>อังกฤษ</button><button>ญี่ปุ่น</button><button>เกาหลี</button><button>จีน</button></div></div>
         <div><div class="lbl">เสียงร้อง</div><div class="seg" data-k="voice"><button class="on">หญิง</button><button>ชาย</button><button>คู่</button></div></div>
         <div><div class="lbl">ความยาว</div><div class="row" style="gap:6px;flex-wrap:wrap"><div class="seg" id="lenSeg" style="flex-wrap:wrap"><button data-s="reference" hidden>ตามต้นฉบับ</button><button data-s="60">1 นาที</button><button data-s="120" data-pro>2 นาที</button><button class="on" data-s="180" data-pro>3 นาที</button><button data-s="custom" data-pro>กำหนดเอง</button></div>
           <input class="field" id="lenCustom" type="number" min="30" max="480" step="1" placeholder="วินาที" style="width:84px;display:none"></div></div>
@@ -629,6 +629,7 @@
   </div>
   <div class="body" id="songHave" style="grid-template-columns: 1fr 1fr; display:none; align-content:start">
     <div class="card">
+      <div class="lbl">ภาษาของเพลง</div><div class="seg" data-k="ownLang" style="flex-wrap:wrap"><button class="on">อัตโนมัติ</button><button>ไทย</button><button>อังกฤษ</button><button>ญี่ปุ่น</button><button>เกาหลี</button><button>จีน</button></div>
       <h3>ลิงก์เพลง</h3>
       <div class="row"><input class="field" id="songLink" placeholder="วางลิงก์ Suno / Google Drive / ไฟล์ .mp3 .wav"><button class="btn btn-o" onclick="fetchSong()">ดึงเพลง</button></div>
       <div class="chips"><span class="chip">Suno</span><span class="chip">Google Drive</span><span class="chip">Dropbox</span><span class="chip">ลิงก์ .mp3 / .wav</span></div>
@@ -1218,7 +1219,7 @@ function collectJob() {
           voice: segVal("voice"), seconds: songSecs(),
           ...(hasReference() ? { referenceMode: "match", lengthMode: matchLength() ? "reference" : "manual", songForm: "reference" } : {}),
           reference: $("#refLink").value.trim(), lyrics: $("#songLyrics").value.trim() }
-      : { mode: "have", link: $("#songLink").value.trim(), file: state.songFile || null, seconds: state.haveSecs || null },
+      : { mode: "have", language: segVal("ownLang") === "อัตโนมัติ" ? "" : segVal("ownLang"), link: $("#songLink").value.trim(), file: state.songFile || null, seconds: state.haveSecs || null },
     cast: state.cast.map((c, i) => ({
       rank: i + 1, role: RANKS[i].name, name: c.name, look: c.look, sings: c.sings,
       face: (libGet("face", c.face) || {}).img || null, outfit: (libGet("outfit", c.outfit) || {}).img || null,
