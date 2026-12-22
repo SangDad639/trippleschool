@@ -416,7 +416,7 @@ export const PROGRAMS: Program[] = [
     name: 'Auto Motion Post',
     access: 'paid',
     tagline: 'จาก 1 คน สู่กองทัพ 100 เพจ',
-    version: '0.3.6',
+    version: '0.3.8',
     logo: '/programs/vdo-eng-post-mark.png',
     thumbnail: '/programs/vdo-eng-post/templates/cover.jpg',
     screenshots: [

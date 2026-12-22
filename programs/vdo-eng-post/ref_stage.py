@@ -134,12 +134,33 @@ def stage(film, drawings, shots, levels):
             page.set_content('<canvas id="art" width="720" height="1280"></canvas>')
             assets = artwork(film, drawings)
             documentary = film.mode == "map" and bool(assets.get("photos"))
+            reference_style = drawings.get("_referenceStyle")
+            paper = film.mode == "cartoon" and reference_style in ("thai-paper", "thai-paper-motion", "thai-legend-paper")
+            legend = paper and reference_style == "thai-legend-paper"
+            business = film.mode == "cartoon" and reference_style in ("business-vector", "business-template")
             script = ("ref_map_documentary.js" if documentary else
-                      "ref_map_stage.js" if film.mode == "map" else "ref_stage.js")
+                      "ref_map_stage.js" if film.mode == "map" else
+                      "ref_paper_stage.js" if paper else "ref_stage.js")
             page.add_script_tag(content=(HERE / script).read_text(encoding="utf-8-sig"))
+            if paper and reference_style != "thai-paper":
+                page.add_script_tag(content=(HERE / "ref_paper_motion.js").read_text(encoding="utf-8-sig"))
+            if legend:
+                page.add_script_tag(content=(HERE / "ref_legend_stage.js").read_text(encoding="utf-8-sig"))
+            if business:
+                page.add_script_tag(content=(HERE / "ref_business_stage.js").read_text(encoding="utf-8-sig"))
+                if reference_style == "business-template":
+                    page.add_script_tag(content=(HERE / "ref_business_template.js").read_text(encoding="utf-8-sig"))
             payload = dict(
                 cast=film.model_dump()["cast"], shots=shots, levels=levels,
                 font=encoded((HERE / "Kanit-Bold.ttf").read_bytes()), art={} if film.mode == "map" else assets)
+            if paper:
+                payload["referenceStyle"] = "thai-paper-motion" if legend else reference_style
+            if legend:
+                payload["directionPreset"] = "legend"
+            if business:
+                payload["referenceStyle"] = "business-vector"
+                if reference_style == "business-template":
+                    payload["directionPreset"] = "business"
             if film.mode == "map":
                 payload.update(map=film.map.model_dump(), referenceEdit=drawings.get("referenceEdit") is True, **assets)
             if documentary:

@@ -12,6 +12,7 @@ Viral runtime/. auth-config.local.json must hold the public installed Google cli
 state or developer overrides are packaged.
 """
 import hashlib
+from base64 import b64encode
 import json
 import subprocess
 from datetime import datetime, timezone
@@ -19,6 +20,7 @@ from pathlib import Path, PurePosixPath
 from zipfile import ZIP_DEFLATED, ZipFile
 
 ROOT = Path(__file__).resolve().parent
+KIE_IMAGES = ("kie_g1_signup.jpg", "kie_g2_explore.jpg", "kie_g3_billing.jpg", "kie_g4_topup.jpg", "kie_g5a_apikeys.jpg", "kie_g5_newkey.jpg", "kie_g6_name.jpg", "kie_g7_days.jpg", "kie_g8_anyip.jpg", "kie_g9_create.jpg", "kie_g10_paste.jpg")
 BASE_VERSION = "0.3.6"
 BASE = ROOT / f"build/vdo-eng-post-{BASE_VERSION}.zip"
 BASE_SHA256 = "71882b80e0df6f42e746db3561b4dae4f94915976e5bd0032ad84c6d9bf24e22"
@@ -57,8 +59,55 @@ def baseline():
 
 
 def offline_demo():
+    template = (ROOT / "index.html").read_text(encoding="utf-8-sig")
+    for asset in ('<script src="/account.js"></script>', '<script src="/operations.js"></script>',
+                  '<link rel="stylesheet" href="/operations.css">'):
+        template = template.replace(asset, "")
+    style = (ROOT / "style.css").read_text(encoding="utf-8-sig") + "\n" + (ROOT / "studio.css").read_text(encoding="utf-8-sig")
+    for font in ("Kanit-Regular.ttf", "Kanit-Medium.ttf", "Kanit-SemiBold.ttf"):
+        encoded = b64encode((ROOT / font).read_bytes()).decode("ascii")
+        style = style.replace("/" + font, "data:font/ttf;base64," + encoded)
+    script = (ROOT / "app.js").read_text(encoding="utf-8-sig")
+    # Preserve the verified baseline's public sample voices without importing
+    # the production engine or accessing account data during a build.
     with baseline() as archive:
-        return archive.read(PREFIX + DEMO).decode("utf-8-sig").replace("\r\n", "\n")
+        previous = archive.read(PREFIX + DEMO).decode("utf-8-sig")
+    voice_text = previous.split("let voiceChoices=", 1)[1].lstrip()
+    voices, _ = json.JSONDecoder().raw_decode(voice_text)
+    script = script.replace("/*OFFLINE_VOICES*/[]", json.dumps(voices, ensure_ascii=False))
+    samples = {v["id"]: "data:audio/mpeg;base64," + b64encode((ROOT / "samples" / (v["id"] + ".mp3")).read_bytes()).decode("ascii") for v in voices}
+    script = script.replace("/*LOCAL_AUDIO*/{}", json.dumps(samples))
+    # The renderer needs the reference boards, but the offline gallery only needs
+    # approved samples. Keep retired prompt text for recognizing old saved settings.
+    before, rest = script.split("/*LOOKS_START*/", 1)
+    catalogue, after = rest.split("/*LOOKS_END*/", 1)
+    looks = []
+    previews = {}
+    for row in json.loads(catalogue):
+        item = {"text": row["text"]}
+        if number := row.get("sampleGif"):
+            item.update(name=row["name"], sampleGif=number)
+            if row.get("category"):
+                item["category"] = row["category"]
+            path = ROOT / "previews" / f"{number}.gif"
+            previews[str(number)] = "data:image/gif;base64," + b64encode(path.read_bytes()).decode("ascii")
+        looks.append(item)
+    script = before + json.dumps(looks, ensure_ascii=False) + after
+    script = script.replace("/*MOTION_PREVIEWS*/{}", json.dumps(previews))
+    hero = b64encode((ROOT / "hero.svg").read_bytes()).decode("ascii")
+    script = script.replace('src="hero.svg"', f'src="data:image/svg+xml;base64,{hero}"')
+    for name in KIE_IMAGES:
+        encoded = b64encode((ROOT / name).read_bytes()).decode("ascii")
+        script = script.replace('"' + name + '"', '"data:image/jpeg;base64,' + encoded + '"')
+    notices = "\n".join((ROOT / "opus" / name).read_text(encoding="utf8")
+                        for name in ("LICENSE", "THIRD_PARTY_NOTICES.md", "SOURCES.md"))
+    notices += "\n" + (ROOT / "previews/NOTICE.md").read_text(encoding="utf8")
+    template = template.replace("</body>", "<!-- Opus Motion\n" + notices.replace("--", "- -") + "\n--></body>")
+    return template.replace('<link rel="stylesheet" href="/studio.css">', '').replace('<link rel="stylesheet" href="/style.css">', f"<style>{style}</style>").replace(
+        '<script src="/app.js"></script>', f"<script>{script}</script>").replace(
+        '<script src="/support.js"></script>',
+        "<script>" + (ROOT / "support.js").read_text(encoding="utf-8-sig") + "</script>")
+
 
 
 def public_client():
@@ -90,9 +139,12 @@ def main():
         raise SystemExit("VERSION, start.py and launch.py must be committed")
     target = ROOT / "build" / f"vdo-eng-post-{version}.zip"
     config = public_client()
+    demo = offline_demo()
+    (ROOT / "build" / DEMO).write_text(demo, encoding="utf-8", newline="\n")
     with baseline() as source, ZipFile(target, "w", ZIP_DEFLATED) as archive:
+        archive.writestr(PREFIX + DEMO, demo)
         for name in source.namelist():
-            if name.startswith(PREFIX + "runtime/") or name == PREFIX + DEMO:
+            if name.startswith(PREFIX + "runtime/"):
                 archive.writestr(name, source.read(name))
         for name in files:
             archive.write(ROOT / name, PREFIX + name)

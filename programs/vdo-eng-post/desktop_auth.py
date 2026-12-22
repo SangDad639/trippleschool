@@ -268,7 +268,7 @@ async def logout():
 def install(app):
     app.include_router(router)
     install_google_callback(app)
-    assets = {"/","/index.html","/account.js","/account.css","/account-view.html","/app.js","/support.js","/operations.js",
+    assets = {"/build-info","/","/index.html","/account.js","/account.css","/account-view.html","/app.js","/support.js","/operations.js",
               "/operations.css","/style.css","/studio.css","/hero.svg"}
 
     @app.middleware("http")

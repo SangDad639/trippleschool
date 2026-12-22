@@ -145,7 +145,7 @@ class Launch(TestCase):
                 patch.object(launch, "account", return_value=None), \
                 patch.object(launch, "check", side_effect=AssertionError("no feed when signed out")):
             self.assertIsNone(launch.update())
-        with patch.dict(os.environ, {"VDO_ENG_NO_UPDATE": "1"}), patch.object(launch, "HERE", self.dir), \
+        with patch.object(launch.os, "getenv", return_value="1"), patch.object(launch, "HERE", self.dir), \
                 patch.object(launch, "account", side_effect=AssertionError("switched off")):
             self.assertIsNone(launch.update())
 

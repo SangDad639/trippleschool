@@ -117,9 +117,9 @@ class Film(ref_flow.Fields):
             if self.mode == "map":
                 if people or shot.speaker or shot.prop or (shot.focus and shot.focus not in self.map.pins):
                     raise ValueError("ช็อตแผนที่ต้องอ้างหมุดจริงและไม่ใช้ตัวละครหรือพร็อพ")
-            elif (not people or not people.issubset(self.cast) or shot.left == shot.right
+            elif ((not people and not shot.prop) or not people.issubset(self.cast) or (people and shot.left == shot.right)
                     or (shot.speaker and shot.speaker not in people)):
-                raise ValueError("ต้องมีตัวละครในทุกช็อตและผู้พูดต้องอยู่ในภาพ")
+                raise ValueError("ตรวจตัวละครหรือพร็อพในช็อต และให้ผู้พูดอยู่ในภาพ")
             if self.mode != "map" and shot.place not in BUILTIN_SETS and shot.place not in self.sets:
                 raise ValueError("ไม่พบฉากที่ใช้ในบท")
             if shot.prop and shot.prop not in BUILTIN_PROPS and shot.prop not in self.props:
@@ -151,8 +151,12 @@ focus เป็น id หมุดที่เปิดในจังหวะ�
 ห้ามเดาพิกัด เส้นถนน หรือขอบเขตการปกครอง ถ้าข้อมูลที่มีไม่พอให้ระบุเพื่อส่งงานเข้าแชทตรวจต่อ
 สำหรับ Ref การ์ตูนให้ mode=cartoon และทำตามข้อกำกับตัวละครด้านล่าง
 ใช้ภาษาพูดธรรมชาติ คงภาษาและความแรงตามโจทย์ บทสนทนาให้ตัวละครพูดตรง ๆ ลดคำบรรยายว่าคุณถาม เห็นอะไร ใครตอบ
-แบ่ง sections เป็นเสียงต่อเนื่อง 6 ช่วงตามความหมาย ตั้งคำถามเปิด พาเข้าเหตุการณ์ ปูความเข้าใจผิด
-เฉลยด้วยหลักฐาน พลิกสถานการณ์ และจบมุกในฉากจริงพร้อมสีหน้าคนฟัง ยึดเรื่องที่ตกลงไว้และคำสั่งล่าสุด
+แบ่ง sections เป็นเสียงต่อเนื่อง 6 ช่วงตามจังหวะเรื่องจริงใน Ref ยึดเรื่องที่ตกลงไว้และคำสั่งล่าสุด
+ใช้สูตรเปิดตาม Ref ว่าเป็นผลลัพธ์ ตัวเลข คำบอกเล่า คำถาม หรือเหตุการณ์ ไม่บังคับตั้งคำถามเปิดทุกเรื่อง
+ถ้า Ref เล่าธุรกิจธรรมดากับเม็ดเงินหรือธุรกิจรวยเงียบ ให้เปิดด้วยธุรกิจและผลลัพธ์ที่มีหลักฐาน
+แยกยอดขาย รายได้ ต้นทุนและกำไรให้ตรงข้อมูล ห้ามแต่งยอดเงินหรืออ้างรวยเงียบโดยไม่มีหลักฐาน
+จากนั้นย้อนจุดเริ่มต้น ปัญหา วิธีแก้ จุดทำเงิน และเฉลยผลลัพธ์ตาม Ref ไม่บังคับพลิกมุกหรือจบตลก
+ระบุภาพเปิดและการสลับภาพใกล้มือ สินค้า การทำงาน และภาพรวมให้สัมพันธ์กับแต่ละวลี ไม่ใช้คู่คนยืนซ้ำ
 ถ้าขอจบด้วยคำถามให้เป็นบทพูดสุดท้ายลงท้าย ? ไม่ต่อท้ายการ์ดหรือชวนติดตาม อย่าเฉลยมุกในหัวภาพล่วงหน้า
 ห้ามแต่งข้อมูลหรือแหล่งที่มา ถ้ามีหลักฐานในข้อมูลให้ใส่ fact และ source สั้น ๆ บนภาพเท่านั้น ไม่อ่านชื่อวารสารหรือ URL
 ข้อกำกับตัวละครและฉากต่อไปนี้ใช้เฉพาะ mode=cartoon เท่านั้น ไม่ใช้กับสารคดี mode=map
@@ -160,7 +164,8 @@ focus เป็น id หมุดที่เปิดในจังหวะ�
 cast เป็นพจนานุกรม id ต่อรายละเอียดตัวละคร กำหนดสีเสื้อ color เงาเสื้อ shadow และ hair เป็น #RRGGBB
 role m ชาย w หญิง d หมอหญิง กำหนดหมวกตามยุค เปลี่ยนชุดโดยใช้ id ใหม่ คงสีผมตัวละครเดิม
 แต่ละ section มี shots ตามคำพากย์ say ต่อกันด้วยเว้นวรรค อ่านต่อเนื่องทั้งช่วง ห้ามคำกำกับใน say
-หนึ่งช็อตมีหนึ่งวลีสั้น ใส่ sub เฉพาะเมื่ออยากย่อซับ ทุกช็อตมีคนอย่างน้อยหนึ่งคน ใช้ id เท่านั้น
+หนึ่งช็อตมีหนึ่งวลีสั้น ใส่ sub เฉพาะเมื่ออยากย่อซับ ใช้ id เท่านั้น
+ช็อตภาพใกล้มือ สินค้า อุปกรณ์หรืออินโฟกราฟิกตาม Ref ละ left/right ได้เมื่อมี prop ไม่บังคับให้คนยืนเต็มตัวทุกช็อต
 left ใช้ pose face ส่วน right ใช้ otherPose otherFace ให้ speaker ตรงคนพูด ถ้าผู้บรรยายให้ละ speaker
 สลับคู่ เดี่ยว ระยะใกล้ close การชี้พร็อพและคนรับมุก หลีกเลี่ยงภาพนิ่งซ้ำ ให้สีหน้าและท่าทางเปลี่ยนตามเหตุการณ์
 เลือก headline เฉพาะคำสำคัญไม่ซ้ำซับ sound และ effect เฉพาะจังหวะเด่น
@@ -172,6 +177,9 @@ prop ใช้ heart, clock หรือชื่อวัตถุใหม่�
 
 def _validate_plan(data, seconds, script, question, preset=None):
     film = Film.model_validate(data)
+    # A duration change can leave an inherited shorter script tagged with the new duration.
+    if script and not seconds * 7 <= len(script) <= voice_jobs.character_limit(seconds):
+        script = ""
     film.validate_story(seconds, script, question)
     if preset == "map" and not script and any(re.search(r"https?://|\]\(", s.say) for s in film.shots()):
         raise ValueError("นำลิงก์และเชิงอรรถออกจากเสียงพากย์แผนที่")
@@ -255,7 +263,12 @@ async def plan_episode(key, cfg, task, sheets, checkpoint, *, run=None):
                  seconds=seconds, voiceCharacters=seconds*10, maxCharacters=voice_jobs.character_limit(seconds),
                  targetShots=round(seconds*.6), reference=[] if preset else ref_flow.idea_references([cfg["motionReference"]]),
                  shotsFromRef=motion_presets.GUIDES[preset] if preset else ref_flow.shot_outline(cfg))
+    if preset == "business":
+        brief["visual"] = motion_presets.BUSINESS_VISUAL
+        brief["targetShots"] = max(6, seconds // 3, round(seconds * .36))
     linked = cfg.get("_mapReference")
+    if preset == "legend":
+        brief["visual"] = motion_presets.LEGEND_VISUAL
     if linked:
         evidence = motion_presets.reference_brief(cfg)
         shots = evidence.pop("shotsFromRef")
@@ -279,8 +292,12 @@ async def plan_episode(key, cfg, task, sheets, checkpoint, *, run=None):
                    repairInstructions=chat_agent.REF_RULES + RULES,
                    referenceImages=[str(Path(sheet).resolve()) for sheet in sheets])
     if preset:
-        guide = (f"ใช้เทมเพลต mode={preset} ตาม shotsFromRef ให้ครบ ใช้ภาพเพื่อดูสไตล์เท่านั้น "
+        guide = (f"ใช้เทมเพลต mode={motion_presets.film_mode(preset)} ตาม shotsFromRef ให้ครบ ใช้ภาพเพื่อดูสไตล์เท่านั้น "
                  "รักษาเรื่องที่เลือก ไม่ยกเนื้อหาจากตัวอย่างมาปนกับโจทย์ใหม่\n")
+        if preset == "legend":
+            guide = motion_presets.LEGEND_RULES + "\n" + guide
+        if preset == "business":
+            guide = motion_presets.BUSINESS_RULES + "\n" + guide
         if linked:
             guide = (motion_presets.MAP_STORY +
                      "ยึดลำดับการเล่าจาก shotsFromRef ของคลิปจริงและภาพต้นฉบับ ไม่ต้องคัดจำนวนช็อต "
@@ -512,10 +529,43 @@ async def make_clip(key, config, task, folder, checkpoint, balance):
     else:
         drawings = {}
 
+    if preset == "legend":
+        drawings = dict(drawings, _referenceStyle="thai-legend-paper")
+        core.write(assets, drawings)
+
+    if film.mode == "cartoon" and not preset and config.get("motionReference"):
+        style_binding = ref_flow.reference_style.source_for(config["motionReference"]).with_name("render-style.json")
+        style_config = core.read(style_binding) if style_binding.is_file() else None
+        if style_config in ({"style": "thai-paper"}, {"style": "thai-paper-motion"}):
+            drawings = dict(drawings, _referenceStyle=style_config["style"])
+            core.write(assets, drawings)
+
+    if preset == "business":
+        drawings = dict(drawings, _referenceStyle="business-template")
+        core.write(assets, drawings)
+
     verdict = review / "style.json"
     map_review = (_fingerprint(dict(plan=film.model_dump(),
         imageDigest=_fingerprint(drawings) if drawings.get("photos") else hashlib.sha256(drawings["image"].encode("ascii")).hexdigest()))
         if film.mode == "map" else None)
+    renderer_code = b""
+    if film.mode == "cartoon":
+        style = drawings.get("_referenceStyle")
+        names = ["ref_stage.js"]
+        if style in ("thai-paper", "thai-paper-motion", "thai-legend-paper"):
+            names = ["ref_paper_stage.js"]
+            if style != "thai-paper":
+                names.append("ref_paper_motion.js")
+            if style == "thai-legend-paper":
+                names.append("ref_legend_stage.js")
+        elif style in ("business-vector", "business-template"):
+            names.append("ref_business_stage.js")
+            if style == "business-template":
+                names.append("ref_business_template.js")
+        renderer_code = b"".join((ref_stage.HERE / name).read_bytes() for name in names)
+    cartoon_review = (_fingerprint([film.model_dump(), drawings,
+        hashlib.sha256(renderer_code).hexdigest()])
+        if film.mode == "cartoon" else None)
     cached_verdict = None
     if verdict.is_file():
         try:
@@ -530,7 +580,16 @@ async def make_clip(key, config, task, folder, checkpoint, balance):
         preset_review = _fingerprint(dict(
             board=hashlib.sha256(sheets[0].read_bytes()).hexdigest(), checks=review_checks,
             content=map_review or _fingerprint([film.model_dump(), drawings])))
+        if preset == "legend":
+            renderer = b"".join((ref_stage.HERE / name).read_bytes() for name in
+                                ("ref_paper_stage.js", "ref_paper_motion.js", "ref_legend_stage.js"))
+            preset_review = _fingerprint([preset_review, hashlib.sha256(renderer).hexdigest()])
+    if preset == "business":
+        renderer = b"".join((ref_stage.HERE / name).read_bytes() for name in
+                            ("ref_stage.js", "ref_business_stage.js", "ref_business_template.js"))
+        preset_review = _fingerprint([preset_review, hashlib.sha256(renderer).hexdigest()])
     reusable = (motion_presets.approved(cached_verdict, preset)
+                and (not cartoon_review or cached_verdict.get("cartoonFingerprint") == cartoon_review)
                 and (not map_review or cached_verdict.get("mapFingerprint") == map_review)
                 and (not preset or cached_verdict.get("presetFingerprint") == preset_review))
     if not reusable:
@@ -547,7 +606,8 @@ async def make_clip(key, config, task, folder, checkpoint, balance):
             'เทียบภาพสุดท้าย 9 ช่องกับ Ref ก่อนหน้า ตรวจสัดส่วนตัวการ์ตูน สีหน้า เส้น ฉาก และซับ '
             'เปลี่ยนตัวละคร เสื้อผ้าและสถานที่ได้ตามเรื่อง ปฏิเสธเมื่อสไตล์ผิดชัดเจน '
             'อวัยวะผิดรูป ภาพว่าง หรือข้อความอ่านไม่ออก ')
-        style_stage = "style-map-" + map_review[:16] if map_review else "style"
+        style_stage = ("style-map-" + map_review[:16] if map_review else
+                       "style-cartoon-" + cartoon_review[:16] if cartoon_review else "style")
         if film.mode == "map" and drawings.get("photos"):
             review_instructions += ("เทียบภาพถ่ายเปิดเรื่อง ภาพสถานที่ในกรอบ เส้นทางบนแผนที่ "
                                     "หัวเรื่องส้มขาวและซับสองภาษา ตรวจว่าป้ายไม่บังภาพและไม่มีกรอบว่าง ")
@@ -570,6 +630,8 @@ async def make_clip(key, config, task, folder, checkpoint, balance):
                 result.update(ok=False, reason=review_checks["original"] + " " + str(result.get("reason", "")))
         if map_review and isinstance(result, dict):
             result = dict(result, mapFingerprint=map_review)
+        if cartoon_review and isinstance(result, dict):
+            result = dict(result, cartoonFingerprint=cartoon_review)
         core.write(verdict, result)
     result = core.read(verdict)
     if not motion_presets.approved(result, preset):
