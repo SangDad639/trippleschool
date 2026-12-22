@@ -60,7 +60,10 @@ watch.py lock). Waiting for the UI is a plain command any AI can run:
 
 **A. Plain `/mv-studio` / "เปิด MV Studio":**
 1. `<PY> "<MVS>/start.py" --detach` — starts the server as its own process and returns with the URL:
-   `MV Studio running at http://127.0.0.1:<port>/` (new) or `already running at …(reused)`. It opens the browser;
+   `MV Studio running at http://127.0.0.1:<port>/` (new) or `already running at …(reused)`. It opens the user's
+   browser, unless an MV Studio page is already open. **If you can show web pages in your own window (Codex,
+   Antigravity …), add `--no-browser` and open the URL there yourself** — the user must see ONE page; a second
+   one popping up in their own browser confuses them. Without a built-in browser (Claude Code) leave it out. Then
    give the URL in one Thai line: "กรอกในหน้าเว็บแล้วกด ▶ ได้เลย หน้าต่างนี้จะรับงานเอง (เปิดหน้าต่างนี้ค้างไว้นะ)".
    Run it again any time the UI stops answering.
    start.py updates MV Studio itself first (Triple School account, `tools/cloud.py`). If its output contains
