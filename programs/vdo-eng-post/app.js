@@ -3297,3 +3297,32 @@ document.addEventListener('click',async e=>{
 
 
 document.addEventListener('toggle',e=>{if(e.target.matches('details')&&!e.target.open)e.target.querySelectorAll('video,audio').forEach(v=>v.pause())},true)
+
+// A newer Auto Motion Post: offer to close and reopen (launch.py installs it first). The app usually
+// stays open for days (it starts with Windows), so waiting for the next open could take a long time.
+const UPDATE_POLL_MS=30*60*1000
+async function showUpdate(){
+  if(demo)return
+  let info
+  try{info=await request('api/update')}catch{return}
+  let bar=document.querySelector('#update-bar')
+  if(!info.latest){bar?.remove();return}
+  if(!bar){
+    bar=document.createElement('div')
+    bar.id='update-bar'
+    bar.setAttribute('role','status')
+    bar.style.cssText='position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:9999;display:flex;gap:12px;align-items:center;padding:10px 14px;border-radius:12px;background:#1d2230;color:#fff;box-shadow:0 6px 24px #0008;font-size:14px'
+    document.body.append(bar)
+  }
+  bar.innerHTML=`<span>มี Auto Motion Post รุ่นใหม่ ${esc(info.latest)} (ตอนนี้ ${esc(info.current)})</span>`+
+    `<button type="button" id="update-now" ${info.busy?'disabled title="มีคลิปกำลังทำอยู่ รอให้เสร็จก่อน"':''}>${info.busy?'รอคลิปที่กำลังทำเสร็จก่อน':'ปิดแล้วเปิดใหม่เพื่ออัปเดต'}</button>`
+  bar.querySelector('#update-now').onclick=async e=>{
+    e.target.disabled=true
+    try{
+      await request('api/update/restart',{})
+      bar.innerHTML='<span>กำลังอัปเดต… หน้านี้จะเปิดใหม่เองเมื่อเสร็จ (อาจใช้เวลาไม่กี่นาที) ปิดแท็บนี้ได้เลย</span>'
+    }catch(error){e.target.disabled=false;say(error.message)}
+  }
+}
+setTimeout(showUpdate,90*1000)
+setInterval(showUpdate,UPDATE_POLL_MS)

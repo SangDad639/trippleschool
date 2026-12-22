@@ -176,3 +176,85 @@ class Launch(TestCase):
                 patch.object(launch, "check", return_value=info), \
                 patch.object(launch, "download", side_effect=AssertionError("already on 0.3.7")):
             self.assertIsNone(launch.update())
+
+
+def app_copy(folder, version, venv=True):
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "VERSION").write_text(version + "\n")
+    (folder / "start.py").write_text("")
+    (folder / "VDO ENG Post.cmd").write_text("")
+    if venv:
+        (folder / ".venv/Scripts").mkdir(parents=True, exist_ok=True)
+        (folder / ".venv/Scripts/pythonw.exe").write_text("")
+    return folder
+
+
+class Shortcuts(TestCase):
+    """0.3.6 left icons that open an old copy or skip the updater; launch.py repoints them."""
+
+    def setUp(self):
+        self.tmp = TemporaryDirectory()
+        root = Path(self.tmp.name)
+        self.new = app_copy(root / "new" / "vdo-eng-post", "0.3.8")
+        self.old = app_copy(root / "old" / "vdo-eng-post", "0.3.6")
+        self.newer = app_copy(root / "newer" / "vdo-eng-post", "0.4.0")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def startup(self, folder, script="start.py"):
+        return {"path": "S.lnk", "kind": "startup", "target": str(folder / ".venv/Scripts/pythonw.exe"),
+                "args": f'"{folder / script}"', "workdir": str(folder)}
+
+    def desktop(self, folder, target="VDO ENG Post.cmd"):
+        return {"path": "D.lnk", "kind": "desktop", "target": str(folder / target), "args": "", "workdir": str(folder)}
+
+    def test_old_copy_elsewhere_is_repointed_here(self):
+        plans = launch.plan_shortcuts([self.startup(self.old), self.desktop(self.old)], self.new)
+        self.assertEqual([(p["path"], p["target"], p["args"], p["workdir"]) for p in plans], [
+            ("S.lnk", str(self.new / ".venv/Scripts/pythonw.exe"), f'"{self.new / "launch.py"}"', str(self.new)),
+            ("D.lnk", str(self.new / "VDO ENG Post.cmd"), "", str(self.new))])
+
+    def test_startup_running_start_py_here_goes_through_the_updater(self):
+        plans = launch.plan_shortcuts([self.startup(self.new)], self.new)
+        self.assertEqual(plans[0]["args"], f'"{self.new / "launch.py"}"')
+
+    def test_shortcuts_already_right_newer_copies_and_other_programs_are_left_alone(self):
+        links = [self.startup(self.new, "launch.py"), self.desktop(self.new), self.desktop(self.new, "launch-local.cmd"),
+                 self.startup(self.newer), self.desktop(self.newer),
+                 {"path": "C.lnk", "kind": "desktop", "target": r"C:\Program Files\Chrome\chrome.exe",
+                  "args": "", "workdir": r"C:\Program Files\Chrome"}]
+        self.assertEqual(launch.plan_shortcuts(links, self.new), [])
+
+    def test_no_startup_rewrite_without_this_copys_venv(self):
+        bare = app_copy(Path(self.tmp.name) / "bare" / "vdo-eng-post", "0.3.8", venv=False)
+        self.assertEqual([p["path"] for p in launch.plan_shortcuts([self.startup(self.old), self.desktop(self.old)], bare)],
+                         ["D.lnk"])
+
+    def test_not_an_app_folder_plans_nothing(self):
+        self.assertEqual(launch.plan_shortcuts([self.startup(self.old)], Path(self.tmp.name)), [])
+
+
+class Restart(TestCase):
+    def test_wait_for_port_returns_once_the_old_server_lets_go(self):
+        states = iter([True, True, False])
+        with patch.object(launch, "running", side_effect=lambda: next(states)):
+            self.assertTrue(launch.wait_for_port(sleep=lambda s: None))
+        with patch.object(launch, "running", return_value=True):
+            self.assertFalse(launch.wait_for_port(seconds=1, sleep=lambda s: None))
+
+    def test_main_marks_start_py_as_launched_and_waits_on_restart(self):
+        seen = {}
+        with patch.dict(os.environ, {"VDO_ENG_RESTART": "1"}), patch.object(launch, "wait_for_port") as wait, \
+                patch.object(launch, "update"), patch.object(launch, "fix_shortcuts"), \
+                patch("launch_guard.main", side_effect=lambda **k: seen.update(
+                    launched=os.environ.get("VDO_ENG_LAUNCHED"), restart=os.environ.get("VDO_ENG_RESTART"))):
+            launch.main()
+        wait.assert_called_once()
+        self.assertEqual(seen, {"launched": "1", "restart": None})
+
+    def test_a_failing_shortcut_fix_still_opens_the_app(self):
+        with patch.object(launch, "update"), patch.object(launch, "fix_shortcuts", side_effect=OSError("x")), \
+                patch("launch_guard.main", return_value=0) as run, patch.dict(os.environ, {}, clear=False):
+            launch.main()
+        run.assert_called_once()

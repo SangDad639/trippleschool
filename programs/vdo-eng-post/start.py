@@ -1,11 +1,25 @@
-import math
+import os
 import sys
+
+if __name__ == "__main__" and os.environ.get("VDO_ENG_LAUNCHED") != "1":
+    # Opened directly (0.3.6's start-with-Windows shortcut does this): update first, through launch.py,
+    # which then runs this file again with VDO_ENG_LAUNCHED=1. Before any heavy import on purpose.
+    import runpy
+    from pathlib import Path as _Path
+    _launcher = _Path(__file__).resolve().with_name("launch.py")
+    if _launcher.is_file():
+        sys.argv[0] = str(_launcher)
+        runpy.run_path(str(_launcher), run_name="__main__")
+        sys.exit(0)
+
+import math
 import asyncio
 import re
 import time
 import webbrowser
 from contextlib import asynccontextmanager
 from datetime import datetime
+from pathlib import Path
 
 from playwright.sync_api import TimeoutError as BrowserTimeout
 import uvicorn
@@ -86,12 +100,55 @@ async def lifespan(app):
             db.save(channel)
     local_worker = asyncio.create_task(ops.background())
     worker = asyncio.create_task(db.scheduler())
+    update_worker = asyncio.create_task(watch_updates())
     if getattr(app.state, "open_browser", False):
         asyncio.get_running_loop().call_later(0.5, webbrowser.open, URL)
     yield
     worker.cancel()
     account_worker.cancel()
     local_worker.cancel()
+    update_worker.cancel()
+
+
+UPDATE_FIRST_CHECK_S = 60
+UPDATE_EVERY_S = 6 * 60 * 60
+RESTART_EXIT_DELAY_S = 0.5
+
+
+def current_version():
+    try:
+        return (api.HERE / "VERSION").read_text(encoding="utf-8-sig").strip()
+    except OSError:
+        return ""
+
+
+def find_update():
+    """The newer release this account would get, or None. Same feed and rules as launch.py."""
+    import launch
+    if not launch.updates_enabled():
+        return None
+    signed_in = launch.account()
+    if not signed_in:
+        return None
+    current = current_version()
+    info = launch.check(*signed_in, current)
+    return info["latest"] if info and launch.is_newer(info["latest"], current) else None
+
+
+async def watch_updates():
+    """While the app stays open (it starts with Windows), look for a release now and then."""
+    await asyncio.sleep(UPDATE_FIRST_CHECK_S)
+    while True:
+        try:
+            app.state.update_latest = await asyncio.to_thread(find_update)
+        except Exception:
+            ops.logging.exception("Update check failed")
+        await asyncio.sleep(UPDATE_EVERY_S)
+
+
+def busy():
+    """A clip is being written, voiced, rendered or posted: restarting now would cut it off."""
+    return any(not job.done() for job in list(db.workers.values()))
 
 
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
@@ -1332,6 +1389,34 @@ def clip(channel: str, task: str, preview: bool = False, previous: bool = False)
     return JSONResponse({}, 404)
 
 
+@app.get("/api/update")
+def update_status():
+    return {"current": current_version(), "latest": getattr(app.state, "update_latest", None), "busy": busy()}
+
+
+@app.post("/api/update/restart")
+async def update_restart():
+    """Close and reopen through launch.py, which installs the release before the app comes back."""
+    import subprocess
+    if not getattr(app.state, "update_latest", None):
+        return JSONResponse({"error": "ยังไม่มีรุ่นใหม่"}, 409)
+    if busy():
+        return JSONResponse({"error": "มีคลิปกำลังทำอยู่ รอให้เสร็จก่อนแล้วค่อยอัปเดต"}, 409)
+    exe = Path(sys.executable)
+    windowless = exe.with_name("pythonw.exe")
+    env = {k: v for k, v in os.environ.items() if k != "VDO_ENG_LAUNCHED"}
+    env["VDO_ENG_RESTART"] = "1"
+    flags = sum(getattr(subprocess, f, 0) for f in ("DETACHED_PROCESS", "CREATE_NEW_PROCESS_GROUP",
+                                                     "CREATE_NO_WINDOW"))
+    subprocess.Popen([str(windowless if windowless.is_file() else exe), str(api.HERE / "launch.py"), "--open"],
+                     cwd=api.HERE, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, creationflags=flags, close_fds=True)
+    server = getattr(app.state, "server", None)
+    if server is not None:
+        asyncio.get_running_loop().call_later(RESTART_EXIT_DELAY_S, setattr, server, "should_exit", True)
+    return {"ok": True, "latest": app.state.update_latest}
+
+
 @app.get("/reference-video/{key}")
 def ref_video(key: str):
     try:
@@ -1370,4 +1455,5 @@ if __name__ == "__main__":
                 from launch_guard import main as launch_current
                 sys.exit(launch_current())
             raise
-        uvicorn.Server(uvicorn.Config(app, access_log=False)).run(sockets=[listener])
+        app.state.server = uvicorn.Server(uvicorn.Config(app, access_log=False))
+        app.state.server.run(sockets=[listener])
