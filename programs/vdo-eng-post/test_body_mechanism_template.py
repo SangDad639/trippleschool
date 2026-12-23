@@ -104,23 +104,40 @@ class BodyMechanismTests(unittest.TestCase):
         verdict['checks']['mechanism'] = False
         self.assertFalse(motion_presets.approved(verdict, 'health'))
 
-    def test_all_eight_layouts_have_valid_real_render_paths(self):
-        # These are synthetic renderer probes, not additional medical episodes.
+    def test_layouts_and_explicit_anatomy_regions_render(self):
+        # Synthetic renderer probes, not additional medical episodes.
         for focus in health_preset.LAYOUTS:
             data = fixture()
-            shot = data['sections'][2]['shots'][0]
-            shot.update(focus=focus, left='', right='', prop='bladder', fact='กระเพาะปัสสาวะ')
-            if focus in ('flow', 'blocked', 'recap', 'factors', 'change'):
-                shot.update(left='kidney_icon', fact='ไต|กระเพาะปัสสาวะ')
-            elif focus == 'split':
-                shot.update(right='urine', fact='กระเพาะปัสสาวะ|ปัสสาวะ')
+            index = 3
+            if focus in health_preset.ANATOMY:
+                for shot in data['sections'][0]['shots']:
+                    shot['focus'] = focus
+                index = 0
+            else:
+                shot = data['sections'][2]['shots'][0]
+                shot.update(focus=focus, left='', right='', prop='bladder', fact='กระเพาะปัสสาวะ')
+                if focus in ('flow', 'blocked', 'recap', 'factors', 'change'):
+                    shot.update(left='kidney_icon', fact='ไต|กระเพาะปัสสาวะ')
+                elif focus == 'split':
+                    shot.update(right='urine', fact='กระเพาะปัสสาวะ|ปัสสาวะ')
             film = ref_director.Film.model_validate(data)
             health_preset.validate(film)
             shots = [dict(s.model_dump(), start=0) for s in film.shots()]
             with ref_stage.stage(film, fixture(kind='art'), shots, []) as frame:
                 for n in (0, 18, 45):
-                    im = Image.open(io.BytesIO(frame(n, 3)))
+                    im = Image.open(io.BytesIO(frame(n, index)))
                     self.assertGreater(ImageStat.Stat(im.convert('L')).stddev[0], 8)
+
+    def test_anatomy_requires_a_region_and_stays_in_the_opening(self):
+        for focus in ('hook', 'hook_leg', 'person'):
+            data = fixture()
+            data['sections'][0]['shots'][0]['focus'] = focus
+            with self.subTest(focus=focus), self.assertRaises(ValueError):
+                ref_director.Film.model_validate(data).validate_story(15, '', False)
+        data = fixture()
+        data['sections'][2]['shots'][0]['focus'] = 'hook_chest'
+        with self.assertRaises(ValueError):
+            ref_director.Film.model_validate(data).validate_story(15, '', False)
 
     def test_old_modes_and_serialization_remain_compatible(self):
         film = ref_director.Film.model_validate(fixture())

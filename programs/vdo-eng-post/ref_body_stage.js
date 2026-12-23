@@ -23,6 +23,97 @@ function icon(id,x,y,size=270,alpha=1,angle=0){
  c.drawImage(picture,-size/2,-size/2,size,size)
  pop()
 }
+const lightCanvas=document.createElement('canvas')
+lightCanvas.width=lightCanvas.height=400
+const lightContext=lightCanvas.getContext('2d')
+function figurePath(d,fill){path(d,fill,white,9);path(d,null,ink,3)}
+function anatomyPerson(){
+ // A clothed adult teaching figure, independent of the mechanism's actor layer.
+ figurePath('M244 584Q212 598 194 657L174 858Q163 936 193 986Q207 1007 225 985L244 817L273 670Z','#E9B58E')
+ figurePath('M476 584Q508 598 526 657L546 858Q557 936 527 986Q513 1007 495 985L476 817L447 670Z','#E9B58E')
+ figurePath('M331 512H389V596Q360 626 331 596Z','#E5AD84')
+ path('M331 516H389V552Q360 575 331 550Z','#B67C65')
+ const shirt=vert(570,1050,'#66B8C4','#39889E','#24596F')
+ figurePath('M249 576L329 562Q360 600 391 562L471 576Q510 611 525 691L469 716L489 1034Q360 1065 231 1034L251 716L195 691Q210 610 249 576Z',shirt)
+ path('M251 716L266 669L264 1028L238 1033Z','#23566B77')
+ path('M469 716L454 669L456 1028L482 1033Z','#183D5D70')
+ path('M324 566Q360 610 396 566',null,'#D9F0EB',9)
+ path('M231 624L252 596M468 596L490 624',null,'#A6DAD8',5)
+ oval(275,435,14,24,'#E7B68F',white,7);oval(445,435,14,24,'#E7B68F',white,7)
+ const skin=vert(328,542,'#F8D7B5','#E8B18A')
+ oval(360,429,84,108,skin,white,8)
+ path('M282 404Q259 333 304 315Q320 286 357 305Q416 278 442 333Q462 369 439 407L424 372Q371 391 335 354Q322 384 285 389Z','#21384F',white,8)
+ path('M300 342Q344 308 389 326',null,'#53697C',7)
+ path('M309 421Q328 409 344 418M376 418Q393 411 410 426',null,'#6E4A3E',4)
+ oval(328,439,12,9,white,ink,1.5);oval(392,439,12,9,white,ink,1.5)
+ oval(331,439,4.5,6,ink);oval(389,439,4.5,6,ink)
+ path('M361 440L355 461Q361 466 367 460',null,'#B67D63',3)
+ path('M343 480Q360 491 378 478',null,'#865342',3.5)
+ path('M315 497Q360 529 405 497',null,'#D59B7B66',4)
+}
+function organWindow(shot,region,t){
+ const location=({head:[360,376,128,94,88],chest:[360,714,270,226,217],abdomen:[360,866,270,216,207]})[region]
+ const [x,y,w,h,size]=location,picture=pictures.get(shot.prop)
+ if(!picture)throw new Error('Missing anatomy icon: '+shot.prop)
+ const pane=new Path2D();pane.roundRect(x-w/2,y-h/2,w,h,region==='head'?20:33)
+ push();c.shadowColor='#90DDD6a0';c.shadowBlur=18
+ c.fillStyle=vert(y-h/2,y+h/2,'#D6EFEBed','#78B3BCdb');c.fill(pane)
+ c.shadowBlur=0;c.strokeStyle=white;c.lineWidth=4;c.stroke(pane)
+ c.clip(pane)
+ c.drawImage(picture,x-size/2,y-size/2,size,size)
+ lightContext.clearRect(0,0,400,400)
+ lightContext.globalCompositeOperation='source-over';lightContext.drawImage(picture,0,0,400,400)
+ lightContext.globalCompositeOperation='source-in'
+ const shine=lightContext.createLinearGradient(20+sin(t*.6)*22,0,355,400)
+ shine.addColorStop(0,'#FFF2CCa0');shine.addColorStop(.4,'#FFFFFF08');shine.addColorStop(1,'#07152E65')
+ lightContext.fillStyle=shine;lightContext.fillRect(0,0,400,400)
+ lightContext.globalCompositeOperation='source-over'
+ c.globalAlpha=.45;c.drawImage(lightCanvas,x-size/2,y-size/2,size,size)
+ pop()
+}
+function anatomyScene(shot,t){
+ const region=shot.focus.slice('hook_'.length)
+ const labels=shot.fact.split('|').map(x=>x.trim())
+ const mainLabel=labels[shot.left?1:0]
+ if(shot.left){icon(shot.left,100,region==='head'?927:665,142);write(labels[0],100,region==='head'?1023:767,24,white,175)}
+ if(shot.right){icon(shot.right,620,region==='head'?927:665,142);write(labels[labels.length-1],620,region==='head'?1023:767,24,white,175)}
+ push()
+ const crop=new Path2D();crop.rect(0,318,720,766);c.clip(crop)
+ if(region==='head'){c.translate(360,670);c.scale(1.65,1.65);c.translate(-360,-430)}
+ else c.translate(0,20+sin(t*.9)*2)
+ anatomyPerson();organWindow(shot,region,t)
+ pop()
+ c.font='31px K';const width=Math.min(610,c.measureText(mainLabel).width+44)
+ rect((720-width)/2,1010,width,59,'#0B253Ddf','#A9DEDB77',1,17)
+ write(mainLabel,360,1039,31,white,width-28)
+}
+function opening(shot,t){
+ rect(0,0,720,1280,vert(0,1280,'#07152E','#102F47','#153F4C'))
+ const bloom=c.createRadialGradient(350,660,45,350,660,590)
+ bloom.addColorStop(0,'#43C6B54d');bloom.addColorStop(.55,'#187B892c');bloom.addColorStop(1,'#143F4C00')
+ rect(0,0,720,1280,bloom)
+ const warmth=c.createRadialGradient(610,120,0,610,120,560)
+ warmth.addColorStop(0,'#F6D99A26');warmth.addColorStop(1,'#F6D99A00')
+ rect(0,0,720,1280,warmth)
+ path('M-80 0H115L720 1040V1280Z','#7CE8D208')
+ push();c.globalAlpha=.035
+ for(let x=0;x<720;x+=60)line(x,0,x,1280,white,1)
+ for(let y=0;y<1280;y+=60)line(0,y,720,y,white,1)
+ pop()
+ const heading=shot.headline||'',cue=heading.search(/ทำไม|ไปไหน|มาจากไหน|ใคร|อยู่ไหน/)
+ let lines=cue>2?[heading.slice(0,cue).trim(),heading.slice(cue).trim()]:[heading]
+ if(lines.length===1&&heading.length>22&&heading.includes(' ')){
+  const spaces=[...heading.matchAll(/ /g)].map(m=>m.index)
+  const split=spaces.reduce((a,b)=>Math.abs(b-heading.length/2)<Math.abs(a-heading.length/2)?b:a)
+  lines=[heading.slice(0,split).trim(),heading.slice(split+1).trim()]
+ }
+ line(319,91,401,91,'#C8A96A',4)
+ if(lines.length===2){
+  write(lines[0],360,169,58,white,646)
+  write(lines[1],360,267,78,gold,660)
+ }else if(heading)write(heading,360,221,76,gold,660)
+ anatomyScene(shot,t)
+}
 function arrangement(shot){
  const ids=[shot.left,shot.prop,shot.right].filter(Boolean)
  const labels=shot.fact.split('|').map(x=>x.trim())
@@ -88,10 +179,13 @@ window.renderShot=(frame,index)=>{
  if(bodyData?.referenceStyle!=='body-infographic')return priorRender(frame,index)
  const shot=bodyData.shots[index],t=frame/30,local=Math.max(0,t-shot.start)
  c.lineCap=c.lineJoin='round';c.globalAlpha=1;c.filter='none'
- background()
- const heading=shot.headline||''
- if(heading)write(heading,360,183,heading.length>26?45:58,gold,650)
- pictureScene(shot,t,local)
+ if(shot.focus.startsWith('hook_'))opening(shot,t)
+ else{
+  background()
+  const heading=shot.headline||''
+  if(heading)write(heading,360,183,heading.length>26?45:58,gold,650)
+  pictureScene(shot,t,local)
+ }
  const caption=shot.sub||shot.say
  c.font='43px K';const width=Math.min(660,c.measureText(caption).width+40)
  rect((720-width)/2,1104,width,88,'#102332e0',null,0,13)
