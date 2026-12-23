@@ -124,13 +124,10 @@ class GuardTests(unittest.TestCase):
         guard.assert_idle(self.root)
         self.assertEqual(path.read_text(),data)
 
-    def test_startup_tracks_the_venv_child_and_keeps_browser_preference(self):
-        child=Mock(pid=900)
-        child.poll.return_value=None
-        child.wait.return_value=0
+    def test_startup_runs_the_server_on_its_own_and_keeps_browser_preference(self):
         self.listen.side_effect=lambda:{**self.proc,'pid':901,'parent':900}
         for open_browser in (True,False):
-            with self.subTest(open_browser=open_browser),patch.object(guard,'launch_lock',return_value=nullcontext()),patch.object(guard,'prepare',return_value=False),patch.object(guard.subprocess,'Popen',return_value=child) as spawn:
+            with self.subTest(open_browser=open_browser),patch.object(guard,'launch_lock',return_value=nullcontext()),patch.object(guard,'prepare',return_value=False),patch.object(guard.outside_job,'start',return_value=900) as spawn,patch.object(guard.Path,'write_bytes'),patch.object(guard.Path,'mkdir'):
                 self.assertEqual(guard.main(open_browser=open_browser),0)
                 args=spawn.call_args.args[0]
                 self.assertEqual('--open' in args,open_browser)

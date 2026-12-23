@@ -1427,7 +1427,6 @@ def update_status():
 @app.post("/api/update/restart")
 async def update_restart():
     """Close and reopen through launch.py, which installs the release before the app comes back."""
-    import subprocess
     if not getattr(app.state, "update_latest", None):
         return JSONResponse({"error": "ยังไม่มีเวอร์ชั่นใหม่"}, 409)
     if busy():
@@ -1436,11 +1435,10 @@ async def update_restart():
     windowless = exe.with_name("pythonw.exe")
     env = {k: v for k, v in os.environ.items() if k != "VDO_ENG_LAUNCHED"}
     env["VDO_ENG_RESTART"] = "1"
-    flags = sum(getattr(subprocess, f, 0) for f in ("DETACHED_PROCESS", "CREATE_NEW_PROCESS_GROUP",
-                                                     "CREATE_NO_WINDOW"))
-    subprocess.Popen([str(windowless if windowless.is_file() else exe), str(api.HERE / "launch.py"), "--open"],
-                     cwd=api.HERE, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                     stderr=subprocess.DEVNULL, creationflags=flags, close_fds=True)
+    # Outside any AI app's job, so closing that AI does not stop the update half-way.
+    import outside_job
+    outside_job.start([windowless if windowless.is_file() else exe, api.HERE / "launch.py", "--open"],
+                      cwd=api.HERE, env=env)
     server = getattr(app.state, "server", None)
     if server is not None:
         asyncio.get_running_loop().call_later(RESTART_EXIT_DELAY_S, setattr, server, "should_exit", True)

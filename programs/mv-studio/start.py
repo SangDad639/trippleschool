@@ -1451,11 +1451,16 @@ def detach():
     PROJECTS.mkdir(exist_ok=True)
     log = PROJECTS / ".server.log"
     start_at = log.stat().st_size if log.exists() else 0
-    flags = {"creationflags": subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" \
-        else {"start_new_session": True}
-    with open(log, "a", encoding="utf-8") as fh:
-        subprocess.Popen([sys.executable, str(Path(__file__).resolve()), *args], stdout=fh, stderr=subprocess.STDOUT,
-                         stdin=subprocess.DEVNULL, cwd=os.getcwd(), **flags)
+    command = [sys.executable, str(Path(__file__).resolve()), *args]
+    if os.name == "nt":
+        # Out of the AI app's job (Codex …): closing or restarting the AI must not stop the server, or the page
+        # beside it stops answering and starting MV Studio again opens the user's browser on top of it.
+        import outside_job
+        outside_job.start(command, cwd=os.getcwd(), log=log)
+    else:
+        with open(log, "a", encoding="utf-8") as fh:
+            subprocess.Popen(command, stdout=fh, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                             cwd=os.getcwd(), start_new_session=True)
     deadline = time.time() + DETACH_WAIT_S
     while time.time() < deadline:
         time.sleep(0.5)

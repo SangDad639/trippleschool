@@ -13,6 +13,8 @@ import urllib.error
 import urllib.request
 import webbrowser
 
+import outside_job
+
 URL = "http://127.0.0.1:8863"
 LEGACY = {
     "62904bc5d849f28711523998b6564f4092ac71600113a9992df95b73c5a0e34f": "0.3.7",
@@ -240,6 +242,23 @@ def launch_lock():
             msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
 
 
+def start_outside_job(root, args):
+    """Run the server on its own, so closing whatever started it (an AI app, a console) cannot stop it."""
+    windowless = Path(sys.executable).with_name("pythonw.exe")
+    if windowless.is_file():
+        args = [str(windowless), *args[1:]]
+    log = root / "build" / "server.log"
+    log.parent.mkdir(exist_ok=True)
+    log.write_bytes(b"")
+    outside_job.start(args, cwd=root, log=log)
+    for _ in range(60):
+        current = listener()
+        if current and trusted_process(current):
+            return 0
+        time.sleep(0.5)
+    raise RuntimeError("เปิดโปรแกรมยังไม่สำเร็จ ดูรายละเอียดใน build/server.log")
+
+
 def main(*, open_browser=True):
     root = Path(__file__).resolve().parent
     data_root = (Path(os.environ["VDO_ENG_DATA_DIR"]) if os.getenv("VDO_ENG_DATA_DIR") else
@@ -252,6 +271,8 @@ def main(*, open_browser=True):
             args = [sys.executable, "-X", "utf8", str(root / "start.py"), "--require-current"]
             if open_browser:
                 args.append("--open")
+            if os.name == "nt":
+                return start_outside_job(root, args)
             child = subprocess.Popen(args, cwd=root)
             # Release the launch lock only after startup owns the port.
             for _ in range(60):

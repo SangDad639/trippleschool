@@ -57,3 +57,36 @@ class OnePage(TestCase):
                     patch.object(launch_guard, "main", return_value=0) as guarded:
                 launch.main()
                 guarded.assert_called_once_with(open_browser=wants)
+
+
+class OutsideTheAi(TestCase):
+    """Started from an AI app (a Windows job that dies with it), the app must outlive the AI."""
+
+    def test_started_from_an_ai_the_app_runs_on_its_own_and_the_launcher_returns(self):
+        listening = {"pid": 7, "parent": 6, "name": "pythonw.exe", "command": "x"}
+        with patch.object(launch_guard, "launch_lock"), patch.object(launch_guard, "prepare", return_value=False), \
+                patch.object(launch_guard.Path, "write_bytes"), patch.object(launch_guard.Path, "mkdir"), \
+                patch.object(launch_guard.outside_job, "start") as started, \
+                patch.object(launch_guard, "listener", return_value=listening), \
+                patch.object(launch_guard, "trusted_process", return_value=True), \
+                patch.object(launch_guard.subprocess, "Popen") as popen:
+            self.assertEqual(launch_guard.main(open_browser=False), 0)
+        popen.assert_not_called()
+        args = started.call_args.args[0]
+        self.assertEqual(args[-2:], [str(launch_guard.Path(launch_guard.__file__).resolve().parent / "start.py"),
+                                     "--require-current"])
+        self.assertTrue(started.call_args.kwargs["log"].name == "server.log")
+
+    def test_windows_starts_the_server(self):
+        import outside_job
+        with patch.object(outside_job.subprocess, "Popen") as popen, \
+                patch.object(outside_job, "_start_by_wmi", return_value=43):
+            self.assertEqual(outside_job.start(["x"], cwd="."), 43)
+        popen.assert_not_called()
+
+    def test_without_wmi_the_server_starts_as_before(self):
+        import outside_job
+        with patch.object(outside_job.subprocess, "Popen") as popen, \
+                patch.object(outside_job, "_start_by_wmi", side_effect=OSError("no WMI")):
+            popen.return_value.pid = 42
+            self.assertEqual(outside_job.start(["x"], cwd="."), 42)
