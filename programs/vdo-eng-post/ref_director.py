@@ -276,6 +276,9 @@ async def plan_episode(key, cfg, task, sheets, checkpoint, *, run=None):
     if preset in ("pet", "family"):
         brief["visual"] = motion_presets.PET_VISUAL if preset == "pet" else motion_presets.FAMILY_VISUAL
         brief["targetShots"] = max(6, round(seconds * .55))
+    if preset == "horror":
+        brief["visual"] = motion_presets.horror_preset.VISUAL
+        brief["targetShots"] = max(6, round(seconds * .6))
     linked = cfg.get("_mapReference")
     if preset == "legend":
         brief["visual"] = motion_presets.LEGEND_VISUAL
@@ -306,6 +309,8 @@ async def plan_episode(key, cfg, task, sheets, checkpoint, *, run=None):
                  "รักษาเรื่องที่เลือก ไม่ยกเนื้อหาจากตัวอย่างมาปนกับโจทย์ใหม่\n")
         if preset == "health":
             guide = motion_presets.health_preset.RULES + "\n" + guide
+        if preset == "horror":
+            guide = motion_presets.horror_preset.RULES + "\n" + guide
         if preset == "legend":
             guide = motion_presets.LEGEND_RULES + "\n" + guide
         if preset == "business":
@@ -394,11 +399,27 @@ async def plan_episode(key, cfg, task, sheets, checkpoint, *, run=None):
 
 
 
+def _render_model(run):
+    """An explicit run override affects drawing/review only, never reference extraction."""
+    path = run / "render-model.json"
+    if not path.exists():
+        return kie_reference.MODEL
+    choice = core.read(path)
+    if (not isinstance(choice, dict) or set(choice) != {"version", "model"}
+            or type(choice["version"]) is not int or choice["version"] != 1
+            or choice["model"] != kie_reference.RENDER_MODEL):
+        raise ValueError("ตรวจรุ่นวาดภาพของงานนี้ก่อนทำต่อ")
+    return choice["model"]
+
+
 async def _stage_reply(run, stage, instructions, brief, sheets, key):
     """Keep an uncertain paid request fenced until chat repairs its saved files."""
     path = run / f"{stage}-request.json"
+    model = _render_model(run)
     context = dict(instructions=instructions, brief=brief,
                    referenceImages=[str(Path(sheet).resolve()) for sheet in sheets])
+    if model != kie_reference.MODEL:
+        context["model"] = model
     fingerprint = _fingerprint(context)
     waiting = f"รอแชทตรวจขั้นตอน {stage} และแก้ไฟล์ในโฟลเดอร์งานก่อนทำต่อ"
     if path.is_file():
@@ -411,10 +432,11 @@ async def _stage_reply(run, stage, instructions, brief, sheets, key):
         if "reply" in record and record.get("outcomeUnknown") is False:
             return record["reply"]
         raise ValueError(waiting + " · ยังไม่ทราบผลคำขอ KIE เดิม จึงไม่ส่งคำขอซ้ำ")
-    record = dict(version=1, stage=stage, fingerprint=fingerprint, context=context, outcomeUnknown=True)
+    record = dict(version=1, stage=stage, model=model, fingerprint=fingerprint, context=context, outcomeUnknown=True)
     core.write(path, record)
     try:
-        data = await kie_reference.ask_json(instructions, brief, sheets, api_key=key)
+        data = await kie_reference.ask_json(instructions, brief, sheets, api_key=key,
+            **({"model": model} if model != kie_reference.MODEL else {}))
     except ValueError as exc:
         record["error"] = str(exc)
         core.write(path, record)
@@ -452,6 +474,10 @@ async def make_clip(key, config, task, folder, checkpoint, balance):
     # Keep the original run directory and paid work on resume, even across profile upgrades.
     binding = run / "map-reference.json"
     fresh = not plan.exists() and not (run / "plan-candidate.json").exists()
+    # Only new horror jobs inherit the approved sample model; never rebind paid work.
+    if (preset == "horror" and fresh and not (run / "render-model.json").exists()
+            and not any(run.glob("*-request.json"))):
+        core.write(run / "render-model.json", {"version": 1, "model": kie_reference.RENDER_MODEL})
     if preset == "map" and (fresh or binding.is_file()):
         config = motion_presets.with_reference(folder, config)
         profile = config.get("_mapReference")
@@ -530,7 +556,7 @@ async def make_clip(key, config, task, folder, checkpoint, balance):
         drawings = core.read(assets)
         ref_stage.artwork(film, drawings)
     elif film.sets or film.props:
-        status("KIE GPT 6.3 Astra · วาดฉากและพร็อพตามเรื่อง")
+        status("KIE " + kie_reference.model_name(_render_model(run)) + " · วาดฉากและพร็อพตามเรื่อง")
         data = await _stage_reply(run, "drawing",
             'วาด SVG ตามโทนเส้นและสีจากภาพอ้างอิง ตอบ {"art":{"id":"SVG fragment"}} ให้ครบทุก id '
             'sets เต็มพื้นที่ 720x1280 มีพื้นและฉากหลัง ไม่มีคน props ชิ้นเดียวพื้นใส 400x400 '
@@ -560,6 +586,9 @@ async def make_clip(key, config, task, folder, checkpoint, balance):
         drawings = dict(drawings, _referenceStyle="rural-family")
         if "_ruralBackgrounds" not in drawings and backgrounds.keys() == film.sets.keys():
             drawings["_ruralBackgrounds"] = backgrounds
+        core.write(assets, drawings)
+    if preset == "horror":
+        drawings = dict(drawings, _referenceStyle="thai-folk-mystery")
         core.write(assets, drawings)
     if preset == "legend":
         drawings = dict(drawings, _referenceStyle="thai-legend-paper")
@@ -629,6 +658,9 @@ async def make_clip(key, config, task, folder, checkpoint, balance):
         renderer = b"".join((ref_stage.HERE / name).read_bytes() for name in
                             ("ref_stage.js", "ref_business_stage.js", "ref_business_template.js"))
         preset_review = _fingerprint([preset_review, hashlib.sha256(renderer).hexdigest()])
+    if preset in ("horror", "pet", "family"):
+        # The paid review stage must change along with its effective renderer.
+        preset_review = _fingerprint([preset_review, hashlib.sha256(renderer_code).hexdigest()])
     reusable = (motion_presets.approved(cached_verdict, preset)
                 and (not cartoon_review or cached_verdict.get("cartoonFingerprint") == cartoon_review)
                 and (not map_review or cached_verdict.get("mapFingerprint") == map_review)

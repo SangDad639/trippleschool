@@ -98,27 +98,107 @@ function drape(x,mirror,col){
  rect(-33,595,82,26,metal(-33,82),ink,2,5);line(38,613,74,717,gold,6);oval(75,717,9,17,gold,ink)
  pop()
 }
+function folkStyle(){return film.referenceStyle==='thai-folk-mystery'}
+// Restrained human anatomy for the folk mystery renderer. Living characters
+// retain natural eyes; the lighting must not turn them into the story's ghost.
+function folkFace(g,doc,mood,talk){
+ const contour='#49413b',skin='#B8A08B',shade='#837668',hair=actor.hair
+ const afraid=mood==='shock',worried=mood==='sad',closed=mood==='laugh'||mood==='achoo'
+ const blink=sin(1.31*T+(g?1.4:0))>.997
+ if(g)path('M-44 -58Q-63 -111 -14 -115Q34 -114 48 -73L49 43Q26 63 -29 48Z',hair,contour,1.7)
+ for(const side of [-1,1]){
+  oval(side*44,5,9,17,shade,contour,1.2)
+  path('M'+side*46+' -2q-8 5 -2 14',null,'#655d53',1.2)
+ }
+ path('M-44 -53Q-45 -101 -3 -105Q41 -105 45 -58L43 23Q36 67 8 79Q-17 76 -36 44Q-47 20 -44 -53Z',
+      grad(-40,-35,43,38,skin,'#C1AF9B',shade),contour,1.8)
+ path('M-40 -36Q-48 9 -29 46L-14 59Q-32 24 -27 -10Z','#615D5228')
+ path('M35 -56Q25 -26 30 17L16 51Q36 42 42 17L43 -39Z','#464E4D30')
+ path('M-26 47Q-9 59 12 57',null,'#776C602f',2)
+ if(g){
+  path('M-45 -43Q-51 -100 -7 -107Q38 -109 46 -66L42 -21Q26 -41 17 -71Q-1 -49 -40 -43Z',hair,contour,1.4)
+  path('M-26 -79Q-4 -93 25 -86',null,'#ffffff12',2)
+ }else{
+  path('M-44 -39Q-53 -93 -12 -109Q29 -114 44 -83L47 -32L36 -51L25 -78Q-5 -65 -34 -66Z',hair,contour,1.4)
+  path('M-33 -81Q-12 -97 18 -93',null,'#ffffff12',1.6)
+ }
+ for(const side of [-1,1]){
+  const x=side*21+3,y=3
+  push(x,y,1,(worried?-.12:afraid?.05:0)*side)
+  // The sockets, lower lids and narrow sclera replace the old dot eyes.
+  oval(0,1,17,11,'#4A49432b')
+  path('M-15 -15Q-1 '+(worried?-22:-20)+' 13 -15',null,hair,2.6)
+  if(blink||closed)path('M-12 1Q0 5 12 0',null,contour,1.6)
+  else{
+   path('M-14 0Q-2 '+(afraid?-12:-7)+' 13 0Q1 '+(afraid?10:5)+' -14 0Z','#CCC9B7',contour,1.4)
+   oval(1,0,afraid?4.1:3.3,afraid?5.4:3.8,'#353B35')
+   oval(1,0,1.9,afraid?4:3,'#171D1D')
+   oval(2,-2,.8,.8,'#DBDDCF')
+   path('M-12 9Q-1 13 10 8',null,'#6B685D80',1.4)
+  }
+  pop()
+ }
+ path('M5 4L1 27Q8 32 15 27',null,'#796F617a',1.6)
+ path('M-2 29Q1 26 4 29M12 28l4 1',null,'#625B51',1)
+ path('M7 35L7 39',null,'#8A7D6B70',1)
+ const open=talk?mouth:0
+ push(6,46)
+ if(open>.18||afraid){
+  oval(0,1,afraid?5.5:8,afraid?5+open*4:2+open*5,'#443B37','#857360',1)
+  if(open>.45)path('M-5 -1L5 -1',null,'#C8BEA5',1.3)
+ }else path('M-9 0Q0 '+(worried?-3:1)+' 9 0',null,'#625346',1.6)
+ path('M-5 8Q0 9 5 7',null,'#756D5E65',1.1)
+ pop()
+ if(doc){
+  for(const side of [-1,1])oval(side*21+3,3,18,13,'#B8D2CB0e','#4F5550',1.6)
+  line(-.5,1,6,1,'#4F5550',1.6)
+ }
+}
+
+// Color is graded before captions so that white Thai lettering stays legible.
+const folkGrade=document.createElement('canvas')
+folkGrade.width=720;folkGrade.height=1280
+const folkGradeContext=folkGrade.getContext('2d')
+function folkAtmosphere(shot){
+ folkGradeContext.drawImage(c.canvas,0,0)
+ push();c.filter='saturate(.64) contrast(1.06)'
+ c.drawImage(folkGrade,0,0);pop()
+ const outside=['yard','porch','stairs'].includes(shot.place)
+ const dark=outside?.04:.13
+ rect(0,0,720,1280,hori(0,720,'#10282B3b','#163B3B00','#111C242b'))
+ push();c.globalAlpha=dark
+ rect(0,0,720,1280,hori(0,720,'#08181B','#08181B00','#101D22'))
+ pop()
+ const edges=c.createRadialGradient(330,640,215,360,630,780)
+ edges.addColorStop(0,'#10202900');edges.addColorStop(.62,'#0B1D2214');edges.addColorStop(1,'#08141D99')
+ rect(0,0,720,1280,edges)
+ // A faint moving cool haze is restricted to the floor and never hides clues.
+ blur(250+sin(T*.32)*45,1050,460,120,'#8AA5A90a')
+}
+
 function face(g,e,doc,mood,talk){
+ if(folkStyle()){folkFace(g,doc,mood,talk);return}
  const wig=e>=2,hair=actor.hair
  let skin=g?['#ffdfbe','#dfac89']:['#ebb385','#b57551']
  if(e===0)skin=g?['#f0b88c','#c8865c']:['#d49769','#9d5839']
+ if(folkStyle())skin=['#B8A08B','#837668']
  if(g||doc)oval(-15,-70,52,45,hair,ink)
  oval(0,-17,70,62,hair,ink)
  if(g||doc)for(let i=-1;i<=1;i+=2)for(let j=0;j<3;j++)oval(i*55,-22+21*j,17,22,hair,ink,1.3)
  for(let i of [-1,1]){
  oval(i*55,8,10,14,skin[0])
  path('M'+(i*59)+' 4q-6 3 -1 10',null,'#a05d4b80',2)
- if(g){line(59*i,17,59*i,33,gold,3);jewel(59*i,37,6,wig?ivory:gold)}}
+ if(g&&!folkStyle()){line(59*i,17,59*i,33,gold,3);jewel(59*i,37,6,wig?ivory:gold)}}
  oval(0,2,59,58,grad(-9,-14,20,56,skin[0],skin[0],skin[1]))
  if(g||doc){
  path('M-61 -4Q-71 -81 -11 -77Q42 -82 63 -36L59 5Q28 -7 9 -40Q-2 -19 -45 -19L-58 2Z',hair)
- if(doc){rect(-45,-76,93,15,'#4aafab',ink,1,7);jewel(31,-66,7,gold)}
- else{path('M-17 -73L-42 -94Q-63 -70 -39 -63L-14 -70L13 -57L18 -88Z',rose,ink,2);jewel(-16,-72,8,gold)}
+ if(doc&&!folkStyle()){rect(-45,-76,93,15,'#4aafab',ink,1,7);jewel(31,-66,7,gold)}
+ else if(!folkStyle()){path('M-17 -73L-42 -94Q-63 -70 -39 -63L-14 -70L13 -57L18 -88Z',rose,ink,2);jewel(-16,-72,8,gold)}
  }else{
  path('M-61 1Q-79 -58 -37 -65Q15 -97 65 -56Q78 -43 56 6L43 -22L19 -16L29 -37Q-6 -15 -48 -22Z',hair)
  for(let i=0;i<3;i++)path('M-41 '+(-39-i*8)+'q29 0 49 -16',null,'#966044',2)
  }
-headwear(actor.hat);let shock=mood==='shock',sad=mood==='sad',blush=mood==='shy',closed=mood==='achoo'||mood==='laugh'
+if(!folkStyle())headwear(actor.hat);let shock=mood==='shock',sad=mood==='sad',blush=mood==='shy',closed=mood==='achoo'||mood==='laugh'
  let blink=sin(3.17*T+(g?1.5:doc?4:0))>.989
  for(let i of [-1,1]){
  let x=i*21+10,y=6
@@ -148,9 +228,10 @@ function person(x,y,s,role,mood='smile',pose='rest',tilt=0,talk=false,dir=0){
  let g=role==='w',doc=role==='d',e=E,walk=pose==='walk',wig=e>=2
  let skin=e===0?(g?['#f1b98c','#cb895f']:['#d69969','#b57049']):g?['#ffdcbb','#d1a17f']:['#e4ac7b','#b97c57']
   let suit=[actor.color,actor.shadow]
+ if(folkStyle())skin=['#B8A08B','#837668']
 push(x,y,s);c.scale(dir||(g||doc?-1:1),1)
  blur(0,7,125,19,'#2817316b')
- let step=sin(T*12.6),bounce=walk?-Math.abs(step)*9:sin(T*3+(g?2:0))*2
+ let step=sin(T*12.6),bounce=walk?-Math.abs(step)*(folkStyle()?5:9):sin(T*(folkStyle()?1.8:3)+(g?2:0))*(folkStyle()?.65:2)
  for(let i of [-1,1]){
  let X=i*(27+(walk?step*43:0)),Y=-12-(walk?Math.max(0,cos(T*12.6)*i)*27:0)
  limb(i*23,-208,X,Y,24,...(g||doc?skin:['#364b68','#212b48']))
@@ -161,7 +242,7 @@ push(x,y,s);c.scale(dir||(g||doc?-1:1),1)
  let L=g?91:doc?68:49,h=g?-34:doc?-89:-206
  path('M-48 -265L-'+L+' '+h+'Q0 '+(h+16)+' '+L+' '+h+'L48 -265Z',g?hori(-L,L,suit[1],suit[0],suit[0],suit[1]):doc?hori(-L,L,turq,'#9dcabd',turq):navy,'#43283a50',1.4)
  for(let i=-2;i<=2;i++)line(i*20,-256,i*(L/2.7),h-5,'#4b283128',2)
- path('M-'+(L-1)+' '+(h-10)+'Q0 '+(h+7)+' '+(L-1)+' '+(h-10),null,gold,4)
+ if(!folkStyle())path('M-'+(L-1)+' '+(h-10)+'Q0 '+(h+7)+' '+(L-1)+' '+(h-10),null,gold,4)
  if(g&&wig)path('M0 -239L42 -29Q0 -19 -42 -29Z',ivory,'#dcbb98',2)
  function sleeve(i){
  let dx=i*71,dy=-286,hx=i*68,hy=-200
@@ -179,7 +260,7 @@ push(x,y,s);c.scale(dir||(g||doc?-1:1),1)
  if(doc||g)limb(dx,dy,lerp(dx,hx,.71),lerp(dy,hy,.71),24,...suit)
  let a=Math.atan2(hy-dy,hx-dx)
  push(hx,hy,1,a)
- rect(-24,-11,10,22,wig?ivory:gold,'#865936',1,3)
+ if(!folkStyle())rect(-24,-11,10,22,wig?ivory:gold,'#865936',1,3)
  oval(1,0,15,10,skin[0]);oval(0,-8,8,4,skin[0])
  if(pose==='point'&&i===1)rect(4,-9,25,7,skin[0],null,0,4)
  pop()
@@ -187,7 +268,11 @@ push(x,y,s);c.scale(dir||(g||doc?-1:1),1)
  if(pose==='rest'||pose==='walk')sleeve(1)
  path('M-53 -374Q0 -411 53 -374L47 -241Q0 -227 -47 -241Z',hori(-50,50,suit[0],suit[0],suit[1]))
  rect(-12,-427,24,55,hori(-12,12,...skin),null,0,8)
-  if(doc){
+  if(folkStyle()){
+ path('M-19 -386L0 -374L19 -386',null,actor.shadow,1.8)
+ line(0,-374,0,-249,actor.shadow,1.2)
+ for(let j=0;j<3;j++)oval(0,-350+j*31,2,2,actor.shadow)
+ }else if(doc){
  path('M-21 -384L0 -292L23 -384L0 -370Z',turq,ink)
  path('M-33 -383Q-52 -287 -8 -311Q28 -310 24 -348',null,navy,5)
  oval(24,-348,11,11,ivory,navy,3);jewel(24,-348,6,turq)
@@ -199,9 +284,9 @@ push(x,y,s);c.scale(dir||(g||doc?-1:1),1)
  for(let j=0;j<4;j++)jewel(0,-351+j*28,3,ivory)
  rect(12,-333,29,29,'#fdc256','#a35a33',1,5);line(12,-326,41,-326,'#a35a33',2)
  }
-rect(-51,-252,102,17,g?wine:navy,ink,1.5,3);rect(-12,-254,24,21,gold,ink,2,4)
+rect(-51,-252,102,17,g?(folkStyle()?actor.shadow:wine):navy,ink,1.5,3);if(!folkStyle())rect(-12,-254,24,21,gold,ink,2,4)
  push(0,-385,1,tilt+.035*sin(T*4+(g?1:0)))
- push(0,-68);face(g,e,doc,mood,talk);pop();pop()
+ push(0,-68,folkStyle()?.8:1);face(g,e,doc,mood,talk);pop();pop()
  sleeve(-1)
  if(pose!=='rest'&&pose!=='walk')sleeve(1)
  pop();pop()
@@ -307,14 +392,15 @@ function backdrop(place){
  }
  c.drawImage(pictures.get(place),0,0,720,1280)
 }
-function act(id,x,sz,dir,pose,mood,shot){
+function act(id,x,sz,dir,pose,mood,shot,y=1094){
  actor=film.cast[id]
  const moving=pose==='walk'
  const position=moving?x-dir*160*(1-smooth(0,.75,U)):x
- const tilt=(mood==='sad'?-.15:mood==='shock'?.11:0)+.06*sin(5*U)*Math.exp(-1.8*U)
- person(position,1094,sz,actor.role,mood,pose,tilt,id===shot.speaker,dir)
+ const tilt=(mood==='sad'?-.15:mood==='shock'?.11:0)+(folkStyle()?.018:.06)*sin(5*U)*Math.exp(-1.8*U)
+ person(position,y,sz,actor.role,mood,pose,tilt,id===shot.speaker,dir)
 }
 function prop(id,x,y,r){
+ if(folkStyle()&&pictures.has(id)){c.drawImage(pictures.get(id),x-r,y-r,2*r,2*r);return}
  plate(x,y,r,()=>{
   if(id==='clock')wallclock(0,0,r/142)
   else if(id==='heart')heart(0,0,r*.68)
@@ -329,28 +415,47 @@ window.renderShot=(frame,index)=>{
  push(360,627,1+.038*smooth(0,2,U));c.translate(-360,-627)
  backdrop(shot.place)
  const both=shot.left&&shot.right
- const soloScale=shot.place==='travel'?.96:shot.prop?1.13:shot.close?1.42:1.23
- if(shot.left)act(shot.left,both?188:shot.prop?196:350,both?1.15:soloScale,1,shot.pose,shot.face,shot)
- if(shot.right)act(shot.right,both?532:shot.prop?524:370,both?1.15:soloScale,-1,shot.otherPose,shot.otherFace,shot)
+ const folkClose=folkStyle()&&(shot.close||shot.view==='close')
+ const folkDetail=folkClose&&shot.prop&&['prop','object','detail','clue',shot.prop].includes(shot.focus)
+ const folkPortrait=folkClose&&!both&&!folkDetail&&!!(shot.left||shot.right)
+ const actorY=folkPortrait?1330:1094
+ const soloScale=folkPortrait?1.95:folkClose?1.42:shot.place==='travel'?.96:shot.prop?1.13:shot.close?1.42:1.23
+ if(shot.left&&!folkDetail)act(shot.left,folkPortrait?350:both?188:shot.prop?196:350,both?1.15:soloScale,1,shot.pose,shot.face,shot,actorY)
+ if(shot.right&&!folkDetail)act(shot.right,folkPortrait?370:both?532:shot.prop?524:370,both?1.15:soloScale,-1,shot.otherPose,shot.otherFace,shot,actorY)
  if(shot.prop){
-  if(both)prop(shot.prop,360,371,112)
-  else prop(shot.prop,shot.left?499:221,453,149)
+ if(folkStyle()){
+  const detail=folkDetail||!shot.left&&!shot.right
+  const holding=shot.left&&['hold','give'].includes(shot.pose)?'left':
+   shot.right&&['hold','give'].includes(shot.otherPose)?'right':null
+  if(detail)prop(shot.prop,360,729,258)
+  else if(holding){
+   const right=holding==='right',id=right?shot.right:shot.left,pose=right?shot.otherPose:shot.pose
+   const scale=both?1.15:soloScale,dir=right?-1:1,x=folkPortrait?(right?370:350):right?(both?532:524):(both?188:196)
+   const bob=sin(T*3+(film.cast[id].role==='w'?2:0))*2*scale
+   prop(shot.prop,x+(pose==='give'?dir*161*scale:0),actorY-313*scale+bob+24,65*scale)
+  }else prop(shot.prop,folkPortrait?(shot.left?560:160):both?360:shot.left?510:210,folkPortrait?1025:994,folkPortrait?100:140)
+ }else if(both)prop(shot.prop,360,371,112)
+ else prop(shot.prop,shot.left?499:221,453,149)
  }
- if(shot.effect==='sparkle')twinkle(360,417,240,104,9)
- if(shot.effect==='shock')gasp(both?360:shot.right?234:489,shot.prop?617:449)
- sparkleDust(T);pop()
+ if(!folkStyle()&&shot.effect==='sparkle')twinkle(360,417,240,104,9)
+ if(!folkStyle()&&shot.effect==='shock')gasp(both?360:shot.right?234:489,shot.prop?617:449)
+ if(!folkStyle())sparkleDust(T);pop()
  const shade=c.createRadialGradient(360,600,284,360,600,804)
  shade.addColorStop(0,'#13082100');shade.addColorStop(.52,'#1b0c2310');shade.addColorStop(1,'#140b224d')
  rect(0,0,720,1280,shade)
- if(shot.headline)shout(shot.headline,360,202,shot.headline.length>19?51:64,index===0?-.3:.035,619,-.035)
+ if(folkStyle())folkAtmosphere(shot)
+ if(shot.headline){
+  if(folkStyle())txt(shot.headline,360,182,shot.headline.length>19?42:50,619,'#EFEDE2')
+  else shout(shot.headline,360,202,shot.headline.length>19?51:64,index===0?-.3:.035,619,-.035)
+ }
  if(shot.source)box('ข้อมูลอ้างอิง',shot.fact,shot.source,.06)
  const sub=shot.sub||shot.say
  const fs=sub.length>24?43:51
  c.font=fs+'px K'
  const w=Math.min(c.measureText(sub).width,629)
- push(360,(shot.place==='travel'?931:854)+6*(1-smooth(0,.07,U)))
- rect(-w/2-18,-34,w+36,68,'#251227b0',null,0,21)
- txt(sub,0,0,fs,629,shot.speaker&&shot.speaker===shot.right?mint:ivory);pop()
+ push(360,(folkStyle()?1146:shot.place==='travel'?931:854)+6*(1-smooth(0,.07,U)))
+ if(!folkStyle())rect(-w/2-18,-34,w+36,68,'#251227b0',null,0,21)
+ txt(sub,0,0,fs,629,folkStyle()?'#fffdf8':shot.speaker&&shot.speaker===shot.right?mint:ivory);pop()
  push();c.globalAlpha=.044;c.drawImage(texture,0,0);pop()
  return c.canvas.toDataURL('image/jpeg',.95).split(',')[1]
 }

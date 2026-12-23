@@ -78,5 +78,5 @@ class StoryTemplateTests(TestCase):
         with patch.object(start.api, 'HERE', HERE):
             for number in (100, 101, 102):
                 self.assertEqual(start.static(f'previews/{number}.gif').status_code, 200)
-            for path in ('previews/103.gif', 'previews/../state.json', 'preset-assets/family/yard.jpg'):
+            for path in ('previews/105.gif', 'previews/../state.json', 'preset-assets/family/yard.jpg'):
                 self.assertEqual(start.static(path).status_code, 404)

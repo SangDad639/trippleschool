@@ -177,6 +177,8 @@ def stage(film, drawings, shots, levels):
                 font=encoded((HERE / "Kanit-Bold.ttf").read_bytes()), art={} if film.mode == "map" else assets)
             if film.mode == "infographic":
                 payload["referenceStyle"] = "body-infographic"
+            if reference_style == "thai-folk-mystery":
+                payload["referenceStyle"] = reference_style
             if paper:
                 payload["referenceStyle"] = "thai-paper-motion" if legend else reference_style
             if legend:
