@@ -77,7 +77,8 @@ def build_pro():
     target = OUT / f"MV-Studio-Pro-{VERSION}.zip"
     with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as z:
         for p, rel in files(ROOT / "pro"):
-            z.write(p, rel.as_posix())  # "pro/..."
+            if rel.as_posix() != "pro/VERSION":  # written below; a copy on disk made a duplicate entry
+                z.write(p, rel.as_posix())  # "pro/..."
         z.writestr("pro/VERSION", VERSION + "\n")
     with zipfile.ZipFile(target) as z:
         if "pro/PRO.md" not in z.namelist():
