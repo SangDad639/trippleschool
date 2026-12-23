@@ -1429,7 +1429,7 @@ def ref_video(key: str):
 @app.get("/{name:path}")
 def static(name: str):
     if name in ("", "account.js", "account.css", "account-view.html", "support.js", "operations.js", "operations.css", "app.js", "style.css", "studio.css", "Kanit-Regular.ttf", "Kanit-Medium.ttf", "Kanit-SemiBold.ttf",
-                "hero.svg", "toon-room.jpg", "toon-stage.jpg", "approved-paper.png") or re.fullmatch(r"previews/(?:(?:[0-9]{1,2}|100)\.gif|picks[12]\.png)", name) or re.fullmatch(r"kie_g\d+a?_[a-z]+\.jpg", name):
+                "hero.svg", "toon-room.jpg", "toon-stage.jpg", "approved-paper.png") or re.fullmatch(r"previews/(?:(?:[0-9]{1,2}|100|104)\.gif|picks[12]\.png)", name) or re.fullmatch(r"kie_g\d+a?_[a-z]+\.jpg", name):
         path = api.HERE / (name or "index.html")
         if not name and db.GUIDE_SOURCE:
             return HTMLResponse(path.read_text(encoding="utf8").replace('<html lang="th">', '<html lang="th" data-guide-workspace>', 1))

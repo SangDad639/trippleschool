@@ -652,3 +652,7 @@ body:has(.home-intro){background:#0b0b0b}
  #aff9 .delivery-row{align-items:flex-start;flex-direction:column;gap:6px}
  #aff9 .delivery-actions{width:100%}
 }
+
+/* Keep NEW on the preview, away from selection and zoom controls. */
+#aff9 :is(#motion-picker,.task-look-grid) .motion-card .look-preview{display:block;position:relative;width:100%;padding:0;line-height:0}
+#aff9 :is(#motion-picker,.task-look-grid) .look-new{position:absolute;right:8px;bottom:8px;padding:4px 7px;border-radius:5px;background:#ffb53b;color:#211600;font-size:11px;font-weight:800;line-height:1.2;letter-spacing:.04em;box-shadow:0 1px 4px #0005;pointer-events:none}

@@ -78,19 +78,23 @@ const motionArchive=/*LOOKS_START*/[
   {"name":"สารคดีแผนที่","category":"เล่าเรื่องตามฉาก","text":"[MapDocumentary] แผนที่ดาวเทียม เดินทางตามเส้นทางจริง เปิดภาพสถานที่ในกรอบ หัวเรื่องส้มขาว ซับไทยและอังกฤษ","cover":"/previews/97.gif","sampleGif":97},
   {"name":"การ์ตูนย้อนเวลา","category":"เล่าเรื่องตามฉาก","text":"[TimeTravelToon] การ์ตูน 2D ย้อนเวลาด้วยหน้าปัดนาฬิกา สลับภาพคู่กับสีหน้าใกล้ ใช้พร็อพและจบมุกในฉาก","cover":"/previews/98.gif","sampleGif":98},
   {"name":"เรื่องเล่าตำนานพระ","category":"เล่าเรื่องตามฉาก","text":"[BuddhaLegend] เรื่องเล่าตำนานและที่มาของพระพุทธรูป ภาพวาด 2D ซ้อนชั้น สีสดมีแสงเงา ตัวละครขยับตามเหตุการณ์ กล้องตามเบาะแส เปิดปริศนาสั้นแล้วเฉลย","cover":"/previews/99.gif","sampleGif":99},
-  {"name":"เรื่องเล่าธุรกิจทำเงิน","category":"เล่าเรื่องตามฉาก","text":"[BusinessStory] เรื่องเล่าธุรกิจใกล้ตัว เปิดด้วยธุรกิจและเม็ดเงินที่ตรวจสอบได้ ย้อนปัญหา วิธีแก้ และเฉลยจุดทำเงิน ภาพเวกเตอร์ 2D สีสด สลับคนทำงานกับภาพใกล้มือ สินค้าและบัญชี","cover":"/previews/100.gif","sampleGif":100}
+  {"name":"เรื่องเล่าธุรกิจทำเงิน","category":"เล่าเรื่องตามฉาก","text":"[BusinessStory] เรื่องเล่าธุรกิจใกล้ตัว เปิดด้วยธุรกิจและเม็ดเงินที่ตรวจสอบได้ ย้อนปัญหา วิธีแก้ และเฉลยจุดทำเงิน ภาพเวกเตอร์ 2D สีสด สลับคนทำงานกับภาพใกล้มือ สินค้าและบัญชี","cover":"/previews/100.gif","sampleGif":100},
+  {"name": "ไขความลับร่างกาย", "category": "อธิบายกลไก", "text": "[BodyMechanism] Motion infographic 2D แนวตั้ง 9:16 เปิดด้วยคนการ์ตูนผู้ใหญ่แบบ Anatomy ครึ่งตัวสวมเสื้อ เห็นอวัยวะภายในผ่านช่องโปร่งใสตามตำแหน่งจริง สมองบริเวณศีรษะ ปอดหรือหัวใจบริเวณอก ตับ ไตหรืออวัยวะย่อยอาหารบริเวณท้อง ไม่วางอวัยวะลอยแทนคนในช็อตเปิด จากนั้นค่อยเปลี่ยนเป็นภาพอวัยวะ สาร อาหารและสัญญาณเต็มเฟรมอธิบายกลไก ใช้คนเฉพาะช่วงเปิด ไม่ให้คนยืนคั่นทุกประโยค ใช้ mode=infographic และ cast={} sets={} เพราะตัวเรนเดอร์วาดคน Anatomy ในช็อตเปิดให้เอง วัตถุใน props เปลี่ยนตามเรื่องใหม่ ไม่บังคับใช้ตับ กาแฟ ถุงน้ำดีหรือโรงงานทุกตอน\nทรงเวกเตอร์เรียบโค้งมน เส้นในกรมเข้ม ขอบนอกขาวหนา มีน้ำหนักเงานุ่ม รูปอวัยวะอ่านออกและสอดคล้องกายวิภาคในระดับภาพสัญลักษณ์ ไม่เติมหน้า ดวงตา แขนขาหรือหน้าท้องให้ไอคอน พร็อพ SVG พื้นโปร่งใส ขนาด 400x400 ใช้พื้นที่ภาพให้เต็ม ไม่ใส่ข้อความ ฉากหรือกรอบสี่เหลี่ยมติดมากับไอคอน\nพื้นหลักน้ำเงินเขียวไล่เฉด มีลายจุดหรือตารางจาง สีขาวอ่านข้อมูล สีทองเน้นคำถามและสารหลัก เขียว ฟ้า ม่วง แดงใช้แยกบทบาทตามเรื่องอย่างคงที่ ไม่ต้องเป็นพื้นแดง ไม่ใช้สีเดียวกันกับสารสองชนิดที่กำลังเปรียบเทียบ และไม่อ้างว่าสีสัญลักษณ์เป็นสีจริงของโมเลกุล\nเฟรมแรกเห็นคนการ์ตูนและอวัยวะภายในแล้ว ไม่ค่อย ๆ ขยายจากศูนย์ คนมีผิวโทนอุ่น ผมสั้น เสื้อฟ้าเขียวมีระนาบแสงเงา รูปร่างผู้ใหญ่และสีหน้าสงสัยพอดี ช่องแสดงอวัยวะเป็นภาพสัญลักษณ์ทางการศึกษา ไม่มีเลือดหรือแผลผ่าตัด สิ่งใกล้ตัวประกอบข้างคนได้เฉพาะที่บทกล่าวถึง ไม่ใส่ลูกศรเข้าร่างกายเพื่อแต่งกระบวนการเพิ่ม พื้นกรมลึกไล่เขียวมีแสงนุ่มหลังตัวแบบ คำตั้งต้นสีขาวกับคำถามสีทองใหญ่กว่าจัดด้านบน เมื่อเริ่มอธิบายกลไกจึงใช้ไอคอนเต็มเฟรม ซับวลีสั้นอยู่ล่างบนแถบเข้มมุมมน ไม่บังหน้า อวัยวะหรือเส้นทาง\nแสดงทิศทางจริงของการส่งต่อด้วยเส้นและลูกศร สารหรือสัญญาณเคลื่อนไปตามเส้นจนถึงปลายทาง เปลี่ยนภาพหรือสถานะเมื่อคำพากย์ไปถึง ไม่ให้อนุภาคลอยหลุดท่อหรือหายไปเฉย ๆ สลับภาพวัตถุใหญ่ ภาพเส้นทาง ภาพเปลี่ยนสถานะ ภาพเปรียบเทียบปัจจัย และภาพสรุป ไม่ใช้ซูมภาพนิ่งเดียวตลอดเรื่อง\nอวัยวะเดิมและสถานะเดิมใช้ prop id เดิมตลอดตอน สิ่งที่เปลี่ยนสถานะใช้คนละ prop id พร้อมคำอธิบายเชื่อมกัน รักษาสี รูปร่างและทิศการไหลข้ามคัต แยกสารต้นทางกับผลที่เปลี่ยนแล้วชัดเจน การแตกเป็นหยดเล็กใช้เฉพาะกระจายตัวจริง ไม่ใช้แทนสารทุกชนิดหรือสื่อว่าเอนไซม์ทำงานเมื่อหลักฐานไม่ได้บอก\nภาพเปิดใช้ shot.focus=hook_head/hook_chest/hook_abdomen ระบุตำแหน่งอวัยวะอย่างชัดเจน ไม่เดาจากชื่อไฟล์ ช่วงกลไกเลือก object/flow/change/split/factors/blocked/recap ใช้ prop เป็นอวัยวะหลัก left/right ของภาพเปิดเป็นสิ่งประกอบตามคำพากย์ ไม่ใช่ตัวละคร ส่วนภาพflowเป็นต้นทาง/ปลายทางตามกลไกจริง ใส่ชื่อไทยสั้นใน fact คั่นด้วย | เรียง left,prop,right เฉพาะช่องที่มีค่า", "cover": "/previews/104.gif", "sampleGif": 104, "isNew": true}
 ]/*LOOKS_END*/
 // Rendered previews remain available to projects that already use them.
 const previewFiles=/*MOTION_PREVIEWS*/{}
 const sampleLooks=motionArchive.filter(row=>row.sampleGif).map(row=>({
   name:row.name,text:row.text,category:row.category||'ตัวละคร',opus:row.text.startsWith('[Opus'),
+  addedOrder:row.sampleGif,isNew:row.isNew===true,
   cover:previewFiles[row.sampleGif]||'/previews/'+row.sampleGif+'.gif'
 }))
 // Curated built-ins for new channels. Keep older projects readable.
-const releasedModes=new Set(['OpusBoxBot','MapDocumentary','TimeTravelToon','BuddhaLegend','BusinessStory'])
+const releasedModes=new Set(['OpusBoxBot','MapDocumentary','TimeTravelToon','BuddhaLegend','BusinessStory','BodyMechanism'])
 const lookMode=text=>/^\[([A-Za-z0-9]+)\]/.exec(text)?.[1]
-const studioLooks=sampleLooks.filter(row=>releasedModes.has(lookMode(row.text)))
+// Preview IDs follow catalogue introduction order, oldest first.
+const studioLooks=sampleLooks.filter(row=>releasedModes.has(lookMode(row.text))).sort((a,b)=>a.addedOrder-b.addedOrder)
 const defaultLook=studioLooks[0]
+const newLook=row=>row.isNew===true||(Number.isFinite(row.createdAt)&&row.createdAt<=Date.now()&&Date.now()-row.createdAt<7*86400000)
 function hiddenLook(text){
   const mode=lookMode(text)
   return sampleLooks.find(row=>!studioLooks.includes(row)&&
@@ -98,6 +102,7 @@ function hiddenLook(text){
 }
 const archivedLook=text=>motionArchive.some(row=>row.text===text&&!row.sampleGif)
 const storyPresets={
+  BodyMechanism:{"theme": "คลิปอธิบายความลับและกลไกในร่างกายมนุษย์จากสิ่งที่คนเจอจริงในชีวิตประจำวัน ครอบคลุมหลายระบบ ไม่จำกัดตับหรืออวัยวะเดียว เลือกคำถามเฉพาะหนึ่งข้อและตามให้เห็นว่าอะไรเข้าสู่ร่างกาย ไปที่ไหน ใครทำหน้าที่อะไร เปลี่ยนเป็นอะไร และเหตุใดจึงเกิดสิ่งที่สังเกตได้\nหมวดเรื่อง: สมองและระบบประสาท เช่น ความจำ ความง่วง การรับความรู้สึกและการตอบสนอง; หัวใจ หลอดเลือดและเลือด เช่น การลำเลียง อัตราการเต้น การแข็งตัวของเลือด; ปอดและการหายใจ เช่น การแลกเปลี่ยนก๊าซและเส้นทางอากาศ; ไต กระเพาะปัสสาวะและสมดุลน้ำ เช่น กรอง เลือกดูดกลับ เก็บและขับออก; กระเพาะ ลำไส้ ตับ ตับอ่อนและถุงน้ำดี เช่น ย่อย ดูดซึม เปลี่ยนรูปและเก็บสาร; ฮอร์โมนและการสื่อสารระหว่างอวัยวะ เช่น สัญญาณ ความหิวและสมดุลพลังงาน; การนอนและนาฬิกาชีวภาพ; ภูมิคุ้มกัน ไข้และการตอบสนองต่อสิ่งแปลกปลอม; กล้ามเนื้อ กระดูก ข้อต่อและการใช้พลังงาน; ผิวหนัง เหงื่อ อุณหภูมิและประสาทสัมผัส\nความน่าดูมาจากคำถามคุ้นเคยที่คำตอบมองไม่เห็น ความเชื่อที่ดูเหมือนถูกแต่ขาดขั้นตอน และการแยกหน้าที่ที่คนมักสับสน เช่น ผู้ผลิตกับที่เก็บ ผู้กรองกับทางออก ผู้ส่งสัญญาณกับผู้รับ เลือกกลไกจริงที่มีข้อมูลรองรับ ไม่ตั้งปริศนาด้วยข้อมูลผิดแล้วอ้างเป็นจริง\nตอนใหม่ต้องเปลี่ยนทั้งสถานการณ์ คำถาม เส้นทางสารหรือสัญญาณ จุดที่เข้าใจผิด และภาพเฉลย กระจายอวัยวะตามหัวข้อที่ผู้ใช้เลือก ไม่เปลี่ยนเพียงคำว่ากาแฟเป็นชาแล้วใช้เรื่องเดิม ไม่วนทุกตอนกลับตับ ไม่ใช้ตัวเลขรายได้ มุกครอบครัว เรื่องผี หรือเรื่องธุรกิจแทนโจทย์นี้\nเน้นความเข้าใจร่างกาย ไม่วินิจฉัยโรคจากอาการเดียว ไม่กำหนดขนาดยา ไม่แนะนำให้หยุดยา ไม่สัญญารักษา ไม่ทำให้กลัวด้วยคำว่าพัง ตาย หรือพิษสะสมโดยไม่มีหลักฐาน ไม่เติมสินค้า อาหารเสริม รีวิวหรือส่วนลดจากคลิปอ้างอิง หากผู้ใช้ให้ประเด็นโรค ให้แยกความรู้ทั่วไปออกจากการวินิจฉัยเฉพาะคนและตรวจแหล่งข้อมูลก่อนเล่า", "style": "ผู้บรรยายคนเดียว ภาษาไทยพูดง่าย เป็นกันเอง กระชับ หนึ่งวลีหนึ่งข้อมูล เปิดเข้าเรื่องทันที ไม่ทักทาย ไม่บอกว่าวันนี้จะมาเล่า และไม่อ่านชื่อขั้นตอนหรือคำสั่งภาพออกเสียง\nหัวเปิดต้องทำให้คนรู้ประเด็นจากประโยคเดียว: สิ่งที่เจอ + ความสงสัยหรือสิ่งที่ขัดความคาดหมาย เช่น ถามว่าอะไรไปไหน ทำไมยังเกิดผล หรือใครเป็นผู้ทำหน้าที่นั้น เปิดจากวัตถุหรือผลที่เห็น ไม่เริ่มด้วยประวัติอวัยวะและไม่ใช้คำถามกว้างว่ารู้ไหมว่าร่างกายมหัศจรรย์อย่างไร ย่อให้พูดทันในราว 1–3 วินาทีตามความยาวคลิป ไม่ยัดตัวเลขเพื่อให้ดูน่าตื่นเต้น\nค่อยเปิดคำตอบทีละชั้น ให้เห็นผู้รับงานหรือเส้นทางแรกก่อน แล้วใช้ แต่ เพราะ หรือปัญหาคือ เมื่อมีข้อมูลใหม่จริง อธิบายเหตุและผลเป็นสายเดียว สารหรือสัญญาณหนึ่งเดินทางผ่านหน้าที่ที่จำเป็น ไม่สลับไปอีกโรคกลางเรื่องและไม่ทวนคำถามเพื่อถ่วงเวลา\nแยกสิ่งที่เหมือนกันแต่ทำหน้าที่ต่างกันให้ได้ยินชัด เช่น ผลิตกับเก็บ กรองกับดูดกลับ กระจายหยดไขมันกับย่อยทางเคมี ใช้ภาพเปรียบโรงงาน ด่าน ทางเดินหรือที่เก็บเฉพาะเมื่อกลไกจริงรองรับ แล้วระบุหน้าที่จริง ไม่ให้คนเข้าใจว่ามีเครื่องจักรอยู่ในอวัยวะจริง\nศัพท์วิชาการใช้เท่าที่จำเป็น อธิบายด้วยคำทั่วไปก่อนชื่อเฉพาะ ไม่อ่านรายชื่อเอนไซม์หรือฮอร์โมนยาว ๆ หากตัดแล้วตอบคำถามเดิมได้ คำอาจ บางคน หรือขึ้นกับ ต้องคงไว้เมื่อหลักฐานมีเงื่อนไข แยกปริมาณที่เข้าสู่ร่างกาย ปริมาณที่เหลือ และความรู้สึกที่รับรู้ ไม่ถือว่าเป็นสิ่งเดียวกัน\nตอนสั้น 15 วินาทีใช้คำถาม เส้นทางสำคัญ และคำตอบหนึ่งข้อ ตอน 30 วินาทีเพิ่มจุดที่เข้าใจผิดหรือปัจจัยหนึ่งชุด ตอน 45–60 วินาทีจึงเพิ่มข้อจำกัดหรือทางดูแลทั่วไปที่มีหลักฐาน ทุกความยาวยังใช้เสียงหกช่วงต่อเนื่องตามระบบและเพดานอักษรจริง ไม่บังคับทุกตอนยาว 15 หรือ 30 วินาที\nจบด้วยคำตอบที่ย้อนภาพเปิดและทำให้ภาพเดิมมีความหมายใหม่ เก็บประโยคสุดท้ายให้สั้น ไม่สอนซ้ำ ไม่เริ่มเรื่องใหม่ ไม่ต่อท้ายด้วยชวนติดตาม ถ้าผู้ใช้ขอจบคำถามให้ตอบกลไกหลักก่อน แล้วค่อยถามหนึ่งข้อที่เกี่ยวกับเรื่องเดียวกัน รักษาบทที่อนุมัติแล้วเมื่อขอแก้เฉพาะภาพ", "hint": "หลายระบบในร่างกาย · ตามกลไก · เฉลยด้วยภาพ"},
   BusinessStory:{theme:'ธุรกิจรายย่อยใกล้ตัว · ค้าขาย บริการ ของเหลือใช้ และวิธีทำเงินที่คนมองข้าม',style:'เปิดสั้นด้วยธุรกิจและเม็ดเงินที่ตรวจสอบได้ ย้อนจุดเริ่ม ปัญหา วิธีแก้ แล้วเฉลยจุดทำเงินและกลับมาตอบยอดตอนเปิด แยกยอดขายออกจากกำไร ระบุเรื่องจำลองให้ชัด ไม่แต่งรายได้หรือต้นทุน',hint:'ธุรกิจ + เม็ดเงิน · เฉลยจุดทำเงิน'},
   MapDocumentary:{theme:'เที่ยวไทยผ่านเส้นทางจริง · พาเดินทางระหว่างสถานที่สำคัญและเล่าเรื่องแต่ละจุด',style:'เปิดด้วยคำถาม พาเดินทางบนแผนที่ทีละจุด อธิบายสิ่งที่เห็นด้วยข้อเท็จจริง แล้วเฉลยด้วยภาพรวมเส้นทาง',hint:'เส้นทางจริง · ซับไทยและอังกฤษ'},
   TimeTravelToon:{theme:'เรื่องน่ารู้ในอดีต · ย้อนเวลาไปดูที่มาของสิ่งของในชีวิตประจำวัน',style:'เปิดด้วยเรื่องชวนสงสัย ย้อนเวลาด้วยนาฬิกา ให้ตัวละครโต้ตอบกัน ใช้ของประกอบเฉลยและจบด้วยมุกในฉาก',hint:'บทสนทนา · สลับฉากตามยุค'},
@@ -208,7 +213,8 @@ function templates(field){
 function conceptOptions(field){
   const defaults=field==='template'?[...studioLooks]:themePresets
   const imported=pastBreakdowns.filter(row=>row[field]).map(row=>({name:'คลิปเดิม · '+row.name,text:row[field]}))
-  const saved=templates(field).map(item=>{
+  // Saved templates are stored newest first; show their creation order in the gallery.
+  const saved=(field==='template'?[...templates(field)].reverse():templates(field)).map(item=>{
     const match=field==='theme'&&referenceHistory.find(r=>r.previousTheme&&r.previousTheme===item.text)
     return match?{...item,text:match.theme,cover:match.cover}:item
   })
@@ -1043,16 +1049,13 @@ function motionLibrary({options=conceptOptions('template'),selected=options.find
   const matches=(row,tab)=>tab===betaLooksTab?betaLook(row):tab===verifiedLooksTab?studioLooks.includes(row):
     tab===opusTab?row.opus:group(row)===tab
   const visible=options.map((_,i)=>i).filter(i=>!options[i].retired&&matches(options[i],filter))
-  const priority=i=>storyPreset(options[i].text)?2:Number(!!options[i].opus)
-  visible.sort((a,b)=>priority(b)-priority(a))
-  if(task&&visible.includes(selected))visible.unshift(...visible.splice(visible.indexOf(selected),1))
   return `<div class="motion-tools"><div class="motion-tabs">${tabs.map(tab=>`<button type="button" data-look-filter="${tab}" aria-pressed="${tab===filter}">${tab}<span class="look-count">${available.filter(row=>matches(row,tab)).length}</span></button>`).join('')}</div>
     ${task?'':'<button type="button" data-act="newMotion">＋ สร้างเทมเพลต</button>'}</div>
     <div class="motion-library">${visible.map(i=>{
       const row=options[i],on=i===selected
       return `<div class="look-tile">
         <button type="button" class="choice motion-card ${on?'on':''}" aria-pressed="${on}" data-motion-index="${i}">
-        ${lookPicture(row)}
+        <span class="look-preview">${lookPicture(row)}${newLook(row)?'<b class="look-new" lang="en" aria-label="เทมเพลตใหม่">NEW</b>':''}</span>
         <span>${esc(row.name)}${directedLook(row)?'<small class="look-source">เปลี่ยนฉากตามบท</small>':row.opus?'<small class="look-source">ภาพแทรกตามบท</small>':''}</span>${on?'<i aria-hidden="true">✓</i>':''}</button>
         <button type="button" data-look-zoom="${i}" aria-label="ขยาย ${esc(row.name)}">⤢ ขยาย</button></div>`
     }).join('')}</div>
@@ -2546,7 +2549,7 @@ document.body.addEventListener('click',async e=>{
     const name=motionDraft.name.trim()
     if(!name)return say('ตั้งชื่อเทมเพลตก่อนบันทึก')
     if(conceptOptions('template').some(t=>t.name===name))return say('มีชื่อนี้แล้ว กรุณาตั้งชื่อใหม่')
-    const saved=[{...motionDraft,name},...templates('template')]
+    const saved=[{...motionDraft,name,createdAt:Date.now()},...templates('template')]
     try{localStorage.setItem(libraryKey('template'),JSON.stringify(saved))}
     catch{return say('พื้นที่เก็บเทมเพลตในเบราว์เซอร์ไม่พอ')}
     motionFilter='ของฉัน';cfg.template=motionDraft.text;cfg.motionName=name;cfg.motionMode='pick'
@@ -3163,7 +3166,7 @@ document.addEventListener('click',async e=>{
    if(!name||!text)return say('กรอกชื่อและ Prompt ก่อนบันทึก')
    if(name.length>80||text.length>12000)return say('ชื่อไม่เกิน 80 ตัวอักษร และ Prompt ไม่เกิน 12,000 ตัวอักษร')
    if(conceptOptions('template').some(r=>r.name===name||r.text===text))return say('มีชื่อหรือ Prompt นี้แล้ว')
-   localStorage.setItem(libraryKey('template'),JSON.stringify([{name,text},...templates('template')]))
+   localStorage.setItem(libraryKey('template'),JSON.stringify([{name,text,createdAt:Date.now()},...templates('template')]))
    motionFilter='ของฉัน';cfg.template=text;cfg.motionName=name;cfg.motionMode='pick';dirty=true;workPopup.close();draw();return
  }
  if(d.deleteTask){

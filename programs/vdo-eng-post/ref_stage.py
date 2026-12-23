@@ -134,7 +134,10 @@ def stage(film, drawings, shots, levels):
             page.set_content('<canvas id="art" width="720" height="1280"></canvas>')
             assets = artwork(film, drawings)
             documentary = film.mode == "map" and bool(assets.get("photos"))
-            reference_style = drawings.get("_referenceStyle")
+            reference_style = "body-infographic" if film.mode == "infographic" else drawings.get("_referenceStyle")
+            if film.mode == "infographic":
+                import health_preset
+                health_preset.validate(film)
             paper = film.mode == "cartoon" and reference_style in ("thai-paper", "thai-paper-motion", "thai-legend-paper")
             legend = paper and reference_style == "thai-legend-paper"
             business = film.mode == "cartoon" and reference_style in ("business-vector", "business-template")
@@ -142,6 +145,8 @@ def stage(film, drawings, shots, levels):
                       "ref_map_stage.js" if film.mode == "map" else
                       "ref_paper_stage.js" if paper else "ref_stage.js")
             page.add_script_tag(content=(HERE / script).read_text(encoding="utf-8-sig"))
+            if film.mode == "infographic":
+                page.add_script_tag(content=(HERE / "ref_body_stage.js").read_text(encoding="utf8"))
             if paper and reference_style != "thai-paper":
                 page.add_script_tag(content=(HERE / "ref_paper_motion.js").read_text(encoding="utf-8-sig"))
             if legend:
@@ -153,6 +158,8 @@ def stage(film, drawings, shots, levels):
             payload = dict(
                 cast=film.model_dump()["cast"], shots=shots, levels=levels,
                 font=encoded((HERE / "Kanit-Bold.ttf").read_bytes()), art={} if film.mode == "map" else assets)
+            if film.mode == "infographic":
+                payload["referenceStyle"] = "body-infographic"
             if paper:
                 payload["referenceStyle"] = "thai-paper-motion" if legend else reference_style
             if legend:
