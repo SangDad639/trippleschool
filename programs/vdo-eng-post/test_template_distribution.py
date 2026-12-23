@@ -45,7 +45,11 @@ class TemplateDistributionTests(TestCase):
                      'health_preset.py','ref_body_stage.js','previews/104.gif','previews/104.jpg',
                      'docs/body-mechanism-template.md','samples/body-mechanism-film.json','samples/body-mechanism-art.json',
                      'samples/body-lung-film.json','samples/body-lung-art.json',
-                     'ref_business_template.js','ref_legend_stage.js','samples/business-film.json','samples/legend-film.json'):
+                     'ref_business_template.js','ref_legend_stage.js','samples/business-film.json','samples/legend-film.json',
+                     'previews/101.gif','previews/101.jpg','previews/102.gif','previews/102.jpg',
+                     'ref_pet_story.js','ref_rural_stage.js','docs/pet-story-template.md',
+                     'docs/family-double-meaning-template.md','preset-assets/family/yard.jpg',
+                     'samples/pet-story-film.json','samples/family-double-meaning-film.json'):
             self.assertIn(name,builder.FILES)
         # Gallery checks must not depend on a locally downloaded release archive.
         # The production baseline digest check remains untouched.
@@ -59,7 +63,10 @@ class TemplateDistributionTests(TestCase):
         self.assertIn('เรื่องเล่าธุรกิจทำเงิน',html)
         self.assertIn('ไขความลับร่างกาย',html)
         self.assertIn('BodyMechanism',html)
+        self.assertIn('สัตว์เลี้ยงคิดอะไรอยู่?',html)
+        self.assertIn('ผัวเมียชวนคิดลึก',html)
         modes=re.search(r'const releasedModes=new Set\(\[([^\]]+)\]\)',html).group(1)
-        self.assertEqual(len(re.findall("'([^']+)'",modes)),6)
+        self.assertEqual(len(re.findall("'([^']+)'",modes)),8)
         self.assertIn('BuddhaLegend',modes);self.assertIn('BusinessStory',modes)
+        self.assertIn('PetStory',modes);self.assertIn('FamilyDoubleMeaning',modes)
         self.assertNotIn('AppData\\Local',html)

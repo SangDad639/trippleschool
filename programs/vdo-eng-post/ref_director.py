@@ -18,14 +18,14 @@ import voice_jobs
 
 Name = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,25}$")]
 Color = Annotated[str, Field(pattern=r"^#[a-fA-F0-9]{6}$")]
-Pose = Literal["rest", "walk", "think", "point", "wave", "give", "fold", "shrug", "wow", "hold", "shy"]
+Pose = Literal["rest", "walk", "think", "point", "wave", "give", "fold", "shrug", "wow", "hold", "shy", "lie", "sniff", "jump", "scratch"]
 Face = Literal["smile", "shock", "sad", "shy", "laugh"]
 BUILTIN_SETS = {"clinic", "home", "travel"}
 BUILTIN_PROPS = {"heart", "clock"}
 
 
 class Actor(ref_flow.Fields):
-    role: Literal["m", "w", "d"]
+    role: Literal["m", "w", "d", "cat", "dog", "rabbit", "bird", "fish", "hamster", "turtle"]
     color: Color
     shadow: Color
     hair: Color
@@ -273,6 +273,9 @@ async def plan_episode(key, cfg, task, sheets, checkpoint, *, run=None):
     if preset == "business":
         brief["visual"] = motion_presets.BUSINESS_VISUAL
         brief["targetShots"] = max(6, seconds // 3, round(seconds * .36))
+    if preset in ("pet", "family"):
+        brief["visual"] = motion_presets.PET_VISUAL if preset == "pet" else motion_presets.FAMILY_VISUAL
+        brief["targetShots"] = max(6, round(seconds * .55))
     linked = cfg.get("_mapReference")
     if preset == "legend":
         brief["visual"] = motion_presets.LEGEND_VISUAL
@@ -307,6 +310,8 @@ async def plan_episode(key, cfg, task, sheets, checkpoint, *, run=None):
             guide = motion_presets.LEGEND_RULES + "\n" + guide
         if preset == "business":
             guide = motion_presets.BUSINESS_RULES + "\n" + guide
+        if preset in ("pet", "family"):
+            guide = (motion_presets.PET_RULES if preset == "pet" else motion_presets.FAMILY_RULES) + "\n" + guide
         if linked:
             guide = (motion_presets.MAP_STORY +
                      "ยึดลำดับการเล่าจาก shotsFromRef ของคลิปจริงและภาพต้นฉบับ ไม่ต้องคัดจำนวนช็อต "
@@ -541,6 +546,21 @@ async def make_clip(key, config, task, folder, checkpoint, balance):
     if preset == "health":
         drawings = dict(drawings, _referenceStyle="body-infographic")
         core.write(assets, drawings)
+    if preset == "pet":
+        drawings = dict(drawings, _referenceStyle="pet-story")
+        core.write(assets, drawings)
+    if preset == "family":
+        import base64
+        backgrounds = {}
+        for place in film.sets:
+            if place in {"yard", "living", "kitchen", "porch"}:
+                image = ref_stage.HERE / "preset-assets" / "family" / (place + ".jpg")
+                backgrounds[place] = "data:image/jpeg;base64," + base64.b64encode(image.read_bytes()).decode("ascii")
+        # The raster loader requires all sets. Mixed or new locations keep their generated SVGs.
+        drawings = dict(drawings, _referenceStyle="rural-family")
+        if "_ruralBackgrounds" not in drawings and backgrounds.keys() == film.sets.keys():
+            drawings["_ruralBackgrounds"] = backgrounds
+        core.write(assets, drawings)
     if preset == "legend":
         drawings = dict(drawings, _referenceStyle="thai-legend-paper")
         core.write(assets, drawings)
@@ -572,6 +592,10 @@ async def make_clip(key, config, task, folder, checkpoint, balance):
                 names.append("ref_legend_stage.js")
         elif film.mode == "infographic":
             names.append("ref_body_stage.js")
+        elif style == "pet-story":
+            names.append("ref_pet_story.js")
+        elif style == "rural-family":
+            names.append("ref_rural_stage.js")
         elif style in ("business-vector", "business-template"):
             names.append("ref_business_stage.js")
             if style == "business-template":
