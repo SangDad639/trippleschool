@@ -63,6 +63,8 @@ class PreviewRecoveryUIBrowserTests(TestCase):
         req = route.request
         url = urlsplit(req.url)
         path = url.path
+        if url.hostname == "preview-recovery.invalid" and req.method == "POST" and path == "/page":
+            return route.fulfill(json=dict(build="fixture"))  # app.js says the page is open
         if url.hostname == "preview-recovery.invalid" and req.method == "GET":
             data = {
                 "/api/account": PUBLIC_ACCOUNT,

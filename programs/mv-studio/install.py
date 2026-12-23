@@ -53,7 +53,9 @@ single source of truth for every AI (Claude Code loads the same file as its `/mv
 
 ## The loop in one screen (details in the mv-studio SKILL.md)
 1. Start the UI server — returns at once, works without any "background" feature:
-   `{py} "{root}/start.py" --detach`   (add `--no-browser` when continuing a project)
+   `{py} "{root}/start.py" --detach`   (add `--no-browser` when continuing a project, and ALWAYS when you
+   can show web pages in your own window: then open the printed URL there yourself, so the user sees ONE page
+   — a second one in their own browser confuses them. Without a built-in browser leave it out.)
 2. New work: `{py} "{root}/tools/watch.py" --next-job --prepare --wait 240 --image-tool <gpt-image|nano-banana|none>` → `JOB <id>` or `WAIT` (call again).
    `--image-tool`: your own built-in image generator that can save files (Codex: gpt-image, Antigravity/Gemini: nano-banana) — the UI then offers it so stills cost no KIE credits; `none` if you have none.
 3. PREPARED = already claimed and started. Skip claim/start/tasks. Respect STARTED tasks.

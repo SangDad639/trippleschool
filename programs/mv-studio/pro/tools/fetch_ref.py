@@ -8,12 +8,20 @@ The file is used ONLY to analyse style (mv-breakdown) — never as footage, song
 """
 import hashlib
 import os
-import re
 import shutil
-import subprocess
 import sys
+import urllib.parse
 import urllib.request
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
+import processutil as subprocess
+
+for _s in (sys.stdout, sys.stderr):
+    try:
+        _s.reconfigure(encoding="utf-8", errors="replace")
+    except (AttributeError, ValueError):
+        pass
 
 YTDLP_VERSION = "2026.10.26"
 YTDLP_SHA256 = {  # from the yt-dlp release SHA2-256SUMS (same pin as Triple Viral)
@@ -49,12 +57,21 @@ def ytdlp():
     return str(dest)
 
 
+def allowed(url):
+    """https only, and the REAL host (urlsplit, so user@host / ports / look-alikes can't fool it) is on the list."""
+    try:
+        parts = urllib.parse.urlsplit(url.strip())
+        host = (parts.hostname or "").rstrip(".")
+    except ValueError:
+        return False
+    return parts.scheme == "https" and any(host == h or host.endswith("." + h) for h in HOSTS)
+
+
 def main():
     if len(sys.argv) != 3:
         sys.exit(__doc__)
     url, out = sys.argv[1], Path(sys.argv[2])
-    host = re.sub(r"^www\.|^m\.", "", re.sub(r"^https?://", "", url).split("/")[0].lower())
-    if not url.startswith("https://") or not any(host == h or host.endswith("." + h) for h in HOSTS):
+    if not allowed(url):
         sys.exit(f"unsupported link: {url}")
     out.parent.mkdir(parents=True, exist_ok=True)
     tmp = out.with_suffix(".dl.mp4")

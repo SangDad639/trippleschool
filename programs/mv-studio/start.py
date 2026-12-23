@@ -99,6 +99,20 @@ ACTIONS = {"approve", "redo", "chat", "redo_clip", "open_folder"}
 NO_CLAUDE = "ไม่พบโปรแกรม Claude Code ในเครื่อง"
 # Changes whenever start.py changes, so a newer launch can replace an outdated server (the UI is read from disk per request).
 VERSION = str(int(Path(__file__).stat().st_mtime))
+# An open MV Studio page asks /api/agent every 8 s. Open the user's browser only when no page does, so an AI
+# that shows the page in its own window, or a page left open across a restart, never gets a second copy.
+PAGE_ALIVE_S = 30
+PAGE_RETURN_S = 9  # after a (re)start, an open page comes back within one poll
+page_seen = None  # time.monotonic() of the last poll from a page
+
+
+def page_open():
+    return page_seen is not None and time.monotonic() - page_seen < PAGE_ALIVE_S
+
+
+def open_unless_page(url):
+    if not page_open():
+        webbrowser.open(url)
 
 
 class HttpError(Exception):
@@ -1128,7 +1142,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self.send_json(recent_media())
         if path == "/api/version":
             ui = int((UI_DIR / "index.html").stat().st_mtime)  # UI edits alone must also reload open pages
-            return self.send_json({"version": VERSION, "ui": ui, "root": str(ROOT),
+            return self.send_json({"version": VERSION, "ui": ui, "root": str(ROOT), "pageOpen": page_open(),
                                    "release": cloud.read_version(ROOT / "VERSION")})
         if path == "/api/feedback":
             chat = feedback.current()
@@ -1138,6 +1152,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             # Auto Motion Post files reports with the same service: list only MV Studio's.
             return self.send_json(cloud_call("GET", "/feedback/mine?product=mvstudio"))
         if path == "/api/agent":  # which AI waits for jobs + its own image tool (offered as a free image option)
+            global page_seen
+            page_seen = time.monotonic()  # only an open page asks this
             return self.send_json(listener_info())
         if path == "/api/edition":
             return self.send_json({"pro": PRO_FILE.exists(), "buyUrl": BUY_URL})
@@ -1435,11 +1451,16 @@ def detach():
     PROJECTS.mkdir(exist_ok=True)
     log = PROJECTS / ".server.log"
     start_at = log.stat().st_size if log.exists() else 0
-    flags = {"creationflags": subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" \
-        else {"start_new_session": True}
-    with open(log, "a", encoding="utf-8") as fh:
-        subprocess.Popen([sys.executable, str(Path(__file__).resolve()), *args], stdout=fh, stderr=subprocess.STDOUT,
-                         stdin=subprocess.DEVNULL, cwd=os.getcwd(), **flags)
+    command = [sys.executable, str(Path(__file__).resolve()), *args]
+    if os.name == "nt":
+        # Out of the AI app's job (Codex …): closing or restarting the AI must not stop the server, or the page
+        # beside it stops answering and starting MV Studio again opens the user's browser on top of it.
+        import outside_job
+        outside_job.start(command, cwd=os.getcwd(), log=log)
+    else:
+        with open(log, "a", encoding="utf-8") as fh:
+            subprocess.Popen(command, stdout=fh, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                             cwd=os.getcwd(), start_new_session=True)
     deadline = time.time() + DETACH_WAIT_S
     while time.time() < deadline:
         time.sleep(0.5)
@@ -1491,7 +1512,7 @@ def main():
             continue
         if info.get("version") == VERSION:
             url = f"http://127.0.0.1:{p}/"
-            if "--no-browser" not in sys.argv:
+            if "--no-browser" not in sys.argv and not info.get("pageOpen"):
                 webbrowser.open(url)
             print(f"MV Studio already running at {url} (reused)", flush=True)
             return
@@ -1501,7 +1522,7 @@ def main():
     Handler.server_ref = server
     url = f"http://127.0.0.1:{port}/"
     if "--no-browser" not in sys.argv:
-        threading.Timer(0.5, lambda: webbrowser.open(url)).start()
+        threading.Timer(PAGE_RETURN_S, open_unless_page, args=(url,)).start()
     print(f"MV Studio running at {url}  (Ctrl+C to stop)", flush=True)
     try:
         server.serve_forever()

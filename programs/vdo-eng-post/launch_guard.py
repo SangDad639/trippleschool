@@ -13,6 +13,8 @@ import urllib.error
 import urllib.request
 import webbrowser
 
+import outside_job
+
 URL = "http://127.0.0.1:8863"
 LEGACY = {
     "62904bc5d849f28711523998b6564f4092ac71600113a9992df95b73c5a0e34f": "0.3.7",
@@ -35,6 +37,14 @@ def build_info(root):
     return {"product": "Auto Motion Post", "version": (root / "VERSION").read_text().strip(),
             "build": digest(json.dumps(manifest).encode()),
             "app": digest((root / "app.js").read_bytes())}
+
+
+def page_open():
+    """True when a page of the running app is open (start.py /page); a build without it says no."""
+    try:
+        return json.loads(get_bytes("/page")).get("open") is True
+    except (OSError, ValueError, AttributeError):
+        return False
 
 
 def get_bytes(path):
@@ -181,7 +191,7 @@ def prepare(root, data_root, *, open_browser=True):
                 actual.get("app") != actual_app):
             raise RuntimeError("ยืนยันตัวโปรแกรมที่กำลังทำงานไม่ได้")
         if actual.get("build") == expected["build"]:
-            if open_browser:
+            if open_browser and not page_open():
                 webbrowser.open(URL + "/?build=" + expected["build"])
             return True
         old_version = actual["version"]
@@ -232,6 +242,23 @@ def launch_lock():
             msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
 
 
+def start_outside_job(root, args):
+    """Run the server on its own, so closing whatever started it (an AI app, a console) cannot stop it."""
+    windowless = Path(sys.executable).with_name("pythonw.exe")
+    if windowless.is_file():
+        args = [str(windowless), *args[1:]]
+    log = root / "build" / "server.log"
+    log.parent.mkdir(exist_ok=True)
+    log.write_bytes(b"")
+    outside_job.start(args, cwd=root, log=log)
+    for _ in range(60):
+        current = listener()
+        if current and trusted_process(current):
+            return 0
+        time.sleep(0.5)
+    raise RuntimeError("เปิดโปรแกรมยังไม่สำเร็จ ดูรายละเอียดใน build/server.log")
+
+
 def main(*, open_browser=True):
     root = Path(__file__).resolve().parent
     data_root = (Path(os.environ["VDO_ENG_DATA_DIR"]) if os.getenv("VDO_ENG_DATA_DIR") else
@@ -244,6 +271,8 @@ def main(*, open_browser=True):
             args = [sys.executable, "-X", "utf8", str(root / "start.py"), "--require-current"]
             if open_browser:
                 args.append("--open")
+            if os.name == "nt":
+                return start_outside_job(root, args)
             child = subprocess.Popen(args, cwd=root)
             # Release the launch lock only after startup owns the port.
             for _ in range(60):

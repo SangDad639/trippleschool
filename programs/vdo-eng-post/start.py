@@ -102,7 +102,8 @@ async def lifespan(app):
     worker = asyncio.create_task(db.scheduler())
     update_worker = asyncio.create_task(watch_updates())
     if getattr(app.state, "open_browser", False):
-        asyncio.get_running_loop().call_later(0.5, webbrowser.open, URL)
+        # A page left open across a restart or update pings again within PAGE_RETURN_S: no twin.
+        asyncio.get_running_loop().call_later(PAGE_RETURN_S, open_unless_page)
     yield
     worker.cancel()
     account_worker.cancel()
@@ -114,6 +115,21 @@ UPDATE_FIRST_CHECK_S = 60
 UPDATE_EVERY_S = 6 * 60 * 60
 RESTART_EXIT_DELAY_S = 0.5
 SHUTDOWN_GRACE_S = 5  # an open video tab must not hold the port past launch.py's wait
+# One copy of the app on screen. An open page POSTs /page every PAGE_PING_S (app.js); the user's browser
+# opens only when none has, so a page inside the customer's AI, or one left open, never gets a second copy.
+PAGE_ALIVE_S = 30
+PAGE_RETURN_S = 12
+page_seen = None  # time.monotonic() of the last ping from a page
+
+
+def page_open():
+    seen = page_seen
+    return seen is not None and time.monotonic() - seen < PAGE_ALIVE_S
+
+
+def open_unless_page():
+    if not page_open():
+        webbrowser.open(URL)
 
 
 def current_version():
@@ -163,6 +179,19 @@ LOADED_BUILD = build_info(api.HERE)
 @app.get("/build-info")
 def loaded_build():
     return LOADED_BUILD
+
+
+@app.post("/page")
+def page_ping():
+    """An open page says it is there; a changed build tells it to reload (after an update)."""
+    global page_seen
+    page_seen = time.monotonic()
+    return {"build": LOADED_BUILD["build"]}
+
+
+@app.get("/page")
+def page_state():
+    return {"open": page_open()}
 
 desktop_auth.install(app)
 
@@ -1398,7 +1427,6 @@ def update_status():
 @app.post("/api/update/restart")
 async def update_restart():
     """Close and reopen through launch.py, which installs the release before the app comes back."""
-    import subprocess
     if not getattr(app.state, "update_latest", None):
         return JSONResponse({"error": "ยังไม่มีเวอร์ชั่นใหม่"}, 409)
     if busy():
@@ -1407,11 +1435,10 @@ async def update_restart():
     windowless = exe.with_name("pythonw.exe")
     env = {k: v for k, v in os.environ.items() if k != "VDO_ENG_LAUNCHED"}
     env["VDO_ENG_RESTART"] = "1"
-    flags = sum(getattr(subprocess, f, 0) for f in ("DETACHED_PROCESS", "CREATE_NEW_PROCESS_GROUP",
-                                                     "CREATE_NO_WINDOW"))
-    subprocess.Popen([str(windowless if windowless.is_file() else exe), str(api.HERE / "launch.py"), "--open"],
-                     cwd=api.HERE, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                     stderr=subprocess.DEVNULL, creationflags=flags, close_fds=True)
+    # Outside any AI app's job, so closing that AI does not stop the update half-way.
+    import outside_job
+    outside_job.start([windowless if windowless.is_file() else exe, api.HERE / "launch.py", "--open"],
+                      cwd=api.HERE, env=env)
     server = getattr(app.state, "server", None)
     if server is not None:
         asyncio.get_running_loop().call_later(RESTART_EXIT_DELAY_S, setattr, server, "should_exit", True)

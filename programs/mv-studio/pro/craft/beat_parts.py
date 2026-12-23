@@ -2,6 +2,7 @@
 import json
 import pathlib
 import subprocess
+import os
 import sys
 
 sys.path.insert(0, "work")
@@ -165,7 +166,7 @@ def main():
             print(f"part {idx + 1}: {n} shots")
         audio = ROOT / f"audio/part{idx + 1}_beat.mp3"
         subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{t0}", "-t", f"{t1 - t0:.3f}", "-i", str(ROOT / "audio/song.mp3"),
-                        "-c:a", "libmp3lame", "-b:a", "192k", str(audio)], check=True)
+                        "-c:a", "libmp3lame", "-b:a", "192k", str(audio)], check=True, creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
         body = {"model": "happywan/video", "input": {
             "prompt": prompt, "reference_image_urls": [sheet_yuki, sheet_jin], "reference_audio_urls": [kie.upload(audio)],
             "reference_task_type": "reference", "resolution": "480P", "aspect_ratio": "16:9",

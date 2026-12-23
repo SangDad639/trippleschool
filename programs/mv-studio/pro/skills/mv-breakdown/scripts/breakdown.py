@@ -12,24 +12,55 @@ Claude then reads the sheets and fills in the human part (shot size, angle, lens
 """
 import argparse
 import json
-import subprocess
+import sys
+import tempfile
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "tools"))
+import processutil as subprocess
 
 import cv2
 import numpy as np
 
 FRAME_W = 640
 SHEET_COLS, SHEET_ROWS = 5, 4
-THUMB_W, THUMB_H = 384, 216
+THUMB_LONG = 384   # contact-sheet cell: long side of the frame (portrait videos get portrait cells)
+LABEL_H = 34
 BEAT_TOL = 0.08  # s — a cut counts as "on the beat" within this window
 FLOW_SIZE = 320
 
 
-def detect_shots(video, threshold, min_shot):
+def video_info(video):
+    """(fps, duration s, width, height) — duration from ffprobe, frame count as a fallback."""
+    cap = cv2.VideoCapture(str(video))
+    fps = cap.get(cv2.CAP_PROP_FPS) or 24
+    n, w, h = cap.get(cv2.CAP_PROP_FRAME_COUNT), int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+    cap.release()
+    dur = n / fps if n > 0 else 0.0
+    try:
+        r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(video)],
+                           capture_output=True, text=True, check=True)
+        dur = float(r.stdout.strip()) or dur
+    except (OSError, ValueError, subprocess.CalledProcessError):
+        pass
+    return fps, dur, w or 16, h or 9
+
+
+def detect_shots(video, threshold, min_shot, fps, duration):
     from scenedetect import AdaptiveDetector, detect
-    fps = cv2.VideoCapture(str(video)).get(cv2.CAP_PROP_FPS) or 24
     scenes = detect(str(video), AdaptiveDetector(adaptive_threshold=threshold, min_scene_len=max(1, int(min_shot * fps))))
-    return [(s.get_seconds(), e.get_seconds()) for s, e in scenes]
+    if not scenes:  # PySceneDetect returns [] when there is no cut: the whole video is one shot
+        return [(0.0, duration)]
+    sec = (lambda t: t.seconds) if hasattr(scenes[0][0], "seconds") else (lambda t: t.get_seconds())
+    return [(sec(s), sec(e)) for s, e in scenes]
+
+
+def save_jpg(path, img):
+    """cv2.imwrite fails silently on non-ASCII (Thai) paths on Windows — encode in memory, write with Python."""
+    ok, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 90])
+    if not ok:
+        raise RuntimeError(f"could not encode {path}")
+    Path(path).write_bytes(buf.tobytes())
 
 
 def grab(cap, t):
@@ -78,26 +109,39 @@ def colour(frame):
 def beats_of(video):
     try:
         import librosa
-        wav = Path(video).with_suffix(".breakdown.wav")
-        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(video), "-vn", "-ac", "1", "-ar", "22050", str(wav)], check=True)
-        y, sr = librosa.load(str(wav), sr=22050)
-        wav.unlink(missing_ok=True)
+        with tempfile.TemporaryDirectory() as tmp:
+            wav = Path(tmp) / "audio.wav"
+            r = subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(video), "-vn", "-ac", "1", "-ar", "22050", str(wav)],
+                               capture_output=True, text=True, encoding="utf-8", errors="replace")
+            if r.returncode != 0 or not wav.exists():
+                raise RuntimeError("ffmpeg: " + (r.stderr.strip() or "no audio stream"))
+            y, sr = librosa.load(str(wav), sr=22050)
         tempo, beats = librosa.beat.beat_track(y=y, sr=sr, units="time")
         return float(np.atleast_1d(tempo)[0]), np.asarray(beats, float)
-    except Exception:
+    except Exception as e:  # no audio / no librosa: the breakdown still works, just without beat data
+        print(f"WARNING beat detection skipped: {e}", file=sys.stderr)
         return None, np.array([])
 
 
-def sheet(shots, frames_dir, out, start):
-    from PIL import Image, ImageDraw
-    page = Image.new("RGB", (SHEET_COLS * THUMB_W, SHEET_ROWS * (THUMB_H + 26)), (18, 18, 18))
+def cell_size(w, h):
+    """Contact-sheet cell in the video's real aspect (16:9 -> 384x216, 9:16 -> 216x384)."""
+    return (THUMB_LONG, max(1, round(THUMB_LONG * h / w))) if w >= h else (max(1, round(THUMB_LONG * w / h)), THUMB_LONG)
+
+
+def sheet(shots, frames_dir, out, cell):
+    from PIL import Image, ImageDraw, ImageOps
+    cw, ch = cell
+    rows = (len(shots) + SHEET_COLS - 1) // SHEET_COLS
+    page = Image.new("RGB", (SHEET_COLS * cw, max(1, rows) * (ch + LABEL_H)), (18, 18, 18))
     d = ImageDraw.Draw(page)
     for k, s in enumerate(shots):
-        x, y = (k % SHEET_COLS) * THUMB_W, (k // SHEET_COLS) * (THUMB_H + 26)
+        x, y = (k % SHEET_COLS) * cw, (k // SHEET_COLS) * (ch + LABEL_H)
         f = frames_dir / f"s{s['n']:03d}_b.jpg"
         if f.exists():
-            page.paste(Image.open(f).resize((THUMB_W, THUMB_H)), (x, y))
-        d.text((x + 6, y + THUMB_H + 6), f"#{s['n']}  {s['start']:.1f}-{s['end']:.1f}s ({s['dur']:.1f}s)  {s['motion']['move']}", fill=(255, 190, 90))
+            im = ImageOps.contain(Image.open(f).convert("RGB"), (cw, ch))  # keep aspect, letterbox if needed
+            page.paste(im, (x + (cw - im.width) // 2, y + (ch - im.height) // 2))
+        d.text((x + 6, y + ch + 4), f"#{s['n']}  {s['start']:.1f}-{s['end']:.1f}s ({s['dur']:.1f}s)", fill=(255, 190, 90))
+        d.text((x + 6, y + ch + 18), s["motion"]["move"], fill=(200, 200, 200))
     page.save(out, quality=85)
 
 
@@ -106,10 +150,13 @@ def main():
     ap.add_argument("video"); ap.add_argument("out")
     ap.add_argument("--threshold", type=float, default=3.0); ap.add_argument("--min-shot", type=float, default=0.25)
     a = ap.parse_args()
+    for _s in (sys.stdout, sys.stderr):
+        _s.reconfigure(encoding="utf-8", errors="replace")
     out = Path(a.out); frames = out / "frames"; sheets = out / "sheets"
     frames.mkdir(parents=True, exist_ok=True); sheets.mkdir(exist_ok=True)
 
-    ranges = detect_shots(a.video, a.threshold, a.min_shot)
+    fps, duration, vw, vh = video_info(a.video)
+    ranges = detect_shots(a.video, a.threshold, a.min_shot, fps, duration)
     tempo, beats = beats_of(a.video)
     cap = cv2.VideoCapture(str(a.video))
     shots = []
@@ -117,10 +164,13 @@ def main():
         dur = e - s
         ts = {"a": s + min(0.05, dur / 4), "b": s + dur / 2, "c": max(s, e - min(0.08, dur / 4))}
         imgs = {k: grab(cap, t) for k, t in ts.items()}
+        missing = [k for k, im in imgs.items() if im is None]
+        if missing:
+            print(f"WARNING shot {n}: could not read frame(s) {','.join(missing)}", file=sys.stderr)
         for k, im in imgs.items():
             if im is not None:
-                cv2.imwrite(str(frames / f"s{n:03d}_{k}.jpg"), cv2.resize(im, (FRAME_W, FRAME_W * im.shape[0] // im.shape[1])))
-        on_beat = bool(len(beats)) and float(np.min(np.abs(beats - s))) <= BEAT_TOL if n > 1 else None
+                save_jpg(frames / f"s{n:03d}_{k}.jpg", cv2.resize(im, (FRAME_W, FRAME_W * im.shape[0] // im.shape[1])))
+        on_beat = None if n == 1 or not len(beats) else bool(float(np.min(np.abs(beats - s))) <= BEAT_TOL)
         shots.append({"n": n, "start": round(s, 2), "end": round(e, 2), "dur": round(dur, 2),
                       "motion": camera_motion(imgs["a"], imgs["c"]),
                       "colour": colour(imgs["b"]) if imgs["b"] is not None else {},
@@ -129,7 +179,8 @@ def main():
     cap.release()
 
     for i in range(0, len(shots), SHEET_COLS * SHEET_ROWS):
-        sheet(shots[i:i + SHEET_COLS * SHEET_ROWS], frames, sheets / f"sheet_{i // (SHEET_COLS * SHEET_ROWS) + 1:02d}.jpg", i)
+        sheet(shots[i:i + SHEET_COLS * SHEET_ROWS], frames, sheets / f"sheet_{i // (SHEET_COLS * SHEET_ROWS) + 1:02d}.jpg",
+              cell_size(vw, vh))
 
     from PIL import Image
     strip = Image.new("RGB", (max(1, len(shots)) * 12, 60))
@@ -147,7 +198,7 @@ def main():
     moves = {}
     for s in shots:
         moves[s["motion"]["move"]] = moves.get(s["motion"]["move"], 0) + 1
-    stats = {"video": str(a.video), "duration": round(total, 2), "shots": len(shots),
+    stats = {"video": str(a.video), "duration": round(total, 2), "shots": len(shots), "frame": f"{vw}x{vh}",
              "avg_shot": round(float(durs.mean()), 2), "median_shot": round(float(np.median(durs)), 2),
              "shortest": round(float(durs.min()), 2), "longest": round(float(durs.max()), 2),
              "bpm": round(tempo, 1) if tempo else None,

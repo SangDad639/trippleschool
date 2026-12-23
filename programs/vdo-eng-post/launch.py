@@ -460,7 +460,8 @@ def main():
         print(f"แก้ทางลัดไม่สำเร็จ ({e})")
     os.environ["VDO_ENG_LAUNCHED"] = "1"  # start.py (run by the guard): the updater already ran
     from launch_guard import main as launch_current
-    return launch_current(open_browser="--open" in sys.argv)
+    # --no-browser: an AI that shows the page in its own window (AGENTS.md).
+    return launch_current(open_browser="--open" in sys.argv and "--no-browser" not in sys.argv)
 
 
 if __name__ == "__main__":

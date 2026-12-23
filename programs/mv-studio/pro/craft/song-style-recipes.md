@@ -1,19 +1,22 @@
 # Song-style recipes (approved by the user)
 
+(`<MVS>`, `<PY>`: see the top of `<MVS>/pro/PRO.md`.)
+
 How to turn a reference song into a Suno style that actually sounds like it. Read this before writing any
 reference-based style. Add a new recipe here every time the user says a take is right ("แกะได้ดี").
 
 ## THE METHOD (how versions 7–8 of Forsaken were found — the user said "ต้องแกะแบบนี้")
-1. **Measure the reference** from the real file: `py tools/song_analysis.py analyze reference/ref.mp4 reference/song.json`.
+1. **Measure the reference** from the real file: `<PY> "<MVS>/pro/tools/song_analysis.py" analyze reference/ref.mp4 reference/song.json`.
 2. **Generate a first pair** from knowledge + measured numbers (BPM, key) + the texture table below.
 3. **Put the reference and EVERY take side by side** — this is the step that finds the real difference:
-   `py tools/song_analysis.py table reference/song.json song/song_1.mp3 song/song_2.mp3 …`
+   `<PY> "<MVS>/pro/tools/song_analysis.py" table reference/song.json song/song_1.mp3 song/song_2.mp3 …`
    Each row: length, BPM, key/mode, brightness, onsets/s (busy vs sustained), `heavy@` (seconds until the song
    reaches full intensity), after-peak shape, and a 15-second energy sparkline `|▃▇▆▇▇█…|`.
    Read it like a mixing engineer: *when* does each take get heavy, does it stay flat or ramp, is it busier
    (more onsets/s) than the reference, is the key/tempo right.
-4. **Ask the user which take is closest and what feels different** (one short chat question) before spending
-   another round. Combine their ear with the table.
+4. **Ask the user which take is closest and what feels different** (one short chat question, with each take's
+   `compare` score) before spending another round. Combine their ear with the table. Never start a new Suno
+   round on your own — not even when every score is low; the user decides.
 5. **Fix the specific differences, in BOTH places:**
    - the style text (texture words — e.g. "hits full intensity within 10 seconds and stays loud and dense the
      entire song, no quiet verses", "long ringing chords rather than busy riffs", restate BPM/key);

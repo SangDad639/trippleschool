@@ -1,0 +1,20 @@
+A 45-second live-action dark gothic progressive-metal music video segment with 16 shots. HARD CUT exactly at each timestamp below — cuts land on the beat of Audio1 (heavy half-time groove, about 80 BPM). Pacing: verses about 3 s per shot, choruses about 1.5 s per shot, solo 2–3 s. No dissolves except the white flashes written below.
+Image1 is YUKI (adult woman, 26, vampire and lead singer: black-to-silver-white ombre blunt bob with bangs, black faux-fur cat-ear headband, very pale skin, dark red lips, winged eyeliner, long black velvet coat with grey fur cuffs, black leather buckled bustier, black leather trousers, studded fingerless gloves, chain choker, combat boots; a soft pink-red glow always surrounds her; she casts no reflection). Image2 is JIN (man, 30: messy top-knot with blond streaks, small nose scar, oni tattoo covering his neck, tattooed forearms, silver curb chain, black mandarin-collar jacket with brass buttons over a black tank top, black trousers, black boots). Keep both faces and outfits identical to the reference photos in every shot.
+Audio1 is Yuki's own lead vocal over the band. When a shot says Yuki sings, her mouth is DRIVEN BY Audio1 — open on sung words, closed in gaps — and singing shots are face-forward close-ups or medium shots. Jin never sings.
+World: an iron fortress tower alone in a stormy night sea where sleeping people are drained of life by machines. Photorealistic live action: real actors, real sets, real rain, ARRI Alexa 35, anamorphic lenses, 24 fps, film grain, deep shadows. Light colour script: rusty brown dark + grey CRT static in the cell, soft pink-red glow whenever Yuki is near, cold blue moonlight in flight, blood-red under the eclipse, blue-violet at dawn. Neutral, natural Rec.709 colour, no stylised grade. Camera mostly locked-off or slow dolly and slow lateral track, no shaky handheld; many close-ups of eyes, hands and lips intercut with big wide shots.
+[0.00-4.34s] Shot 1 (intro): Black screen, thin horizontal lines of grey CRT static slowly brighten.
+[4.34-7.34s] Shot 2 (intro): Extreme close-up of Jin's sleeping face in the dark cell, a stripe of static light across his eyes.
+[7.34-10.33s] Shot 3 (intro): Slow lateral track along black cables plugged into Jin's forearm, running across the wet iron floor.
+[10.33-13.35s] Shot 4 (intro): Close-up: a brass machine drips a drop of glowing pink light into a crystal vessel.
+[13.35-16.35s] Shot 5 (intro): Wide: Jin unconscious, strapped in the steel reclining chair, facing a wall of static CRT televisions.
+[16.35-19.34s] Shot 6 (intro): Close-up of Jin's limp hand, fingers twitching, a cable needle in the vein.
+[19.34-22.34s] Shot 7 (intro): Slow push-in on the crystal vessels filling with pink light, the machine's pressure gauges trembling.
+[22.34-25.33s] Shot 8 (intro): Rain streaks down the barred window, lightning far out at sea.
+[25.33-28.35s] Shot 9 (intro): Close-up of a cracked mirror on the cell wall reflecting only the empty static glow.
+[28.35-31.32s] Shot 10 (intro): The static on every TV screen slowly turns pink.
+[31.32-32.80s] Shot 11 (intro): Extreme close-up: Jin's eye under his eyelid moves, dreaming.
+[32.80-35.09s] Shot 12 (verse 1): Yuki's face fades in through the static on every TV screen at once, singing, looking straight at Jin. Yuki sings: "Your window's open to the winter air" — lips match Audio1 word for word.
+[35.09-38.08s] Shot 13 (verse 1): Close-up on one TV: Yuki sings softly, pink glow bleeding from the screen. Yuki sings: "Your window's open to the winter air" — lips match Audio1 word for word.
+[38.08-41.08s] Shot 14 (verse 1): Over-the-shoulder from behind the sleeping Jin: the whole TV wall shows Yuki singing. Yuki sings: "Your window's open to the winter air / A single candle and an empty chair" — lips match Audio1 word for word.
+[41.08-44.09s] Shot 15 (verse 1): Yuki's pale hand pushes out through the TV glass like water, reaching toward Jin.
+[44.09-45.00s] Shot 16 (verse 1): Close-up: Jin's cabled hand slowly lifts in his sleep, reaching back.

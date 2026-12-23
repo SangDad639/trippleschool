@@ -62,8 +62,7 @@ MAX_REFS = 10         # reference images per call
 RATE = {"480P": 10, "720P": 20, "1080P": 40}  # credits per second
 REF_DIRS = {"chars": "design/cast", "location": "design/locations", "props": "design/props"}
 IS_PRO = (Path(__file__).resolve().parent.parent / "pro" / "PRO.md").exists()  # full edition installed
-reference_map = None
-if IS_PRO and (Path(__file__).resolve().parents[1] / "pro/tools/shotmap.py").is_file():
+if IS_PRO:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "pro/tools"))
     import shotmap as reference_map
 NO_BEAT_BAR = 2.0  # seconds treated as one "bar" when there is no beat map (instrumental clip = --bars x this)
@@ -238,10 +237,7 @@ def match_reference(d):
         return False
     if "spotify.com" in (song.get("reference") or "").lower() and not song.get("referenceFile"):
         return False
-    has_video = "video" in media_streams(d / "reference/ref.mp4")
-    if has_video and reference_map is None:
-        raise ValueError("กรุณาอัปเดตแพ็ก Pro ก่อนวางช็อตตามวิดีโอต้นฉบับ")
-    return has_video
+    return "video" in media_streams(d / "reference/ref.mp4")
 
 
 def plan_parts(lines, downs, total, part_s):
