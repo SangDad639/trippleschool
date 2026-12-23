@@ -26,7 +26,7 @@ class TemplateDistributionTests(TestCase):
             response=client.get('/build-info')
             self.assertEqual(response.status_code,200)
             self.assertEqual(set(response.json()),{'product','version','build','app'})
-            self.assertEqual(response.json()['version'],'0.3.8')
+            self.assertEqual(response.json()['version'],'0.3.9')
             self.assertEqual(client.get('/state').status_code,401)
             self.assertEqual(client.post('/action/run',json={}).status_code,401)
 
