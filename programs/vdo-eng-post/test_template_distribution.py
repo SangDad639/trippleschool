@@ -1,11 +1,13 @@
 """No production accounts, speech requests, uploads or service restarts."""
 import importlib.util
+from io import BytesIO
 import json
 from pathlib import Path
 import re
 import sys
 from unittest import TestCase
 from unittest.mock import patch
+from zipfile import ZipFile
 
 from fastapi.testclient import TestClient
 import desktop_auth
@@ -40,12 +42,24 @@ class TemplateDistributionTests(TestCase):
         spec=importlib.util.spec_from_file_location('verified_builder',ROOT/'build.py')
         builder=importlib.util.module_from_spec(spec);spec.loader.exec_module(builder)
         for name in ('launch.py','launch_guard.py','previews/99.gif','previews/100.gif',
+                     'health_preset.py','ref_body_stage.js','previews/104.gif','previews/104.jpg',
+                     'docs/body-mechanism-template.md','samples/body-mechanism-film.json','samples/body-mechanism-art.json',
+                     'samples/body-lung-film.json','samples/body-lung-art.json',
                      'ref_business_template.js','ref_legend_stage.js','samples/business-film.json','samples/legend-film.json'):
             self.assertIn(name,builder.FILES)
-        html=builder.offline_demo()
+        # Gallery checks must not depend on a locally downloaded release archive.
+        # The production baseline digest check remains untouched.
+        archive=BytesIO()
+        with ZipFile(archive,'w') as fixture:
+            fixture.writestr(builder.PREFIX+builder.DEMO,'let voiceChoices=[];')
+        archive.seek(0)
+        with patch.object(builder,'baseline',side_effect=lambda: ZipFile(archive)):
+            html=builder.offline_demo()
         self.assertIn('เรื่องเล่าตำนานพระ',html)
         self.assertIn('เรื่องเล่าธุรกิจทำเงิน',html)
+        self.assertIn('ไขความลับร่างกาย',html)
+        self.assertIn('BodyMechanism',html)
         modes=re.search(r'const releasedModes=new Set\(\[([^\]]+)\]\)',html).group(1)
-        self.assertEqual(len(re.findall("'([^']+)'",modes)),5)
+        self.assertEqual(len(re.findall("'([^']+)'",modes)),6)
         self.assertIn('BuddhaLegend',modes);self.assertIn('BusinessStory',modes)
         self.assertNotIn('AppData\\Local',html)

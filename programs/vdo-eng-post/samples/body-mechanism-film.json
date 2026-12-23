@@ -1,0 +1,145 @@
+{
+  "mode": "infographic",
+  "cast": {},
+  "sets": {},
+  "props": {
+    "kidney_icon": "ไตคู่สีน้ำตาลแดง ไม่มีใบหน้า",
+    "bladder": "กระเพาะปัสสาวะสีชมพู มีน้ำสีเหลืองอ่อน",
+    "urine": "ปัสสาวะแทนด้วยหยดสีเหลืองอ่อน"
+  },
+  "sections": [
+    {
+      "shots": [
+        {
+          "say": "ไตกรองเลือดทั้งวัน",
+          "sub": "ไตกรองเลือดทั้งวัน",
+          "prop": "kidney_icon",
+          "focus": "hook",
+          "fact": "ไต",
+          "place": "diagram",
+          "left": "",
+          "right": "",
+          "headline": "ไตกรองทั้งวัน ทำไมไม่ฉี่ตลอด?",
+          "source": ""
+        },
+        {
+          "say": "ทำไมเราไม่ฉี่ตลอดครับ?",
+          "sub": "ทำไมเราไม่ฉี่ตลอดครับ?",
+          "prop": "kidney_icon",
+          "focus": "hook",
+          "fact": "ไต",
+          "place": "diagram",
+          "left": "",
+          "right": "",
+          "headline": "ทำไมไม่ฉี่ตลอด?",
+          "source": ""
+        }
+      ]
+    },
+    {
+      "shots": [
+        {
+          "say": "ไตผลิตปัสสาวะ",
+          "sub": "ไตผลิตปัสสาวะ",
+          "prop": "kidney_icon",
+          "focus": "object",
+          "fact": "ไต",
+          "place": "diagram",
+          "left": "",
+          "right": "",
+          "headline": "ไต · กรองและผลิต",
+          "source": "https://www.niddk.nih.gov/health-information/kidney-disease/kidneys-how-they-work"
+        }
+      ]
+    },
+    {
+      "shots": [
+        {
+          "say": "แล้วส่งไปเก็บ",
+          "sub": "แล้วส่งไปเก็บ",
+          "prop": "bladder",
+          "focus": "flow",
+          "fact": "ไต|กระเพาะปัสสาวะ",
+          "place": "diagram",
+          "left": "kidney_icon",
+          "right": "",
+          "headline": "ส่งต่อไปเก็บ",
+          "source": ""
+        },
+        {
+          "say": "ในกระเพาะปัสสาวะ",
+          "sub": "ในกระเพาะปัสสาวะ",
+          "prop": "bladder",
+          "focus": "object",
+          "fact": "กระเพาะปัสสาวะ",
+          "place": "diagram",
+          "left": "",
+          "right": "",
+          "headline": "ที่เก็บระหว่างวัน",
+          "source": ""
+        }
+      ]
+    },
+    {
+      "shots": [
+        {
+          "say": "พอถึงเวลา",
+          "sub": "พอถึงเวลา",
+          "prop": "bladder",
+          "focus": "object",
+          "fact": "กระเพาะปัสสาวะ",
+          "place": "diagram",
+          "left": "",
+          "right": "",
+          "headline": "พร้อมขับออก",
+          "source": ""
+        }
+      ]
+    },
+    {
+      "shots": [
+        {
+          "say": "จึงบีบตัวขับออก",
+          "sub": "จึงบีบตัวขับออก",
+          "prop": "urine",
+          "focus": "flow",
+          "fact": "กระเพาะปัสสาวะ|ปัสสาวะ",
+          "place": "diagram",
+          "left": "bladder",
+          "right": "",
+          "headline": "ขับออกเป็นครั้ง",
+          "source": ""
+        }
+      ]
+    },
+    {
+      "shots": [
+        {
+          "say": "ไตกรอง",
+          "sub": "ไตกรอง",
+          "prop": "bladder",
+          "focus": "recap",
+          "fact": "ไต|กระเพาะปัสสาวะ|ปัสสาวะ",
+          "place": "diagram",
+          "left": "kidney_icon",
+          "right": "urine",
+          "headline": "กรอง → เก็บ → ขับออก",
+          "source": ""
+        },
+        {
+          "say": "กระเพาะปัสสาวะเก็บครับ",
+          "sub": "กระเพาะปัสสาวะเก็บครับ",
+          "prop": "bladder",
+          "focus": "recap",
+          "fact": "ไต|กระเพาะปัสสาวะ|ปัสสาวะ",
+          "place": "diagram",
+          "left": "kidney_icon",
+          "right": "urine",
+          "headline": "หน้าที่ต่างกัน",
+          "source": ""
+        }
+      ]
+    }
+  ],
+  "caption": "ไตกรองเลือดและผลิตปัสสาวะ กระเพาะปัสสาวะทำหน้าที่เก็บก่อนขับออกเป็นครั้ง แผนภาพเป็นภาพสัญลักษณ์ประกอบความรู้ทั่วไป"
+}

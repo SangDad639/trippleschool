@@ -49,7 +49,7 @@ class Shot(ref_flow.Fields):
     effect: Literal["none", "shock", "sparkle"] = "none"
     sound: Literal["none", "pop", "ding", "tick", "drop", "paper"] = "none"
     fact: str = Field(default="", max_length=50)
-    source: str = Field(default="", max_length=78)
+    source: str = Field(default="", max_length=200)
     focus: str = ""
     view: Literal["wide", "close", "tilt"] = "wide"
     en: str = Field(default="", max_length=120)
@@ -87,7 +87,7 @@ class MapData(ref_flow.Fields):
 
 
 class Film(ref_flow.Fields):
-    mode: Literal["cartoon", "map"] = "cartoon"
+    mode: Literal["cartoon", "map", "infographic"] = "cartoon"
     cast: dict[Name, Actor] = Field(default_factory=dict, max_length=8)
     map: MapData | None = None
     sets: dict[Name, str] = Field(default_factory=dict, max_length=6)
@@ -107,6 +107,8 @@ class Film(ref_flow.Fields):
             if self.map is None or self.cast or self.sets or self.props:
                 raise ValueError("คลิปแผนที่ต้องมีข้อมูลพิกัดและไม่ใช้ฉากหรือตัวละครแต่งขึ้น")
             self.map.validate_geo()
+        elif self.mode == "infographic":
+            motion_presets.health_preset.validate(self)
         elif not self.cast or self.map is not None:
             raise ValueError("คลิปการ์ตูนต้องมีตัวละครและไม่ใช้ข้อมูลแผนที่")
         if (self.sets.keys() & self.props.keys() or
@@ -117,10 +119,12 @@ class Film(ref_flow.Fields):
             if self.mode == "map":
                 if people or shot.speaker or shot.prop or (shot.focus and shot.focus not in self.map.pins):
                     raise ValueError("ช็อตแผนที่ต้องอ้างหมุดจริงและไม่ใช้ตัวละครหรือพร็อพ")
+            elif self.mode == "infographic":
+                pass  # Icon references and labels were validated above.
             elif ((not people and not shot.prop) or not people.issubset(self.cast) or (people and shot.left == shot.right)
                     or (shot.speaker and shot.speaker not in people)):
                 raise ValueError("ตรวจตัวละครหรือพร็อพในช็อต และให้ผู้พูดอยู่ในภาพ")
-            if self.mode != "map" and shot.place not in BUILTIN_SETS and shot.place not in self.sets:
+            if self.mode == "cartoon" and shot.place not in BUILTIN_SETS and shot.place not in self.sets:
                 raise ValueError("ไม่พบฉากที่ใช้ในบท")
             if shot.prop and shot.prop not in BUILTIN_PROPS and shot.prop not in self.props:
                 raise ValueError("ไม่พบพร็อพที่ใช้ในบท")
@@ -263,6 +267,9 @@ async def plan_episode(key, cfg, task, sheets, checkpoint, *, run=None):
                  seconds=seconds, voiceCharacters=seconds*10, maxCharacters=voice_jobs.character_limit(seconds),
                  targetShots=round(seconds*.6), reference=[] if preset else ref_flow.idea_references([cfg["motionReference"]]),
                  shotsFromRef=motion_presets.GUIDES[preset] if preset else ref_flow.shot_outline(cfg))
+    if preset == "health":
+        brief["visual"] = cfg["template"]
+        brief["targetShots"] = max(6, round(seconds * .6))
     if preset == "business":
         brief["visual"] = motion_presets.BUSINESS_VISUAL
         brief["targetShots"] = max(6, seconds // 3, round(seconds * .36))
@@ -294,6 +301,8 @@ async def plan_episode(key, cfg, task, sheets, checkpoint, *, run=None):
     if preset:
         guide = (f"ใช้เทมเพลต mode={motion_presets.film_mode(preset)} ตาม shotsFromRef ให้ครบ ใช้ภาพเพื่อดูสไตล์เท่านั้น "
                  "รักษาเรื่องที่เลือก ไม่ยกเนื้อหาจากตัวอย่างมาปนกับโจทย์ใหม่\n")
+        if preset == "health":
+            guide = motion_presets.health_preset.RULES + "\n" + guide
         if preset == "legend":
             guide = motion_presets.LEGEND_RULES + "\n" + guide
         if preset == "business":
@@ -529,6 +538,9 @@ async def make_clip(key, config, task, folder, checkpoint, balance):
     else:
         drawings = {}
 
+    if preset == "health":
+        drawings = dict(drawings, _referenceStyle="body-infographic")
+        core.write(assets, drawings)
     if preset == "legend":
         drawings = dict(drawings, _referenceStyle="thai-legend-paper")
         core.write(assets, drawings)
@@ -549,7 +561,7 @@ async def make_clip(key, config, task, folder, checkpoint, balance):
         imageDigest=_fingerprint(drawings) if drawings.get("photos") else hashlib.sha256(drawings["image"].encode("ascii")).hexdigest()))
         if film.mode == "map" else None)
     renderer_code = b""
-    if film.mode == "cartoon":
+    if film.mode in ("cartoon", "infographic"):
         style = drawings.get("_referenceStyle")
         names = ["ref_stage.js"]
         if style in ("thai-paper", "thai-paper-motion", "thai-legend-paper"):
@@ -558,6 +570,8 @@ async def make_clip(key, config, task, folder, checkpoint, balance):
                 names.append("ref_paper_motion.js")
             if style == "thai-legend-paper":
                 names.append("ref_legend_stage.js")
+        elif film.mode == "infographic":
+            names.append("ref_body_stage.js")
         elif style in ("business-vector", "business-template"):
             names.append("ref_business_stage.js")
             if style == "business-template":
@@ -565,7 +579,7 @@ async def make_clip(key, config, task, folder, checkpoint, balance):
         renderer_code = b"".join((ref_stage.HERE / name).read_bytes() for name in names)
     cartoon_review = (_fingerprint([film.model_dump(), drawings,
         hashlib.sha256(renderer_code).hexdigest()])
-        if film.mode == "cartoon" else None)
+        if film.mode in ("cartoon", "infographic") else None)
     cached_verdict = None
     if verdict.is_file():
         try:
@@ -584,6 +598,9 @@ async def make_clip(key, config, task, folder, checkpoint, balance):
             renderer = b"".join((ref_stage.HERE / name).read_bytes() for name in
                                 ("ref_paper_stage.js", "ref_paper_motion.js", "ref_legend_stage.js"))
             preset_review = _fingerprint([preset_review, hashlib.sha256(renderer).hexdigest()])
+    if preset == "health":
+        renderer = b"".join((ref_stage.HERE / name).read_bytes() for name in ("ref_stage.js", "ref_body_stage.js"))
+        preset_review = _fingerprint([preset_review, hashlib.sha256(renderer).hexdigest()])
     if preset == "business":
         renderer = b"".join((ref_stage.HERE / name).read_bytes() for name in
                             ("ref_stage.js", "ref_business_stage.js", "ref_business_template.js"))
@@ -606,6 +623,11 @@ async def make_clip(key, config, task, folder, checkpoint, balance):
             'เทียบภาพสุดท้าย 9 ช่องกับ Ref ก่อนหน้า ตรวจสัดส่วนตัวการ์ตูน สีหน้า เส้น ฉาก และซับ '
             'เปลี่ยนตัวละคร เสื้อผ้าและสถานที่ได้ตามเรื่อง ปฏิเสธเมื่อสไตล์ผิดชัดเจน '
             'อวัยวะผิดรูป ภาพว่าง หรือข้อความอ่านไม่ออก ')
+        if film.mode == "infographic":
+            review_instructions = ("เทียบภาพอินโฟกราฟิกตามลำดับกับตัวอย่างสไตล์ ไม่บังคับอวัยวะให้เหมือนตัวอย่าง "
+                                  "ไม่มีคนหรือใบหน้า ตรวจไอคอน ต้นทาง ปลายทาง ลูกศร ชื่อกำกับและซับ "
+                                  "ภาพต้องตอบคำถามตอนนี้โดยไม่สร้างกลไกใหม่จากรูปเปรียบเทียบ "
+                                  "ตรวจแหล่งความรู้และข้อจำกัด ไม่อนุมานว่าสารหายไปหรือรักษาโรคได้ ")
         style_stage = ("style-map-" + map_review[:16] if map_review else
                        "style-cartoon-" + cartoon_review[:16] if cartoon_review else "style")
         if film.mode == "map" and drawings.get("photos"):

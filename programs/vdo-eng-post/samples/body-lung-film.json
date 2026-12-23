@@ -1,0 +1,148 @@
+{
+  "mode": "infographic",
+  "cast": {},
+  "sets": {},
+  "props": {
+    "lungs": "ปอดคู่สีชมพู หลอดลมสีฟ้า ไม่มีใบหน้า",
+    "oxygen": "สัญลักษณ์ออกซิเจนสีฟ้า",
+    "blood": "เม็ดเลือดแดงทรงแบนมีรอยบุ๋ม",
+    "cells": "เซลล์เนื้อเยื่อสีฟ้าพร้อมนิวเคลียส",
+    "co2": "สัญลักษณ์คาร์บอนไดออกไซด์สีม่วง",
+    "air_out": "ลมเป่าออกเป็นเส้นโค้งสีฟ้าขาว"
+  },
+  "sections": [
+    {
+      "shots": [
+        {
+          "say": "หายใจเข้า",
+          "sub": "หายใจเข้า",
+          "prop": "lungs",
+          "focus": "hook",
+          "fact": "ปอด",
+          "place": "diagram",
+          "left": "",
+          "right": "",
+          "headline": "ออกซิเจนไปไหนต่อ?",
+          "source": ""
+        },
+        {
+          "say": "ออกซิเจนไปไหนครับ?",
+          "sub": "ออกซิเจนไปไหนครับ?",
+          "prop": "lungs",
+          "focus": "hook",
+          "fact": "ปอด",
+          "place": "diagram",
+          "left": "",
+          "right": "",
+          "headline": "ออกซิเจนไปไหนต่อ?",
+          "source": ""
+        }
+      ]
+    },
+    {
+      "shots": [
+        {
+          "say": "ผ่านปอดเข้าสู่เลือด",
+          "sub": "ผ่านปอดเข้าสู่เลือด",
+          "prop": "lungs",
+          "focus": "flow",
+          "fact": "ออกซิเจน|ปอด|เลือด",
+          "place": "diagram_blue",
+          "left": "oxygen",
+          "right": "blood",
+          "headline": "ส่งออกซิเจน",
+          "source": "https://www.nhlbi.nih.gov/health/lungs"
+        }
+      ]
+    },
+    {
+      "shots": [
+        {
+          "say": "เลือดพาไปถึงเซลล์",
+          "sub": "เลือดพาไปถึงเซลล์",
+          "prop": "cells",
+          "focus": "flow",
+          "fact": "เลือด|เซลล์",
+          "place": "diagram_blue",
+          "left": "blood",
+          "right": "",
+          "headline": "ไปถึงเซลล์",
+          "source": ""
+        }
+      ]
+    },
+    {
+      "shots": [
+        {
+          "say": "ส่วนคาร์บอนไดออกไซด์",
+          "sub": "ส่วนคาร์บอนไดออกไซด์",
+          "prop": "co2",
+          "focus": "object",
+          "fact": "คาร์บอนไดออกไซด์",
+          "place": "diagram_purple",
+          "left": "",
+          "right": "",
+          "headline": "เส้นทางกลับ",
+          "source": ""
+        },
+        {
+          "say": "กลับมาที่ปอด",
+          "sub": "กลับมาที่ปอด",
+          "prop": "lungs",
+          "focus": "flow",
+          "fact": "คาร์บอนไดออกไซด์|ปอด",
+          "place": "diagram_purple",
+          "left": "co2",
+          "right": "",
+          "headline": "กลับสู่ปอด",
+          "source": ""
+        }
+      ]
+    },
+    {
+      "shots": [
+        {
+          "say": "แล้วออกตอนหายใจออก",
+          "sub": "แล้วออกตอนหายใจออก",
+          "prop": "air_out",
+          "focus": "flow",
+          "fact": "ปอด|ลมหายใจออก",
+          "place": "diagram_purple",
+          "left": "lungs",
+          "right": "",
+          "headline": "หายใจออก",
+          "source": ""
+        }
+      ]
+    },
+    {
+      "shots": [
+        {
+          "say": "หายใจเข้า ส่งออกซิเจน",
+          "sub": "หายใจเข้า ส่งออกซิเจน",
+          "prop": "lungs",
+          "focus": "recap",
+          "fact": "ออกซิเจน|ปอด|เลือด",
+          "place": "diagram_blue",
+          "left": "oxygen",
+          "right": "blood",
+          "headline": "เข้า · ออกซิเจน",
+          "source": ""
+        },
+        {
+          "say": "ออก ส่งคาร์บอนไดออกไซด์ครับ",
+          "sub": "ออก ส่งคาร์บอนไดออกไซด์ครับ",
+          "prop": "co2",
+          "focus": "recap",
+          "fact": "ปอด|คาร์บอนไดออกไซด์|ลมหายใจออก",
+          "place": "diagram_purple",
+          "left": "lungs",
+          "right": "air_out",
+          "headline": "ออก · คาร์บอนไดออกไซด์",
+          "source": ""
+        }
+      ]
+    }
+  ],
+  "caption": "ออกซิเจนจากอากาศเข้าสู่เลือดที่ปอดแล้วถูกลำเลียงไปยังเซลล์ คาร์บอนไดออกไซด์กลับสู่ปอดและถูกหายใจออก สีใช้แยกบทบาทในแผนภาพ"
+}

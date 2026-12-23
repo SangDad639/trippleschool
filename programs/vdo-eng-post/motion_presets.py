@@ -1,9 +1,10 @@
 """Built-in directing guides. Source clips and channel references are never required."""
+import health_preset
 import hashlib
 import json
 from pathlib import Path
 
-BOARDS = {"business": "100.jpg", "map": "97.jpg", "cartoon": "98.jpg", "legend": "99.jpg"}
+BOARDS = {"business": "100.jpg", "map": "97.jpg", "cartoon": "98.jpg", "legend": "99.jpg", "health": health_preset.BOARD}
 LEGEND_VISUAL = """ภาพวาดสองมิติ 9:16 แบบกระดาษซ้อนชั้น ขอบบางสีใกล้พื้นผิว รูปทรงมน
 ตัวละครผู้ใหญ่หัวกลมโตลำตัวสั้น แขนขาสั้น ตาขาวโตม่านตาเล็ก เสื้อผ้าและผิวไล่แสงเงา
 ทองอิ่มสี แดงอุ่น ครีมสว่างในวิหาร เขียวหลายเฉดและฟ้าสว่างกลางแจ้ง ฉากไกลสีอ่อน ฉากหน้าสีเข้ม
@@ -45,6 +46,7 @@ headline เป็นพาดหัวหรือค่าที่มีห�
 ปิดด้วยคำตอบว่าธุรกิจทำเงินตรงไหนและกลับภาพต้นเรื่อง ไม่เติมมุกหรือคำชวนติดตาม"""
 
 GUIDES = {
+    "health": health_preset.GUIDES,
     "business": [
         "เปิดด้วยธุรกิจธรรมดาและผลลัพธ์เรื่องเงินที่มีหลักฐานหรือกรณีจำลองชัดเจน",
         "ย้อนจุดเริ่มและปัญหาที่คนทำกิจการเจอ ให้เห็นการทำงานจริง",
@@ -81,6 +83,7 @@ GUIDES = {
     ],
 }
 CHECKS = {
+    "health": health_preset.CHECKS,
     "business": dict(style="เวกเตอร์ 2D สีสด คนผู้ใหญ่หน้ามน มือและอุปกรณ์เป็นธรรมชาติ",
                      actions="เห็นการทำงานจริงและสลับภาพครึ่งตัวกับภาพใกล้มือหรือสินค้า",
                      scenes="ฉากและอุปกรณ์ตรงธุรกิจใหม่ ไม่ยึดติดธุรกิจในตัวอย่าง",
@@ -100,10 +103,12 @@ CHECKS = {
 
 def mode(config):
     tag, end, _ = (config.get("template") or "").partition("]")
-    return {"[BusinessStory]": "business", "[MapDocumentary]": "map", "[TimeTravelToon]": "cartoon", "[BuddhaLegend]": "legend"}.get(tag + end)
+    return {"[BusinessStory]": "business", "[MapDocumentary]": "map", "[TimeTravelToon]": "cartoon", "[BuddhaLegend]": "legend", "[BodyMechanism]": "health"}.get(tag + end)
 
 
 def film_mode(kind):
+    if kind == "health":
+        return "infographic"
     return "cartoon" if kind in ("legend", "business") else kind
 
 
@@ -115,7 +120,9 @@ def validate(film, kind):
     if film.mode != film_mode(kind):
         raise ValueError(f"เทมเพลตที่เลือกต้องใช้ mode={film_mode(kind)}")
     shots = film.shots()
-    if kind == "business":
+    if kind == "health":
+        health_preset.validate(film)
+    elif kind == "business":
         layouts = {"person", "people", "hands", "object", "money", "phone", "wide"}
         if len({s.place for s in shots}) < 2 or any(s.place not in film.sets for s in shots):
             raise ValueError("เตรียม sets ตามเหตุการณ์ของธุรกิจอย่างน้อยสองฉาก")
