@@ -189,6 +189,9 @@ def _validate_plan(data, seconds, script, question, preset=None):
         raise ValueError("นำลิงก์และเชิงอรรถออกจากเสียงพากย์แผนที่")
     if preset:
         motion_presets.validate(film, preset)
+        if preset == "school":
+            # This is the existing school renderer selector, independent of the generated story.
+            film.sections[0].shots[0].focus = "school-reference-v1"
     return film
 
 
@@ -307,6 +310,8 @@ async def plan_episode(key, cfg, task, sheets, checkpoint, *, run=None):
     if preset:
         guide = (f"ใช้เทมเพลต mode={motion_presets.film_mode(preset)} ตาม shotsFromRef ให้ครบ ใช้ภาพเพื่อดูสไตล์เท่านั้น "
                  "รักษาเรื่องที่เลือก ไม่ยกเนื้อหาจากตัวอย่างมาปนกับโจทย์ใหม่\n")
+        if preset == "school":
+            guide = motion_presets.SCHOOL_RULES + "\n" + guide
         if preset == "health":
             guide = motion_presets.health_preset.RULES + "\n" + guide
         if preset == "horror":
@@ -658,7 +663,7 @@ async def make_clip(key, config, task, folder, checkpoint, balance):
         renderer = b"".join((ref_stage.HERE / name).read_bytes() for name in
                             ("ref_stage.js", "ref_business_stage.js", "ref_business_template.js"))
         preset_review = _fingerprint([preset_review, hashlib.sha256(renderer).hexdigest()])
-    if preset in ("horror", "pet", "family"):
+    if preset in ("horror", "pet", "family", "school"):
         # The paid review stage must change along with its effective renderer.
         preset_review = _fingerprint([preset_review, hashlib.sha256(renderer_code).hexdigest()])
     reusable = (motion_presets.approved(cached_verdict, preset)

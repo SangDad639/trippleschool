@@ -41,7 +41,7 @@ class TemplateDistributionTests(TestCase):
     def test_offline_gallery_and_build_include_both_shared_templates(self):
         spec=importlib.util.spec_from_file_location('verified_builder',ROOT/'build.py')
         builder=importlib.util.module_from_spec(spec);spec.loader.exec_module(builder)
-        for name in ('launch.py','launch_guard.py','previews/99.gif','previews/100.gif',
+        for name in ('launch.py','launch_guard.py','previews/105.gif','previews/105.jpg','previews/99.gif','previews/100.gif',
                      'horror_preset.py','previews/103.gif','previews/103.jpg','docs/folk-horror-template.md',
                      'samples/folk-horror-film.json','samples/folk-horror-art.json',
                      'health_preset.py','ref_body_stage.js','previews/104.gif','previews/104.jpg',
@@ -69,8 +69,10 @@ class TemplateDistributionTests(TestCase):
         self.assertIn('สัตว์เลี้ยงคิดอะไรอยู่?',html)
         self.assertIn('ผัวเมียชวนคิดลึก',html)
         modes=re.search(r'const releasedModes=new Set\(\[([^\]]+)\]\)',html).group(1)
-        self.assertEqual(len(re.findall("'([^']+)'",modes)),9)
+        self.assertEqual(len(re.findall("'([^']+)'",modes)),10)
         self.assertIn('BuddhaLegend',modes);self.assertIn('BusinessStory',modes)
+        self.assertIn('ชีวิตติดเกรียน',html)
+        self.assertIn('SchoolComedy',modes)
         self.assertIn('FolkHorror',modes)
         self.assertIn('PetStory',modes);self.assertIn('FamilyDoubleMeaning',modes)
         self.assertNotIn('AppData\\Local',html)

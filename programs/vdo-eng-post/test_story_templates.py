@@ -73,10 +73,32 @@ class StoryTemplateTests(TestCase):
             self.assertEqual(images[0], images[1])
             self.assertEqual(len(set(images)), 3)
 
+    def test_school_preset_uses_its_renderer_and_requires_a_clue(self):
+        template = next(t for t in motion_style.catalogue() if t.startswith('[SchoolComedy]'))
+        cfg = dict(template=template, theme='ชีวิตในโรงเรียน')
+        self.assertEqual(motion_presets.mode(cfg), 'school')
+        task = dict(title='โชว์เก่งหน้าโรงเรียน', story='เพื่อนยื่นใบเสร็จให้ดู', seconds=60)
+        # Reuse a three-actor timeline to exercise switching styles independently of the plot.
+        data = fixture('family-double-meaning')
+        with patch.object(ref_director.kie_reference, 'ask_json', return_value=data) as ask:
+            film = asyncio.run(ref_director.plan_episode('', cfg, task,
+                [motion_presets.board('school')], lambda: None))
+        self.assertIn(motion_presets.SCHOOL_RULES, ask.call_args.args[0])
+        self.assertEqual(film.shots()[0].focus, 'school-reference-v1')
+        art = fixture('family-double-meaning', 'art')
+        shot = dict(film.shots()[0].model_dump(), start=0, left='dad', right='mom',
+                    pose='walk', prop='flowerpot', close=False, speaker='')
+        with ref_stage.stage(film, art, [shot], []) as frame:
+            self.assertNotEqual(frame(4, 0), frame(24, 0))
+        for item in film.shots():
+            item.prop = ''
+        with self.assertRaisesRegex(ValueError, 'เบาะแส'):
+            motion_presets.validate(film, 'school')
+
     def test_new_covers_and_private_paths(self):
         import start
         with patch.object(start.api, 'HERE', HERE):
-            for number in (100, 101, 102):
+            for number in (100, 101, 102, 105):
                 self.assertEqual(start.static(f'previews/{number}.gif').status_code, 200)
-            for path in ('previews/105.gif', 'previews/../state.json', 'preset-assets/family/yard.jpg'):
+            for path in ('previews/999.gif', 'previews/../state.json', 'preset-assets/family/yard.jpg'):
                 self.assertEqual(start.static(path).status_code, 404)

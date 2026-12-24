@@ -224,7 +224,127 @@ let open=talk?mouth:0
  pop()
  if(sad){path('M-41 -20Q-63 5 -45 7Q-34 5 -41 -20Z','#82d1e1',navy,1.2)}
 }
+// Explicit per-plan marker; other reference styles retain their existing drawing path.
+let schoolShot=null,schoolActorId='';
+function schoolStyle(){return film.shots?.[0]?.focus==='school-reference-v1'}
+function schoolPerson(x,y,s,role,mood,pose,tilt,talk,dir){
+ const female=role==='w',hair=actor.hair,skin='#E9B78E',skinShade='#C98C65';
+ const walking=pose==='walk',step=walking?sin(T*7.4):0,breath=sin(T*2.4)*1.1;
+ const held=schoolShot?.prop&&(schoolShot.left===schoolActorId||schoolShot.right===schoolActorId&&(!schoolShot.left||schoolShot.otherPose==='give'));
+ push(x,y+Math.abs(step)*2,s);c.scale(dir||1,1);
+ oval(0,5,61,10,'#42534D35');
+ for(const side of [-1,1]){
+  const shift=step*side*24,ankle=side*26+shift;
+  limb(side*24,female?-175:-211,ankle,-25,22,skin,skinShade);
+  rect(ankle-12,-60,24,38,hori(ankle-12,ankle+12,'#F9F6E8','#DFE1D7'),null,0,5);
+  path(`M${ankle-13}-25Q${ankle+1}-34 ${ankle+16}-24L${ankle+28}-12Q${ankle+32}-1 ${ankle+16}-1H${ankle-15}Z`,'#303C47','#26323B',1.3);
+  line(ankle-9,-15,ankle+15,-15,'#5D6A73',1.4);
+ }
+ if(female){
+  path('M-46-257L-75-131Q0-106 75-131L46-257Z',hori(-70,70,'#263E60','#455C7D','#233950'),null,0);
+  for(let i=-3;i<=3;i++)line(i*12,-250,i*21,-128,'#172E4C77',2);
+ }else{
+  path('M-47-256H47L50-171H8L0-209L-8-171H-50Z',hori(-50,50,'#203751','#3C526D','#233A52'));
+  line(0,-250,0,-211,'#142B43',1.8);
+ }
+ push(0,breath);
+ // White shirt and navy bow/collar replace the old jewelry and costume trim.
+ rect(-13,-405,26,48,grad(-10,-398,12,-350,skin,skin,skinShade),null,0,7);
+ path('M-49-370Q0-390 49-370L45-246Q0-235-45-246Z',hori(-47,47,'#D9E0DA','#FFFDF4','#E9ECE4'), '#B3BDB3',1.1);
+ path('M-24-379L0-361L-14-341L-32-365Z','#FFFDF7','#D0D7CD',1);
+ path('M24-379L0-361L14-341L32-365Z','#FFFDF7','#D0D7CD',1);
+ if(female){
+  path('M0-361L-28-372Q-39-346-10-342L0-352L10-342Q39-346 28-372Z','#283F63');
+  path('M-5-351L-13-313L0-324L13-313L5-351Z','#344D72');
+ }else{
+  line(0,-360,0,-251,'#B3BEB7',1.1);
+  for(let i=0;i<4;i++)oval(0,-343+i*24,1.9,1.9,'#83978D');
+  path('M13-334H36V-310Q25-302 13-310Z','none','#B9C4BA',1.2);
+  line(18,-329,32,-329,'#7C9391',1);
+ }
+ rect(-46,-252,92,11,'#2D3C4C',null,0,2);rect(-7,-254,14,14,'#A9ADB0','#707B80',1,2);
+ // Arms have bounded joints and retain the specified hand actions.
+ for(const side of [-1,1]){
+  let ex=side*63,ey=-301,hx=side*65,hy=-220;
+  if(walking){ex+=step*side*7;hx+=step*side*24;hy-=Math.abs(step)*8}
+  if(pose==='hold'||pose==='fold'||held&&pose!=='give'&&pose!=='point'){
+   ex=side*67;ey=-299;hx=side*24;hy=pose==='fold'?-278:-313;
+  }
+  if(pose==='give'&&side===1){ex=81;ey=-294;hx=154;hy=-313}
+  if((pose==='point'||pose==='wave')&&side===1){ex=80;ey=-321;hx=pose==='wave'?108:139;hy=-383+sin(T*6)*3}
+  if((pose==='shrug'||pose==='wow')&&!held){ex=side*83;ey=-315;hx=side*105;hy=-356}
+  if(pose==='think'&&side===1){ex=69;ey=-318;hx=27;hy=-421}
+  if(pose==='shy'&&!held){ex=side*63;ey=-299;hx=side*19;hy=-297}
+  if(schoolShot?.say.includes('เสยผม')&&side===1){ex=79;ey=-385;hx=14;hy=-501+sin(T*4)*3}
+  if(pose==='fold'){hx+=sin(T*6+side)*6;hy+=sin(T*6+side)*4}
+  limb(side*40,-359,ex,ey,19,skin,skinShade);limb(ex,ey,hx,hy,17,skin,skinShade);
+  limb(side*40,-359,side*49+(ex-side*40)*.32,-350+(ey+359)*.32,28,'#FAFBF1','#D4DDD4');
+  oval(hx,hy,11,12,skin);path(`M${hx-7} ${hy+1}q7 7 13 0`,null,'#BE875F',1);
+  if(pose==='point'&&side===1)line(hx+5,hy-5,hx+23,hy-13,skin,6);
+ }
+ // Portrait proportion approximately 4.2 heads, with visible sclera and soft shading.
+ push(0,-442,1,tilt*.35+.009*sin(T*2));
+ if(female){
+  path('M-54-41Q-68-102-7-104Q51-104 59-46L61 71Q30 95-43 76Z',hair);
+  oval(-61,34,26,47,hair);path('M-74 11Q-91 38-65 75L-47 51Z','#171E26');
+ }
+ for(const side of [-1,1])oval(side*57,5,10,17,skinShade);
+ path('M-57-39Q-58-87-1-91Q56-88 58-38L54 29Q42 73 5 80Q-32 77-50 39Z',grad(-46,-50,51,45,'#F5CEA7',skin,skinShade),'#B67F59',1);
+ path('M37-46Q28 12 36 40L15 66Q43 53 51 22L54-26Z','#B2755128');
+ if(female){
+  path('M-59-29Q-63-94-9-103Q43-104 58-61L57-20Q24-32 8-65Q-5-38-48-31Z',hair);
+  path('M-42-65Q-18-92 27-82',null,'#626263',2);
+ }else{
+  path('M-58-23Q-76-70-35-85Q-9-109 18-91Q62-92 62-41L51-12L42-45Q12-24-8-43Q-33-21-58-23Z',hair);
+  path('M-43-57Q-19-57 8-77M-34-48Q-8-50 20-74',null,'#62615C',2);
+ }
+ const closed=mood==='laugh'||sin(T*2.9+(female?1.2:0))>.996,shocked=mood==='shock';
+ for(const side of [-1,1]){
+  push(side*23+3,6,1,mood==='sad'?side*.16:0);
+  path('M-16-24Q0-32 15-24',null,hair,4);
+  if(closed)path('M-13 2Q0-13 13 2',null,'#3D3029',3);
+  else{
+   oval(0,0,15,shocked?20:17,'#FFFCF2','#9D7E67',1);
+   oval(3,1,9,shocked?13:12,'#4C342B');oval(4,2,5.8,8,'#201F23');oval(6,-5,3.5,4,'#FFFFFF');oval(0,7,1.5,2,'#CFB290');
+  }
+  if(mood==='shy')blur(0,29,22,11,'#E77E7555');
+  pop();
+ }
+ path('M7 12L3 28Q10 33 15 27',null,'#B87D55',1.6);
+ if(talk&&mouth>.1||shocked)oval(6,49,shocked?8:11,shocked?12:5+mouth*10,'#63372F');
+ else path(`M-7 47Q5 ${mood==='sad'?38:58} 19 46`,null,'#6B3F30',2.7);
+ if(mood==='laugh'){path('M-6 47Q7 64 21 45Q7 77-6 47Z','#733A32');line(-2,49,16,48,'#F8E8D2',4)}
+ pop();pop();pop();
+}
+function schoolProp(shot,both,scale,ground,detail){
+ if(shot.place==='worktable'){prop(shot.prop,360,820,164);return}
+ if(detail||!shot.left&&!shot.right){prop(shot.prop,360,721,260);return}
+ const left=!!shot.left,dir=left?1:-1,x=left?(both?188:196):(both?532:524),s=both?1.15:scale;
+ let px=x+dir*26*s,py=ground-310*s+sin(T*2.4)*1.2,r=shot.prop.includes('sign')?116:shot.prop==='flower_bag'?97:75;
+ if(shot.right&&shot.otherPose==='give'&&shot.left&&['folded_note','sign_back'].includes(shot.prop)){
+  px=lerp(532-154*s,188+26*s,smooth(0,.55,U));
+ }
+ if(shot.prop==='flower_bag')py+=113;
+ prop(shot.prop,px,py,r*s);
+}
+function schoolWorkFront(){
+ path('M0 836H720V949H0Z',vert(836,949,'#D1AF82','#B68C61','#8E6748'));
+ rect(0,948,720,38,'#805A40');rect(0,985,720,295,'#6B5544');
+ for(let i=0;i<10;i++)path(`M${i*82-40} 846q86 17 125 1M${i*82-17} 909q61-13 118 1`,null,'#805E4935',1.6);
+}
+function schoolTraffic(){
+ push(-145+U*77,1090);
+ rect(0,0,156,65,'#D4D2B9',null,0,6);rect(0,39,156,20,'#AA4940');rect(2,9,152,29,'#405A65');
+ for(let x=8;x<146;x+=22){rect(x,10,17,25,'#9FB7BB');line(x,34,x+17,12,'#C9D4C8',1)}
+ for(let x of [26,128]){oval(x,66,13,13,'#303637');oval(x,66,6,6,'#A3A8A6')}
+ pop();push(610-U*65,1150);
+ path('M0 0L24-36H84L111 0L141 9V59H-25V13Z','#DDBA46');
+ path('M18 0L35-26H76L98 0Z','#4D7F82');rect(-22,15,154,16,'#427F5A');
+ oval(8,57,17,17,'#333C3D');oval(109,57,17,17,'#333C3D');pop();
+}
+
 function person(x,y,s,role,mood='smile',pose='rest',tilt=0,talk=false,dir=0){
+ if(schoolStyle())return schoolPerson(x,y,s,role,mood,pose,tilt,talk,dir);
  let g=role==='w',doc=role==='d',e=E,walk=pose==='walk',wig=e>=2
  let skin=e===0?(g?['#f1b98c','#cb895f']:['#d69969','#b57049']):g?['#ffdcbb','#d1a17f']:['#e4ac7b','#b97c57']
   let suit=[actor.color,actor.shadow]
@@ -394,13 +514,14 @@ function backdrop(place){
 }
 function act(id,x,sz,dir,pose,mood,shot,y=1094){
  actor=film.cast[id]
+ if(schoolStyle())schoolActorId=id;
  const moving=pose==='walk'
  const position=moving?x-dir*160*(1-smooth(0,.75,U)):x
  const tilt=(mood==='sad'?-.15:mood==='shock'?.11:0)+(folkStyle()?.018:.06)*sin(5*U)*Math.exp(-1.8*U)
  person(position,y,sz,actor.role,mood,pose,tilt,id===shot.speaker,dir)
 }
 function prop(id,x,y,r){
- if(folkStyle()&&pictures.has(id)){c.drawImage(pictures.get(id),x-r,y-r,2*r,2*r);return}
+ if((folkStyle()||schoolStyle())&&pictures.has(id)){c.drawImage(pictures.get(id),x-r,y-r,2*r,2*r);return}
  plate(x,y,r,()=>{
   if(id==='clock')wallclock(0,0,r/142)
   else if(id==='heart')heart(0,0,r*.68)
@@ -409,21 +530,25 @@ function prop(id,x,y,r){
 }
 window.renderShot=(frame,index)=>{
  const shot=film.shots[index]
+ if(schoolStyle())schoolShot=shot;
  T=frame/30;U=Math.max(0,T-shot.start);mouth=film.levels[frame]||0
  c.lineCap=c.lineJoin='round'
  c.fillStyle=navy;c.fillRect(0,0,720,1280)
  push(360,627,1+.038*smooth(0,2,U));c.translate(-360,-627)
  backdrop(shot.place)
+ if(schoolStyle()&&shot.place==='school_gate')schoolTraffic();
  const both=shot.left&&shot.right
- const folkClose=folkStyle()&&(shot.close||shot.view==='close')
+ const folkClose=(folkStyle()||schoolStyle())&&(shot.close||shot.view==='close')
  const folkDetail=folkClose&&shot.prop&&['prop','object','detail','clue',shot.prop].includes(shot.focus)
- const folkPortrait=folkClose&&!both&&!folkDetail&&!!(shot.left||shot.right)
- const actorY=folkPortrait?1330:1094
+ const folkPortrait=folkStyle()&&folkClose&&!both&&!folkDetail&&!!(shot.left||shot.right)
+ const actorY=folkPortrait?1330:schoolStyle()&&shot.place==='school_gate'?1007:1094
  const soloScale=folkPortrait?1.95:folkClose?1.42:shot.place==='travel'?.96:shot.prop?1.13:shot.close?1.42:1.23
  if(shot.left&&!folkDetail)act(shot.left,folkPortrait?350:both?188:shot.prop?196:350,both?1.15:soloScale,1,shot.pose,shot.face,shot,actorY)
  if(shot.right&&!folkDetail)act(shot.right,folkPortrait?370:both?532:shot.prop?524:370,both?1.15:soloScale,-1,shot.otherPose,shot.otherFace,shot,actorY)
+ if(schoolStyle()&&shot.place==='worktable')schoolWorkFront();
  if(shot.prop){
- if(folkStyle()){
+ if(schoolStyle())schoolProp(shot,both,soloScale,actorY,folkDetail);
+ else if(folkStyle()){
   const detail=folkDetail||!shot.left&&!shot.right
   const holding=shot.left&&['hold','give'].includes(shot.pose)?'left':
    shot.right&&['hold','give'].includes(shot.otherPose)?'right':null
@@ -439,7 +564,7 @@ window.renderShot=(frame,index)=>{
  }
  if(!folkStyle()&&shot.effect==='sparkle')twinkle(360,417,240,104,9)
  if(!folkStyle()&&shot.effect==='shock')gasp(both?360:shot.right?234:489,shot.prop?617:449)
- if(!folkStyle())sparkleDust(T);pop()
+ if(!folkStyle()&&!schoolStyle())sparkleDust(T);pop()
  const shade=c.createRadialGradient(360,600,284,360,600,804)
  shade.addColorStop(0,'#13082100');shade.addColorStop(.52,'#1b0c2310');shade.addColorStop(1,'#140b224d')
  rect(0,0,720,1280,shade)
@@ -453,9 +578,9 @@ window.renderShot=(frame,index)=>{
  const fs=sub.length>24?43:51
  c.font=fs+'px K'
  const w=Math.min(c.measureText(sub).width,629)
- push(360,(folkStyle()?1146:shot.place==='travel'?931:854)+6*(1-smooth(0,.07,U)))
+ push(360,((folkStyle()||schoolStyle())?1146:shot.place==='travel'?931:854)+6*(1-smooth(0,.07,U)))
  if(!folkStyle())rect(-w/2-18,-34,w+36,68,'#251227b0',null,0,21)
- txt(sub,0,0,fs,629,folkStyle()?'#fffdf8':shot.speaker&&shot.speaker===shot.right?mint:ivory);pop()
+ txt(sub,0,0,fs,629,schoolStyle()?'#FFE996':folkStyle()?'#fffdf8':shot.speaker&&shot.speaker===shot.right?mint:ivory);pop()
  push();c.globalAlpha=.044;c.drawImage(texture,0,0);pop()
  return c.canvas.toDataURL('image/jpeg',.95).split(',')[1]
 }
