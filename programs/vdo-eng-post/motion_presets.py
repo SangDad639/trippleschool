@@ -1,11 +1,12 @@
 """Built-in directing guides. Source clips and channel references are never required."""
 import horror_preset
+import heartbreak_preset
 import health_preset
 import hashlib
 import json
 from pathlib import Path
 
-BOARDS = {"school": "105.jpg", "business": "100.jpg", "map": "97.jpg", "cartoon": "98.jpg", "legend": "99.jpg", "pet": "101.jpg", "family": "102.jpg", "health": health_preset.BOARD, "horror": horror_preset.BOARD}
+BOARDS = {"heartbreak": "106.jpg", "school": "105.jpg", "business": "100.jpg", "map": "97.jpg", "cartoon": "98.jpg", "legend": "99.jpg", "pet": "101.jpg", "family": "102.jpg", "health": health_preset.BOARD, "horror": horror_preset.BOARD}
 LEGEND_VISUAL = """ภาพวาดสองมิติ 9:16 แบบกระดาษซ้อนชั้น ขอบบางสีใกล้พื้นผิว รูปทรงมน
 ตัวละครผู้ใหญ่หัวกลมโตลำตัวสั้น แขนขาสั้น ตาขาวโตม่านตาเล็ก เสื้อผ้าและผิวไล่แสงเงา
 ทองอิ่มสี แดงอุ่น ครีมสว่างในวิหาร เขียวหลายเฉดและฟ้าสว่างกลางแจ้ง ฉากไกลสีอ่อน ฉากหน้าสีเข้ม
@@ -54,6 +55,7 @@ FAMILY_RULES = 'ใช้ mode=cartoon ตัวละครทุกตัว�
 SCHOOL_RULES = 'ใช้ mode=cartoon ให้ครบ 6 sections ตามลำดับใน shotsFromRef คนพากย์คนเดียวทุกช่วง ยกบทพูดเป็นภาษาพูดสั้น ๆ ไม่ใส่ชื่อผู้พูดหรือคำกำกับใน say ให้ทั้งสามคนปรากฏในช็อตของเรื่อง สลับให้เห็นทีละหนึ่งหรือสองคน ใช้ตัวละครสมมติในโรงเรียนไทย 3 คนหลัก role=m หรือ w ให้คนที่อวด คนที่ชอบ และเพื่อนดูแยกกันได้ด้วยทรงผม คิ้ว และสีผม คงตัวตนและทิศสายตา ใช้ sets อย่างน้อยสองมุมตามเหตุการณ์ ไม่วาดคนซ้ำบนฉาก ถ้าใช้หน้าโรงเรียนติดถนนให้ตั้ง id school_gate ถ้าหน้าโต๊ะทำงานให้ใช้ worktable สร้าง props พื้นใสเฉพาะของที่เกี่ยวกับมุก เมื่อแทรกภาพหลักฐานให้ใส่ prop แล้วละ left กับ right ห้ามใช้ของตายตัวจากภาพตัวอย่าง ภาพแรกให้เห็นคนกำลังอวด ให้มีภาพคู่เต็มตัว view=wide close=false สลับกับ close=true คนเดียวให้เห็นสีหน้าก่อนและหลังหน้าแตก เปลี่ยน pose face otherPose otherFace ให้ตรงคำพูด ห้ามวางตัวละครนิ่งซ้ำ ใช้ speaker เฉพาะตัวละครที่ขยับปากตามคำพูด ส่วนการเล่าให้ว่าง หนึ่งช็อตต่อหนึ่งใจความ ใช้ซับสั้น อ่านทัน ตัดเข้าหลักฐานโดยรักษาทิศชี้และตำแหน่งของเดิม ไม่ยืดตอนจบ'
 
 GUIDES = {
+    "heartbreak": heartbreak_preset.GUIDE,
     "school": ['เริ่มระหว่างกำลังโชว์ ให้เห็นคนที่อยากอวดและคำโม้ในเฟรมแรก', 'ย้อนไปก่อนหน้าเพียงจังหวะเดียว วางเป้าหมายของเธอและสิ่งที่จะเฉลยในฉาก', 'ให้เจ้าตัวลองทำจริง สลับหน้าคนรู้ทันกับสิ่งที่ทำผิด', 'เพื่อนเตือน แต่เขาตีความปฏิกิริยาของเธอเข้าข้างตัวเองแล้วทำให้เรื่องบานปลาย', 'ตัดใกล้ให้เห็นหลักฐานเดิมในความหมายใหม่ ก่อนเธอพูดเฉลย', 'ค้างหน้าตัวเอกที่ไปต่อไม่ถูกชั่วจังหวะ ให้เพื่อนย้อนคำอวดแล้วจบตามเงื่อนไขตอน'],
     "horror": horror_preset.GUIDE,
     "health": health_preset.GUIDES,
@@ -95,6 +97,7 @@ GUIDES = {
     ],
 }
 CHECKS = {
+    "heartbreak": heartbreak_preset.CHECKS,
     "school": {'school': 'ลายเส้นคน ชุดนักเรียนและบรรยากาศโรงเรียนไทยต่อเนื่องตามภาพอ้างอิง', 'reaction': 'เห็นจังหวะอวด ปฏิกิริยาคนฟังและสีหน้าเปลี่ยนด้วยภาพคู่สลับภาพใกล้', 'reveal': 'หลักฐานกับการเฉลยสอดคล้องกับเรื่องใหม่ อ่านซับได้โดยไม่บังสีหน้าหรือของสำคัญ'},
     "horror": horror_preset.CHECKS,
     "health": health_preset.CHECKS,
@@ -121,13 +124,13 @@ PET_ROLES = {"cat", "dog", "rabbit", "bird", "fish", "hamster", "turtle"}
 
 def mode(config):
     tag, end, _ = (config.get("template") or "").partition("]")
-    return {"[SchoolComedy]": "school", "[BusinessStory]": "business", "[MapDocumentary]": "map", "[TimeTravelToon]": "cartoon", "[BuddhaLegend]": "legend", "[PetStory]": "pet", "[FamilyDoubleMeaning]": "family", "[BodyMechanism]": "health", "[FolkHorror]": "horror"}.get(tag + end)
+    return {"[HeartbreakClass]": "heartbreak", "[SchoolComedy]": "school", "[BusinessStory]": "business", "[MapDocumentary]": "map", "[TimeTravelToon]": "cartoon", "[BuddhaLegend]": "legend", "[PetStory]": "pet", "[FamilyDoubleMeaning]": "family", "[BodyMechanism]": "health", "[FolkHorror]": "horror"}.get(tag + end)
 
 
 def film_mode(kind):
     if kind == "health":
         return "infographic"
-    return "cartoon" if kind in ("legend", "business", "pet", "family", "horror", "school") else kind
+    return "cartoon" if kind in ("legend", "business", "pet", "family", "horror", "school", "heartbreak") else kind
 
 
 def board(kind):
@@ -138,7 +141,9 @@ def validate(film, kind):
     if film.mode != film_mode(kind):
         raise ValueError(f"เทมเพลตที่เลือกต้องใช้ mode={film_mode(kind)}")
     shots = film.shots()
-    if kind == "horror":
+    if kind == "heartbreak":
+        heartbreak_preset.layout(film)
+    elif kind == "horror":
         horror_preset.validate(film)
     elif kind == "health":
         health_preset.validate(film)

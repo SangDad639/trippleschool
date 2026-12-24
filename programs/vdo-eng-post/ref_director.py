@@ -13,6 +13,7 @@ import chat_agent
 import core
 import kie_reference
 import motion_presets
+import heartbreak_preset
 import ref_flow
 import voice_jobs
 
@@ -270,6 +271,9 @@ async def plan_episode(key, cfg, task, sheets, checkpoint, *, run=None):
                  seconds=seconds, voiceCharacters=seconds*10, maxCharacters=voice_jobs.character_limit(seconds),
                  targetShots=round(seconds*.6), reference=[] if preset else ref_flow.idea_references([cfg["motionReference"]]),
                  shotsFromRef=motion_presets.GUIDES[preset] if preset else ref_flow.shot_outline(cfg))
+    if preset == "heartbreak":
+        brief["visual"] = heartbreak_preset.VISUAL
+        brief["targetShots"] = max(6, round(seconds*.6))
     if preset == "health":
         brief["visual"] = cfg["template"]
         brief["targetShots"] = max(6, round(seconds * .6))
@@ -310,6 +314,8 @@ async def plan_episode(key, cfg, task, sheets, checkpoint, *, run=None):
     if preset:
         guide = (f"ใช้เทมเพลต mode={motion_presets.film_mode(preset)} ตาม shotsFromRef ให้ครบ ใช้ภาพเพื่อดูสไตล์เท่านั้น "
                  "รักษาเรื่องที่เลือก ไม่ยกเนื้อหาจากตัวอย่างมาปนกับโจทย์ใหม่\n")
+        if preset == "heartbreak":
+            guide = heartbreak_preset.RULES + "\n" + guide
         if preset == "school":
             guide = motion_presets.SCHOOL_RULES + "\n" + guide
         if preset == "health":
@@ -522,7 +528,10 @@ async def make_clip(key, config, task, folder, checkpoint, balance):
     task["caption"] = film.caption
 
     assets = run / "drawing.json"
-    if film.mode == "map":
+    if preset == "heartbreak":
+        drawings = heartbreak_preset.layout(film)
+        core.write(assets, drawings)
+    elif film.mode == "map":
         status("เตรียมภาพสถานที่จริง เส้นทาง และขอบเขตแผนที่" if use_photos else "เตรียมภาพแผนที่และตรวจพิกัดสถานที่")
         map_assets = run / "map-assets.json"
         if preset == "map" and not map_assets.is_file():
@@ -617,7 +626,7 @@ async def make_clip(key, config, task, folder, checkpoint, balance):
     renderer_code = b""
     if film.mode in ("cartoon", "infographic"):
         style = drawings.get("_referenceStyle")
-        names = ["ref_stage.js"]
+        names = ["ref_heartbreak.js"] if style == "heartbreak" else ["ref_stage.js"]
         if style in ("thai-paper", "thai-paper-motion", "thai-legend-paper"):
             names = ["ref_paper_stage.js"]
             if style != "thai-paper":
@@ -663,7 +672,7 @@ async def make_clip(key, config, task, folder, checkpoint, balance):
         renderer = b"".join((ref_stage.HERE / name).read_bytes() for name in
                             ("ref_stage.js", "ref_business_stage.js", "ref_business_template.js"))
         preset_review = _fingerprint([preset_review, hashlib.sha256(renderer).hexdigest()])
-    if preset in ("horror", "pet", "family", "school"):
+    if preset in ("horror", "pet", "family", "school", "heartbreak"):
         # The paid review stage must change along with its effective renderer.
         preset_review = _fingerprint([preset_review, hashlib.sha256(renderer_code).hexdigest()])
     reusable = (motion_presets.approved(cached_verdict, preset)
@@ -704,6 +713,11 @@ async def make_clip(key, config, task, folder, checkpoint, balance):
             review_instructions += ("ตรวจแต่ละข้อ ใส่ false เมื่อไม่เห็นหลักฐานหรือไม่ผ่าน และให้ ok=false เมื่อมีข้อไม่ผ่าน "
                                     + json.dumps(checks, ensure_ascii=False))
             answer["checks"] = dict.fromkeys(checks, True)
+        if preset == "heartbreak":
+            review_instructions = (
+                f"ภาพแรกถึงภาพที่ {len(sheets)} เป็นตัวอย่างสไตล์เท่านั้น "
+                "ตรวจชื่อเรื่องและเหตุการณ์กับภาพชุดสุดท้ายเท่านั้น "
+                "วัตถุเปิดเรื่องและเหตุการณ์ต่างจากตัวอย่างได้ " + review_instructions)
         output_format = json.dumps(answer, ensure_ascii=False, separators=(",", ":"))
         result = await _stage_reply(run, style_stage, review_instructions + 'ตอบ ' + output_format,
             task["title"], [*sheets, proof], key)

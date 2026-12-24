@@ -104,6 +104,11 @@ def documentary_assets(geo, drawings, shot_count):
 
 
 def artwork(film, drawings):
+    if film.mode == "cartoon" and isinstance(drawings, dict) and drawings.get("_referenceStyle") == "heartbreak":
+        import heartbreak_preset
+        if drawings != heartbreak_preset.layout(film):
+            raise ValueError("ลำดับภาพวิชาคนอกหักไม่ตรงกับบท")
+        return {}
     if film.mode == "map":
         film.map.validate_geo()
         if not isinstance(drawings, dict) or drawings.get("bounds") != list(film.map.bounds):
@@ -154,7 +159,8 @@ def stage(film, drawings, shots, levels):
             paper = film.mode == "cartoon" and reference_style in ("thai-paper", "thai-paper-motion", "thai-legend-paper")
             legend = paper and reference_style == "thai-legend-paper"
             business = film.mode == "cartoon" and reference_style in ("business-vector", "business-template")
-            script = ("ref_map_documentary.js" if documentary else
+            script = ("ref_heartbreak.js" if film.mode == "cartoon" and reference_style == "heartbreak" else
+                      "ref_map_documentary.js" if documentary else
                       "ref_map_stage.js" if film.mode == "map" else
                       "ref_paper_stage.js" if paper else "ref_stage.js")
             page.add_script_tag(content=(HERE / script).read_text(encoding="utf-8-sig"))
@@ -175,6 +181,8 @@ def stage(film, drawings, shots, levels):
             payload = dict(
                 cast=film.model_dump()["cast"], shots=shots, levels=levels,
                 font=encoded((HERE / "Kanit-Bold.ttf").read_bytes()), art={} if film.mode == "map" else assets)
+            if reference_style == "heartbreak":
+                payload["layout"] = drawings
             if film.mode == "infographic":
                 payload["referenceStyle"] = "body-infographic"
             if reference_style == "thai-folk-mystery":

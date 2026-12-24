@@ -98,7 +98,7 @@ class StoryTemplateTests(TestCase):
     def test_new_covers_and_private_paths(self):
         import start
         with patch.object(start.api, 'HERE', HERE):
-            for number in (100, 101, 102, 105):
+            for number in (100, 101, 102, 105, 106):
                 self.assertEqual(start.static(f'previews/{number}.gif').status_code, 200)
             for path in ('previews/999.gif', 'previews/../state.json', 'preset-assets/family/yard.jpg'):
                 self.assertEqual(start.static(path).status_code, 404)
