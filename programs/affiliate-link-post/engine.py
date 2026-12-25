@@ -1,0 +1,400 @@
+"""Durable per-page queue. Publication and comment receipts are separate checkpoints."""
+import copy
+import json
+import random
+import re
+import sqlite3
+import threading
+import time
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from product_rules import validate_product_rules
+
+BKK = timezone(timedelta(hours=7))
+HUMAN = {"login", "captcha", "credit"}
+TERMINAL = {"done", "review", "cancelled"}
+def uid():
+    return uuid.uuid4().hex
+def moment():
+    return datetime.now(BKK)
+def validate_schedule(s):
+    times = s.get("times", [])
+    if not 1 <= len(times) <= 1440 or len(set(times)) != len(times):
+        raise ValueError("เวลาโพสต์ต้องไม่ซ้ำและมีอย่างน้อย 1 รอบ")
+    if any(not isinstance(t, str) or not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", t) for t in times):
+        raise ValueError("เวลาไม่ถูกต้อง")
+    for key, hi in (("lead",1440),("jitter",15)):
+        if type(s.get(key)) is not int or not 0 <= s[key] <= hi:
+            raise ValueError("ค่าระยะเวลาไม่ถูกต้อง")
+    return {"times":sorted(times),"lead":s["lead"],"jitter":s["jitter"]}
+
+class Engine:
+    def __init__(self, root, provider=None, *, wait_for_run=False, allowed=None):
+        self.allowed = allowed
+        self.root = Path(root)
+        self.root.mkdir(parents=True,exist_ok=True)
+        self.lock = threading.RLock()
+        self.sql = sqlite3.connect(self.root/"state.sqlite",check_same_thread=False)
+        self.sql.execute("PRAGMA journal_mode=WAL")
+        self.sql.execute("CREATE TABLE IF NOT EXISTS store (key TEXT PRIMARY KEY,value TEXT NOT NULL)")
+        self.pool = ThreadPoolExecutor(max_workers=4)
+        self.busy = set()
+        self.provider = provider
+        self.closed = threading.Event()
+        self.wake = threading.Event()
+        self.wait_for_run = wait_for_run
+        self.started_rows = set()
+        self.started_tasks = {}
+        with self.lock:
+            if self.get("state") is None:
+                self.put("state",dict(rows=[],accounts=[],tasks=[],presets=[
+                    dict(id=uid(),name=n,times=times,lead=lead,jitter=0)
+                    for n,times,lead in [
+                        ("ลงเบา ๆ",["08:00","13:00","19:00"],30),
+                        ("มาตรฐาน",["07:00","10:00","13:00","17:00","20:00"],60),
+                        ("เน้นขาย",[f"{7+i:02}:00" for i in range(10)],60)]],
+                    settings={"template_url":"","thread":""},revision=0))
+            state=self.get("state")
+            for t in state["tasks"]:
+                if t.get("running"):
+                    t["running"]=False
+                    t["retryAt"]=0
+            self.put("state",state)
+    def get(self,key):
+        result=self.sql.execute("SELECT value FROM store WHERE key=?",(key,)).fetchone()
+        return json.loads(result[0]) if result else None
+    def put(self,key,value):
+        self.sql.execute("INSERT OR REPLACE INTO store VALUES (?,?)",(key,json.dumps(value,ensure_ascii=False)))
+        self.sql.commit()
+    def snapshot(self):
+        with self.lock:
+            return self.get("state")
+    def waiting_for_run(self,row_id):
+        """The startup execution gate is virtual and never rewrites saved work."""
+        with self.lock:
+            return (self.wait_for_run and row_id not in self.started_rows
+                    and row_id not in self.started_tasks.values())
+    def execution_enabled(self,row_id,task_id=None):
+        return (not self.wait_for_run or row_id in self.started_rows
+                or task_id is not None and self.started_tasks.get(task_id)==row_id)
+    def event(self,r,text):
+        r.setdefault("events",[]).insert(0,dict(at=moment().isoformat(),text=text))
+        del r["events"][150:]
+    def commit(self,s):
+        s["revision"]+=1
+        self.put("state",s)
+    def action(self,p):
+        with self.lock:
+            s=self.get("state")
+            act=p["action"]
+            result={"ok":True}
+            activation=None
+            reset_activation=None
+            launch_request=None
+            row=next((r for r in s["rows"] if r["id"]==p.get("id")),None)
+            if act=="add":
+                row=dict(id=uid(),name="",photo="",tm="",fb="",ai="",page="",
+                    schedule=dict(times=["09:00"],lead=60,jitter=0),rule="",commission=0,
+                    repeat=30,extra=False,flash=False,designs=[],styles=[],custom="",linkPlacement="comment",active=False,events=[])
+                s["rows"].append(row)
+            elif act=="row":
+                if not row: raise ValueError("ไม่พบ Row")
+                if row["active"] or any(t.get("running") and t["row"]==row["id"] for t in s["tasks"]):
+                    raise ValueError("พัก Row ก่อนแก้การตั้งค่า")
+                v=p["value"]
+                allowed={"name","photo","tm","fb","ai","page","schedule","rule","commission","repeat","extra","flash","designs","styles","custom","productRules","linkPlacement"}
+                for k in allowed & v.keys():
+                    row[k]=v[k]
+                if "productRules" in v:
+                    row["productRules"]=validate_product_rules(row["productRules"])
+                    row["repeat"]=row["productRules"]["repeat"]
+                    row["commission"]=row["productRules"]["rate"]
+                if row.get("linkPlacement","comment") not in {"comment","caption"}:
+                    raise ValueError("เลือกตำแหน่งลิงก์ในโพสต์หรือคอมเมนต์แรก")
+                row["schedule"]=validate_schedule(row["schedule"])
+                for k in ("tm","fb","ai"):
+                    if row[k] and not any(a["id"]==row[k] and a["service"]==k for a in s["accounts"]):
+                        raise ValueError("บัญชีไม่ถูกต้อง")
+                if row["page"]:
+                    account=next((a for a in s["accounts"] if a["id"]==row["fb"]),{})
+                    if not any(x["id"]==row["page"] for x in account.get("pages",[])):
+                        raise ValueError("เพจไม่อยู่ในบัญชีที่เลือก")
+                if any(type(row[k]) is not str or len(row[k])>12000 for k in ("name","rule","custom")):
+                    raise ValueError("ข้อความไม่ถูกต้อง")
+                if not isinstance(row["photo"],str) or len(row["photo"])>150000:
+                    raise ValueError("รูปโปรไฟล์ใหญ่เกินไป")
+                if row["photo"] and not re.fullmatch(r"data:image/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+",row["photo"]):
+                    raise ValueError("รูปโปรไฟล์ไม่ถูกต้อง")
+                if type(row["repeat"]) is not int or not 0<=row["repeat"]<=3650:
+                    raise ValueError("วันป้องกันซ้ำไม่ถูกต้อง")
+                if not isinstance(row["commission"],(int,float)) or not 0<=row["commission"]<=100:
+                    raise ValueError("ค่าคอมไม่ถูกต้อง")
+            elif act=="preset":
+                item=dict(p["value"])
+                item.update(validate_schedule(item))
+                if not isinstance(item.get("name"),str) or not 1<=len(item["name"].strip())<=60:
+                    raise ValueError("ระบุชื่อ Preset")
+                item["id"]=item.get("id") or uid()
+                if any(x["name"]==item["name"] and x["id"]!=item["id"] for x in s["presets"]):
+                    raise ValueError("ชื่อ Preset ซ้ำ")
+                s["presets"]=[x for x in s["presets"] if x["id"]!=item["id"]]+[item]
+            elif act=="deletePreset":
+                s["presets"]=[x for x in s["presets"] if x["id"]!=p["id"]]
+            elif act=="challenge":
+                if not row: raise ValueError("ไม่พบ Row")
+                code=str(random.SystemRandom().randrange(1000,10000))
+                self.put("delete:"+row["id"],dict(code=code,expires=time.time()+120))
+                return {"code":code}
+            elif act=="delete":
+                code=self.get("delete:"+p["id"]) or {}
+                if code.get("code")!=p.get("code") or code.get("expires",0)<time.time():
+                    raise ValueError("รหัสไม่ถูกต้องหรือหมดอายุ")
+                if any(t.get("running") and t["row"]==p["id"] for t in s["tasks"]):
+                    raise ValueError("กำลังจบขั้นตอนปัจจุบัน กรุณาพักก่อนลบ")
+                s["rows"]=[r for r in s["rows"] if r["id"]!=p["id"]]
+                s["tasks"]=[t for t in s["tasks"] if t["row"]!=p["id"] or t["stage"] in {"done","cancelled"}]
+                self.put("delete:"+p["id"],{})
+            elif act=="cancelTask":
+                if not row:raise ValueError("ไม่พบ Row")
+                task=next((t for t in s["tasks"] if t["id"]==p.get("taskId")
+                           and t["row"]==row["id"]),None)
+                if task is None:raise ValueError("ไม่พบงานของ Row นี้")
+                if task["stage"] in {"done","review"}:raise ValueError("งานนี้จบแล้ว")
+                if task["stage"]!="cancelled":
+                    task.update(cancelledFrom=task["stage"],cancelledAt=moment().isoformat(),stage="cancelled")
+                    self.event(row,"หยุดงานนี้แล้ว เก็บประวัติและหลักฐานเดิมไว้ตรวจสอบ")
+                row["active"]=False
+                row["pausedAt"]=moment().isoformat()
+                activation=("pause",row["id"])
+                result.update(taskId=task["id"],stage="cancelled")
+            elif act in {"run","test","resume","pause"}:
+                if not row: raise ValueError("ไม่พบ Row")
+                if act in {"run","test"} and "requestId" in p:
+                    request_id=p["requestId"]
+                    if not isinstance(request_id,str) or not re.fullmatch(r"[a-fA-F0-9]{8}-(?:[a-fA-F0-9]{4}-){3}[a-fA-F0-9]{12}",request_id):
+                        raise ValueError("รหัสคำสั่งเริ่มงานไม่ถูกต้อง")
+                    intent={"action":act,"fresh":p.get("fresh") is True,"publish":act=="test" and p.get("publish") is True}
+                    launch_request={"row":row["id"],"requestId":request_id.lower(),"intent":intent}
+                    previous=next((entry for entry in s.get("launchRequests",[]) if entry["row"]==row["id"]
+                                   and entry["requestId"]==launch_request["requestId"]),None)
+                    if previous:
+                        if previous["intent"]!=intent:raise ValueError("รหัสคำสั่งนี้ถูกใช้เริ่มงานอีกแบบแล้ว")
+                        same_generation=previous.get("generation",previous["result"].get("flowGeneration"))==row.get("flowGeneration")
+                        if same_generation and previous.get("pausedAt")==row.get("pausedAt"):
+                            if act=="test":
+                                accepted=next((t for t in s["tasks"] if t["id"]==previous["result"].get("taskId")
+                                               and t["row"]==row["id"] and t["stage"] not in TERMINAL),None)
+                                if accepted:self.started_tasks[accepted["id"]]=row["id"]
+                            elif row["active"]:self.started_rows.add(row["id"])
+                            self.wake.set()
+                        return copy.deepcopy(previous["result"])
+                if act=="pause":
+                    row["active"]=False
+                    row["pausedAt"]=moment().isoformat()
+                    activation=("pause",row["id"])
+                    self.event(row,"พักงานหลังจบขั้นตอนปัจจุบัน")
+                else:
+                    self.ready(s,row)
+                    row.pop("hold",None)
+                    if act in {"run","test"} and p.get("fresh") is True:
+                        cancelled=0
+                        for task in s["tasks"]:
+                            if task["row"]==row["id"] and task["stage"] not in TERMINAL:
+                                task.update(cancelledFrom=task["stage"],cancelledAt=moment().isoformat(),stage="cancelled")
+                                cancelled+=1
+                        row["active"]=False
+                        row["flowGeneration"]=uid()
+                        reset_activation=row["id"]
+                        result.update(fresh=True,cancelledCount=cancelled,flowGeneration=row["flowGeneration"])
+                        self.event(row,"เริ่ม Flow ใหม่ตั้งแต่ค้นหาสินค้า เก็บประวัติและหลักฐานงานเดิมไว้")
+                    # Resuming a held one-off test must not enable daily publication.
+                    if act=="run":
+                        row["active"]=True
+                        activation=("row",row["id"])
+                    elif act=="test":
+                        pending=next((t for t in s["tasks"] if t["row"]==row["id"]
+                                      and t.get("test") and t["stage"] not in TERMINAL),None)
+                        publish=p.get("publish") is True
+                        if pending and bool(pending.get("publish"))!=publish:
+                            raise ValueError("มีงานทดสอบอีกโหมดค้างอยู่ กรุณาดูผลลัพธ์หรือทำงานเดิมต่อก่อน")
+                        reused=pending is not None
+                        if pending:
+                            pending["retryAt"]=0
+                        else:
+                            self.enqueue(s,row,moment(),True,publish)
+                            pending=s["tasks"][-1]
+                        result.update(taskId=pending["id"],reused=reused)
+                        activation=("task",pending["id"])
+                    elif act=="resume":
+                        for t in s["tasks"]:
+                            if t["row"]==row["id"]: t["retryAt"]=0
+                        activation=("row",row["id"])
+                    self.event(row,"ทำงานทดสอบเดิมต่อ" if result.get("reused") else
+                               {"run":"ทำงานตามตาราง","test":"เริ่มทดสอบ 1 ครั้ง","resume":"ทำงานเดิมต่อ"}[act])
+            elif act=="settings":
+                v=p["value"]
+                s["settings"]={k:str(v.get(k,""))[:2000] for k in ("template_url","thread")}
+            elif act=="account":
+                if p.get("service") not in {"tm","fb","ai"}: raise ValueError("บริการไม่ถูกต้อง")
+                name=str(p.get("name","")).strip()
+                if not name or len(name)>80: raise ValueError("ระบุชื่อบัญชี")
+                a=dict(id=uid(),service=p["service"],name=name,connected=False,pages=[])
+                s["accounts"].append(a)
+                self.commit(s)
+                return a
+            elif act=="deleteAccount":
+                account=next((a for a in s["accounts"] if a["id"]==p.get("id")),None)
+                if not account:raise ValueError("ไม่พบบัญชี")
+                if any(account["id"] in [r[k] for k in ("tm","fb","ai")] for r in s["rows"]):
+                    raise ValueError("บัญชีนี้ใช้อยู่ใน Flow กรุณาเปลี่ยนบัญชีใน Row นั้นก่อนลบ")
+                archive={**account,"connected":False,"error":"","removedAt":moment().isoformat()}
+                s.setdefault("removedAccounts",[]).append(archive)
+                s["accounts"]=[a for a in s["accounts"] if a["id"]!=account["id"]]
+            elif act=="restoreAccount":
+                account=next((a for a in s.get("removedAccounts",[]) if a["id"]==p.get("id")),None)
+                if not account:raise ValueError("ไม่พบบัญชีที่ลบ")
+                account.pop("removedAt",None)
+                s["accounts"].append(account)
+                s["removedAccounts"]=[a for a in s["removedAccounts"] if a["id"]!=account["id"]]
+            else: raise ValueError("คำสั่งไม่ถูกต้อง")
+            if launch_request:
+                launch_request.update(generation=row.get("flowGeneration"),pausedAt=row.get("pausedAt"))
+                launch_request["result"]=copy.deepcopy(result)
+                s["launchRequests"]=(s.get("launchRequests",[])+[launch_request])[-100:]
+            self.commit(s)
+            if reset_activation:
+                self.started_rows.discard(reset_activation)
+                self.started_tasks={t:r for t,r in self.started_tasks.items() if r!=reset_activation}
+            if activation:
+                kind,key=activation
+                if kind=="row":self.started_rows.add(key)
+                elif kind=="task":self.started_tasks[key]=row["id"]
+                else:
+                    self.started_rows.discard(key)
+                    self.started_tasks={t:r for t,r in self.started_tasks.items() if r!=key}
+                self.wake.set()
+            return result
+    def ready(self,s,r):
+        for key in ("tm","fb","ai"):
+            if not any(a["id"]==r[key] and a.get("connected") for a in s["accounts"]):
+                raise ValueError("เชื่อมบัญชี Thaimart, Facebook และ Meta AI ให้ครบ")
+        has_rule=isinstance(r.get("productRules"),dict) or bool(r["rule"])
+        if not r["page"] or not has_rule or not r["designs"] or not (r["styles"] or r["custom"]):
+            raise ValueError("เลือกเพจ กฎสินค้า เทมเพลต และสไตล์ให้ครบ")
+    def enqueue(self,s,r,at,test=False,publish=False):
+        key=(r["id"]+":"+at.strftime("%Y-%m-%d:%H:%M")) if not test else uid()
+        if not test and r.get("flowGeneration"):key+=":"+r["flowGeneration"]
+        if any(t["key"]==key for t in s["tasks"]): return
+        jitter=random.randint(-r["schedule"]["jitter"],r["schedule"]["jitter"]) if not test else 0
+        at+=timedelta(minutes=jitter)
+        s["tasks"].append(dict(id=uid(),key=key,row=r["id"],name=r["name"],at=at.isoformat(),
+            start=(at-timedelta(minutes=r["schedule"]["lead"])).isoformat(),stage="search",
+            test=test,publish=publish,config=copy.deepcopy(r),renderVersion=2,attempts=0,retryAt=0,running=False,
+            design=random.choice(r["designs"]),style=random.choice(r["styles"]) if r["styles"] else None))
+    def tick(self,at=None):
+        if self.allowed and not self.allowed():return
+        at=at or moment()
+        launch=[]
+        with self.lock:
+            s=self.get("state")
+            for r in s["rows"]:
+                if r["active"] and self.execution_enabled(r["id"]):
+                    # Look ahead for preparation that starts on the preceding day.
+                    for offset in (0,1):
+                        day=(at+timedelta(days=offset)).date()
+                        for text in r["schedule"]["times"]:
+                            dt=datetime.fromisoformat(str(day)+"T"+text).replace(tzinfo=BKK)
+                            if dt+timedelta(minutes=r["schedule"]["jitter"])>=at:
+                                self.enqueue(s,r,dt)
+            for t in s["tasks"]:
+                r=next((r for r in s["rows"] if r["id"]==t["row"]),None)
+                if not self.execution_enabled(t["row"],t["id"]):continue
+                if not r or r.get("hold") or (not r["active"] and not t["test"]):continue
+                if t["stage"] in TERMINAL or t["running"] or t.get("retryAt",0)>time.time():continue
+                if datetime.fromisoformat(t["start"])>at and not t["test"]:continue
+                if t["stage"]=="publish" and datetime.fromisoformat(t["at"])>at and not t["test"]:continue
+                # A new generation waits for its Row's in-flight step, even if
+                # its account selection differs from the saved task snapshot.
+                keys={t["config"][k] for k in ("tm","fb","ai")}|{"row:"+t["row"]}
+                for account in s["accounts"]:
+                    if account["id"] in keys and account.get("sharedProfile"):
+                        keys.add("profile:"+str(Path(account["sharedProfile"]).resolve()).lower())
+                if keys & self.busy:continue
+                self.busy.update(keys)
+                t["running"]=True
+                launch.append((copy.deepcopy(t),keys))
+            self.commit(s)
+        for t,keys in launch:self.pool.submit(self.execute,t,keys)
+    def execute(self,t,keys):
+        result=None
+        error=None
+        with self.lock:
+            s=self.get("state")
+            live=next((x for x in s["tasks"] if x["id"]==t["id"]),None)
+            # A queued step may have waited in the pool while the desktop session expired.
+            if live and (live["stage"]=="cancelled" or (self.allowed and not self.allowed())):
+                live["running"]=False
+                self.busy.difference_update(keys)
+                self.commit(s)
+                return
+        try:
+            result=self.provider.perform(t,self.snapshot()) if self.provider else None
+            if result is None:raise RuntimeError("ไม่พบตัวเชื่อมบริการ")
+        except Exception as exc:
+            error=exc
+        with self.lock:
+            s=self.get("state")
+            live=next((x for x in s["tasks"] if x["id"]==t["id"]),None)
+            r=next((x for x in s["rows"] if x["id"]==t["row"]),None)
+            self.busy.difference_update(keys)
+            if not live or not r:return
+            live["running"]=False
+            if live["stage"]=="cancelled":
+                # A remote request may finish after cancellation. Retain its
+                # evidence without scheduling another publication or comment.
+                if result is not None:
+                    live["cancellationResult"]=copy.deepcopy(result)
+                    if result.get("post_url"):live["post_url"]=result["post_url"]
+                if error is not None:live["cancellationError"]=str(error)[:500]
+                self.event(r,"ขั้นตอนที่กำลังทำจบแล้ว งานนี้ยังหยุดอยู่และเก็บผลไว้ตรวจสอบ")
+                self.commit(s)
+                return
+            if error:
+                kind=getattr(error,"kind","technical")
+                live["error"]=str(error)[:500]
+                live["attempts"]+=1
+                live["retryAt"]=time.time()+min(900,10*2**min(live["attempts"],6))
+                if kind in HUMAN:
+                    r["hold"]=kind
+                    self.event(r,{"login":"กรุณาเข้าสู่ระบบอีกครั้ง","captcha":"กรุณายืนยัน CAPTCHA","credit":"เครดิตหมด กรุณาเติมเครดิต"}[kind])
+                else:
+                    self.event(r,"กำลังแก้ไขอัตโนมัติ · "+str(error)[:180])
+            else:
+                live.update(result)
+                live.pop("error",None)
+                live["attempts"]=0
+                live["retryAt"]=result.get("retryAt",0)
+                message={"search":"เลือกสินค้าและสร้างลิงก์แล้ว","creative":"คิดคำพาดหัวและแคปชันแล้ว","render":"สร้างภาพพร้อมโพสต์แล้ว","publish":"โพสต์ภาพแล้ว กำลังแปะลิงก์","comment":"แปะลิงก์สำเร็จแล้ว"}[t["stage"]]
+                if result.get("stage")=="done" and t["config"].get("linkPlacement")=="caption":
+                    message="โพสต์ภาพพร้อมลิงก์ Affiliate แล้ว"
+                if t["stage"]=="publish" and result.get("stage")=="render":
+                    message="กำลังสร้างภาพใหม่ตามเทมเพลตก่อนโพสต์"
+                self.event(r,"กำลังตรวจสอบผลจากบริการ" if result.get("stage")==t["stage"] else message)
+            self.commit(s)
+        if error and getattr(error,"kind","technical") not in HUMAN and self.provider:
+            self.provider.incident(t,type(error).__name__)
+    def loop(self):
+        while not self.closed.is_set():
+            try:self.tick()
+            except Exception as exc:
+                (self.root/"scheduler-error.txt").write_text(str(exc),encoding="utf8")
+            self.wake.wait(5)
+            self.wake.clear()
+    def close(self):
+        self.closed.set()
+        self.wake.set()
+        self.pool.shutdown(wait=True)
+        self.sql.close()
+

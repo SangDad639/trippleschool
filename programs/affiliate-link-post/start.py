@@ -1,0 +1,254 @@
+"""Local HTTP service and background scheduler."""
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import threading
+import sys
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlsplit, unquote, parse_qs
+from engine import Engine
+from providers import Provider
+from shared_accounts import import_connections
+
+APP=Path(__file__).resolve().parent
+sys.path.insert(0,str(APP/".deps"))
+from desktop_auth import DesktopAccount, CHECK_SECONDS
+
+class Server(ThreadingHTTPServer):
+    daemon_threads=True
+    def __init__(self,*args,**kwargs):
+        super().__init__(*args,**kwargs)
+        self.login_status={}
+        self.login_cancel={}
+    def check_shared(self):
+        def inspect_accounts():
+            for account in self.engine.snapshot()["accounts"]:
+                if not self.account.allowed():break
+                if not account.get("sharedProfile"):continue
+                key=account["id"]
+                profile="profile:"+str(Path(account["sharedProfile"]).resolve()).lower()
+                with self.engine.lock:
+                    if key in self.engine.busy or profile in self.engine.busy:continue
+                    cancellation=threading.Event()
+                    self.login_cancel[key]=cancellation
+                    self.login_status[key]="checking"
+                    self.engine.busy.update({key,profile})
+                def progress(status):
+                    with self.engine.lock:
+                        if not cancellation.is_set():self.login_status[key]=status
+                try:self.engine.provider.connect(account,progress,cancellation)
+                finally:
+                    with self.engine.lock:
+                        self.login_status.pop(key,None)
+                        self.login_cancel.pop(key,None)
+                        self.engine.busy.difference_update({key,profile})
+        threading.Thread(target=inspect_accounts,daemon=True).start()
+class Handler(SimpleHTTPRequestHandler):
+    def __init__(self,*args,**kwargs):
+        super().__init__(*args,directory=str(APP),**kwargs)
+    def log_message(self,*args):
+        pass
+    def reply(self,value,status=200):
+        raw=json.dumps(value,ensure_ascii=False).encode()
+        self.send_response(status)
+        self.send_header("Content-Type","application/json; charset=utf-8")
+        self.send_header("Content-Length",str(len(raw)))
+        self.send_header("Cache-Control","no-store")
+        self.send_header("X-Content-Type-Options","nosniff")
+        self.end_headers()
+        self.wfile.write(raw)
+    def valid_host(self):
+        return self.headers.get("Host") in {f"127.0.0.1:{self.server.server_port}",f"localhost:{self.server.server_port}"}
+    def do_HEAD(self):
+        self.send_error(405)
+    def account_required(self):
+        self.reply({"error":"เข้าสู่ระบบและตรวจสิทธิ์ Thaimart Affiliate Auto ก่อนใช้งาน","code":"ACCOUNT_REQUIRED"},401)
+    def do_GET(self):
+        if not self.valid_host():return self.reply({"error":"Host denied"},403)
+        path=urlsplit(self.path).path
+        if path=="/api/account":
+            return self.reply(dict(self.server.account.public(),token=self.server.token))
+        if path=="/oauth/google/callback":
+            try:
+                self.server.account.finish_google(parse_qs(urlsplit(self.path).query))
+                message,status="เข้าสู่ระบบแล้ว กลับไปที่ Thaimart Affiliate Auto ได้เลย",200
+            except (ValueError,OSError):
+                message,status="เข้าสู่ระบบไม่สำเร็จ กรุณากลับไปลองอีกครั้งใน Thaimart Affiliate Auto",400
+            self.send_response(status)
+            self.send_header("Content-Type","text/plain; charset=utf-8")
+            self.send_header("Cache-Control","no-store")
+            self.send_header("Referrer-Policy","no-referrer")
+            self.end_headers()
+            self.wfile.write(message.encode())
+            return
+        if path.startswith(("/api/","/media/")) and not self.server.account.allowed():
+            return self.account_required()
+        if path=="/api/state":
+            with self.server.engine.lock:
+                state=self.server.engine.snapshot()
+                state["runtimeMode"]="settings" if getattr(self.server,"ui_only",False) else "running"
+                for row in state["rows"]:
+                    row["waitingForRun"]=self.server.engine.waiting_for_run(row["id"])
+                    row["scheduleWaitingForRun"]=(self.server.engine.wait_for_run
+                                                 and row["id"] not in self.server.engine.started_rows)
+                for a in state["accounts"]:
+                    a["progress"]=self.server.login_status.get(a["id"])
+                for task in state["tasks"]:
+                    if task.get("image") and not task.get("renderedAt") and re.fullmatch(r"[a-f0-9]{32}",task["id"]):
+                        try:task["renderedAt"]=(self.server.engine.root/"tasks"/task["id"]/"image.png").stat().st_mtime
+                        except OSError:pass
+            return self.reply(dict(state=state,token=self.server.token))
+        if path=="/api/catalog":
+            return self.reply(self.server.engine.provider.catalog())
+        if path=="/api/product-preview":
+            row_id=parse_qs(urlsplit(self.path).query).get("row",[""])[0]
+            state=self.server.engine.snapshot()
+            if not any(r["id"]==row_id for r in state["rows"]):
+                return self.reply({"error":"ไม่พบ Row"},404)
+            files=[]
+            for task in state["tasks"]:
+                if task["row"]!=row_id or not re.fullmatch(r"[a-f0-9]{32}",task["id"]):continue
+                file=self.server.engine.root/"tasks"/task["id"]/"product-preview.json"
+                try:
+                    files.append((file.stat().st_mtime_ns,file))
+                except OSError:
+                    continue
+            for _,file in sorted(files,reverse=True):
+                try:
+                    if file.stat().st_size>2*1024*1024:raise ValueError("ข้อมูลผลค้นหาใหญ่เกินไป")
+                    preview=json.loads(file.read_text(encoding="utf-8-sig"))
+                    return self.reply(preview)
+                except (OSError,ValueError):
+                    continue
+            return self.reply({"items":[],"updatedAt":None,"message":"ผลคัดสินค้าจะปรากฏเมื่อระบบค้นหาครั้งแรก"})
+        if path.startswith("/media/"):
+            if not re.fullmatch(r"/media/[a-f0-9]{32}/image.png",path):
+                return self.reply({"error":"Not found"},404)
+            file=self.server.engine.root/"tasks"/path.split("/")[2]/"image.png"
+            if not file.is_file():return self.reply({"error":"Not found"},404)
+            raw=file.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type","image/png")
+            self.send_header("Content-Length",str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+            return
+        if path not in {"/","/index.html","/app.js","/style.css"} and not re.fullmatch(r"/assets/[A-Za-z0-9_.-]+",path):
+            return self.reply({"error":"Not found"},404)
+        return super().do_GET()
+    def do_POST(self):
+        if not self.valid_host() or self.headers.get("X-App-Token")!=self.server.token:
+            return self.reply({"error":"Request denied"},403)
+        path=urlsplit(self.path).path
+        account_action=re.fullmatch(r"/api/account/(login|recheck|google|logout)",path)
+        if not account_action and path!="/api/action":return self.reply({"error":"Not found"},404)
+        if not account_action and not self.server.account.allowed():return self.account_required()
+        try:
+            size=int(self.headers.get("Content-Length","0"))
+            if not 0<size<250000:raise ValueError("ข้อมูลใหญ่เกินไป")
+            p=json.loads(self.rfile.read(size))
+            if not isinstance(p,dict):raise ValueError("ข้อมูลไม่ถูกต้อง")
+            if account_action:
+                try:return self.reply(self.server.account.action(account_action[1],p))
+                except OSError:return self.reply({"error":"บันทึกข้อมูลบัญชีไม่ได้"},500)
+            if getattr(self.server,"ui_only",False) and p["action"] in {"run","test","resume","connect","reloadPages","importAccounts"}:
+                raise ValueError("ขณะนี้เปิดเฉพาะหน้าตั้งค่า คิวงานยังไม่เริ่มทำงาน")
+            if p["action"] in {"run","test","resume"} and not self.server.account.check()["allowed"]:
+                return self.account_required()
+            if p["action"]=="importAccounts":
+                result=import_connections(self.server.engine)
+                self.server.check_shared()
+                return self.reply(result)
+            if p["action"]=="syncCatalog":
+                return self.reply(self.server.engine.provider.sync_catalog())
+            if p["action"]=="deleteAccount":
+                key=p.get("id")
+                with self.server.engine.lock:
+                    if key in self.server.engine.busy and key not in self.server.login_cancel:
+                        raise ValueError("บัญชีนี้กำลังทำงาน กรุณารอขั้นตอนปัจจุบันจบ")
+                    result=self.server.engine.action(p)
+                    cancellation=self.server.login_cancel.get(key)
+                    if cancellation:cancellation.set()
+                    self.server.login_status.pop(key,None)
+                return self.reply(result)
+            if p["action"] in {"connect","reloadPages"}:
+                account=next((a for a in self.server.engine.snapshot()["accounts"] if a["id"]==p.get("id")),None)
+                if not account:raise ValueError("ไม่พบบัญชี")
+                if p["action"]=="reloadPages" and account["service"]!="fb":
+                    raise ValueError("เลือกบัญชี Facebook ที่ต้องการโหลดเพจ")
+                key=account["id"]
+                resources={key}
+                if account.get("sharedProfile"):
+                    resources.add("profile:"+str(Path(account["sharedProfile"]).resolve()).lower())
+                def progress(status):
+                    with self.server.engine.lock:
+                        if not cancellation.is_set():
+                            self.server.login_status[key]=status
+                with self.server.engine.lock:
+                    if resources & self.server.engine.busy:
+                        raise ValueError("บัญชีนี้กำลังทำงาน กรุณารอขั้นตอนปัจจุบันจบ")
+                    cancellation=threading.Event()
+                    self.server.login_cancel[key]=cancellation
+                    self.server.engine.busy.update(resources)
+                    progress("opening")
+                def connect():
+                    try:self.server.engine.provider.connect(account,progress,cancellation)
+                    finally:
+                        with self.server.engine.lock:
+                            self.server.login_status.pop(key,None)
+                            self.server.login_cancel.pop(key,None)
+                            self.server.engine.busy.difference_update(resources)
+                threading.Thread(target=connect,daemon=True).start()
+                return self.reply({"ok":True})
+            return self.reply(self.server.engine.action(p))
+        except (ValueError,KeyError,TypeError,StopIteration) as exc:
+            return self.reply({"error":str(exc)},400)
+
+def main():
+    parser=argparse.ArgumentParser()
+    parser.add_argument("--port",type=int,default=8874)
+    parser.add_argument("--no-browser",action="store_true")
+    parser.add_argument("--ui-only",action="store_true",help="Serve settings and saved results without starting workers")
+    parser.add_argument("--wait-for-run",action="store_true",help="Keep saved work idle until Run, Test or Resume is clicked")
+    parser.add_argument("--data",default=str(APP/"data"))
+    args=parser.parse_args()
+    server=Server(("127.0.0.1",args.port),Handler)
+    server.ui_only=args.ui_only
+    server.token=secrets.token_urlsafe(32)
+    account=server.account=DesktopAccount(args.data,server.server_port)
+    engine=Engine(args.data,wait_for_run=args.wait_for_run,allowed=account.allowed)
+    engine.provider=Provider(engine)
+    server.engine=engine
+    def refresh_account():
+        while not engine.closed.is_set():
+            account.check()
+            engine.closed.wait(CHECK_SECONDS)
+    def services():
+        started=False
+        while not engine.closed.is_set():
+            account.changed.clear()
+            if account.allowed():
+                if not started:
+                    import_connections(engine)
+                    server.check_shared()
+                    threading.Thread(target=engine.loop,daemon=True).start()
+                    started=True
+                engine.provider.maintain_catalog()
+            account.changed.wait(30)
+    threading.Thread(target=refresh_account,daemon=True).start()
+    if not args.ui_only:threading.Thread(target=services,daemon=True).start()
+    if not args.no_browser:
+        import webbrowser
+        webbrowser.open(f"http://127.0.0.1:{args.port}/")
+    print(f"Thaimart Affiliate Auto http://127.0.0.1:{args.port}/",flush=True)
+    try:server.serve_forever()
+    except KeyboardInterrupt:pass
+    finally:
+        server.server_close()
+        engine.close()
+if __name__=="__main__":
+    main()
+
