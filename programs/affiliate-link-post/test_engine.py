@@ -12,6 +12,7 @@ from providers import ServiceError
 class FakeProvider:
     def __init__(self):
         self.calls=[]
+        self.resolved=[]
         self.fail=False
         self.kind="technical"
     def perform(self,t,state):
@@ -20,6 +21,8 @@ class FakeProvider:
         return {"stage":{"search":"creative","creative":"render","render":"review","publish":"comment","comment":"done"}[t["stage"]]}
     def incident(self,*args):
         pass
+    def resolve_incident(self,t):
+        self.resolved.append(t["id"])
 
 class QueueTests(unittest.TestCase):
     def setUp(self):
@@ -101,6 +104,16 @@ class QueueTests(unittest.TestCase):
             self.engine.tick();self.wait()
         self.assertEqual(self.engine.snapshot()["tasks"][0]["stage"],"review")
         self.assertEqual([stage for _,stage in self.provider.calls],["search","creative","render"])
+    def test_completed_task_notifies_provider_to_resolve_incident(self):
+        self.engine.action(dict(action="test",id=self.row["id"],publish=True))
+        with self.engine.lock:
+            state=self.engine.get("state")
+            task=state["tasks"][0]
+            task.update(stage="comment",running=False,retryAt=0)
+            self.engine.commit(state)
+        self.engine.tick();self.wait()
+        self.assertEqual(self.engine.snapshot()["tasks"][0]["stage"],"done")
+        self.assertEqual(self.provider.resolved,[task["id"]])
     def test_each_task_randomizes_selected_templates_and_keeps_choice_on_retry(self):
         designs=["template-a","template-b"]
         styles=["friend","expert"]

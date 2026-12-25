@@ -44,6 +44,49 @@ def check(page):
         raise ServiceError("captcha","พบ CAPTCHA")
     if re.search(r"insufficient credits|out of credits|quota exceeded|เครดิตหมด|เครดิตไม่เพียงพอ|ใช้โควตาครบ",text,re.I):
         raise ServiceError("credit","เครดิตหรือโควตาหมด")
+
+def facebook_composer_dialog(page):
+    editor=page.get_by_role("textbox",name=re.compile("What's on your mind|คุณกำลังคิดอะไร",re.I))
+    return page.get_by_role("dialog").filter(has=editor).first
+
+def facebook_publish_button(page,dialog):
+    next_button=dialog.get_by_role("button",name=re.compile(r"^(Next|ถัดไป)$",re.I))
+    if next_button.count() and next_button.is_visible():
+        next_button.click()
+    post_name=re.compile(r"^(Post|โพสต์)$",re.I)
+    post=page.get_by_role("dialog").filter(has=page.get_by_role("button",name=post_name)).first.get_by_role("button",name=post_name)
+    # Confirm that the final control can be clicked before recording a submit attempt.
+    post.click(trial=True)
+    return post
+
+def record_unsubmitted_publish(folder,task):
+    """Retain proof of a pre-click locator failure without discarding the attempt."""
+    if task.get("stage")!="publish":return
+    folder=Path(folder)
+    path=folder/"publish-attempt.json"
+    try:
+        attempt=read(path)
+        result=read(folder/"worker-result.json")
+        network=read(folder/"publication-network.json")
+        marker="#ref"+hashlib.sha256(task["id"].encode()).hexdigest()[:8]
+        error=result.get("error","") if result.get("kind")=="technical" else ""
+        if (attempt.get("marker")!=marker[4:] or attempt.get("preSubmitFailure")
+                or not error.startswith("Locator.click: Timeout ")
+                or '  - waiting for get_by_role("dialog")' not in error
+                or 'get_by_role("button", name=re.compile(r"^(Post|' not in error
+                or network.get("taskId")!=task["id"] or network.get("marker")!=marker
+                or str(network.get("pageId"))!=str(task["config"]["page"])
+                or network.get("scopedResponse") is not False or network.get("events")!=[]
+                or (folder/"publication-hint.json").exists()
+                or (folder/"publication-receipt.json").exists()
+                or not 0<float(network["at"])-float(attempt["at"])<120
+                or abs((folder/"worker-result.json").stat().st_mtime-float(network["at"]))>120):
+            return
+        attempt["preSubmitFailure"]={"reason":"post_button_not_found","at":time.time()}
+        write(path,attempt)
+    except (OSError,ValueError,TypeError,KeyError,AttributeError):
+        return
+
 def cli_json(request,folder):
     cli=shutil.which("codex.exe") or shutil.which("codex")
     if not cli:raise RuntimeError("ไม่พบ Codex CLI")
@@ -137,6 +180,7 @@ class Provider:
             browser=pw.chromium.connect_over_cdp(address)
             context=browser.contexts[0]
             deadline=time.monotonic()+600
+            last_profile_probe=0
             while time.monotonic()<deadline:
                 if cancel and cancel.is_set():raise InterruptedError()
                 for page in list(context.pages):
@@ -146,6 +190,17 @@ class Provider:
                         if self.thaimart_authenticated(page):
                             progress("checking")
                             return {}
+                        # Thaimart sometimes lands on the storefront after sign-in.
+                        # Open the profile only when its header shows this account's ID;
+                        # the profile page still has to pass the usual login check.
+                        if (urlsplit(page.url).path.rstrip("/")==""
+                                and time.monotonic()-last_profile_probe>=5
+                                and re.search(r"THM\d{8,}",page.locator("body").inner_text(timeout=5000)[:300])):
+                            last_profile_probe=time.monotonic()
+                            page.goto(URLS["tm"],wait_until="domcontentloaded",timeout=10000)
+                            if self.thaimart_authenticated(page):
+                                progress("checking")
+                                return {}
                     except PlaywrightError:continue
                 if not browser.is_connected():break
                 if cancel:cancel.wait(1)
@@ -254,6 +309,7 @@ class Provider:
         folder=self.root/"tasks"/t["id"]
         folder.mkdir(parents=True,exist_ok=True)
         output=folder/"worker-result.json"
+        record_unsubmitted_publish(folder,t)
         output.unlink(missing_ok=True)
         completed=subprocess.run([sys.executable,str(APP/"worker.py"),str(self.root),t["id"]],
             input=json.dumps({"task":t,"state":state},ensure_ascii=False).encode(),
@@ -414,7 +470,8 @@ class Provider:
                         return dict(post_url=url,stage="done")
                     confirm("publication",url)
                     return dict(post_url=url,stage="comment")
-                if (folder/"publish-attempt.json").exists():
+                prior_attempt=read(folder/"publish-attempt.json") if (folder/"publish-attempt.json").exists() else None
+                if prior_attempt and prior_attempt.get("preSubmitFailure",{}).get("reason")!="post_button_not_found":
                     save_diagnostic(page,folder,t["id"],"#ref"+marker)
                     raise RuntimeError("ยังยืนยันผลโพสต์เดิมไม่ได้ จึงรอตรวจซ้ำก่อน")
                 from render_plan import require_render_receipt
@@ -427,17 +484,21 @@ class Provider:
                     # posts were reconciled or blocked above and never enter here.
                     return dict(stage="render",retryAt=0,regenerateLegacyImage=True)
                 page.get_by_text(re.compile("What's on your mind|คุณกำลังคิดอะไร",re.I)).first.click()
-                dialog=page.get_by_role("dialog").last
-                dialog.get_by_role("textbox").first.fill(full)
+                # Facebook nests a heading-only dialog inside the composer dialog.
+                dialog=facebook_composer_dialog(page)
+                dialog.get_by_role("textbox",name=re.compile("What's on your mind|คุณกำลังคิดอะไร",re.I)).fill(full)
                 file_input=dialog.locator('input[type="file"]').first
                 if not file_input.count():
                     dialog.get_by_role("button",name=re.compile("Photo/video|รูปภาพ/วิดีโอ",re.I)).first.click()
                     file_input=dialog.locator('input[type="file"]').first
                 file_input.set_input_files(str(folder/"image.png"))
                 page.wait_for_timeout(2000)
-                write(folder/"publish-attempt.json",dict(at=time.time(),marker=marker,linkPlacement=placement))
+                post_button=facebook_publish_button(page,dialog)
+                attempt=dict(at=time.time(),marker=marker,linkPlacement=placement)
+                if prior_attempt:attempt["preSubmitHistory"]=[prior_attempt]
+                write(folder/"publish-attempt.json",attempt)
                 with capture_publication_hint(page,folder,t["id"],page_id,"#ref"+marker,original_caption) as capture:
-                    dialog.get_by_role("button",name=re.compile("^(Post|โพสต์)$",re.I)).click()
+                    post_button.click()
                     wait_for_create_response(page,capture)
                     check(page)
                     record_scan(page,folder,t["id"],"#ref"+marker,"submit-end")
@@ -481,11 +542,15 @@ class Provider:
             except (sqlite3.Error,ValueError,OSError):pass
         return os.environ.get("CODEX_THREAD_ID") or self.engine.snapshot()["settings"].get("thread")
     def incident(self,t,kind):
+        if t.get("stage") in {"done","cancelled"}:return
         folder=self.root/"tasks"/t["id"]
         path=folder/"repair.json"
         previous=read(path) if path.exists() else {}
         version=hashlib.sha256("".join(str((APP/n).stat().st_mtime_ns) for n in ("engine.py","providers.py","worker.py")).encode()).hexdigest()[:16]
-        if previous.get("kind")==kind and previous.get("stage")==t["stage"] and previous.get("version")==version and previous.get("delivery")=="sent":return
+        sent=set(previous.get("sentKinds",[])) if isinstance(previous.get("sentKinds"),list) else set()
+        if previous.get("delivery")=="sent" and isinstance(previous.get("kind"),str):
+            sent.add(previous["kind"])
+        if kind in sent:return
         cli=shutil.which("codex.exe") or shutil.which("codex")
         thread=self.latest_thread()
         status="pending"
@@ -499,5 +564,23 @@ class Provider:
                     capture_output=True,timeout=30,cwd=APP,creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
                 status="sent" if result.returncode==0 else "pending"
             except (OSError,ValueError,subprocess.TimeoutExpired):pass
-        write(path,dict(kind=kind,stage=t["stage"],version=version,delivery=status,at=time.time()))
+        if status=="sent":sent.add(kind)
+        write(path,dict(kind=kind,stage=t["stage"],version=version,delivery=status,
+                        sentKinds=sorted(sent),at=time.time()))
+
+    def resolve_incident(self,t):
+        if t.get("stage")!="done" or not t.get("post_url") or not t.get("affiliate"):return
+        folder=self.root/"tasks"/t["id"]
+        path=folder/"repair.json"
+        if not path.exists():return
+        try:
+            previous=read(path)
+            publication=read(folder/"publication-receipt.json")
+            required=[publication]
+            if t["config"].get("linkPlacement","comment")=="comment":
+                required.append(read(folder/"comment-receipt.json"))
+            if not all(r.get("post_url")==t["post_url"] and r.get("affiliate")==t["affiliate"] for r in required):return
+            previous["resolvedAt"]=time.time()
+            write(path,previous)
+        except (OSError,ValueError,TypeError,KeyError,AttributeError):return
 

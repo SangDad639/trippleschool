@@ -1,4 +1,5 @@
 import copy
+import hashlib
 from pathlib import Path
 import tempfile
 import unittest
@@ -7,7 +8,7 @@ from types import SimpleNamespace
 from urllib.parse import urlencode
 import chrome_session
 from engine import Engine
-from providers import Provider,write,read
+from providers import CHROME, Provider, facebook_composer_dialog, facebook_publish_button, record_unsubmitted_publish, write, read
 
 class ProviderTests(unittest.TestCase):
     def setUp(self):
@@ -39,6 +40,25 @@ class ProviderTests(unittest.TestCase):
         return self.engine.snapshot()["accounts"][0]
     def test_detects_login_without_waiting_for_chrome_to_close(self):
         self.assertTrue(self.simulate_login("https://thaimart.com/profile","แก้ไขโปรไฟล์")["connected"])
+    def test_signed_in_storefront_opens_profile_before_connecting(self):
+        account=self.engine.action(dict(action="account",service="tm",name="TM"))
+        page=MagicMock(url="https://thaimart.com/")
+        page.locator.return_value.inner_text.return_value="THM7179602074 ร้านค้า"
+        def go_to_profile(url,**kwargs):
+            page.url=url
+            page.locator.return_value.inner_text.return_value="THM7179602074 ออกจากระบบ"
+        page.goto.side_effect=go_to_profile
+        runtime=MagicMock()
+        runtime.chromium.connect_over_cdp.return_value.contexts[0].pages=[page]
+        manager=MagicMock()
+        manager.__enter__.return_value=runtime
+        module=SimpleNamespace(sync_playwright=lambda:manager,Error=RuntimeError)
+        progress=[]
+        with patch("providers.open_login",return_value="http://127.0.0.1:9222"),patch.dict("sys.modules",{"playwright.sync_api":module}):
+            self.provider.connect(account,progress.append)
+        page.goto.assert_called_once_with("https://thaimart.com/profile",wait_until="domcontentloaded",timeout=10000)
+        self.assertEqual(progress,["login","checking"])
+        self.assertTrue(self.engine.snapshot()["accounts"][0]["connected"])
     def test_login_redirect_not_connected(self):
         self.assertFalse(self.simulate_login("https://thaimart.com/login","ขอรหัสยืนยัน OTP")["connected"])
     def test_google_error_not_connected(self):
@@ -51,6 +71,69 @@ class ProviderTests(unittest.TestCase):
         page=MagicMock(url="https://thaimart.com/")
         page.locator.return_value.inner_text.return_value="ลงชื่อเข้าใช้ / สมัครสมาชิก คำสั่งซื้อของฉัน"
         self.assertFalse(self.provider.thaimart_authenticated(page))
+        result=self.simulate_login("https://thaimart.com/","ลงชื่อเข้าใช้ / สมัครสมาชิก คำสั่งซื้อของฉัน")
+        self.assertFalse(result["connected"])
+    def test_facebook_composer_uses_dialog_containing_editor(self):
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as pw:
+            browser=pw.chromium.launch(executable_path=CHROME,headless=True)
+            try:
+                page=browser.new_page()
+                page.set_content('''<div role="dialog" aria-label="Other"><div role="textbox">Other</div></div>
+                    <div role="dialog" aria-label="Create post">
+                      <div role="dialog" aria-label="Create post header"><h2>Create post</h2></div>
+                      <div role="textbox" contenteditable="true" aria-label="คุณกำลังคิดอะไรอยู่"></div>
+                      <input type="file">
+                    </div>''')
+                dialog=facebook_composer_dialog(page)
+                dialog.get_by_role("textbox",name="คุณกำลังคิดอะไรอยู่").fill("Test caption")
+                self.assertEqual(dialog.get_attribute("aria-label"),"Create post")
+                self.assertEqual(dialog.locator('input[type="file"]').count(),1)
+            finally:
+                browser.close()
+    def test_facebook_publish_button_advances_without_submitting(self):
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as pw:
+            browser=pw.chromium.launch(executable_path=CHROME,headless=True)
+            try:
+                page=browser.new_page()
+                page.set_content('''<div role="dialog" aria-label="Create post">
+                    <div role="dialog" aria-label="Create post header">Create post</div>
+                    <div role="textbox" contenteditable="true" aria-label="คุณกำลังคิดอะไรอยู่"></div>
+                    <button onclick="document.querySelector('#finish').hidden=false">ถัดไป</button>
+                  </div>
+                  <div id="finish" role="dialog" aria-label="Finish post" hidden>
+                    <button onclick="document.body.dataset.submitted='yes'">โพสต์</button>
+                  </div>''')
+                button=facebook_publish_button(page,facebook_composer_dialog(page))
+                self.assertEqual(button.inner_text(),"โพสต์")
+                self.assertIsNone(page.locator("body").get_attribute("data-submitted"))
+            finally:
+                browser.close()
+    def test_pre_submit_failure_keeps_attempt_and_requires_network_proof(self):
+        import time
+        task={"id":"a"*32,"row":"row-1","stage":"publish","config":{"page":"1234567890123"}}
+        folder=Path(self.temp.name)/"tasks"/task["id"]
+        marker=hashlib.sha256(task["id"].encode()).hexdigest()[:8]
+        now=time.time()
+        original={"at":now-30,"marker":marker,"linkPlacement":"comment"}
+        network={"taskId":task["id"],"pageId":task["config"]["page"],"marker":"#ref"+marker,
+                 "at":now,"scopedResponse":False,"events":[]}
+        result={"kind":"technical","error":'Locator.click: Timeout 30000ms exceeded.\n'
+                'Call log:\n  - waiting for get_by_role("dialog").first.get_by_role("button", '
+                'name=re.compile(r"^(Post|โพสต์)$"))'}
+        write(folder/"publish-attempt.json",original)
+        write(folder/"publication-network.json",network)
+        write(folder/"worker-result.json",result)
+        record_unsubmitted_publish(folder,task)
+        marked=read(folder/"publish-attempt.json")
+        self.assertEqual(marked["marker"],marker)
+        self.assertEqual(marked["preSubmitFailure"]["reason"],"post_button_not_found")
+        write(folder/"publish-attempt.json",original)
+        network["events"]=[{"phase":"request"}]
+        write(folder/"publication-network.json",network)
+        record_unsubmitted_publish(folder,task)
+        self.assertEqual(read(folder/"publish-attempt.json"),original)
     def test_normal_chrome_flags_and_existing_profile(self):
         account=self.engine.action(dict(action="account",service="tm",name="TM"))
         folder=self.provider.folder(account)
@@ -82,6 +165,30 @@ class ProviderTests(unittest.TestCase):
         with patch("providers.shutil.which",return_value=None),patch.object(self.provider,"latest_thread",return_value=None):
             self.provider.incident(task,"RuntimeError")
         self.assertEqual(read(folder/"repair.json")["delivery"],"pending")
+    def test_sent_incident_is_not_queued_again_after_code_changes(self):
+        task=dict(id="b"*32,stage="publish")
+        folder=Path(self.temp.name)/"tasks"/task["id"]
+        original=dict(kind="ServiceError",stage="publish",version="old-code",delivery="sent",at=1)
+        write(folder/"repair.json",original)
+        with patch("providers.subprocess.run") as queue:
+            self.provider.incident(task,"ServiceError")
+        queue.assert_not_called()
+        self.assertEqual(read(folder/"repair.json"),original)
+    def test_resolve_incident_requires_matching_publication_and_comment_receipts(self):
+        task=dict(id="b"*32,stage="done",post_url="https://www.facebook.com/123/posts/456",
+                  affiliate="https://app.thaimart.com/p/product",config=dict(linkPlacement="comment"))
+        folder=Path(self.temp.name)/"tasks"/task["id"]
+        write(folder/"repair.json",dict(kind="ServiceError",stage="publish",delivery="sent"))
+        receipt=dict(post_url=task["post_url"],affiliate=task["affiliate"])
+        write(folder/"publication-receipt.json",receipt)
+        self.provider.resolve_incident(task)
+        self.assertNotIn("resolvedAt",read(folder/"repair.json"))
+        write(folder/"comment-receipt.json",{**receipt,"affiliate":"https://app.thaimart.com/p/other"})
+        self.provider.resolve_incident(task)
+        self.assertNotIn("resolvedAt",read(folder/"repair.json"))
+        write(folder/"comment-receipt.json",receipt)
+        self.provider.resolve_incident(task)
+        self.assertIn("resolvedAt",read(folder/"repair.json"))
 
     def test_comment_retry_reconciles_existing_tracked_link_without_resubmitting(self):
         self.check_comment_retry("https://app.thaimart.com/p/zRJXGW8r?fbclid=facebook-click-id", True)

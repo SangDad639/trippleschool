@@ -330,6 +330,7 @@ class Engine:
     def execute(self,t,keys):
         result=None
         error=None
+        resolved_task=None
         with self.lock:
             s=self.get("state")
             live=next((x for x in s["tasks"] if x["id"]==t["id"]),None)
@@ -383,6 +384,9 @@ class Engine:
                     message="กำลังสร้างภาพใหม่ตามเทมเพลตก่อนโพสต์"
                 self.event(r,"กำลังตรวจสอบผลจากบริการ" if result.get("stage")==t["stage"] else message)
             self.commit(s)
+            if not error and live["stage"]=="done":resolved_task=copy.deepcopy(live)
+        if resolved_task and self.provider and hasattr(self.provider,"resolve_incident"):
+            self.provider.resolve_incident(resolved_task)
         if error and getattr(error,"kind","technical") not in HUMAN and self.provider:
             self.provider.incident(t,type(error).__name__)
     def loop(self):
