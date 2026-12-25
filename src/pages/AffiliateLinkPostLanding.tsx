@@ -68,24 +68,32 @@ function Pricing() {
       setBusy(false);
     }
   }
+  if (!product?.downloadReady || shownPrice === null) {
+    return <section id="pricing" className={section} role="status">
+      {state === 'loading' ? 'กำลังตรวจสิทธิ์…' : owned ? 'มีสิทธิ์แล้ว · รอไฟล์ติดตั้ง' : 'ยังไม่พร้อมเปิดขาย กรุณาลองใหม่ภายหลัง'}
+    </section>;
+  }
   return (
     <section id="pricing" className="scroll-mt-16 bg-[#0b0b0b] text-white">
       <div className={section}>
         <p className="text-[#ffb827] text-sm font-semibold mb-2">แพ็กเกจ Triple School</p>
-        <h2 className="text-2xl md:text-4xl font-bold mb-10 leading-tight">สมัครรายปีครั้งเดียว ใช้ได้ทุกโปรแกรมแบบบุฟเฟต์</h2>
+        <h2 className="text-2xl md:text-4xl font-bold leading-tight">{owned ? 'ดาวน์โหลด Thaimart Affiliate Auto' : 'เลือกซื้อขาดหรือใช้สิทธิ์รายปี'}</h2>
+        <p className="mt-3 mb-10 max-w-3xl text-gray-300">ใช้บน Windows ที่มี Chrome, Python 3.12 หรือ 3.13 และ Codex CLI ที่เข้าสู่ระบบแล้ว ใช้บัญชี Thaimart Affiliate, Facebook และ Meta AI ของคุณเอง ต้องเปิดเครื่องและโปรแกรมไว้ตามเวลาโพสต์</p>
         <div className="grid md:grid-cols-[1.35fr_1fr] gap-6">
           <div className="min-w-0 flex flex-col [&>div]:flex-1"><YearlySubscriptionCard onCheckoutClick={() => track('alp_yearly_click', { source: 'pricing' })} /></div>
           <div className="min-w-0 rounded-2xl border border-white/15 bg-white/[0.025] p-5 md:p-7 flex flex-col">
             <h3 className="text-xl font-bold mt-3">Thaimart Affiliate Auto</h3>
-            {shownPrice !== null && <><p className="text-4xl font-extrabold mt-3">{format(shownPrice)} <span className="text-base font-normal text-gray-300">บาท · ซื้อขาด</span></p>
-            <p className="text-sm text-gray-400 mt-1">รวม VAT {VAT_RATE}% เป็น {vatTotal(shownPrice)} บาท · สำหรับ Windows</p></>}
+            {product.price > shownPrice && <p className="mt-3 text-gray-400">ราคาปกติ <del>{format(product.price)} บาท</del></p>}
+            <p className="text-4xl font-extrabold mt-3">{format(shownPrice)} <span className="text-base font-normal text-gray-300">บาท · ซื้อขาด</span></p>
+            <p className="text-sm text-gray-400 mt-1">รวม VAT {VAT_RATE}% เป็น {vatTotal(shownPrice)} บาท · สำหรับ Windows</p>
             <ul className="space-y-3 text-sm text-gray-200 my-6 flex-1">
               {['คัดสินค้า Thaimart ตามราคาและค่าคอมขั้นต่ำ', 'ให้ AI ทำภาพและเขียนแคปชันตามสไตล์เพจ', 'ตั้งเวลาโพสต์พร้อมแปะลิงก์แยกได้หลายเพจ Facebook'].map(item => <li key={item} className="flex gap-2"><Check className="size-4 text-[#ff9a1f] mt-0.5 shrink-0" />{item}</li>)}
             </ul>
             {state === 'pending' && <p className="text-sm text-yellow-200">ส่งสลิปแล้ว รอตรวจสอบ</p>}
             {state === 'rejected' && <p className="text-sm text-red-300">สลิปไม่ผ่าน {product?.enrollment?.rejection_reason}</p>}
-            {owned ? <Button onClick={download} disabled={busy || !product?.downloadReady} className="w-full"><Download className="mr-2 size-4" />{!product?.downloadReady ? 'มีสิทธิ์แล้ว · รอไฟล์ติดตั้ง' : busy ? 'กำลังเตรียมไฟล์…' : 'ดาวน์โหลดสำหรับ Windows'}</Button>
-              : <Button variant="outline" className="w-full bg-white/5 border-white/30 text-white hover:bg-white/10" disabled={state === 'loading' || !product?.downloadReady} onClick={() => openBuy('pricing')}>{state === 'loading' ? 'กำลังตรวจสิทธิ์…' : !product?.downloadReady ? 'เปิดขายเร็ว ๆ นี้' : state === 'pending' || state === 'rejected' ? 'ส่งสลิปใหม่' : `ซื้อขาด ${format(shownPrice!)} บาท`}</Button>}
+            {owned && <p className="mb-4 text-sm leading-relaxed">แตกไฟล์ ZIP แล้วดับเบิลคลิก “เปิด Thaimart Affiliate Auto.cmd” ครั้งแรกต้องเชื่อมต่ออินเทอร์เน็ตเพื่อติดตั้ง จากนั้นเข้าสู่ระบบด้วยบัญชี Triple School นี้</p>}
+            {owned ? <Button onClick={download} disabled={busy} className="w-full"><Download className="mr-2 size-4" />{busy ? 'กำลังเตรียมไฟล์…' : 'ดาวน์โหลดสำหรับ Windows'}</Button>
+              : <Button variant="outline" className="w-full bg-white/5 border-white/30 text-white hover:bg-white/10" disabled={state === 'loading'} onClick={() => openBuy('pricing')}>{state === 'loading' ? 'กำลังตรวจสิทธิ์…' : state === 'pending' || state === 'rejected' ? 'ส่งสลิปใหม่' : `ซื้อขาด ${format(shownPrice)} บาท`}</Button>}
           </div>
         </div>
       </div>
@@ -184,8 +192,8 @@ function ProductFilter() {
 }
 
 function Landing() {
-  const { price } = useMvStudioPurchase();
-  const shownPrice = program.comingSoon ? null : price;
+  const { price, product } = useMvStudioPurchase();
+  const shownPrice = program.comingSoon || !product?.downloadReady ? null : price;
   useEffect(() => {
     const previous = document.title;
     document.title = `${program.name} · ตั้งโพสต์พร้อมลิงก์ Thaimart | Triple School`;

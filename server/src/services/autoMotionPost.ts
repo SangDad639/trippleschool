@@ -2,22 +2,23 @@ import type { Db } from './desktopAppAccess.js';
 import { loadMvStudioEnrollment, mvstudioEdition, shapeMvStudioProduct, type MvStudioUserRow } from './mvstudioAccess.js';
 
 const SLUG = 'vdo-eng-post';
+type PostProgram = typeof SLUG | 'affiliate-link-post';
 
-async function viewer(db: Db, userId?: number) {
+async function viewer(db: Db, userId?: number, slug: PostProgram = SLUG) {
   if (!userId) return null;
   const result = await db.query('SELECT id, email, is_admin, is_super_admin FROM users WHERE id = $1', [userId]);
   const user = result.rows[0] as MvStudioUserRow | undefined;
-  return user ? { id: user.id, edition: await mvstudioEdition(db, user, SLUG) } : null;
+  return user ? { id: user.id, edition: await mvstudioEdition(db, user, slug) } : null;
 }
 
-export async function motionProduct(db: Db, userId?: number) {
+export async function motionProduct(db: Db, userId?: number, slug: PostProgram = SLUG) {
   const result = await db.query(
     `SELECT id, slug, name, price, discount_price, is_free, auto_approve_slip
        FROM courses WHERE slug = $1 AND content_type = 'program' AND is_active
-         AND NOT is_free AND COALESCE(discount_price, price) > 0`, [SLUG]);
+         AND NOT is_free AND COALESCE(discount_price, price) > 0`, [slug]);
   const item = result.rows[0];
   if (!item) return null;
-  const account = await viewer(db, userId);
+  const account = await viewer(db, userId, slug);
   return shapeMvStudioProduct(item, account && {
     edition: account.edition,
     enrollment: await loadMvStudioEnrollment(db, account.id, item.id),
@@ -25,8 +26,9 @@ export async function motionProduct(db: Db, userId?: number) {
 }
 
 export async function motionDownload(db: Db, userId: number, key: string,
-  sign: (key: string, ttl: number) => Promise<string>, size: (key: string) => Promise<number | null>) {
-  if ((await viewer(db, userId))?.edition !== 'full') {
+  sign: (key: string, ttl: number) => Promise<string>, size: (key: string) => Promise<number | null>,
+  slug: PostProgram = SLUG) {
+  if ((await viewer(db, userId, slug))?.edition !== 'full') {
     return { status: 403, body: { error: 'บัญชีนี้ยังไม่มีสิทธิ์ดาวน์โหลด' } };
   }
   if (!(await size(key))) return { status: 404, body: { error: 'ยังไม่มีไฟล์ติดตั้งให้ดาวน์โหลด' } };

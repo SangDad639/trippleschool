@@ -447,9 +447,9 @@ export const PROGRAMS: Program[] = [
     slug: 'affiliate-link-post',
     name: 'Thaimart Affiliate Auto',
     access: 'paid',
-    comingSoon: true,
+    comingSoon: import.meta.env.VITE_THAIMART_SALES !== 'true',
     tagline: 'ทำ Thaimart Affiliate ตั้งแต่หาของยันแปะลิงก์',
-    version: '0.1.0',
+    version: '0.1.2',
     logo: '/programs/affiliate-link-post/thaimart-icon.png',
     thumbnail: '/programs/affiliate-link-post/templates/c0aee3000080.jpg',
     screenshots: [

@@ -40,28 +40,36 @@ async function motionZipKey(): Promise<string> {
   return motionKey;
 }
 
-router.get('/vdo-eng-post/product', optionalAuth, async (req: AuthRequest, res: Response) => {
-  res.set('Cache-Control', 'no-store');
-  try {
-    const item = await motionProduct(pool, req.userId);
-    if (!item) return res.status(404).json({ error: 'ยังไม่เปิดขาย Auto Motion Post' });
-    return res.json({ ...item, downloadReady: !!(await getFileSize(await motionZipKey())) });
-  } catch (err) {
-    console.error('[programs] Auto Motion Post product failed', err);
-    return res.status(500).json({ error: 'โหลดข้อมูลโปรแกรมไม่สำเร็จ' });
-  }
-});
+const thaimartKey = process.env.AFFILIATE_LINK_POST_WIN_KEY?.trim() || 'affiliate-link-post/windows/latest.zip';
+const postProducts = [
+  { slug: 'vdo-eng-post', name: 'Auto Motion Post', zipKey: motionZipKey },
+  { slug: 'affiliate-link-post', name: 'Thaimart Affiliate Auto', zipKey: async () => thaimartKey },
+] as const;
 
-router.get('/vdo-eng-post/download', authenticate, async (req: AuthRequest, res: Response) => {
-  res.set('Cache-Control', 'no-store');
-  try {
-    const result = await motionDownload(pool, req.userId!, await motionZipKey(), getSignedFileUrl, getFileSize);
-    return res.status(result.status).json(result.body);
-  } catch (err) {
-    console.error('[programs] Auto Motion Post download failed', err);
-    return res.status(500).json({ error: 'สร้างลิงก์ดาวน์โหลดไม่สำเร็จ' });
-  }
-});
+for (const { slug, name, zipKey } of postProducts) {
+  router.get(`/${slug}/product`, optionalAuth, async (req: AuthRequest, res: Response) => {
+    res.set('Cache-Control', 'no-store');
+    try {
+      const item = await motionProduct(pool, req.userId, slug);
+      if (!item) return res.status(404).json({ error: `ยังไม่เปิดขาย ${name}` });
+      return res.json({ ...item, downloadReady: !!(await getFileSize(await zipKey())) });
+    } catch (err) {
+      console.error('[programs]', name, 'product failed', err);
+      return res.status(500).json({ error: 'โหลดข้อมูลโปรแกรมไม่สำเร็จ' });
+    }
+  });
+
+  router.get(`/${slug}/download`, authenticate, async (req: AuthRequest, res: Response) => {
+    res.set('Cache-Control', 'no-store');
+    try {
+      const result = await motionDownload(pool, req.userId!, await zipKey(), getSignedFileUrl, getFileSize, slug);
+      return res.status(result.status).json(result.body);
+    } catch (err) {
+      console.error('[programs]', name, 'download failed', err);
+      return res.status(500).json({ error: 'สร้างลิงก์ดาวน์โหลดไม่สำเร็จ' });
+    }
+  });
+}
 
 router.get('/vdo-eng-post/version', authenticate, async (req: AuthRequest, res: Response) => {
   try {
