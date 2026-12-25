@@ -7,7 +7,6 @@ import { Button } from '@/components/ui/button';
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion';
 import { MvStudioPurchaseProvider, useMvStudioPurchase } from '@/components/mvstudio/MvStudioPurchaseProvider';
 import { getProgram } from '@/components/programs/programsData';
-import ComingSoon from '@/components/programs/ComingSoon';
 import { faq, media, samples, templateImage, templates } from '@/components/programs/affiliateLinkPostContent';
 import YearlySubscriptionCard from '@/components/programs/YearlySubscriptionCard';
 import { api } from '@/lib/api';
@@ -54,7 +53,6 @@ function TemplateGallery() {
 function Pricing() {
   const { state, openBuy, product, price } = useMvStudioPurchase();
   const [busy, setBusy] = useState(false);
-  const shownPrice = price;
   const owned = state === 'owned' || state === 'approved';
   async function download() {
     setBusy(true);
@@ -68,24 +66,36 @@ function Pricing() {
       setBusy(false);
     }
   }
+  if (state === 'loading' || state === 'unavailable' || !product?.downloadReady || price === null) {
+    return (
+      <section id="pricing" className={section} aria-live="polite">
+        <h2 className="text-2xl font-bold">{program.name} · v{program.version}</h2>
+        <p className="mt-3 text-gray-300">{state === 'loading' ? 'กำลังตรวจสิทธิ์และไฟล์ติดตั้ง…'
+          : owned ? 'คุณมีสิทธิ์แล้ว แต่ไฟล์ติดตั้งยังไม่พร้อมให้ดาวน์โหลด'
+          : 'ยังไม่เปิดรับชำระเงินสำหรับโปรแกรมนี้ กรุณาตรวจสอบอีกครั้งภายหลัง'}</p>
+        {state !== 'loading' && <Button className="mt-4" onClick={() => window.location.reload()}>ตรวจสอบอีกครั้ง</Button>}
+      </section>
+    );
+  }
   return (
     <section id="pricing" className="scroll-mt-16 bg-[#0b0b0b] text-white">
       <div className={section}>
         <p className="text-[#ffb827] text-sm font-semibold mb-2">แพ็กเกจ Triple School</p>
-        <h2 className="text-2xl md:text-4xl font-bold mb-10 leading-tight">สมัครรายปีครั้งเดียว ใช้ได้ทุกโปรแกรมแบบบุฟเฟต์</h2>
+        <h2 className="text-2xl md:text-4xl font-bold leading-tight">{owned ? 'คุณมีสิทธิ์ใช้งานแล้ว' : 'ซื้อขาดเฉพาะโปรแกรม หรือสมัครรายปีใช้ได้ทุกโปรแกรม'}</h2>
+        <p className="mt-3 mb-10 text-sm leading-relaxed text-gray-300">สำหรับ Windows · ต้องมี Chrome, Python 3.12 หรือ 3.13 และ Codex CLI ใช้บัญชี AI และโควตาของคุณเอง ต้องเปิดเครื่องและโปรแกรมไว้ระหว่างทำงาน</p>
         <div className="grid md:grid-cols-[1.35fr_1fr] gap-6">
           <div className="min-w-0 flex flex-col [&>div]:flex-1"><YearlySubscriptionCard onCheckoutClick={() => track('alp_yearly_click', { source: 'pricing' })} /></div>
           <div className="min-w-0 rounded-2xl border border-white/15 bg-white/[0.025] p-5 md:p-7 flex flex-col">
             <h3 className="text-xl font-bold mt-3">Thaimart Affiliate Auto</h3>
-            {shownPrice !== null && <><p className="text-4xl font-extrabold mt-3">{format(shownPrice)} <span className="text-base font-normal text-gray-300">บาท · ซื้อขาด</span></p>
-            <p className="text-sm text-gray-400 mt-1">รวม VAT {VAT_RATE}% เป็น {vatTotal(shownPrice)} บาท · สำหรับ Windows</p></>}
+            {owned ? <p className="mt-3 text-gray-300">v{program.version} · แตก ZIP แล้วเปิดไฟล์ “เปิด Thaimart Affiliate Auto.cmd”</p> : <><p className="text-4xl font-extrabold mt-3">{format(price)} <span className="text-base font-normal text-gray-300">บาท · ซื้อขาด</span></p>
+            <p className="text-sm text-gray-400 mt-1">รวม VAT {VAT_RATE}% เป็น {vatTotal(price)} บาท · สำหรับ Windows</p></>}
             <ul className="space-y-3 text-sm text-gray-200 my-6 flex-1">
               {['คัดสินค้า Thaimart ตามราคาและค่าคอมขั้นต่ำ', 'ให้ AI ทำภาพและเขียนแคปชันตามสไตล์เพจ', 'ตั้งเวลาโพสต์พร้อมแปะลิงก์แยกได้หลายเพจ Facebook'].map(item => <li key={item} className="flex gap-2"><Check className="size-4 text-[#ff9a1f] mt-0.5 shrink-0" />{item}</li>)}
             </ul>
             {state === 'pending' && <p className="text-sm text-yellow-200">ส่งสลิปแล้ว รอตรวจสอบ</p>}
             {state === 'rejected' && <p className="text-sm text-red-300">สลิปไม่ผ่าน {product?.enrollment?.rejection_reason}</p>}
-            {owned ? <Button onClick={download} disabled={busy || !product?.downloadReady} className="w-full"><Download className="mr-2 size-4" />{!product?.downloadReady ? 'มีสิทธิ์แล้ว · รอไฟล์ติดตั้ง' : busy ? 'กำลังเตรียมไฟล์…' : 'ดาวน์โหลดสำหรับ Windows'}</Button>
-              : <Button variant="outline" className="w-full bg-white/5 border-white/30 text-white hover:bg-white/10" disabled={state === 'loading' || !product?.downloadReady} onClick={() => openBuy('pricing')}>{state === 'loading' ? 'กำลังตรวจสิทธิ์…' : !product?.downloadReady ? 'เปิดขายเร็ว ๆ นี้' : state === 'pending' || state === 'rejected' ? 'ส่งสลิปใหม่' : `ซื้อขาด ${format(shownPrice!)} บาท`}</Button>}
+            {owned ? <Button onClick={download} disabled={busy} className="w-full"><Download className="mr-2 size-4" />{busy ? 'กำลังเตรียมไฟล์…' : 'ดาวน์โหลดสำหรับ Windows'}</Button>
+              : <Button variant="outline" className="w-full bg-white/5 border-white/30 text-white hover:bg-white/10" onClick={() => openBuy('pricing')}>{state === 'pending' || state === 'rejected' ? 'ส่งสลิปใหม่' : `ซื้อขาด ${format(price)} บาท`}</Button>}
           </div>
         </div>
       </div>
@@ -184,8 +194,9 @@ function ProductFilter() {
 }
 
 function Landing() {
-  const { price } = useMvStudioPurchase();
-  const shownPrice = program.comingSoon ? null : price;
+  const { price, product, state } = useMvStudioPurchase();
+  const owned = state === 'owned' || state === 'approved';
+  const shownPrice = product?.downloadReady && state === 'buy' ? price : null;
   useEffect(() => {
     const previous = document.title;
     document.title = `${program.name} · ตั้งโพสต์พร้อมลิงก์ Thaimart | Triple School`;
@@ -208,10 +219,9 @@ function Landing() {
                   <img src={program.logo} alt="" width={44} height={44} className="rounded-xl" />
                   <div>
                     <strong className="block text-lg font-semibold">{program.name}</strong>
-                    <span className="text-sm text-[#ff9788]">{program.comingSoon ? 'เตรียมเปิดตัวบน Windows' : 'สำหรับ Windows'}</span>
+                    <span className="text-sm text-[#ff9788]">Windows · v{program.version}</span>
                   </div>
                 </div>
-                {program.comingSoon && <div className="mb-3"><ComingSoon placement="hero" /></div>}
                 <h1 className="text-[clamp(1.875rem,8.55vw,3rem)] font-bold leading-[1.22] tracking-tight md:text-[clamp(2rem,4.2vw,3.6rem)]">
                   ตั้งคิวโพสต์หลายเพจ<br />พร้อมลิงก์ Thaimart
                 </h1>
@@ -229,11 +239,11 @@ function Landing() {
                   </p>
                 )}
                 <div className="mt-7 flex flex-wrap items-center gap-x-5 gap-y-2">
-                  <a href="#templates" className="inline-flex items-center gap-2 rounded-xl bg-[#db2523] px-4 py-3 font-semibold text-white hover:bg-red-700 sm:px-5">
-                    ดู {templates.length} เทมเพลต <ArrowRight aria-hidden="true" className="size-4" />
+                  <a href="#pricing" className="inline-flex items-center gap-2 rounded-xl bg-[#db2523] px-4 py-3 font-semibold text-white hover:bg-red-700 sm:px-5">
+                    {owned ? 'ไปที่ดาวน์โหลด' : state === 'pending' || state === 'rejected' ? 'ดูสถานะสลิป' : 'ดูแพ็กเกจ'} <ArrowRight aria-hidden="true" className="size-4" />
                   </a>
-                  <a href={program.comingSoon ? '#filter' : '#pricing'} className="py-3 text-sm font-medium underline decoration-white/40 underline-offset-4 hover:decoration-white sm:text-base">
-                    {program.comingSoon ? 'ลองคัดสินค้า' : 'ดูแพ็กเกจ'}
+                  <a href="#templates" className="py-3 text-sm font-medium underline decoration-white/40 underline-offset-4 hover:decoration-white sm:text-base">
+                    ดู {templates.length} เทมเพลต
                   </a>
                 </div>
               </div>
@@ -243,15 +253,10 @@ function Landing() {
         </section>
         <TemplateGallery />
         <ProductFilter />
-        {!program.comingSoon && <Pricing />}
+        <Pricing />
         <section className={`${section} grid gap-7 md:grid-cols-[.8fr_1.2fr]`}>
           <div>
             <h2 className={heading}>คำถามที่พบบ่อย</h2>
-            {program.comingSoon && (
-              <p className="mt-4 max-w-xs leading-relaxed text-gray-300">
-                ยังไม่เปิดให้ซื้อหรือดาวน์โหลด สมาชิกที่มีสิทธิ์รายปีจะใช้ได้เมื่อเปิดตัว
-              </p>
-            )}
           </div>
           <Accordion type="single" collapsible defaultValue="q0">
             {faq.map(([q, a], i) => (

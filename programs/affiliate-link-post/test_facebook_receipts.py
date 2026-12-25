@@ -10,6 +10,7 @@ import unittest
 from unittest.mock import MagicMock, patch
 from urllib.parse import urlencode
 
+from facebook_pages import switch_page
 from facebook_receipts import (
     READ_POSTS, DIAGNOSTIC_JS, capture_publication_hint, choose_candidate, create_response_url,
     find_existing_post, post_url, read_hint, profile_aliases, record_scan, wait_for_create_response, comment_textbox,
@@ -294,6 +295,46 @@ class FacebookReceiptDomTests(unittest.TestCase):
 
     def tearDown(self):
         self.page.close()
+
+    def switch_fixture(self, html, extra_pages=()):
+        url = "https://www.facebook.com/profile.php?id=" + self.page_id
+        self.page.route(url, lambda route: route.fulfill(content_type="text/html; charset=utf-8", body=html))
+        self.page.goto(url)
+        pages = [dict(id=self.page_id, name="Example (1)?"), *extra_pages]
+        switch_page(self.page, pages, self.page_id,
+                    lambda: self.page.evaluate("window.active === true"), lambda page: None)
+
+    def test_delayed_switch_and_dialog_await_identity_not_button(self):
+        self.switch_fixture("""
+            <main><article><button onclick="window.wrong=true">Switch Now</button></article>
+            <button hidden id="switcher" onclick="document.querySelector('dialog').showModal()">สลับเลย</button>
+            </main>
+            <dialog role="dialog"><button onclick="this.disabled=true; setTimeout(()=>window.active=true,2700)">สลับ</button></dialog>
+            <script>setTimeout(()=>document.querySelector('#switcher').hidden=false,300)</script>""")
+        self.assertFalse(self.page.evaluate("!!window.wrong"))
+
+    def test_account_menu_expands_and_selects_only_exact_managed_name(self):
+        self.switch_fixture("""
+            <header><button aria-label="Your profile" onclick="document.querySelector('section').hidden=false">Me</button></header>
+            <section hidden role="menu">
+              <button onclick="document.querySelector('aside').hidden=false">ดูโปรไฟล์ทั้งหมด</button>
+              <aside hidden><button role="menuitem" onclick="window.wrong=true">Example (1)? Extra</button>
+              <button onclick="document.querySelector('#target').hidden=false">ดูโปรไฟล์เพิ่ม</button>
+              <button hidden id="target" role="menuitem" aria-label="Example (1)?, 2 notifications"
+                      onclick="window.active=true">Page</button></aside>
+            </section>""")
+        self.assertFalse(self.page.evaluate("!!window.wrong"))
+
+    def test_ambiguous_managed_page_names_stop_before_menu(self):
+        with self.assertRaisesRegex(RuntimeError,"ชื่อเพจ"):
+            self.switch_fixture('<header><button onclick="window.wrong=true">Account</button></header>',
+                                [dict(id="999",name="Example (1)?")])
+        self.assertFalse(self.page.evaluate("!!window.wrong"))
+
+    def test_switch_click_without_identity_is_never_success(self):
+        with self.assertRaisesRegex(RuntimeError,"ยืนยันรหัสเพจ"):
+            self.switch_fixture('<main><button onclick="window.clicks=(window.clicks||0)+1">Switch Now</button></main>')
+        self.assertEqual(self.page.evaluate("window.clicks"), 1)
 
     def markup(self, author=None, role=True):
         author = author or self.page_id

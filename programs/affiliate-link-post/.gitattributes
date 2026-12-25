@@ -1,0 +1,6 @@
+# Preserve bytes covered by the two upstream checksum manifests.
+template_catalog/** -text
+assets/feedback* -text
+feedback_original/** -text
+feedback_service.py -text
+ORIGINAL.json -text

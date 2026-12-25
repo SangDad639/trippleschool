@@ -16,7 +16,7 @@ delete process.env.MVSTUDIO_COURSE_SLUG;
 
 const { mvstudioHandlers } = await import('../mvstudio.js');
 const { motionAuthHandlers } = await import('../motionAuthHandlers.js');
-const { motionProduct, motionDownload, motionCanUpdate } = await import('../../services/autoMotionPost.js');
+const { motionProduct, motionDownload, motionCanUpdate, thaimartKey } = await import('../../services/autoMotionPost.js');
 const {
   DEFAULT_MVSTUDIO_COURSE_SLUG,
   mvstudioCourseSlug,
@@ -831,7 +831,7 @@ test('Thaimart Affiliate Auto signs in with its own app key, product and device,
   const {THAIMART_PROGRAM,requireProgramToken}=await import('../motionAuth.js');
   const state: State = {user: user(), device: 'thaimart-device', enrollments: [{user_id:42,slug:'vdo-eng-post',status:'approved'}]};
   const {db,calls}=fakeDb(state);
-  const h=motionAuthHandlers(db,{program:THAIMART_PROGRAM});
+  const h=motionAuthHandlers(db,{program:THAIMART_PROGRAM,verifyGoogle:GOOGLE_OK});
   const login=res();
   await h.login(req({email:'aet@example.com',password:'442285',device_id:'thaimart-device'}),login.res);
   const body=login.state.body as {token:string,user:{edition:string}};
@@ -841,6 +841,9 @@ test('Thaimart Affiliate Auto signs in with its own app key, product and device,
   state.enrollments=[{user_id:42,slug:'affiliate-link-post',status:'approved'}];
   const bought=res();await h.me(req({}, {'x-device-id':'thaimart-device'},42),bought.res);
   assert.equal((bought.state.body as {user:{edition:string}}).user.edition,'full');
+  const google=res();
+  await h.google(req({credential:'good-id-token', device_id:'thaimart-device'}),google.res);
+  assert.equal((google.state.body as {user:{edition:string}}).user.edition,'full');
   const guard=requireProgramToken('affiliate-link-post','Thaimart Affiliate Auto');
   for(const [app,ok] of [['affiliate-link-post',true],['vdo-eng-post',false],['mvstudio',false]] as const){
     const r=res();let passed=false;
@@ -934,4 +937,37 @@ test('Auto Motion Post desktop and download enforce the same package matrix', as
     assert.equal(download.status,item.full?200:403,item.name);
     assert.equal(await motionCanUpdate(db,42),item.full,item.name+' (update feed)');
   }
+});
+
+test('Thaimart sales use the discounted price and only Thaimart or active annual access', async () => {
+  const slug = 'affiliate-link-post';
+  const state: State = { user: user(), product: { id: 75, slug, name: 'Thaimart Affiliate Auto',
+    price: '2000', discount_price: '990', is_free: false, auto_approve_slip: true } };
+  const { db } = fakeDb(state);
+  const guest = await motionProduct(db, undefined, slug);
+  assert.equal(guest?.autoApprove, true);
+  assert.equal(guest?.price, 2000);
+  assert.equal(withVat(guest!.discountPrice!), 1059.30);
+  assert.equal(guest?.owned, false);
+  let signed = 0;
+  const download = (size: number | null = 10) => motionDownload(db, 42, thaimartKey,
+    async (key, ttl) => { signed++; assert.equal(ttl, 600); return 'signed/' + key; }, async () => size, slug);
+  state.enrollments = ['mv-studio','vdo-eng-post'].map(slug => ({ user_id:42, slug, status:'approved' }));
+  assert.equal((await download()).status, 403);
+  state.membership = {expires:'2099-01-01',plan_type:'monthly',plan_days:30};
+  assert.equal((await download()).status, 403);
+  state.membership = {expires:'2099-01-01',plan_type:'yearly',plan_days:365};
+  assert.equal((await motionProduct(db,42,slug))?.owned, true);
+  assert.equal((await download(null)).status, 404);
+  assert.equal(signed,0);
+  assert.equal((await download()).status,200);
+  state.membership.expires='2020-01-01';
+  state.enrollments=[{user_id:42,slug,status:'pending'}];
+  assert.equal((await download()).status,403);
+  state.enrollments[0].status='approved';
+  assert.equal((await motionProduct(db,42,slug))?.owned,true);
+  assert.deepEqual((await download()).body,{url:'signed/'+thaimartKey});
+  assert.equal((await motionDownload(db,42,'other.zip',async key=>key,async()=>10)).status,403);
+  state.product=null;
+  assert.equal(await motionProduct(db,42,slug), null);
 });

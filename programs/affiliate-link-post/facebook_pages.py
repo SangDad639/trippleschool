@@ -27,7 +27,13 @@ SCROLL_JS="""() => {
   }
   const before=window.scrollY;
   window.scrollBy(0,900);
-  return {moved:moved||window.scrollY>before,
+  // Facebook shows about 20 Pages, then waits for this button. The exact label keeps us away from
+  // the row menus ("เพิ่มเติม") and from the list of disabled Pages ("ดูทั้งหมด").
+  const more=[...document.querySelectorAll('[role=main] [role=button],[role=main] button')].find(e=>
+    /^(โหลดเพิ่มเติม|Load more)$/i.test((e.innerText||e.getAttribute('aria-label')||'').trim())
+    && e.offsetParent!==null && e.getAttribute('aria-disabled')!=='true');
+  if(more)more.click();
+  return {moved:moved||window.scrollY>before,more:!!more,
     loading:!!document.querySelector('[role=main] [role=progressbar],[role=main] [aria-busy=true],[role=dialog] [role=progressbar]')};
 }"""
 PICTURES_JS=r"""() => {
@@ -43,7 +49,12 @@ PICTURES_JS=r"""() => {
   return images;
 }"""
 
+MORE_ROUNDS=12
+
 def auto_dom():
+    if (APP/"runtime").is_dir():
+        from runtime.facebook import facebook_cdp_dom
+        return facebook_cdp_dom
     auto=APP.parent/"vdo-eng-post"
     pointer=auto/"triple-viral-app.local.txt"
     runtime=Path(os.environ["TRIPLE_VIRAL_APP"]) if os.environ.get("TRIPLE_VIRAL_APP") else (
@@ -85,6 +96,71 @@ def normalize_pages(rows,owner=""):
         found[identifier]=item
     return list(found.values())
 
+def switch_page(page, pages, page_id, is_target, check):
+    """Select via Facebook controls. Only the caller's session check proves identity."""
+    from playwright.sync_api import TimeoutError as PlaywrightTimeout
+
+    def click(scope, label, timeout, *, menu=False):
+        # Never select controls inside feed items, even if their text matches.
+        surface = page.locator(scope).locator(
+            ':visible:not(:is(article,[role=article],[role=feed]) *)')
+        controls = page.get_by_role("button", name=label)
+        if menu:
+            for role in ("menuitem", "menuitemradio", "link"):
+                controls = controls.or_(page.get_by_role(role, name=label))
+        match = controls.and_(surface)
+        try:
+            match.first.wait_for(state="visible", timeout=timeout)
+        except PlaywrightTimeout:
+            return False
+        if match.count() != 1:
+            raise RuntimeError("พบตัวเลือกสลับเพจซ้ำ จึงยังไม่ส่งงาน")
+        if urlsplit(page.url).scheme != "https" or urlsplit(page.url).hostname != "www.facebook.com":
+            raise RuntimeError("ยังยืนยันหน้า Facebook สำหรับสลับเพจไม่ได้")
+        match.click(timeout=4000)
+        return True
+
+    dialog = '[role=dialog]'
+    popover = '[role=menu],[role=dialog],[role=listbox]'
+    direct = re.compile(r"^(Switch now|สลับเลย|สลับตอนนี้)$", re.I)
+    confirm = re.compile(r"^(Switch|สลับ|เปลี่ยนไปใช้)$", re.I)
+    if not click('main,[role=main],[role=dialog]', direct, 4000):
+        check(page)
+        if is_target():
+            return
+        # Names are only a navigation aid. Do not guess between identical rows.
+        known = normalize_pages(pages)
+        name = next((p["name"] for p in known if p["id"] == page_id), "")
+        if not name or sum(p["name"].casefold() == name.casefold() for p in known) != 1:
+            raise RuntimeError("ยังสลับเพจไม่ได้ เพราะไม่พบชื่อเพจที่ระบุได้เพียงเพจเดียว")
+        account = re.compile(r"^(Your profile|Account|โปรไฟล์ของคุณ|บัญชี)$", re.I)
+        if not click('header,[role=banner],[role=navigation]', account, 3000):
+            raise RuntimeError("ยังสลับเพจไม่ได้ เพราะไม่พบเมนูบัญชี Facebook")
+        shortcut = re.compile(r"^(Switch to|สลับไปใช้|เปลี่ยนไปใช้)\s+" + re.escape(name) + "$", re.I)
+        if not click(popover, shortcut, 2000, menu=True):
+            all_profiles = re.compile(r"^(See all profiles|ดูโปรไฟล์ทั้งหมด)$", re.I)
+            if not click(popover, all_profiles, 4000, menu=True):
+                raise RuntimeError("ยังเปิดรายการโปรไฟล์ Facebook ไม่ได้")
+            row = re.compile("^" + re.escape(name) + r"(?:,\s*\d+[^,]*)?$", re.I)
+            more = re.compile(r"^(See more profiles|ดูโปรไฟล์เพิ่ม)$", re.I)
+            for batch in range(21):
+                if click(popover, row, 3000 if batch == 0 else 1500, menu=True):
+                    break
+                if batch == 20 or not click(popover, more, 1500, menu=True):
+                    raise RuntimeError("ยังไม่พบเพจที่เลือกในรายการโปรไฟล์ Facebook")
+
+    # Some accounts need a second confirmation. Never repeat a switch click
+    # just because the session cookie has not caught up with navigation yet.
+    confirmed = False
+    for _ in range(24):
+        page.wait_for_timeout(500)
+        if is_target():
+            return
+        if not confirmed and page.locator('[role=dialog]:visible').count():
+            confirmed = click(dialog, confirm, 250)
+    check(page)
+    raise RuntimeError("กดสลับเพจแล้ว แต่ยังยืนยันรหัสเพจที่เลือกไม่ได้")
+
 def resolve_profile(page,slug,owner,dom):
     from playwright.sync_api import Error as PlaywrightError
     url=dom.vanity_url(slug)
@@ -118,6 +194,10 @@ def read_pages(page,owner,resolved,dom,resolver=resolve_profile):
             picture=row.get("picture") or pictures.get(str(identifier)) or pictures.get(slug,"")))
     return normalize_pages(found,owner)
 
+def note_vanity(page,slug,owner,dom):
+    """List first: looking up an id opens a tab, which would hold up the scrolling every time."""
+    return ""
+
 def collect_pages(page,owner,progress=lambda status:None,cancel=None,dom=None,max_rounds=90):
     dom=dom or auto_dom()
     found={}
@@ -127,15 +207,24 @@ def collect_pages(page,owner,progress=lambda status:None,cancel=None,dom=None,ma
     for _ in range(max_rounds):
         if cancel and cancel.is_set():raise InterruptedError()
         previous=len(found)
-        for item in read_pages(page,owner,resolved,dom):
+        for item in read_pages(page,owner,resolved,dom,note_vanity):
             found.setdefault(item["id"],{}).update(item)
         progress("pages:"+str(len(found)))
         scroll=page.evaluate(SCROLL_JS)
         stable=stable+1 if len(found)==previous else 0
         if stable>=5 and not scroll["moved"] and not scroll["loading"]:
-            ended=True
-            break
+            if not scroll.get("more"):
+                ended=True
+                break
+            if stable>=MORE_ROUNDS:break  # the button stays but brings nothing: not proven complete
         page.wait_for_timeout(900)
+    for slug in list(resolved):
+        if cancel and cancel.is_set():raise InterruptedError()
+        resolved[slug]=resolve_profile(page,slug,owner,dom)
+        if resolved[slug]:progress("pages:"+str(len(found)+sum(bool(v) for v in resolved.values())))
+    if resolved:
+        for item in read_pages(page,owner,resolved,dom,note_vanity):
+            found.setdefault(item["id"],{}).update(item)
     if not found:raise RuntimeError("ยังอ่านเพจที่คุณดูแลไม่ได้ กำลังรอตรวจอีกครั้ง")
     return dict(pages=list(found.values()),pagesScanComplete=ended,
         pagesUnresolved=sum(not value for value in resolved.values()))

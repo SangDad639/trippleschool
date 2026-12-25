@@ -4,10 +4,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 from urllib.parse import urlencode
 
-from providers import Provider, read, write
+from providers import Provider, ServiceError, read, write
 
 
 class LinkPlacementTests(unittest.TestCase):
@@ -40,9 +40,16 @@ class LinkPlacementTests(unittest.TestCase):
         self.dialog=MagicMock()
         self.caption_box=MagicMock()
         self.submit=MagicMock()
-        self.dialog.get_by_role.side_effect=lambda role,**kw:self._with_first(self.caption_box) if role=="textbox" else self.submit
+        next_button=MagicMock()
+        next_button.count.return_value=0
+        def control(role, name):
+            if role=="textbox":return self.caption_box
+            return next_button if name.match("Next") else self.submit
+        self.dialog.get_by_role.side_effect=control
         self.dialog.locator.return_value.first.count.return_value=1
-        self.page.get_by_role.side_effect=lambda role,**kw:self.articles if role=="article" else self._with_last(self.dialog)
+        dialogs=MagicMock()
+        dialogs.filter.return_value.first=self.dialog
+        self.page.get_by_role.side_effect=lambda role,**kw:self.articles if role=="article" else dialogs
         self.context=MagicMock()
         self.context.cookies.return_value=[dict(name="c_user",value="owner"),dict(name="i_user",value="123")]
         @contextmanager
@@ -58,10 +65,6 @@ class LinkPlacementTests(unittest.TestCase):
         self.addCleanup(patch.stopall)
         self.addCleanup(self.temp.cleanup)
 
-    @staticmethod
-    def _with_first(item):
-        value=MagicMock();value.first=item
-        return value
     def test_product_detail_urls_cannot_be_published_as_affiliate_links(self):
         for invalid in ("https://thaimart.com/affiliate/products/abc",
                         "https://app.thaimart.com/p/", "https://app.thaimart.com.evil.example/p/abc"):
@@ -82,13 +85,63 @@ class LinkPlacementTests(unittest.TestCase):
         self.assertEqual(self.provider.facebook(self.task,self.account,self.folder)["stage"],"render")
         self.submit.click.assert_not_called()
 
-    @staticmethod
-    def _with_last(item):
-        value=MagicMock();value.last=item
-        return value
-
     def perform(self):
         return self.provider.facebook(self.task,self.account,self.folder)
+
+    def test_switch_returns_to_selected_profile_and_reconciles_before_submit(self):
+        target=self.context.cookies.return_value
+        self.context.cookies.side_effect=[target[:1],target]
+        self.marked=True
+        self.post_hrefs=[self.link]
+        with patch("providers.switch_page") as switch:
+            self.assertEqual(self.perform(),dict(post_url=self.url,stage="done"))
+        switch.assert_called_once()
+        self.assertEqual(self.page.goto.call_count,2)
+        self.assertEqual(self.page.goto.call_args.args[0],"https://www.facebook.com/profile.php?id=123")
+        self.find_post.assert_called_once()
+        self.submit.click.assert_not_called()
+        self.context.cookies.assert_called_with(["https://www.facebook.com/"])
+
+    def test_switch_must_survive_reload_with_original_owner(self):
+        target=self.context.cookies.return_value
+        for cookies,error in [([dict(name="c_user",value="other"),target[1]],ServiceError),
+                              (target+[dict(name="i_user",value="456")],RuntimeError)]:
+            self.context.cookies.side_effect=[target[:1],cookies]
+            with patch("providers.switch_page"), self.assertRaises(error):
+                self.perform()
+        self.find_post.assert_not_called()
+        self.submit.click.assert_not_called()
+
+    def test_identity_change_while_composing_blocks_both_actions(self):
+        target=self.context.cookies.return_value
+        self.context.cookies.side_effect=[target,target,target[:1]]
+        with self.assertRaisesRegex(RuntimeError,"ตัวตน"):
+            self.perform()
+        self.submit.click.assert_called_once_with(trial=True)
+        self.assertFalse((self.folder/"publish-attempt.json").exists())
+        self.task.update(stage="comment",post_url=self.url)
+        self.marked=True
+        self.context.cookies.side_effect=[target,target,[dict(name="c_user",value="other"),target[1]]]
+        with self.assertRaises(ServiceError) as raised:
+            self.perform()
+        self.assertEqual(raised.exception.kind,"login")
+        self.comment_box.press.assert_not_called()
+        self.assertFalse((self.folder/"comment-attempt.json").exists())
+
+    def test_confirmed_receipts_block_repeat_even_without_attempt_files(self):
+        receipt=dict(at=1,post_url=self.url,affiliate=self.link)
+        write(self.folder/"publication-receipt.json",receipt)
+        with self.assertRaisesRegex(RuntimeError,"รอตรวจซ้ำ"):
+            self.perform()
+        self.submit.click.assert_not_called()
+        self.task.update(stage="comment",post_url=self.url)
+        self.marked=True
+        write(self.folder/"comment-receipt.json",receipt)
+        with self.assertRaisesRegex(RuntimeError,"คอมเมนต์เดิม"):
+            self.perform()
+        self.comment_box.fill.assert_not_called()
+        for kind in ("publication","comment"):
+            self.assertEqual(read(self.folder/(kind+"-receipt.json")),receipt)
 
     def test_caption_submit_remains_pending_until_verified(self):
         result=self.perform()
@@ -100,12 +153,12 @@ class LinkPlacementTests(unittest.TestCase):
         self.assertEqual(read(self.folder/"publish-attempt.json")["linkPlacement"],"caption")
         self.assertFalse((self.folder/"publication-receipt.json").exists())
         self.comment_box.fill.assert_not_called()
-        self.submit.click.assert_called_once()
+        self.assertEqual(self.submit.click.call_args_list,[call(trial=True),call()])
         self.marked=True;self.post_hrefs=[self.link]
         confirmed=self.perform()
         self.assertEqual(confirmed,dict(post_url=self.url,stage="done"))
         self.assertEqual(read(self.folder/"publication-receipt.json")["affiliate"],self.link)
-        self.submit.click.assert_called_once()
+        self.assertEqual(self.submit.click.call_args_list,[call(trial=True),call()])
         self.comment_box.fill.assert_not_called()
 
     def test_caption_existing_post_requires_its_own_link(self):

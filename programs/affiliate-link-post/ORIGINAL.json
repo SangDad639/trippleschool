@@ -1,0 +1,13 @@
+{
+  "source": "programs/mv-studio",
+  "uiFileSha256": "c65dc65e383688862a92ec3979a2b664eabee1943d52507efc70cdc12e9fa8cd",
+  "files": {
+    "assets/feedback.css": "44a7e94a9d5ad61450b1ae467d1bf32703277987665a51c72da2e0ec7152e8df",
+    "assets/feedback.html": "9785125bdd22935f367107f10007e7466f76c5e02d060ea854b45cbe77c6a1f6",
+    "assets/feedback-original.js": "efbdba211cd0b4ab2db05c8656820084d29496f916437ad6b804958aa79534aa",
+    "mvstudio-original/feedback.py": "38935cf75c962e17355d1479fcc2ab5bc6e04bdb2dd48caea65396c50b0e174d",
+    "mvstudio-original/statusio.py": "c0e92735563e2af4e563bde28f9a0780f96269146d8d3a7afe4771a054cde6ce",
+    "mvstudio-original/watch.py": "50faf53ebf6b887631d082f3561b877024a025aae40802b32be3aafd5e8bc174",
+    "mvstudio-original/listener.py": "bdbd704259a7baad13d7aadb3736e5eb810a9f07bb781e2644417cdaea408909"
+  }
+}

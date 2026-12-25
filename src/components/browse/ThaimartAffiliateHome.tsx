@@ -1,6 +1,5 @@
 import { Link } from 'react-router-dom';
 import { ArrowRight, Clock3, Link2 } from 'lucide-react';
-import ComingSoon from '@/components/programs/ComingSoon';
 import { getProgram } from '@/components/programs/programsData';
 import { samples, templateImage, templates } from '@/components/programs/affiliateLinkPostContent';
 
@@ -19,11 +18,10 @@ export default function ThaimartAffiliateHome() {
               <h1 className="text-lg font-semibold leading-tight text-white lg:text-xl">{program.name}</h1>
               <p className="mt-0.5 flex items-center gap-2 text-sm text-[#ff9788]">
                 <span aria-hidden="true" className="size-1.5 rounded-full bg-[#ff6352]" />
-                {program.comingSoon ? 'โปรแกรมใหม่ เตรียมเปิดตัว' : 'โปรแกรมใหม่สำหรับ Windows'}
+                Windows · v{program.version}
               </p>
             </div>
           </div>
-          {program.comingSoon && <div className="mt-6"><ComingSoon placement="hero" /></div>}
           <p className="mt-3 text-[clamp(2rem,9.2vw,3rem)] font-bold leading-[1.19] tracking-tight text-white md:text-[clamp(2rem,4.35vw,3.8rem)]">
             คัดสินค้าให้ตรงเพจ<br />ตั้งโพสต์พร้อมลิงก์
           </p>
@@ -32,7 +30,7 @@ export default function ThaimartAffiliateHome() {
           </p>
           <div className="mt-6 flex flex-wrap items-center gap-x-5 gap-y-2">
             <Link to={url} className="inline-flex items-center gap-2 rounded-xl bg-[#db2523] px-5 py-3 font-semibold text-white transition-colors hover:bg-red-700">
-              ดูวิธีทำงาน <ArrowRight aria-hidden="true" size={18} />
+              ดูรายละเอียดและราคา <ArrowRight aria-hidden="true" size={18} />
             </Link>
             <Link to={url + '#templates'} className="py-3 text-sm font-medium text-white underline decoration-white/40 underline-offset-4 hover:decoration-white sm:text-base">
               ดู {templates.length} เทมเพลต

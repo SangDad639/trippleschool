@@ -5,12 +5,16 @@ import os
 from pathlib import Path
 import re
 import secrets
+import socket
 import threading
 import sys
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit, unquote, parse_qs
+import webbrowser
 from engine import Engine
+from folder_lock import FolderInUse, lock_folder
 from providers import Provider
+import template_center
 from shared_accounts import import_connections
 
 APP=Path(__file__).resolve().parent
@@ -19,10 +23,13 @@ from desktop_auth import DesktopAccount, CHECK_SECONDS
 
 class Server(ThreadingHTTPServer):
     daemon_threads=True
+    allow_reuse_address=False  # on Windows the default lets a second copy share the port
     def __init__(self,*args,**kwargs):
         super().__init__(*args,**kwargs)
         self.login_status={}
         self.login_cancel={}
+        self.feedback_lock=threading.Lock()
+        self.feedback=None
     def check_shared(self):
         def inspect_accounts():
             for account in self.engine.snapshot()["accounts"]:
@@ -51,6 +58,9 @@ class Handler(SimpleHTTPRequestHandler):
         super().__init__(*args,directory=str(APP),**kwargs)
     def log_message(self,*args):
         pass
+    def end_headers(self):
+        self.send_header("X-Frame-Options","DENY")  # no other site may frame the buttons
+        super().end_headers()
     def reply(self,value,status=200):
         raw=json.dumps(value,ensure_ascii=False).encode()
         self.send_response(status)
@@ -71,6 +81,9 @@ class Handler(SimpleHTTPRequestHandler):
         path=urlsplit(self.path).path
         if path=="/api/account":
             return self.reply(dict(self.server.account.public(),token=self.server.token))
+        if path=="/api/feedback" or path.startswith(("/api/feedback/","/library/uploads/")):
+            import feedback_host
+            return feedback_host.get(self,path)
         if path=="/oauth/google/callback":
             try:
                 self.server.account.finish_google(parse_qs(urlsplit(self.path).query))
@@ -84,8 +97,19 @@ class Handler(SimpleHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(message.encode())
             return
-        if path.startswith(("/api/","/media/")) and not self.server.account.allowed():
+        if path.startswith(("/api/","/media/","/template-center/")) and not self.server.account.allowed():
             return self.account_required()
+        if path.startswith("/template-center/preview/"):
+            file=template_center.preview_file(self.server.engine.provider.center,path)
+            if not file:return self.reply({"error":"Not found"},404)
+            raw=file.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type","image/jpeg")
+            self.send_header("Content-Length",str(len(raw)))
+            self.send_header("Cache-Control","private, max-age=300")
+            self.end_headers()
+            self.wfile.write(raw)
+            return
         if path=="/api/state":
             with self.server.engine.lock:
                 state=self.server.engine.snapshot()
@@ -143,6 +167,9 @@ class Handler(SimpleHTTPRequestHandler):
         if not self.valid_host() or self.headers.get("X-App-Token")!=self.server.token:
             return self.reply({"error":"Request denied"},403)
         path=urlsplit(self.path).path
+        if path=="/api/feedback" or path.startswith("/api/feedback/"):
+            import feedback_host
+            return feedback_host.post(self,path)
         account_action=re.fullmatch(r"/api/account/(login|recheck|google|logout)",path)
         if not account_action and path!="/api/action":return self.reply({"error":"Not found"},404)
         if not account_action and not self.server.account.allowed():return self.account_required()
@@ -207,6 +234,27 @@ class Handler(SimpleHTTPRequestHandler):
         except (ValueError,KeyError,TypeError,StopIteration) as exc:
             return self.reply({"error":str(exc)},400)
 
+def show_running(port,open_browser):
+    """A second double-click: bring up the copy that is already running."""
+    url=f"http://127.0.0.1:{port}/"
+    try:socket.create_connection(("127.0.0.1",port),timeout=3).close()
+    except OSError:  # that copy is still finishing a step after closing, or uses another port
+        raise SystemExit(f"มีโปรแกรมใช้ข้อมูลชุดนี้อยู่ แต่ไม่ได้เปิดหน้าที่ {url} "
+                         "อาจกำลังจบขั้นตอนที่ค้าง รอสักครู่แล้วเปิดใหม่")
+    if open_browser:webbrowser.open(url)
+    # stderr: Thai text there cannot crash on a redirected non-Thai code page.
+    print(f"Thaimart Affiliate Auto เปิดอยู่แล้ว {url}",file=sys.stderr,flush=True)
+
+def claim(data,port):
+    """Take the data folder, then the port. Saved work is read only after both succeed."""
+    Path(data).mkdir(parents=True,exist_ok=True)
+    data_lock=lock_folder(data)
+    try:return data_lock,Server(("127.0.0.1",port),Handler)
+    except OSError:
+        os.close(data_lock)
+        raise SystemExit(f"เปิดไม่ได้ พอร์ต {port} มีโปรแกรมอื่นใช้อยู่ ถ้า Thaimart Affiliate Auto "
+                         "เปิดค้างไว้ตั้งแต่ก่อนอัปเดต ให้ปิดหน้าต่างเดิมแล้วเปิดใหม่")
+
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("--port",type=int,default=8874)
@@ -215,12 +263,14 @@ def main():
     parser.add_argument("--wait-for-run",action="store_true",help="Keep saved work idle until Run, Test or Resume is clicked")
     parser.add_argument("--data",default=str(APP/"data"))
     args=parser.parse_args()
-    server=Server(("127.0.0.1",args.port),Handler)
+    try:data_lock,server=claim(args.data,args.port)
+    except FolderInUse:return show_running(args.port,not args.no_browser)
     server.ui_only=args.ui_only
     server.token=secrets.token_urlsafe(32)
     account=server.account=DesktopAccount(args.data,server.server_port)
-    engine=Engine(args.data,wait_for_run=args.wait_for_run,allowed=account.allowed)
+    engine=Engine(args.data,wait_for_run=args.wait_for_run,allowed=account.allowed,data_lock=data_lock)
     engine.provider=Provider(engine)
+    engine.provider.center.credentials=template_center.credentials(account)
     server.engine=engine
     def refresh_account():
         while not engine.closed.is_set():
@@ -240,14 +290,13 @@ def main():
             account.changed.wait(30)
     threading.Thread(target=refresh_account,daemon=True).start()
     if not args.ui_only:threading.Thread(target=services,daemon=True).start()
-    if not args.no_browser:
-        import webbrowser
-        webbrowser.open(f"http://127.0.0.1:{args.port}/")
+    if not args.no_browser:webbrowser.open(f"http://127.0.0.1:{args.port}/")
     print(f"Thaimart Affiliate Auto http://127.0.0.1:{args.port}/",flush=True)
     try:server.serve_forever()
     except KeyboardInterrupt:pass
     finally:
         server.server_close()
+        if engine.busy:print("กำลังรอขั้นตอนที่ทำอยู่ให้จบ อย่าเพิ่งปิดหน้าต่างนี้",file=sys.stderr,flush=True)
         engine.close()
 if __name__=="__main__":
     main()

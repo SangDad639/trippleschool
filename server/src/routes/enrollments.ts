@@ -10,7 +10,8 @@ import { Router, Request, Response, NextFunction } from 'express';
 import multer from 'multer';
 import pool from '../db.js';
 import { authenticate, authenticateQueryOrHeader, AuthRequest } from '../middleware/auth.js';
-import { uploadFile, getFile, streamToResponse } from '../utils/s3.js';
+import { uploadFile, getFile, getFileSize, streamToResponse } from '../utils/s3.js';
+import { thaimartKey } from '../services/autoMotionPost.js';
 import { createAffiliateCommission } from '../services/stripeService.js';
 import { checkCheckoutCode, bindReferrerIfEmpty, applyRefDiscount } from '../services/refcode.js';
 import { cancelCommissionsBySource } from '../services/affiliateRules.js';
@@ -194,9 +195,16 @@ router.post('/:courseId/enroll', authenticate, uploadSlip, async (req: AuthReque
     const { courseId } = req.params;
     const userId = req.userId!;
 
-    const courseResult = await pool.query(`SELECT id, price, discount_price, is_free, auto_approve_slip, content_type FROM courses WHERE id = $1 AND is_active = true`, [courseId]);
+    const courseResult = await pool.query(`SELECT id, slug, price, discount_price, is_free, auto_approve_slip, content_type FROM courses WHERE id = $1 AND is_active = true`, [courseId]);
     if (courseResult.rows.length === 0) return res.status(404).json({ error: 'Course not found' });
     const courseRow = courseResult.rows[0];
+    if (courseRow.slug === 'affiliate-link-post') {
+      if (courseRow.content_type !== 'program' || courseRow.is_free || !(Number(courseRow.discount_price ?? courseRow.price) > 0)
+          || !(await getFileSize(thaimartKey))) {
+        return res.status(503).json({ error: 'ไฟล์ติดตั้ง Thaimart ยังไม่พร้อม กรุณาเก็บสลิปไว้แล้วลองใหม่' });
+      }
+      if (!req.file) return res.status(400).json({ error: 'กรุณาแนบสลิปการโอนเงิน' });
+    }
     // คอร์สฟรี (flag is_free): ลงทะเบียน = เก็บ progress เท่านั้น — ไม่มีเงิน ไม่มีโค้ด ไม่มีฐานค่าคอม
     // (flag ไม่ผูกราคา — คอร์ส is_free ที่ตั้งราคาไว้ก็ต้องไม่บันทึก paid_amount เต็มราคา)
     const isFreeEnroll = courseRow.is_free === true;

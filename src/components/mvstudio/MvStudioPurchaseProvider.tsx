@@ -54,7 +54,6 @@ function PurchaseSession({ children, program = 'mv-studio' }: PurchaseProps) {
   const load = useCallback(async () => {
     try {
       setFailed(false);
-      if (program === 'affiliate-link-post' && getProgram(program)?.comingSoon) return;
       setProduct(await (program === 'mv-studio' ? api.getMvStudioProduct() : api.getPostProduct(program)));
     } catch (error) {
       console.error('Failed to load program product:', error);

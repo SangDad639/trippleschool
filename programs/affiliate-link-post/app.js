@@ -12,6 +12,8 @@ const services={tm:'Thaimart',fb:'Facebook',ai:'Meta AI'};
 const inputAccounts={};
 const modal=$('dialog');
 const at=s=>new Date(s).toLocaleTimeString('th-TH',{hour:'2-digit',minute:'2-digit',hourCycle:'h23',timeZone:'Asia/Bangkok'});
+const taskDate=s=>new Date(s).toLocaleDateString('th-TH',{day:'numeric',month:'short',year:'numeric',timeZone:'Asia/Bangkok'});
+const taskWhen=t=>taskDate(t.at)+' · '+at(t.at)+' น.';
 const jobs=r=>state.tasks.filter(t=>t.row===r.id);
 const terminal=t=>['done','review','cancelled'].includes(t.stage);
 const acct=id=>state.accounts.find(a=>a.id===id);
@@ -383,10 +385,16 @@ async function rulesView(){
 function safeRenderedImage(task){
  return /^[a-f0-9]{32}$/.test(task?.id)&&task.image==='/media/'+task.id+'/image.png'?task.image:'';
 }
+function centerStatus(){
+ const c=catalog?.center||{};
+ if(c.usingFallback)return 'คลัง Template กลาง: '+(c.reason||'ใช้คลังที่มากับโปรแกรม');
+ const at=c.lastSuccessAt?new Date(c.lastSuccessAt*1000).toLocaleString('th-TH'):'-';
+ return 'คลัง Template กลาง: รุ่น '+c.releaseId+' · '+c.items+' รายการ · อัปเดตล่าสุด '+at+(c.lastError?' · ล่าสุดใช้ของเดิมต่อ: '+c.lastError:'');
+}
 function templatePreviewImage(template){
  try{
   const url=new URL(template.preview,location.href);
-  return !url.username&&!url.password&&(url.protocol==='https:'||(url.origin===location.origin&&url.pathname.startsWith('/assets/')))?url.href:'';
+  return !url.username&&!url.password&&(url.protocol==='https:'||(url.origin===location.origin&&(url.pathname.startsWith('/assets/')||/^\/template-center\/preview\/tpl_[a-f0-9]{12}\.jpg$/.test(url.pathname))))?url.href:'';
  }catch{return ''}
 }
 function previewTaskTime(task){
@@ -487,19 +495,28 @@ function updatePicker(key){
 }
 function results(r){
  const list=jobs(r).slice().reverse();
- popup('ผลลัพธ์ · '+esc(name(r)),'<div class="stack">'+(list.map(t=>button('task:'+t.id,(t.image?'<img src="'+t.image+'" width="58" height="58" alt="">':'')+'<span class="grow"><b>'+esc(t.product?.name||'รอค้นหาสินค้า')+'</b><small>'+at(t.at)+' น. · '+stage(t)+'</small></span>'+icon('ChevronRight'),'choice')).join('')||'<p>ยังไม่มีผลงาน</p>')+'</div>');
+ popup('ผลลัพธ์ · '+esc(name(r)),'<div class="stack"><small>วันที่และเวลาโพสต์ตามเวลาไทย</small>'+(list.map(t=>button('task:'+t.id,(t.image?'<img src="'+t.image+'" width="58" height="58" alt="">':'')+'<span class="grow"><b>'+esc(t.product?.name||'รอค้นหาสินค้า')+'</b><small>'+taskWhen(t)+' · '+stage(t)+'</small></span>'+icon('ChevronRight'),'choice')).join('')||'<p>ยังไม่มีผลงาน</p>')+'</div>');
 }
 function taskView(t){
  const r=state.rows.find(r=>r.id===t.row),inCaption=linkPlacement(t.config)==='caption';
+ const pageId=String(t.config?.page??r?.page??''),postUrl=safeFB(t.post_url);
+ const pageUrl=/^\d+$/.test(pageId)?'https://www.facebook.com/profile.php?id='+pageId:'';
+ const notice=t.error?'<p class="modal-notice is-error" role="alert">'+esc(t.error)+'</p>':!postUrl?'<p class="modal-notice" role="status">ยังไม่มีลิงก์โพสต์ที่ยืนยันแล้ว</p>':'';
  const affiliate='<div class="format-example-link">'+esc(t.affiliate||'รอสร้างลิงก์')+'</div>';
- popup(stage(t),'<div class="stack"><div class="post"><div class="line">'+pic(r||{})+'<b>'+esc(r?name(r):t.name)+'</b></div><p>'+esc(t.creative?.caption||'รอสร้างแคปชัน')+'</p>'+(inCaption?affiliate:'')+(t.image?'<img src="'+esc(t.image)+'" alt="'+esc(t.product?.name)+'">':'')+(!inCaption?'<div class="comment"><b>พิกัดสินค้า · Affiliate</b>'+affiliate+'</div>':'')+'</div><small>ลิงก์ใน'+placementName(inCaption?'caption':'comment')+'</small>'+(t.post_url?'<a href="'+esc(safeFB(t.post_url))+'" target="_blank" rel="noopener">เปิดโพสต์ Facebook ↗</a>':'')+(t.error?'<small>'+esc(t.error)+'</small>':'')+'</div>');
- if(!terminal(t)){
+ const timing='<small class="task-timing">'+(t.test?'งานทดสอบเมื่อ ':'กำหนดโพสต์ ') + taskWhen(t)+' · เวลาไทย</small>';
+ popup(stage(t),'<div class="stack">'+timing+notice+'<div class="post"><div class="line">'+pic(r||{})+'<b>'+esc(r?name(r):t.name)+'</b></div><p>'+esc(t.creative?.caption||'รอสร้างแคปชัน')+'</p>'+(inCaption?affiliate:'')+(t.image?'<img src="'+esc(t.image)+'" alt="'+esc(t.product?.name)+'">':'')+(!inCaption?'<div class="comment"><b>พิกัดสินค้า · Affiliate</b>'+affiliate+'</div>':'')+'</div><small>ลิงก์ใน'+placementName(inCaption?'caption':'comment')+'</small></div>');
+ const external=(url,label)=>'<a class="task-external-link" href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">'+label+' '+icon('ExternalLink')+'</a>';
+ {
   const foot=document.createElement('footer');
-  foot.innerHTML=button('cancelTask:'+t.id,'หยุดงานนี้','danger');
+  foot.className='task-actions';
+  foot.innerHTML=button(r?'results:'+r.id:'close',icon('ArrowLeft')+' ย้อนกลับ','bare task-back')+(pageUrl?external(pageUrl,'เปิดหน้าเพจ Facebook'):'')+(postUrl?external(postUrl,'เปิดโพสต์จริง'):'')+(!terminal(t)?button('cancelTask:'+t.id,'หยุดงานนี้','danger'):'');
   $('#modal').append(foot);
  }
 }
-function safeFB(s){const u=new URL(s,'https://www.facebook.com');return ['www.facebook.com','facebook.com','m.facebook.com'].includes(u.hostname)?u.href:'#'}
+function safeFB(s){
+ if(typeof s!=='string'||!s.trim())return '';
+ try{const u=new URL(s,'https://www.facebook.com');return u.protocol==='https:'&&!u.username&&!u.password&&['www.facebook.com','facebook.com','m.facebook.com'].includes(u.host)?u.href:''}catch{return ''}
+}
 function activity(r){
  popup('กำลังทำอะไรอยู่',activityContent(r),r.hold?button('reconnectHold','เปิดบริการ')+button('resume','ตรวจสอบและทำต่อ','hot'):button('results:'+r.id,'ดูผลลัพธ์'));
  activityRow=r.id;
@@ -553,8 +570,8 @@ document.addEventListener('click',async event=>{
  if(action==='close')return modal.close();
  if(action==='tab'){tab=key;location.hash=key;modal.close();return draw()}
  if(action==='reload')return location.reload();
- if(action==='syncCatalog'){await act('syncCatalog');catalog=await (await fetch('/api/catalog')).json();notify('อัปเดตคลัง Template แล้ว');return}
- if(action==='settings')return popup('ตั้งค่าโปรแกรม','<div class="stack">'+field('คลัง Template กลาง (HTTPS URL)','template_url',state.settings.template_url,'url')+button('syncCatalog','โหลดคลัง Template จาก Server')+field('Codex thread สำรอง','thread',state.settings.thread)+'<small>เลือกแชทล่าสุดของ workspace อัตโนมัติทุกครั้งที่ส่งเรื่อง · ใช้ thread สำรองเมื่ออ่านแชทล่าสุดไม่ได้</small><p>โปรแกรมใช้เวลาไทย และต้องเปิดบริการกับเครื่องไว้เพื่อรันตามตาราง</p></div>',footer('saveSettings'));
+ if(action==='syncCatalog'){const r=await act('syncCatalog');catalog=await (await fetch('/api/catalog')).json();const c=r?.center||{};notify(c.ok?'อัปเดตคลัง Template แล้ว':(c.busy?'กำลังอัปเดตคลังอยู่':'ใช้คลังเดิมต่อ: '+(c.message||'อัปเดตไม่สำเร็จ')),!c.ok&&!c.busy&&!r?.legacy?.ok);return}
+ if(action==='settings')return popup('ตั้งค่าโปรแกรม','<div class="stack">'+'<p class="muted">'+esc(centerStatus())+'</p>'+button('syncCatalog','อัปเดตคลัง Template')+field('คลัง Template ของคุณเอง (HTTPS URL ไม่บังคับ)','template_url',state.settings.template_url,'url')+field('Codex thread สำรอง','thread',state.settings.thread)+'<small>เลือกแชทล่าสุดของ workspace อัตโนมัติทุกครั้งที่ส่งเรื่อง · ใช้ thread สำรองเมื่ออ่านแชทล่าสุดไม่ได้</small><p>โปรแกรมใช้เวลาไทย และต้องเปิดบริการกับเครื่องไว้เพื่อรันตามตาราง</p></div>',footer('saveSettings'));
  if(action==='saveSettings'){await act('settings',{value:{template_url:$('#template_url').value.trim(),thread:$('#thread').value.trim()}});modal.close();return}
  if(action==='deleteAccount'){
   const a=acct(key);

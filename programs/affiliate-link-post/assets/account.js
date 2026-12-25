@@ -36,7 +36,7 @@
     if (data.allowed && !loaded) {
       loaded = true;
       const script = document.createElement('script');
-      script.src = '/app.js';
+      script.src = '/app.js?v=0.1.2';
       document.body.append(script);
     }
   }

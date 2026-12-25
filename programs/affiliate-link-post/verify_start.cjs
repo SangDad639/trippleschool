@@ -41,6 +41,7 @@ async function withPage(browser,options,body){
   if(url.pathname==='/api/account')return route.fulfill({json:{allowed:true,loggedIn:true,email:'preview@example.com',token:'isolated-test-token'}});
   if(url.pathname==='/api/state')return stateError?route.abort('connectionreset'):route.fulfill({json:{state,token:'isolated-test-token'}});
   if(url.pathname==='/api/catalog')return route.fulfill({json:catalog});
+  if(url.pathname==='/api/feedback')return route.fulfill({json:{scope:'isolated',messages:[],aiOnline:false,handled:true}});
   if(url.pathname==='/api/action'){
    calls.push(route.request().postDataJSON());
    return action(route,calls.at(-1));
@@ -61,6 +62,39 @@ async function withPage(browser,options,body){
 (async()=>{
  const browser=await chromium.launch({executablePath:'C:/Program Files/Google/Chrome/Application/chrome.exe',headless:true,args:['--no-proxy-server','--disable-background-networking']});
  try{
+  for(const postUrl of ['', 'https://www.facebook.com/123/posts/456', 'javascript:alert(1)', 'https://facebook.com.evil.example/posts/456', 'https://[invalid']){
+   await withPage(browser,{pending:true},async({page,state,calls})=>{
+    state.rows[0].page='999';
+    Object.assign(state.tasks[0],{post_url:postUrl,error:'ยังสลับตัวตนเป็นเพจที่เลือกไม่ได้'});
+    if(postUrl.includes('/123/posts/'))Object.assign(state.tasks[0],{stage:'done',error:''});
+    await page.reload();
+    await page.locator('[data-action="results:'+rowId+'"]').click();
+    await expect(page.locator('[data-action="task:'+taskId+'"] small')).toContainText('18 ธ.ค. 2569 · 14:00 น.');
+    await page.locator('[data-action="task:'+taskId+'"]').click();
+    await expect(page.locator('.task-timing')).toContainText('18 ธ.ค. 2569 · 14:00 น. · เวลาไทย');
+    const pageLink=page.getByRole('link',{name:'เปิดหน้าเพจ Facebook'});
+    await expect(pageLink).toHaveAttribute('href','https://www.facebook.com/profile.php?id=123');
+    await expect(pageLink).toHaveAttribute('target','_blank');
+    await expect(pageLink).toHaveAttribute('rel','noopener noreferrer');
+    const postLink=page.getByRole('link',{name:'เปิดโพสต์จริง'});
+    if(state.tasks[0].stage==='done'){
+     await expect(postLink).toHaveAttribute('href',postUrl);
+     await expect(page.locator('[data-action="cancelTask:'+taskId+'"]')).toHaveCount(0);
+    }else{
+     await expect(postLink).toHaveCount(0);
+     await expect(page.getByRole('alert')).toHaveText(state.tasks[0].error);
+     await expect(page.locator('[data-action="cancelTask:'+taskId+'"]')).toBeVisible();
+    }
+    await page.setViewportSize({width:390,height:844});
+    await expect(pageLink).toBeVisible();
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+    await page.getByRole('button',{name:'ย้อนกลับ',exact:true}).click();
+    await expect(page.getByRole('heading',{name:'ผลลัพธ์ · '+state.rows[0].name,exact:true})).toBeVisible();
+    await expect(page.locator('[data-action="task:'+taskId+'"]')).toBeVisible();
+    assert.equal(calls.length,0,'Viewing publication links must not submit actions');
+   });
+  }
+  console.log('PASS task page links, confirmed post links, publication errors, saved page identity, invalid URLs and mobile layout');
   await withPage(browser,{mode:'settings'},async({page,calls,setAction})=>{
    const text='ขณะนี้เปิดเฉพาะหน้าตั้งค่า คิวงานยังไม่เริ่มทำงาน';
    setAction(route=>route.fulfill({status:400,json:{error:text}}));

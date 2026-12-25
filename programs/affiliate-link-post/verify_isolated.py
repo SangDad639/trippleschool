@@ -2,6 +2,7 @@
 import os
 import secrets
 import subprocess
+import sys
 import tempfile
 import threading
 from unittest.mock import patch
@@ -17,7 +18,8 @@ def main():
         # The test exercises Run validation, with no scheduler thread or live connectors.
         server.ui_only = False
         account = server.account = DesktopAccount(data, server.server_port)
-        env = dict(os.environ, AFFILIATE_TEST_URL=f"http://127.0.0.1:{server.server_port}/")
+        env = dict(os.environ, AFFILIATE_TEST_URL=f"http://127.0.0.1:{server.server_port}/",
+                   FEEDBACK_PYTHON=sys.executable, FEEDBACK_TEST_ROOT=data)
         output = APP / ".test-data" / "alp-review"
         output.mkdir(parents=True, exist_ok=True)
         authorized = threading.Event()
@@ -33,9 +35,12 @@ def main():
 
         with (patch.object(account, "remote", auth), patch("desktop_google.open_chrome"),
               patch.object(server.engine.provider, "connect"), patch("start.import_connections", return_value={})):
+            import feedback_host
+            chat = feedback_host.service(server)
+            chat.remote = lambda method, *_: {"id": 123} if method == "POST" else [{"id": 123, "status": "approved"}]
             threading.Thread(target=server.serve_forever, daemon=True).start()
             try:
-                for test in ("verify_account.cjs", "verify_ui.cjs", "verify_start.cjs"):
+                for test in ("verify_account.cjs", "verify_ui.cjs", "verify_feedback.cjs", "verify_start.cjs"):
                     subprocess.run(["node", str(APP / test)], cwd=output, env=env, check=True)
             finally:
                 server.shutdown()
