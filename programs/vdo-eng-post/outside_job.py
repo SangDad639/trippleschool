@@ -6,6 +6,11 @@ someone started the app again (which also opened the customer's browser). Breaki
 enough: the venv's python.exe puts the real interpreter in a job of its own, and breaking away leaves only
 that one (measured 2026-12-23). So Windows itself starts the server, through WMI: a process WMI creates is
 in no job of ours. If WMI cannot, the server starts the old way, as our child.
+
+Never from inside a sandbox (customer 2026-12-25, Codex's Windows sandbox = an AppContainer): the server WMI
+starts runs outside it, with the sandbox's own LOCALAPPDATA (a folder that does not exist outside, so the data
+folder was gone) and where the AI's browser inside the sandbox cannot reach it (ERR_CONNECTION_TIMED_OUT).
+There the server starts as our child, inside the sandbox, like before 0.3.9.
 """
 import json
 import logging
@@ -28,13 +33,48 @@ $r.ProcessId
 '''
 
 
+TOKEN_QUERY = 0x0008
+TOKEN_IS_APP_CONTAINER = 29
+
+
+def in_sandbox(env=None):
+    """True inside an AppContainer sandbox (Codex's on Windows): its LOCALAPPDATA lives under Packages\\…\\AC."""
+    local = (os.environ if env is None else env).get("LOCALAPPDATA", "").lower()
+    if "\\packages\\" in local and "\\ac\\" in local:
+        return True
+    try:
+        import ctypes
+        from ctypes import wintypes
+        advapi, kernel = ctypes.WinDLL("advapi32"), ctypes.WinDLL("kernel32")
+        kernel.GetCurrentProcess.restype = wintypes.HANDLE
+        advapi.OpenProcessToken.argtypes = [wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE)]
+        advapi.GetTokenInformation.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD,
+                                               ctypes.POINTER(wintypes.DWORD)]
+        kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+        token = wintypes.HANDLE()
+        if not advapi.OpenProcessToken(kernel.GetCurrentProcess(), TOKEN_QUERY, ctypes.byref(token)):
+            return False
+        try:
+            value, size = wintypes.DWORD(), wintypes.DWORD()
+            ok = advapi.GetTokenInformation(token, TOKEN_IS_APP_CONTAINER, ctypes.byref(value),
+                                            ctypes.sizeof(value), ctypes.byref(size))
+            return bool(ok and value.value)
+        finally:
+            kernel.CloseHandle(token)
+    except (OSError, AttributeError):
+        return False
+
+
 def start(args, *, cwd, env=None, log=None):
     """Start args hidden and on its own; return its process id. Output goes to log when given."""
     env = dict(os.environ if env is None else env)
-    try:
-        return _start_by_wmi(args, cwd, env, log)
-    except (OSError, ValueError, subprocess.SubprocessError) as exc:
-        logging.warning("Starting outside the job failed, starting as a child: %s", exc)
+    if in_sandbox(env):
+        logging.info("Inside a sandbox: starting the server as a child, inside it")
+    else:
+        try:
+            return _start_by_wmi(args, cwd, env, log)
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            logging.warning("Starting outside the job failed, starting as a child: %s", exc)
     output = open(log, "ab") if log else subprocess.DEVNULL
     try:
         return subprocess.Popen(

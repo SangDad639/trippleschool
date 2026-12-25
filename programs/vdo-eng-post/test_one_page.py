@@ -77,9 +77,23 @@ class OutsideTheAi(TestCase):
                                      "--require-current"])
         self.assertTrue(started.call_args.kwargs["log"].name == "server.log")
 
+    def test_inside_codex_sandbox_the_server_starts_as_a_child_never_through_wmi(self):
+        import outside_job
+        sandbox = {"LOCALAPPDATA": r"C:\Users\rinwa\AppData\Local\Packages\openai.codex_2p2nqsd0c76g0"
+                                   r"\AC\#!sandbox{d46b89c0}"}
+        self.assertTrue(outside_job.in_sandbox(sandbox))
+        self.assertFalse(outside_job.in_sandbox({"LOCALAPPDATA": r"C:\Users\a\AppData\Local"}))
+        with patch.object(outside_job.subprocess, "Popen") as popen, \
+                patch.object(outside_job, "_start_by_wmi") as wmi:
+            popen.return_value.pid = 44
+            self.assertEqual(outside_job.start(["x"], cwd=".", env=sandbox), 44)
+        wmi.assert_not_called()
+        self.assertEqual(popen.call_args.kwargs["env"]["LOCALAPPDATA"], sandbox["LOCALAPPDATA"])
+
     def test_windows_starts_the_server(self):
         import outside_job
         with patch.object(outside_job.subprocess, "Popen") as popen, \
+                patch.object(outside_job, "in_sandbox", return_value=False), \
                 patch.object(outside_job, "_start_by_wmi", return_value=43):
             self.assertEqual(outside_job.start(["x"], cwd="."), 43)
         popen.assert_not_called()
