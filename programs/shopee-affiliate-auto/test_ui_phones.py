@@ -1,0 +1,218 @@
+"""The phone page and the honest buttons, in a real Chrome. Temporary data, pretend phones (FakeCli),
+no adb process, no internet. Screenshots go to .test-data/screens for a person to look at."""
+from pathlib import Path
+import tempfile
+import threading
+import unittest
+
+import shopee_chrome
+import simulate
+from phones import adb as adb_mod
+from phones.discovery import Scanner
+from start import build_server
+from test_capabilities import Counting
+from test_phone_discovery import FakeCli, phone
+
+SHOTS = Path(__file__).resolve().parent / ".test-data" / "screens"
+WAIT = 8000
+
+
+class BrowserCase(unittest.TestCase):
+    provider, simulated = Counting, False
+
+    @classmethod
+    def setUpClass(cls):
+        try:
+            path = shopee_chrome.chrome_path()
+            from playwright.sync_api import sync_playwright
+        except (RuntimeError, ImportError) as exc:
+            raise unittest.SkipTest(str(exc))
+        cls.playwright = sync_playwright().start()
+        cls.browser = cls.playwright.chromium.launch(executable_path=path, headless=True)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.browser.close()
+        cls.playwright.stop()
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.cli = FakeCli()
+        scanner = simulate.SimScanner if self.simulated else (
+            lambda: Scanner(adb_mod.Adb(exe="adb.exe", runner=self.cli), usb_lister=lambda: []))
+        self.server = build_server(0, temp.name, account_factory=simulate.LocalAccount,
+                                   provider_factory=self.provider, scanner_factory=scanner)
+        self.engine = self.server.engine
+        if self.simulated:
+            simulate.seed(self.engine)
+        thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(self.stop, thread)
+        self.page = self.browser.new_page(viewport=dict(width=1280, height=900), locale="th-TH")
+        self.addCleanup(self.page.close)
+        self.base = f"http://127.0.0.1:{self.server.server_port}/"
+
+    def stop(self, thread):
+        self.server.shutdown()
+        self.server.server_close()
+        thread.join()
+        self.server.phones.close()
+        self.engine.close()
+
+    def open(self, hash_=""):
+        self.page.goto(self.base + ("#" + hash_ if hash_ else ""))
+        self.page.wait_for_selector("nav button", timeout=WAIT)
+
+    def text(self, value, within="main"):
+        self.page.locator(within).get_by_text(value).first.wait_for(timeout=WAIT)
+
+    def scan(self):
+        self.page.locator('[data-action="phoneScan"]').click()
+
+    def shot(self, name):
+        SHOTS.mkdir(parents=True, exist_ok=True)
+        self.page.screenshot(path=str(SHOTS / name), full_page=True)
+
+    def cards(self):
+        return self.page.locator(".phone-card")
+
+    def button(self, label):
+        return self.page.locator("dialog button", has_text=label)
+
+
+class PhonePageTests(BrowserCase):
+    def test_the_menu_starts_with_the_phone(self):
+        self.open()
+        labels = [b.strip() for b in self.page.locator("nav button").all_inner_texts()]
+        order = ["หน้าแรก", "เชื่อมต่อมือถือ", "เชื่อมต่อบัญชี", "สินค้า Shopee", "ทดลองสร้างคลิป",
+                 "Flow อัตโนมัติ", "คิวโพสต์", "Dashboard"]
+        self.assertEqual(labels[:3], order[:3])
+        self.assertEqual(labels, [label for label in order if label in labels], "pages follow the plan's menu order")
+        self.text("รุ่นนี้ทำอะไรได้แล้ว")
+
+    def test_no_phone_says_what_to_do_and_shows_nothing_ready(self):
+        self.open("phones")
+        self.text("ยังไม่พบมือถือ")
+        self.assertEqual(self.cards().count(), 0)
+        self.assertGreater(self.page.locator("#phoneBrand option").count(), 10)
+        self.page.select_option("#phoneBrand", "xiaomi")
+        self.text("Additional settings")
+        self.shot("phones-empty.png")
+
+    def test_waiting_for_allow_then_name_unplug_and_plug_back_in(self):
+        self.cli.phones["c41d0b66"] = phone(state="unauthorized")
+        self.open("phones")
+        self.text("รออนุญาตบนมือถือ")
+        self.assertEqual(self.page.get_by_text("ตั้งชื่อและใช้เครื่องนี้").count(), 0)
+        self.cli.phones["c41d0b66"] = phone()
+        self.scan()
+        self.page.get_by_text("ตั้งชื่อและใช้เครื่องนี้").click(timeout=WAIT)
+        self.page.fill("#phoneNameInput", "เครื่องโปรโมท 1")
+        self.page.locator('[data-action^="phoneNameSave:"]').click()
+        self.text("เครื่องโปรโมท 1", ".phone-card h3")
+        self.text("เชื่อมต่อแล้ว", ".phone-card")
+        self.text("ยังไม่ได้ตรวจ · การสแกนไม่เปิดแอป Shopee", ".phone-card")
+        self.shot("phones-named.png")
+        del self.cli.phones["c41d0b66"]
+        self.scan()
+        self.text("ไม่ได้เสียบสาย", ".phone-card")
+        self.assertEqual(self.page.locator(".phone-card h3").inner_text(), "เครื่องโปรโมท 1")
+        self.cli.phones["c41d0b66"] = phone()
+        self.scan()
+        self.text("เชื่อมต่อแล้ว", ".phone-card")
+        self.assertEqual(self.cards().count(), 1)
+
+    def test_the_screen_is_only_looked_at_while_it_is_open(self):
+        self.cli.phones["a"] = phone()
+        self.server.phones.scan_now()
+        self.server.phones.bind(self.server.phones.token("a"), "ซ้าย")
+        self.open("phones")
+        self.page.locator('.phone-card [data-action^="phoneScreen:"]').click(timeout=WAIT)
+        self.page.wait_for_function("document.querySelector('#phoneScreen')?.naturalWidth>0", timeout=WAIT)
+        self.text("ดูอย่างเดียว", "dialog")
+        self.page.locator('dialog [data-action="close"]').first.click()
+        taken = sum("screencap" in c for c in self.cli.sent())
+        self.page.wait_for_timeout(2600)
+        self.assertEqual(sum("screencap" in c for c in self.cli.sent()), taken, "stops when the window closes")
+
+    def test_scanning_stops_when_the_page_is_left(self):
+        self.open("phones")
+        self.page.wait_for_timeout(700)
+        self.page.locator('nav [data-action="tab:dashboard"]').click()
+        scans = self.cli.sent().count("devices -l")
+        self.page.wait_for_timeout(6000)
+        self.assertEqual(self.cli.sent().count("devices -l"), scans)
+
+    def test_narrow_screen_has_no_sideways_scroll(self):
+        self.cli.phones["a"] = phone(locked=True)
+        self.page.set_viewport_size(dict(width=375, height=800))
+        self.open("phones")
+        self.text("จอล็อก", ".phone-card")
+        width = self.page.evaluate("[document.documentElement.scrollWidth, innerWidth]")
+        self.assertLessEqual(width[0], width[1])
+        self.shot("phones-375.png")
+
+
+class HonestButtonTests(BrowserCase):
+    def ready_row(self):
+        with self.engine.lock:
+            s = self.engine.get("state")
+            for key in ("sp", "ai", "fb", "yt"):
+                s["accounts"].append(dict(id=key * 16, service=key, name=key + " account", connected=True,
+                                          pages=[dict(id="p1", name="Page")] if key == "fb" else []))
+            s["accounts"].append(dict(id="ph" * 16, service="ph", name="มือถือ (จำลอง)", connected=True, pages=[]))
+            self.engine.commit(s)
+        import capabilities
+        capabilities.retire_unverified(self.engine)
+        self.engine.action({"action": "add"})
+        row = self.engine.snapshot()["rows"][0]["id"]
+        dest = {k: dict(on=True, account=k * 16, page="p1", link="comment") for k in ("fb", "yt")}
+        self.engine.action({"action": "row", "id": row, "value": dict(
+            sp="sp" * 16, ai="ai" * 16, dest=dest, designs=["authentic"], styles=["x"], productRules=dict(terms="แก้ว"))})
+        return row
+
+    def test_the_play_window_offers_only_what_this_build_can_start(self):
+        self.ready_row()
+        self.open("flow")
+        self.page.locator('[data-action^="play:"]').click()
+        self.assertTrue(self.button("เริ่ม Flow ใหม่ · ตามตาราง").is_disabled())
+        self.assertTrue(self.button("โพสต์และแปะลิงก์จริง").is_disabled())
+        self.assertTrue(self.button("ดูสินค้าและลิงก์ 1 ครั้ง").is_enabled())
+        self.text("รุ่นนี้ยังสร้างคลิปและโพสต์ไม่ได้", "dialog")
+        self.shot("play-window.png")
+
+    def test_the_account_page_tells_signed_in_from_ready(self):
+        self.ready_row()
+        self.open("input")
+        self.assertEqual(self.page.get_by_text("เพิ่มมือถือ").count(), 0)
+        self.text("ไปหน้าเชื่อมต่อมือถือ")
+        youtube = self.page.locator('[aria-label="บัญชี YouTube"]')
+        self.assertTrue(youtube.get_by_text("เพิ่มบัญชี").is_disabled())
+        youtube.get_by_text("รุ่นนี้ยังไม่โพสต์ YouTube Shorts").wait_for(timeout=WAIT)
+        self.assertEqual(self.page.locator(".connection-state", has_text="เชื่อมแล้ว").count(), 0)
+        self.shot("accounts.png")
+
+    def test_a_phone_with_no_real_device_never_shows_in_the_flow_picker(self):
+        self.ready_row()
+        self.open("flow")
+        self.page.locator('[data-action^="dest:"]').click()
+        self.page.locator('[data-action="destToggle:ph"]').click()
+        options = self.page.locator('[data-dest-account="ph"] option').all_inner_texts()
+        self.assertEqual(options, ["เลือกมือถือ"])
+        self.text("ยังไม่มีมือถือที่ตั้งชื่อ", "dialog")
+
+
+class SimulationPageTests(BrowserCase):
+    provider, simulated = simulate.SimProvider, True
+
+    def test_simulation_says_so_everywhere(self):
+        self.open("phones")
+        self.text("โหมดจำลอง · บัญชี มือถือ")
+        self.text("มือถือในหน้านี้เป็นของจำลอง")
+        self.text("มือถือจำลอง A", ".phone-card")
+        self.assertEqual(self.cli.calls, [], "no adb call at all")
+
+
+if __name__ == "__main__":
+    unittest.main()
