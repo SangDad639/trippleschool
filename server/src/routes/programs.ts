@@ -17,10 +17,11 @@ import { getFileSize, getObjectBuffer, getSignedFileUrl } from '../utils/s3.js';
 import { MOTION_MANIFEST, readMotionManifest } from './mvstudioFeedback.js';
 import { desktopVersionHandler } from './desktopVersion.js';
 import { isProgramSlug, parseVideoId, readProgramVideoBody, PROGRAM_VIDEOS_MAX } from '../utils/programVideos.js';
-import motionAuth from './motionAuth.js';
+import motionAuth, { thaimartAuth } from './motionAuth.js';
 
 const router = Router();
 router.use('/vdo-eng-post/auth', motionAuth);
+router.use('/affiliate-link-post/auth', thaimartAuth);
 const motionKey = process.env.VDO_ENG_POST_WIN_KEY?.trim() || 'vdo-eng-post/windows/latest.zip';
 // In-app updates, like MV Studio: publish.py puts a build in vdo-eng-post/staging/, the owner presses
 // 🚀 ปล่อยอัพเดท in the email (routes/mvstudioFeedback.ts), and the released manifest (program_live_release)

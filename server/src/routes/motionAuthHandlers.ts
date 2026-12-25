@@ -1,4 +1,5 @@
-// Desktop account handlers copied from MV Studio. The app key and product are Auto Motion Post only.
+// Desktop account handlers copied from MV Studio. Each desktop program (Auto Motion Post, Thaimart Affiliate Auto)
+// passes its own app key and product, so one program's token never opens another.
 import type { Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
 import { validationResult } from 'express-validator';
@@ -13,10 +14,14 @@ const USER_BY_ID = `SELECT ${MVSTUDIO_USER_COLUMNS} FROM users WHERE id = $1`;
 export const MOTION_APP_KEY = 'vdo-eng-post';
 export const MOTION_PRODUCT_SLUG = 'vdo-eng-post';
 
-export function motionAuthHandlers(db: Db, deps: {verifyGoogle?: VerifyGoogle} = {}) {
-  const appKey = MOTION_APP_KEY;
+export interface DesktopProgram { appKey: string; productSlug: string; logTag: string }
+export const MOTION_PROGRAM: DesktopProgram = { appKey: MOTION_APP_KEY, productSlug: MOTION_PRODUCT_SLUG, logTag: 'auto-motion-post' };
+
+export function motionAuthHandlers(db: Db, deps: {verifyGoogle?: VerifyGoogle; program?: DesktopProgram} = {}) {
+  const program = deps.program ?? MOTION_PROGRAM;
+  const appKey = program.appKey;
   const verifyGoogle = deps.verifyGoogle ?? verifyGoogleIdToken;
-  const buildUser = async (user: UserRow) => ({ id: user.id, email: user.email, edition: await mvstudioEdition(db, user, MOTION_PRODUCT_SLUG) });
+  const buildUser = async (user: UserRow) => ({ id: user.id, email: user.email, edition: await mvstudioEdition(db, user, program.productSlug) });
   const signUser = (user: UserRow) => signDesktopToken(user, appKey, JWT_SECRET);
 
   async function login(req: Request, res: Response) {
@@ -51,7 +56,7 @@ export function motionAuthHandlers(db: Db, deps: {verifyGoogle?: VerifyGoogle} =
       await bindDesktopDevice(db, appKey, user.id, deviceId);
       return res.json({ token: signUser(user), user: await buildUser(user) });
     } catch (error) {
-      console.error('[auto-motion-post] login error:', error);
+      console.error(`[${program.logTag}] login error:`, error);
       return res.status(500).json({ error: 'Server error' });
     }
   }
@@ -68,7 +73,7 @@ export function motionAuthHandlers(db: Db, deps: {verifyGoogle?: VerifyGoogle} =
       try {
         identity = await verifyGoogle(credential);
       } catch (error) {
-        console.warn('[auto-motion-post] google token rejected:', (error as Error)?.message);
+        console.warn(`[${program.logTag}] google token rejected:`, (error as Error)?.message);
         return res.status(401).json({
           error: 'ยืนยันตัวตนกับ Google ไม่สำเร็จ กรุณาลองใหม่',
           code: 'GOOGLE_INVALID',
@@ -83,7 +88,7 @@ export function motionAuthHandlers(db: Db, deps: {verifyGoogle?: VerifyGoogle} =
       await bindDesktopDevice(db, appKey, user.id, deviceId);
       return res.json({ token: signUser(user), user: await buildUser(user) });
     } catch (error) {
-      console.error('[auto-motion-post] google error:', error);
+      console.error(`[${program.logTag}] google error:`, error);
       return res.status(500).json({ error: 'Server error' });
     }
   }
@@ -121,7 +126,7 @@ export function motionAuthHandlers(db: Db, deps: {verifyGoogle?: VerifyGoogle} =
       if (!user) return;
       return res.json({ user: await buildUser(user) });
     } catch (error) {
-      console.error('[auto-motion-post] me error:', error);
+      console.error(`[${program.logTag}] me error:`, error);
       return res.status(500).json({ error: 'Server error' });
     }
   }
@@ -132,7 +137,7 @@ export function motionAuthHandlers(db: Db, deps: {verifyGoogle?: VerifyGoogle} =
       if (!user) return;
       return res.json({ token: signUser(user), user: await buildUser(user) });
     } catch (error) {
-      console.error('[auto-motion-post] refresh error:', error);
+      console.error(`[${program.logTag}] refresh error:`, error);
       return res.status(500).json({ error: 'Server error' });
     }
   }
@@ -142,7 +147,7 @@ export function motionAuthHandlers(db: Db, deps: {verifyGoogle?: VerifyGoogle} =
       await releaseDesktopDevice(db, appKey, req.userId as number, deviceIdHeader(req));
       return res.json({ ok: true });
     } catch (error) {
-      console.error('[auto-motion-post] logout error:', error);
+      console.error(`[${program.logTag}] logout error:`, error);
       return res.status(500).json({ error: 'Server error' });
     }
   }

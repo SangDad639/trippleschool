@@ -827,6 +827,27 @@ test('Auto Motion Post desktop auth uses its own entitlement and device binding'
   const loggedOut=res();await h.me(req({}, {'x-device-id':'motion-device'},42),loggedOut.res);
   assert.equal(loggedOut.state.statusCode,401);
 });
+test('Thaimart Affiliate Auto signs in with its own app key, product and device, apart from Auto Motion Post', async () => {
+  const {THAIMART_PROGRAM,requireProgramToken}=await import('../motionAuth.js');
+  const state: State = {user: user(), device: 'thaimart-device', enrollments: [{user_id:42,slug:'vdo-eng-post',status:'approved'}]};
+  const {db,calls}=fakeDb(state);
+  const h=motionAuthHandlers(db,{program:THAIMART_PROGRAM});
+  const login=res();
+  await h.login(req({email:'aet@example.com',password:'442285',device_id:'thaimart-device'}),login.res);
+  const body=login.state.body as {token:string,user:{edition:string}};
+  assert.equal(body.user.edition,'free');
+  assert.equal((jwt.verify(body.token,'test-secret') as {app:string}).app,'affiliate-link-post');
+  assert.ok(calls.some(c=>c.sql.includes('INSERT INTO desktop_app_access')&&c.params[1]==='affiliate-link-post'));
+  state.enrollments=[{user_id:42,slug:'affiliate-link-post',status:'approved'}];
+  const bought=res();await h.me(req({}, {'x-device-id':'thaimart-device'},42),bought.res);
+  assert.equal((bought.state.body as {user:{edition:string}}).user.edition,'full');
+  const guard=requireProgramToken('affiliate-link-post','Thaimart Affiliate Auto');
+  for(const [app,ok] of [['affiliate-link-post',true],['vdo-eng-post',false],['mvstudio',false]] as const){
+    const r=res();let passed=false;
+    guard(req({}, {authorization:'Bearer '+jwt.sign({userId:42,app},'test-secret')}),r.res,()=>{passed=true;});
+    assert.equal(passed,ok);
+  }
+});
 test('Auto Motion Post login and logout leave the MV Studio device session unchanged', async () => {
   const state: State = {user:user(), enrollments:[{user_id:42,slug:'vdo-eng-post',status:'approved'}]};
   const {db}=fakeDb(state);
