@@ -18,12 +18,16 @@ from urllib.parse import urlsplit
 from uuid import UUID
 from chrome_session import endpoint as chrome_endpoint, open_login
 from facebook_pages import collect_pages, normalize_pages
+import template_center
 
 APP=Path(__file__).resolve().parent
-SHOPEE=APP.parent/"shopee-to-facebook-ads-affiliate"
-TRIPLE=next((p/"Triple-Bot"/"app" for p in APP.parents if (p/"Triple-Bot"/"app"/"triple_bot_app").is_dir()),None)
+RUNTIME=APP/"runtime"
+SHOPEE=RUNTIME if RUNTIME.is_dir() else APP.parent/"shopee-to-facebook-ads-affiliate"
+TRIPLE=RUNTIME if RUNTIME.is_dir() else next((p/"Triple-Bot"/"app" for p in APP.parents if (p/"Triple-Bot"/"app"/"triple_bot_app").is_dir()),None)
 URLS={"tm":"https://thaimart.com/profile","fb":"https://www.facebook.com/pages/?category=your_pages","ai":"https://www.meta.ai/"}
-CHROME=os.environ.get("STUDIO_CHROME",r"C:\Program Files\Google\Chrome\Application\chrome.exe")
+CHROME=os.environ.get("STUDIO_CHROME") or next((str(exe) for key in ("PROGRAMFILES","PROGRAMFILES(X86)","LOCALAPPDATA")
+    if os.getenv(key) and (exe:=Path(os.environ[key])/"Google/Chrome/Application/chrome.exe").is_file()),
+    r"C:\Program Files\Google\Chrome\Application\chrome.exe")
 class ServiceError(Exception):
     def __init__(self,kind,message):
         super().__init__(message)
@@ -64,17 +68,41 @@ class Provider:
         self.connection_lock=threading.Lock()
         self.account_locks={}
         self.catalog_checked=0
-    def catalog(self):
+        # คลัง Template กลางของ Triple School — start.py ใส่ credentials ของบัญชีที่ล็อกอิน (worker อ่านอย่างเดียว)
+        self.center=template_center.make(self.root)
+    def base_catalog(self):
         cached=self.root/"catalog-cache.json"
         return read(cached if cached.exists() else APP/"catalog.json")
+    def catalog(self):
+        base=self.base_catalog()
+        if os.environ.get("TRIPLE_TEMPLATE_CENTER","").lower()=="off":return base
+        return template_center.merged(base,self.center)
+    def pin_template(self,design):
+        """ตรึง Prompt/แนวแคปชัน/ภาพอ้างอิงของเทมเพลตที่สุ่มได้ไว้กับงานตอนสร้างงาน"""
+        return template_center.pin(self.catalog(),self.center,design)
+    def task_template(self,t):
+        """เทมเพลตของงาน: ใช้ที่ตรึงไว้ก่อน (ขั้นเขียนบทกับขั้นเรนเดอร์ได้ชุดเดียวกัน) · งานเก่าอ่านจากคลังตาม id"""
+        pinned=template_center.from_pin(t)
+        if pinned:return pinned
+        template=next((x for x in self.catalog()["templates"] if x["id"]==t["design"]),None)
+        if not template:raise ValueError("เทมเพลตที่เลือกไว้ถูกถอนออกจากคลังแล้ว เลือกเทมเพลตใหม่ใน Flow")
+        return template
     def maintain_catalog(self):
+        self.center.maybe_sync()
         if time.time()-self.catalog_checked<300:return
         self.catalog_checked=time.time()
         if self.engine.snapshot()["settings"].get("template_url"):
-            try:self.sync_catalog()
-            except (OSError,ValueError) as exc:
+            try:self.sync_legacy_catalog()
+            except Exception as exc:
                 write(self.root/"catalog-sync-error.json",{"message":str(exc)[:300],"at":time.time()})
     def sync_catalog(self):
+        """ปุ่ม "อัปเดตคลัง": คลังกลางของ Triple School + คลัง URL เดิมถ้าผู้ใช้ตั้งไว้"""
+        result={"center":self.center.sync(manual=True)}
+        if self.engine.snapshot()["settings"].get("template_url"):
+            result["legacy"]=self.sync_legacy_catalog()
+        result["ok"]=bool(result["center"].get("ok") or result.get("legacy",{}).get("ok"))
+        return result
+    def sync_legacy_catalog(self):
         url=self.engine.snapshot()["settings"].get("template_url","")
         parsed=urlsplit(url)
         if parsed.scheme!="https" or not parsed.hostname:raise ValueError("ระบุ HTTPS URL ของคลัง Template")
@@ -276,11 +304,15 @@ class Provider:
                 return search_affiliate(ctx,page,config,state,t,folder,cli_json,check)
         if stage=="creative":
             catalog=self.catalog()
-            template=next(x for x in catalog["templates"] if x["id"]==t["design"])
+            if not template_center.from_pin(t):
+                # งานที่สร้างก่อนมี pin: ตรึงตอนเริ่มเขียนบท แล้วส่งกลับไปเก็บกับงาน ขั้นเรนเดอร์จะใช้ชุดเดียวกัน
+                pin=self.pin_template(t["design"])
+                if pin:t=dict(t,templatePin=pin)
+            template=self.task_template(t)
             style=next((x for x in catalog["styles"] if x["name"]==t["style"]),{})
             from creative_plan import create_creative
             creative=create_creative(t,template,style,cli_json,folder)
-            return dict(creative=creative,stage="render")
+            return dict(creative=creative,stage="render",**({"templatePin":t["templatePin"]} if t.get("templatePin") else {}))
         if stage=="render":
             if not TRIPLE:raise RuntimeError("ไม่พบเอนจิน Meta AI ของ Triple Bot")
             # Reuse the same provider and recovery mechanism as Shopee.
@@ -296,7 +328,7 @@ class Provider:
             client=meta_media.make_client(cdp_meta_ai,CHROME,root)
             client._persist_dir=lambda account_id: original
             from render_plan import compile_render_plan, cached_render, save_render_result, archive_completed_legacy_request
-            template=next(x for x in self.catalog()["templates"] if x["id"]==t["design"])
+            template=self.task_template(t)
             template_image=self.template_reference(template,folder)
             plan=compile_render_plan(t,template,folder/"reference.jpg",template_image)
             write(folder/"render-plan.json",plan)
@@ -329,7 +361,16 @@ class Provider:
     def template_reference(self,template,folder):
         """Use the selected template's image as a second visual reference."""
         preview=template.get("preview","")
-        if re.fullmatch(r"assets/[A-Za-z0-9_.-]+",preview):
+        if template.get("previewFile"):
+            # ภาพจากคลังกลางที่ตรึงไว้กับงาน — ต้องอยู่ใน cache ของคลังในโฟลเดอร์ข้อมูลเท่านั้น
+            source=Path(template["previewFile"]).resolve()
+            if ((self.root/"template-catalog").resolve() not in source.parents or source.parent.name!="pinned"
+                    or not source.is_file()):
+                raise RuntimeError("ไม่พบภาพตัวอย่างเทมเพลตที่ตรึงไว้กับงาน")
+            data=source.read_bytes()
+            if template.get("previewSha256") and hashlib.sha256(data).hexdigest()!=template["previewSha256"]:
+                raise RuntimeError("ภาพตัวอย่างที่ตรึงไว้เสีย (checksum ไม่ตรง)")
+        elif re.fullmatch(r"assets/[A-Za-z0-9_.-]+",preview):
             source=APP/preview
             if not source.is_file():raise RuntimeError("ไม่พบภาพตัวอย่างเทมเพลตที่เลือก")
             data=source.read_bytes()

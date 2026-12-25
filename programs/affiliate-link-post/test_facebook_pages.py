@@ -45,6 +45,48 @@ class FacebookPagesTests(unittest.TestCase):
         with patch("facebook_pages.read_pages",return_value=[{"id":"123","name":"Page"}]):
             result=collect_pages(page,"999",dom=MagicMock(),max_rounds=8)
         self.assertFalse(result["pagesScanComplete"])
+    def test_keeps_loading_while_the_load_more_button_is_there(self):
+        page=MagicMock()
+        first=[{"id":"123","name":"A"}]
+        scans=[first]*8+[first+[{"id":"456","name":"B"}]]*20
+        count=0
+        def read(*args):
+            nonlocal count
+            count+=1
+            return scans[count-1]
+        page.evaluate.side_effect=lambda script:{"moved":False,"loading":False,"more":count<9}
+        with patch("facebook_pages.read_pages",side_effect=read):
+            result=collect_pages(page,"999",dom=MagicMock(),max_rounds=25)
+        self.assertEqual([p["id"] for p in result["pages"]],["123","456"])
+        self.assertTrue(result["pagesScanComplete"])
+    def test_looks_up_missing_ids_only_after_the_whole_list_is_read(self):
+        page=MagicMock()
+        order=[]
+        rows=[{"kind":"page","id":"123","name":"A"},{"kind":"page","id":"","vanity":"b-page","name":"B"}]
+        dom=MagicMock()
+        dom.discover_js.return_value="discover"
+        def evaluate(script):
+            if script=="discover":return json.dumps(rows)
+            if script==PICTURES_JS:return {}
+            order.append("scroll")
+            return {"moved":False,"loading":False,"more":False}
+        page.evaluate.side_effect=evaluate
+        def resolve(*args):
+            order.append("resolve")
+            return "456"
+        with patch("facebook_pages.resolve_profile",side_effect=resolve):
+            result=collect_pages(page,"999",dom=dom,max_rounds=25)
+        self.assertEqual([p["id"] for p in result["pages"]],["123","456"])
+        self.assertEqual(result["pagesUnresolved"],0)
+        self.assertEqual(order.count("resolve"),1)
+        self.assertEqual(order[-1],"resolve")
+    def test_a_load_more_button_that_does_nothing_is_not_complete(self):
+        page=MagicMock()
+        page.evaluate.return_value={"moved":False,"loading":False,"more":True}
+        with patch("facebook_pages.read_pages",return_value=[{"id":"123","name":"Page"}]) as read:
+            result=collect_pages(page,"999",dom=MagicMock(),max_rounds=90)
+        self.assertFalse(result["pagesScanComplete"])
+        self.assertLess(read.call_count,20)
     def test_cancel_stops_scan(self):
         cancelled=threading.Event()
         cancelled.set()

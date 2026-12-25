@@ -1,6 +1,7 @@
 """Durable per-page queue. Publication and comment receipts are separate checkpoints."""
 import copy
 import json
+import os
 import random
 import re
 import sqlite3
@@ -10,6 +11,7 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from folder_lock import lock_folder
 from product_rules import validate_product_rules
 
 BKK = timezone(timedelta(hours=7))
@@ -31,10 +33,13 @@ def validate_schedule(s):
     return {"times":sorted(times),"lead":s["lead"],"jitter":s["jitter"]}
 
 class Engine:
-    def __init__(self, root, provider=None, *, wait_for_run=False, allowed=None):
+    def __init__(self, root, provider=None, *, wait_for_run=False, allowed=None, data_lock=None):
         self.allowed = allowed
         self.root = Path(root)
         self.root.mkdir(parents=True,exist_ok=True)
+        # Claimed before anything below reads or rewrites saved work. start.py claims it
+        # even earlier, before it takes the port, and hands the claim over.
+        self.data_lock = lock_folder(self.root) if data_lock is None else data_lock
         self.lock = threading.RLock()
         self.sql = sqlite3.connect(self.root/"state.sqlite",check_same_thread=False)
         self.sql.execute("PRAGMA journal_mode=WAL")
@@ -289,10 +294,15 @@ class Engine:
         if any(t["key"]==key for t in s["tasks"]): return
         jitter=random.randint(-r["schedule"]["jitter"],r["schedule"]["jitter"]) if not test else 0
         at+=timedelta(minutes=jitter)
-        s["tasks"].append(dict(id=uid(),key=key,row=r["id"],name=r["name"],at=at.isoformat(),
+        design=random.choice(r["designs"])
+        task=dict(id=uid(),key=key,row=r["id"],name=r["name"],at=at.isoformat(),
             start=(at-timedelta(minutes=r["schedule"]["lead"])).isoformat(),stage="search",
             test=test,publish=publish,config=copy.deepcopy(r),renderVersion=2,attempts=0,retryAt=0,running=False,
-            design=random.choice(r["designs"]),style=random.choice(r["styles"]) if r["styles"] else None))
+            design=design,style=random.choice(r["styles"]) if r["styles"] else None)
+        # ตรึงเทมเพลตไว้กับงาน: revision ใหม่ในคลังไม่เปลี่ยนงานที่สร้างแล้ว และ retry ได้ข้อมูลเดิม
+        pin=self.provider.pin_template(design) if hasattr(self.provider,"pin_template") else None
+        if isinstance(pin,dict):task["templatePin"]=pin
+        s["tasks"].append(task)
     def tick(self,at=None):
         if self.allowed and not self.allowed():return
         at=at or moment()
@@ -397,4 +407,7 @@ class Engine:
         self.wake.set()
         self.pool.shutdown(wait=True)
         self.sql.close()
+        # Released last, after the steps still running have finished.
+        handle,self.data_lock=self.data_lock,None
+        if handle is not None:os.close(handle)
 

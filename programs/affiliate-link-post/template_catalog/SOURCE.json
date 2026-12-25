@@ -1,0 +1,11 @@
+{
+ "package": "template_catalog",
+ "version": "1.0.0",
+ "files": {
+  "__init__.py": "86ef73054dda7b1925f7682aefa67a3ca45fe87beffb20dc2e8273ec86f26a28",
+  "adapters.py": "90ece0c753cf81169b6702c5521eeaef9d5089e641e1457cd02a644ff3e26c6f",
+  "client.py": "9807ed7c6c013fd9510889d014bf022ba8a54c9b2209ea7ee4060366f591b1b5",
+  "store.py": "65f70ad6dad8d410b4da09ac96411ab7bc970832c2f9206d270ac46274ec6a71",
+  "validate.py": "9e5ba9f2ef07de24652974ec2c9304c1b57333759eab3367d8d8c5a50400fe7e"
+ }
+}

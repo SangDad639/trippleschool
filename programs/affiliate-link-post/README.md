@@ -1,8 +1,16 @@
 # Thaimart Affiliate Auto
 
+เวอร์ชันปัจจุบัน **0.1.2** ดูรายละเอียดใน [ประวัติการอัปเดต](CHANGELOG.md)
+
+ปุ่มแชทสีเขียวมุมขวาล่างใช้โค้ดหน้าจอและตัวรับข้อความของ MV Studio โดยปรับชื่อและคำแนะนำตอนแสดงผลให้ตรงกับ Thaimart แนบภาพหรือวางภาพได้ไม่เกิน 5 รูป ประวัติอยู่ที่ `data/feedback/<บัญชี>/chat.jsonl` และภาพอยู่ใน `data/library/uploads` ผู้ใช้ต้องตรวจรายงานและกดส่งให้ทีมงานเอง
+
+เปิดโปรแกรมและเข้าสู่ระบบ จากนั้นเปิด Codex ในโฟลเดอร์นี้แล้วพิมพ์ “ช่วยรับข้อความแจ้งปัญหา Thaimart” ตามคู่มือ AGENTS.md ตัวรับใช้ `python feedback_cli.py watch` กับโปรแกรมที่พอร์ต 8874 และโฟลเดอร์ data ปกติ ข้อความที่ฝากตอนออฟไลน์จะรอจน AI เริ่มรับข้อความ AI ตอบผ่าน reply/report/ack แล้วกลับไปรอข้อความถัดไป สถานะออนไลน์อิงสัญญาณจากตัวรับของบัญชีนี้ใน 30 วินาทีล่าสุด
+
+ชุดกลางสำหรับนำปุ่มนี้ไปใช้กับโปรแกรมอื่นอยู่ที่ `programs/desktop-feedback` ใช้ช่องทางรับเรื่องเดียวกับ MV Studio
+
 โปรแกรมใหม่อยู่ในโฟลเดอร์นี้ ใช้รูปแบบหน้าจอ Auto Motion Post และคลังภาพกับสไตล์จาก Shopee to Facebook Ads รุ่น 0.1.0
 
-เปิดด้วย **เปิด Thaimart Affiliate Auto.cmd** แล้วเข้า http://127.0.0.1:8874/ ไฟล์เดิม **เปิด Affiliate Link Post.cmd** ยังเปิดโปรแกรมเดียวกันได้ โปรแกรมบันทึกข้อมูลใน data/state.sqlite และเก็บ Chrome profile แยกบัญชีใน data/profiles ต้องเปิดบริการและเครื่องไว้ระหว่างทำงาน ปิดแท็บ UI ได้
+เปิดด้วย **เปิด Thaimart Affiliate Auto.cmd** แล้วเข้า http://127.0.0.1:8874/ ไฟล์เดิม **เปิด Affiliate Link Post.cmd** ยังเปิดโปรแกรมเดียวกันได้ โปรแกรมบันทึกข้อมูลใน data/state.sqlite และเก็บ Chrome profile แยกบัญชีใน data/profiles ต้องเปิดบริการและเครื่องไว้ระหว่างทำงาน ปิดแท็บ UI ได้ โฟลเดอร์ data เปิดใช้ได้ครั้งละหนึ่งโปรแกรม ดับเบิลคลิกซ้ำจะเปิดหน้าของตัวที่ทำงานอยู่ ไม่เริ่มคิวซ้อน
 
 ## บัญชี Triple School
 
@@ -42,9 +50,9 @@ Google ใช้ Desktop OAuth client แบบเดียวกับ Auto Mot
 
 ## การติดตั้ง
 
-ต้องมี Chrome, Python 3.12 หรือ 3.13, Codex CLI ที่เข้าสู่ระบบแล้ว และเอนจิน Triple Bot จาก repository นี้ที่โฟลเดอร์ข้างเคียง โปรแกรมใช้เอนจิน Meta AI เดิมและไม่อ่าน account store ของ Triple Bot
+ต้องมี Chrome, Python 3.12 หรือ 3.13, Codex CLI ที่เข้าสู่ระบบแล้ว และอินเทอร์เน็ตในครั้งแรก โปรแกรมใช้เอนจิน Meta AI เดิมและไม่อ่าน account store ของ Triple Bot
 
-รัน powershell.exe -File install.ps1 เพื่อสร้าง .venv และติดตั้ง requirements.txt เมื่อแจกแยกเครื่อง ต้องนำเอนจิน Triple Bot และ helper ของ Shopee ไปด้วย โค้ดเวอร์ชันนี้ใช้ตำแหน่ง repository ปัจจุบัน
+ไฟล์เปิดโปรแกรมติดตั้ง dependencies ใน .venv ให้อัตโนมัติ ZIP รวมโมดูล Meta AI ตัวช่วยสร้างภาพและตัวอ่านเพจ Facebook ใน runtime แล้ว เฉพาะเครื่องที่สร้าง ZIP ต้องเข้าถึงต้นทาง Triple-Bot, ตัวอ่านเพจ และ Shopee
 
 ## ความต่อเนื่องของงาน
 
@@ -84,7 +92,7 @@ python template_hub.py --host 127.0.0.1 --port 8877 --public-url https://templat
 - ตรวจค้นสินค้าและอ่านลิงก์ Affiliate ภายในบัญชี Thaimart แล้ว สร้างภาพใหม่จาก Meta AI และเห็นโพสต์จริงที่มี marker ตรงกับงานบน Facebook แล้ว
 - การยืนยันโพสต์และคอมเมนต์ด้วยระบบอัตโนมัติยังต้องตรวจครบวงจร การเห็นโพสต์จริงเพียงอย่างเดียวยังไม่นับว่างานเสร็จ ส่ง incident เข้าแชท Codex สำเร็จแล้ว
 - ตัวอ่านสินค้า ลิงก์ Affiliate และปุ่ม Facebook ต้องยืนยันกับหน้าจอของบัญชีจริง ไม่รับประกันการทำงานตลอด 24 ชั่วโมงโดยไม่มีเหตุขัดข้อง
-- เพิ่มหน้าขายฉบับร่างใน Triple School ที่ `/programs/affiliate-link-post` แล้ว ดู [แผนขายและรายการก่อนเปิดตัว](SALES_PLAN.md) ยังไม่ได้เปิดขายหรือจัดทำแพ็กเกจติดตั้งสำหรับแจกเครื่องอื่น
+- มีหน้าขายใน Triple School ที่ `/programs/affiliate-link-post` และสร้าง ZIP ในโฟลเดอร์ build ด้วย `python build.py` ได้แล้ว แพ็กเกจยังต้องใช้เอนจิน Triple Bot และตัวช่วย Shopee ตามหัวข้อการติดตั้ง
 
 รันทดสอบด้วย `python -m unittest discover -v` และ `python verify_isolated.py` บน Windows ที่มี Chrome และ Node พร้อม Playwright สคริปต์หลังทดสอบหน้าล็อกอิน ตามด้วย verify_ui.cjs และ verify_start.cjs ด้วยบัญชีจำลองและฐานข้อมูลชั่วคราว โดยไม่เริ่ม scheduler
 

@@ -63,6 +63,10 @@ class HttpTests(unittest.TestCase):
     def test_rejects_foreign_host(self):
         with self.assertRaises(HTTPError) as result:urlopen(Request(self.base+"/api/state",headers={"Host":"evil.example"}))
         self.assertEqual(result.exception.code,403)
+    def test_no_site_can_put_the_screen_in_a_frame(self):
+        for path in ("/","/api/state"):
+            with urlopen(self.base+path) as response:
+                self.assertEqual(response.headers["X-Frame-Options"],"DENY",path)
     def test_settings_mode_cannot_start_workers(self):
         self.server.ui_only=True
         with urlopen(self.base+"/api/state") as response:

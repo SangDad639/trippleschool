@@ -4,6 +4,7 @@ auth-config.local.json (the public installed Google client Auto Motion Post also
 so the Google button shows on a customer's machine. It is read from this folder, else from
 ../vdo-eng-post/, like desktop_google does in a development checkout. Accounts, sessions and data/ never ship.
 """
+import hashlib
 import json
 import re
 from pathlib import Path
@@ -13,18 +14,65 @@ import desktop_google
 
 ROOT = Path(__file__).resolve().parent
 SLUG = "affiliate-link-post"
-DOCS = {"README.md", "VERSION", "requirements.txt", "AGENTS.md", "USER_PREFERENCES.md", "catalog.json"}
-SHIPPED = {".py", ".html", ".css", ".js", ".cmd", ".ps1"}
-SKIPPED = ("test_", "verify_", "build.py")
+DOCS = {"CHANGELOG.md", "ORIGINAL.json", "VERSION", "requirements.txt", "catalog.json", "เริ่มใช้งาน.txt"}
+APP_FILES = set("""
+app.js chrome_session.py creative_plan.py desktop_auth.py desktop_google.py engine.py
+facebook_pages.py facebook_receipts.py feedback_cli.py feedback_host.py feedback_service.py
+folder_lock.py index.html install.ps1 product_relevance.py product_rules.py providers.py
+render_plan.py shared_accounts.py start.py style.css template_center.py thaimart_affiliate.py worker.py
+""".split()) | {"เปิด Affiliate Link Post.cmd", "เปิด Thaimart Affiliate Auto.cmd"}
+
+# Only the import closure used by the image worker, never the sibling projects' data or settings.
+META_MODULES = """
+__init__ age_guard agent_length argon_clone/__init__ argon_clone/caption_sticker argon_clone/clip_prompt
+argon_clone/models argon_clone/parsers argon_clone/person_swap argon_clone/product_swap blocked_terms
+cdp_login cdp_meta_ai cdp_publish chrome_clean_exit chrome_temp chrome_window_icon config drawn_words
+face_id facebook_cdp_dom facebook_reel_schedule ffmpeg_trim flow_auth flow_rpc flow_wire grok_api
+idol_dance image_prep labs labs_generate launcher llm mac_chrome meta_ai_api meta_ai_backend meta_ai_wire
+meta_run_on models net_words permissions phone_clip phone_models phone_shopee product prompt_think
+protocol publish_dest review_compact_prompt season_banner shot_beats social_comment speech_close
+speech_guard speech_length speech_natural_guard speech_rewrite style_assembly style_options style_prompts
+text_cut text_overlay text_sanitize tiein_prompt tiein_templates tiktok_basket_words tiktok_confirm
+tiktok_continue_watch tiktok_post_flow tiktok_post_truth tiktok_schedule veggie_assets veggie_models veggie_voice
+""".split()
+
+
+def runtime_files():
+    from facebook_pages import auto_dom
+    from providers import TRIPLE, SHOPEE
+    if not TRIPLE:
+        raise FileNotFoundError("Triple-Bot/app is required on the build machine")
+    meta = TRIPLE / "triple_bot_app"
+    for filename in [*(name + ".py" for name in META_MODULES), "style_prompts.json"]:
+        yield meta / filename, "triple_bot_app/" + filename
+    facebook = Path(auto_dom().__file__).parent
+    for name in ("facebook_cdp_dom.py", "facebook_reel_schedule.py"):
+        yield facebook / name, "facebook/" + name
+    for name in ("meta_media.py", "core.py"):
+        yield SHOPEE / name, name
 
 
 def files():
-    for path in sorted(ROOT.iterdir()):
-        if path.is_file() and not path.name.startswith(SKIPPED) and (path.name in DOCS or path.suffix in SHIPPED):
-            yield path
+    for name in sorted(APP_FILES | DOCS):
+        yield ROOT / name
     for path in sorted((ROOT / "assets").rglob("*")):
         if path.is_file():
             yield path
+    for path in sorted((ROOT / "feedback_original").glob("*.py")):
+        yield path
+    yield from catalog_client()
+
+
+def catalog_client():
+    """client คลัง Template กลาง (สำเนาจาก programs/shared/template_catalog) — ตรวจ checksum ก่อนบรรจุ"""
+    folder = ROOT / "template_catalog"
+    source = json.loads((folder / "SOURCE.json").read_text(encoding="utf-8"))
+    for name, digest in sorted(source["files"].items()):
+        path = folder / name
+        if hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+            raise ValueError(f"template_catalog/{name} ไม่ตรง SOURCE.json — รัน programs/shared/vendor_template_catalog.py")
+        yield path
+    yield folder / "SOURCE.json"
 
 
 def public_client():
@@ -50,10 +98,24 @@ def main():
     dist = ROOT / "build"
     dist.mkdir(exist_ok=True)
     target = dist / f"{SLUG}-{version}.zip"
-    with ZipFile(target, "w", ZIP_DEFLATED) as archive:
+    temporary = target.with_suffix(".zip.part")
+    with ZipFile(temporary, "w", ZIP_DEFLATED) as archive:
         for path in files():
             archive.write(path, Path(SLUG) / path.relative_to(ROOT))
         archive.writestr(f"{SLUG}/auth-config.local.json", client)
+        for source, name in runtime_files():
+            data = source.read_bytes()
+            # Transitive imports for other media backends. Thaimart only uses Meta AI.
+            if name in ("triple_bot_app/labs.py", "triple_bot_app/flow_auth.py"):
+                data, count = re.subn(rb'(?m)^((?:FLOW|LABS)_API_KEY) = .*$', rb'\1 = ""', data)
+                if count != 1:
+                    raise ValueError(f"Review upstream API configuration in {name}")
+            archive.writestr(f"{SLUG}/runtime/{name}", data)
+        guide = (ROOT / "AGENTS.md").read_text(encoding="utf8").split("## รับข้อความแจ้งปัญหา Thaimart", 1)[1]
+        archive.writestr(f"{SLUG}/AGENTS.md", "# รับข้อความแจ้งปัญหา Thaimart" + guide)
+    temporary.replace(target)
+    digest = hashlib.sha256(target.read_bytes()).hexdigest()
+    target.with_suffix(".zip.sha256").write_text(f"{digest}  {target.name}\n", encoding="ascii")
     print(target)
 
 

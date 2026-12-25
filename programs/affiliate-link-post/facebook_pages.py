@@ -27,7 +27,13 @@ SCROLL_JS="""() => {
   }
   const before=window.scrollY;
   window.scrollBy(0,900);
-  return {moved:moved||window.scrollY>before,
+  // Facebook shows about 20 Pages, then waits for this button. The exact label keeps us away from
+  // the row menus ("เพิ่มเติม") and from the list of disabled Pages ("ดูทั้งหมด").
+  const more=[...document.querySelectorAll('[role=main] [role=button],[role=main] button')].find(e=>
+    /^(โหลดเพิ่มเติม|Load more)$/i.test((e.innerText||e.getAttribute('aria-label')||'').trim())
+    && e.offsetParent!==null && e.getAttribute('aria-disabled')!=='true');
+  if(more)more.click();
+  return {moved:moved||window.scrollY>before,more:!!more,
     loading:!!document.querySelector('[role=main] [role=progressbar],[role=main] [aria-busy=true],[role=dialog] [role=progressbar]')};
 }"""
 PICTURES_JS=r"""() => {
@@ -43,7 +49,12 @@ PICTURES_JS=r"""() => {
   return images;
 }"""
 
+MORE_ROUNDS=12
+
 def auto_dom():
+    if (APP/"runtime").is_dir():
+        from runtime.facebook import facebook_cdp_dom
+        return facebook_cdp_dom
     auto=APP.parent/"vdo-eng-post"
     pointer=auto/"triple-viral-app.local.txt"
     runtime=Path(os.environ["TRIPLE_VIRAL_APP"]) if os.environ.get("TRIPLE_VIRAL_APP") else (
@@ -118,6 +129,10 @@ def read_pages(page,owner,resolved,dom,resolver=resolve_profile):
             picture=row.get("picture") or pictures.get(str(identifier)) or pictures.get(slug,"")))
     return normalize_pages(found,owner)
 
+def note_vanity(page,slug,owner,dom):
+    """List first: looking up an id opens a tab, which would hold up the scrolling every time."""
+    return ""
+
 def collect_pages(page,owner,progress=lambda status:None,cancel=None,dom=None,max_rounds=90):
     dom=dom or auto_dom()
     found={}
@@ -127,15 +142,24 @@ def collect_pages(page,owner,progress=lambda status:None,cancel=None,dom=None,ma
     for _ in range(max_rounds):
         if cancel and cancel.is_set():raise InterruptedError()
         previous=len(found)
-        for item in read_pages(page,owner,resolved,dom):
+        for item in read_pages(page,owner,resolved,dom,note_vanity):
             found.setdefault(item["id"],{}).update(item)
         progress("pages:"+str(len(found)))
         scroll=page.evaluate(SCROLL_JS)
         stable=stable+1 if len(found)==previous else 0
         if stable>=5 and not scroll["moved"] and not scroll["loading"]:
-            ended=True
-            break
+            if not scroll.get("more"):
+                ended=True
+                break
+            if stable>=MORE_ROUNDS:break  # the button stays but brings nothing: not proven complete
         page.wait_for_timeout(900)
+    for slug in list(resolved):
+        if cancel and cancel.is_set():raise InterruptedError()
+        resolved[slug]=resolve_profile(page,slug,owner,dom)
+        if resolved[slug]:progress("pages:"+str(len(found)+sum(bool(v) for v in resolved.values())))
+    if resolved:
+        for item in read_pages(page,owner,resolved,dom,note_vanity):
+            found.setdefault(item["id"],{}).update(item)
     if not found:raise RuntimeError("ยังอ่านเพจที่คุณดูแลไม่ได้ กำลังรอตรวจอีกครั้ง")
     return dict(pages=list(found.values()),pagesScanComplete=ended,
         pagesUnresolved=sum(not value for value in resolved.values()))

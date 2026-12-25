@@ -103,11 +103,15 @@ def create_creative(task, template, style, cli_json, folder):
             "conditions without asserting a sale exists. Disclose affiliate recommendation naturally in caption. "
             "Caption must not contain URLs. Keep the headline readable as image text. The selected template defines the "
             "image scene, presenter, wardrobe and composition. The prompt may position the actual reference product and "
-            "literal headline within that scene, but must not replace or contradict the template."
+            "literal headline within that scene, but must not replace or contradict the template. "
+            "template.captionGuide, when present, is direction for the caption angle only; never copy it as caption text."
         ),
         "product": product,
         "promotionFacts": [],
-        "template": {"id": template["id"], "prompt": template["prompt"]},
+        "template": {"id": template["id"], "prompt": template["prompt"],
+                     # แนวแคปชันจากคลังกลาง — แคปชันที่ผู้ใช้เขียนเอง (custom) มาก่อนเสมอ
+                     **({"captionGuide": template["captionGuide"]}
+                        if template.get("captionGuide") and selected.get("source") != "custom" else {})},
         "selectedStyle": selected,
         "selectionContextData": {"rule": task.get("config", {}).get("rule", "")},
     }
