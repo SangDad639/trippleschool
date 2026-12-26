@@ -345,6 +345,12 @@ class Engine:
                          or [x for x in r["designs"] if x in available])
                 if not choices and not state["synced"]:
                     # ยังไม่เคยได้คลังจาก Server (เช่น เพิ่งอัปเดตโปรแกรม): รอซิงก์ ไม่ใช่เทมเพลตถูกถอน
+                    if not t["test"] and datetime.fromisoformat(t["at"])<=moment():
+                        # เลยเวลาแล้วต้องข้าม ไม่สะสมไว้โพสต์รวดเดียวตอนคลังกลับมา
+                        t.update(stage="cancelled",error="ข้ามรอบนี้ เพราะยังไม่ได้เทมเพลตจาก Server")
+                        t.pop("waitingTemplates",None)
+                        self.event(r,"ข้ามโพสต์ที่เลยเวลา เพราะยังไม่ได้เทมเพลตจาก Server")
+                        return False
                     if not t.get("waitingTemplates"):self.event(r,"รอดึงเทมเพลตจาก Server แล้วจะทำต่อเอง")
                     t.update(waitingTemplates=True,retryAt=time.time()+TEMPLATE_WAIT)
                     return False

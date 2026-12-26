@@ -1,8 +1,9 @@
 """คิว: รูปแบบต่อโพสต์ การตรึงเทมเพลตตอนเริ่มงาน เทมเพลตที่ถูกปิด และการแทรกงานระหว่างภาพ"""
+from datetime import timedelta
 import time
 from unittest.mock import patch
 
-from engine import launch_order
+from engine import launch_order, moment
 from test_engine import FakeProvider, QueueTests as Base
 
 
@@ -116,6 +117,21 @@ class AlbumQueueTests(Base):
         task = self.step()["tasks"][0]
         self.assertEqual((task["stage"], task["design"], task["templatePin"]["revision"]), ("creative", "a", 1))
         self.assertNotIn("waitingTemplates", task)
+
+    def test_overdue_post_is_skipped_while_templates_are_missing(self):
+        with patch.object(self.provider, "pin_template", return_value=None):
+            self.start()
+        self.provider.ids, self.provider.synced = [], False
+        with self.engine.lock:
+            stored = self.engine.get("state")
+            stored["tasks"][0].update(test=False, at=(moment() - timedelta(minutes=1)).isoformat())
+            stored["rows"][0]["active"] = True
+            stored["rows"][0]["schedule"]["times"] = [(moment() - timedelta(hours=2)).strftime("%H:%M")]
+            self.engine.commit(stored)
+        state = self.step()
+        self.assertEqual((state["tasks"][0]["stage"], self.provider.calls), ("cancelled", []))
+        self.assertIn("ข้ามโพสต์", state["rows"][0]["events"][0]["text"])
+        self.assertNotIn("hold", state["rows"][0])
 
     def test_album_template_always_posts_four_photos(self):
         pin = dict(designId="a", revision=1, photoFormat="album")

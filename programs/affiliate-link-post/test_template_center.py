@@ -173,6 +173,14 @@ class TemplateCenterTests(unittest.TestCase):
         plant_library(self.root)
         self.assertEqual(self.provider.template_reference(template, self.root).read_bytes(), (LIBRARY / "c0aee1000004.jpg").read_bytes())
 
+    def test_old_or_empty_cache_is_not_proof_that_a_template_was_withdrawn(self):
+        plant(self.root, 0, [])
+        self.assertFalse(self.provider.template_state()["synced"], "cache ว่างจาก 0.1.3")
+        plant(self.root, 1, [central(NEW_ID, "รุ่น 1")])
+        self.assertFalse(self.provider.template_state()["synced"], "cache ข้อมูลรุ่น 1")
+        plant_library(self.root)
+        self.assertTrue(self.provider.template_state()["synced"])
+
     def test_album_template_sends_only_the_clean_first_cell_as_reference(self):
         from PIL import Image
         plant_library(self.root)

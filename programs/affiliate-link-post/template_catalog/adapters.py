@@ -3,7 +3,8 @@
 กติการวม (เหมือนกันทุกโปรแกรม):
 - รายการกลางที่ผูก legacyIds กับรายการเดิมของโปรแกรม → แสดงแทนที่ตำแหน่งเดิม "โดยใช้ id เดิม"
   จึงไม่ต้องย้ายข้อมูล Flow/งานของลูกค้า (แถวที่เลือก id เดิมไว้ได้เนื้อหาใหม่หลังเผยแพร่)
-- รายการกลางที่ผูก legacyIds ไว้ แต่โปรแกรมไม่ได้แถมรายการนั้นมาแล้ว → ต่อท้ายโดยยังใช้ id เดิม
+- โปรแกรมที่ไม่แถมเทมเพลตแล้ว (base ว่าง): รายการกลางที่ผูก legacyIds ยังใช้ id เดิม
+  ถ้า base มาจากคลัง URL ของลูกค้าเอง ใช้ id กลางเหมือนรุ่นก่อน เพราะแถวบันทึก id นั้นไว้แล้ว
 - รายการกลางใหม่ต่อท้ายตามลำดับกลาง (sortOrder) ด้วย id กลาง
 - รายการเดิมที่ไม่ถูกแทนคงอยู่ครบ · ไม่แตะรายการที่ลูกค้าสร้างเอง
 """
@@ -25,7 +26,7 @@ def merge(base, items, convert, base_id="id"):
     for it in items:
         if id(it) in used:
             continue
-        kept = next((x for x in it.get("legacyIds", []) if x not in taken), None)
+        kept = None if base else next((x for x in it.get("legacyIds", []) if x not in taken), None)
         if kept:
             taken.add(kept)
         out.append(convert(it, kept))

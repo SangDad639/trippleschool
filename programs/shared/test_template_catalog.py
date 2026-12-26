@@ -361,6 +361,9 @@ class CatalogTests(unittest.TestCase):
         merged = adapters.merge([], items, lambda it, lid: adapters.thaimart_template(it, lid, lambda x: "/p.jpg"))
         self.assertEqual([m["id"] for m in merged], ["c0aee1000004", "tpl_cccccccccccc", "tpl_dddddddddddd"],
                          "Flow ที่เลือกรหัสเดิมไว้ต้องไม่หลุด และรหัสไม่ซ้ำ")
+        own = [{"id": "mine", "name": "ของลูกค้า", "prompt": "p", "preview": "https://x.example/a.jpg"}]
+        merged = adapters.merge(own, items[:1], lambda it, lid: adapters.thaimart_template(it, lid, lambda x: "/p.jpg"))
+        self.assertEqual([m["id"] for m in merged], ["mine", "tpl_bbbbbbbbbbbb"], "คลัง URL ของลูกค้า: แถวที่บันทึก id กลางไว้ต้องไม่หลุด")
 
 
 if __name__ == "__main__":

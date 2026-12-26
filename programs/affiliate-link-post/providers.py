@@ -151,7 +151,12 @@ class Provider:
         return {"ids":[x["id"] for x in catalog["templates"]],
                 "central":[x["id"] for x in catalog["templates"] if x.get("source")=="template-center"],
                 "album":[x["id"] for x in catalog["templates"] if template_center.is_album(x)],
-                "synced":bool(center) and not center.get("usingFallback")}
+                "synced":self.center_current()}
+    def center_current(self):
+        """คลังในเครื่องเป็นของจริงล่าสุดพอจะตัดสินว่าเทมเพลตถูกถอน
+        cache ที่ค้างจากโปรแกรมรุ่นก่อน (ข้อมูลรุ่น 1) หรือคลังว่าง ยังตัดสินไม่ได้ ต้องรอซิงก์"""
+        snap=self.center.snapshot()
+        return bool(snap and snap["items"] and snap["schemaVersion"]==template_center.SCHEMA_VERSION)
     def pin_usable(self,pin):
         return template_center.usable_pin(pin,APP)
     def task_template(self,t):

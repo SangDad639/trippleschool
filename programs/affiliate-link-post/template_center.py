@@ -8,6 +8,7 @@
 import re
 
 from template_catalog import TemplateCatalog, adapters
+from template_catalog.validate import SCHEMA_VERSION
 
 PROGRAM = "affiliate-link-post"
 PREVIEW_ROUTE = "/template-center/preview/"
