@@ -3690,22 +3690,15 @@ class ApiClient {
     if (!r.ok) throw new Error(`โหลดภาพไม่ได้ (${r.status})`);
     return URL.createObjectURL(await r.blob());
   }
-  /** สร้างใหม่ไม่ลองซ้ำเอง: ถ้าคำขอแรกเข้าแล้วจะได้งานซ้ำสองชิ้น */
+  /** submit = เพิ่มให้ลูกค้าเห็นเลย · ไม่ลองซ้ำเอง: ถ้าคำขอแรกเข้าแล้วจะได้เทมเพลตซ้ำสองชิ้น */
   async studioCreate(body: StudioInput): Promise<StudioSaved> {
-    return this.request('/api/template-center/studio/submissions', { method: 'POST', body: JSON.stringify(body) }, 0);
+    return this.request('/api/template-center/studio/submissions', { method: 'POST', body: JSON.stringify(body) }, 0, 60000);
   }
   async studioUpdate(id: number, body: StudioInput & { version: number }): Promise<StudioSaved> {
-    return this.request(`/api/template-center/studio/submissions/${id}`, { method: 'PUT', body: JSON.stringify(body) }, 0);
+    return this.request(`/api/template-center/studio/submissions/${id}`, { method: 'PUT', body: JSON.stringify(body) }, 0, 60000);
   }
   async studioDelete(id: number, version: number) {
     return this.request(`/api/template-center/studio/submissions/${id}?version=${version}`, { method: 'DELETE' }, 0);
-  }
-  /** อนุมัติซ้ำได้ผลเดิม (server ผูก requestId กับฉบับที่ส่ง) */
-  async studioApprove(id: number, version: number): Promise<{ item: StudioSubmission }> {
-    return this.request(`/api/template-center/studio/submissions/${id}/approve`, { method: 'POST', body: JSON.stringify({ version }) }, 2, 60000);
-  }
-  async studioReturn(id: number, version: number, note: string): Promise<{ item: StudioSubmission }> {
-    return this.request(`/api/template-center/studio/submissions/${id}/return`, { method: 'POST', body: JSON.stringify({ version, note }) }, 0);
   }
   async studioSetEnabled(templateId: string, liveRevision: number, enabled: boolean) {
     return this.request(`/api/template-center/studio/templates/${encodeURIComponent(templateId)}/enabled`, {

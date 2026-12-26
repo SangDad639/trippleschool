@@ -14,13 +14,13 @@ import { MAX_UPLOAD_BYTES, AssetError } from '../services/templateCatalog/assets
 import { ASSET_ID_RE } from '../services/templateCatalog/schema.js';
 import { CatalogError, uploadAsset, disable, rollback } from '../services/templateCatalog/service.js';
 import {
-  studioRole, listStudio, createSubmission, updateSubmission, deleteSubmission, returnSubmission, approveSubmission,
+  studioRole, listStudio, createSubmission, updateSubmission, deleteSubmission,
   recordUpload, studioAsset, listEditors, grantEditor, revokeEditor, requireThaimartOnly, type StudioUser,
 } from '../services/templateCatalog/studio.js';
 import { wrap, type TemplateCatalogDeps } from './templateCatalog.js';
 
 export interface TemplateStudioDeps extends Pick<TemplateCatalogDeps, 'db' | 'store' | 'transcode' | 'publishers'> {
-  /** แจ้งเจ้าของว่ามีงานรออนุมัติ — ส่งไม่ได้ต้องไม่ทำให้งานที่ส่งหาย */
+  /** แจ้งเจ้าของว่ามีเทมเพลตใหม่ขึ้นแล้ว (เจ้าของปิดใช้ได้) — ส่งไม่ได้ต้องไม่ทำให้งานหาย */
   notifyOwner(item: { name: string; by: string }): Promise<void>;
 }
 
@@ -98,15 +98,13 @@ export function templateStudioRouter(deps: TemplateStudioDeps) {
   router.post('/submissions', wrap(async (req, res) => {
     const item = await createSubmission(deps.db, me(req), req.body ?? {});
     res.status(201);
-    return { item, notified: item.status === 'wait' && await notify(item, me(req)) };
+    return { item, notified: item.status === 'live' && await notify(item, me(req)) };
   }));
   router.put('/submissions/:id', wrap(async (req) => {
     const item = await updateSubmission(deps.db, me(req), idOf(req), req.body ?? {});
-    return { item, notified: item.status === 'wait' && await notify(item, me(req)) };
+    return { item, notified: item.status === 'live' && await notify(item, me(req)) };
   }));
   router.delete('/submissions/:id', wrap(async (req) => deleteSubmission(deps.db, me(req), idOf(req), Number(req.query.version))));
-  router.post('/submissions/:id/approve', wrap(async (req) => ({ item: await approveSubmission(deps.db, me(req), idOf(req), req.body?.version) })));
-  router.post('/submissions/:id/return', wrap(async (req) => ({ item: await returnSubmission(deps.db, me(req), idOf(req), req.body ?? {}) })));
 
   /** ปิดหรือเปิดแบบที่อยู่ในคลัง · expectedLiveRevision กันสั่งทับการเปลี่ยนจากที่อื่น */
   router.post('/templates/:templateId/enabled', wrap(async (req) => {

@@ -2,8 +2,8 @@ import type { StudioSubmission } from '@/lib/api';
 
 export const STATUS: Record<StudioSubmission['status'], { label: string; tone: string }> = {
   draft: { label: 'ร่าง', tone: 'border-border bg-muted text-muted-foreground' },
-  wait: { label: 'รออนุมัติ', tone: 'border-[#FFB300]/50 bg-[#FFB300]/15 text-[#FFB300]' },
-  fix: { label: 'ขอให้แก้', tone: 'border-red-500/50 bg-red-500/15 text-red-400' },
+  wait: { label: 'ยังไม่ขึ้น', tone: 'border-[#FFB300]/50 bg-[#FFB300]/15 text-[#FFB300]' },
+  fix: { label: 'ยังไม่ขึ้น', tone: 'border-red-500/50 bg-red-500/15 text-red-400' },
   live: { label: 'ลูกค้าใช้อยู่', tone: 'border-emerald-500/50 bg-emerald-500/15 text-emerald-400' },
 };
 

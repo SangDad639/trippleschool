@@ -1,9 +1,10 @@
 /**
- * หน้าเพิ่มเทมเพลต Thaimart — คนที่เจ้าของให้สิทธิ์ส่งแบบใหม่ เจ้าของอนุมัติแล้วจึงเข้าคลังกลาง
+ * หน้าเพิ่มเทมเพลต Thaimart — คนที่เจ้าของให้สิทธิ์เพิ่มแบบใหม่ กด "เพิ่มเลย" แล้วเข้าคลังกลางทันที ไม่มีขั้นรออนุมัติ
  *
- * สถานะ: draft → wait → (fix → wait)* → live
- *   - คนส่งแก้ได้เฉพาะงานตัวเองที่ยังไม่ส่ง (draft/fix) · รออนุมัติแล้วแก้ไม่ได้ เจ้าของจึงอนุมัติสิ่งที่เห็นจริง
- *   - อนุมัติใช้ saveDraft + publish ของคลังเดิม (service.ts) ด้วย requestId ที่ผูกกับฉบับที่ส่ง ทำซ้ำได้ไม่เกิดรายการซ้ำ
+ * สถานะ: draft → live (wait / fix เหลือจากรุ่นที่มีคิวอนุมัติ: เปิดแก้แล้วกดเพิ่มได้เหมือนร่าง)
+ *   - แก้ได้เฉพาะงานตัวเองที่ยังไม่ขึ้น · เจ้าของแก้งานค้าง (wait/fix) ของทุกคนได้
+ *   - เพิ่มใช้ saveDraft + publish ของคลังเดิม (service.ts) ใน transaction เดียวกับการบันทึก ล้มแล้วไม่มีอะไรค้าง
+ *   - คนที่ไม่ใช่เจ้าของเพิ่มแล้ว แจ้งเจ้าของทางอีเมล เจ้าของปิดใช้ได้จากหน้าเดียวกัน
  */
 import { randomUUID } from 'crypto';
 import { SCHEMA_VERSION, validateDraft, ALBUM_SCENE_COUNT, LIMITS, ASSET_ID_RE, type Issue } from './schema.js';
@@ -13,7 +14,6 @@ const PROGRAM = 'affiliate-link-post';
 /** แบบที่เพิ่มจากหน้านี้ต่อท้ายชุดเดิม (100–390) เรียงตามลำดับที่ส่ง */
 const SORT_BASE = 1000;
 const SORT_SPAN = LIMITS.sortOrderMax - SORT_BASE;
-const NOTE_MAX = 500;
 
 /** ใช้เมื่อเว้นว่าง — ฉากชุดเดียวกับ DEFAULT_SCENES ใน programs/affiliate-link-post/album.py */
 export const DEFAULT_SCENES = [
@@ -181,47 +181,66 @@ function requireVersion(row: SubmissionRow, version: unknown) {
   if (row.version !== version) throw new CatalogError(409, 'CHANGED', 'งานนี้ถูกแก้จากที่อื่นแล้ว เปิดดูใหม่ก่อน');
 }
 
-/** เจ้าของแก้งานที่รออนุมัติหรือขอให้แก้ได้ทุกคน · คนส่งแก้ได้เฉพาะงานตัวเองที่ยังไม่ส่ง */
+/** แก้ได้เฉพาะงานตัวเองที่ยังไม่ขึ้น · เจ้าของแก้งานค้างจากคิวเดิม (wait/fix) ของคนอื่นได้ */
 function requireEditable(row: SubmissionRow, user: StudioUser) {
   const mine = row.created_by === user.userId;
   if (!mine && (user.role !== 'owner' || row.status === 'draft')) throw new CatalogError(404, 'NOT_FOUND', 'ไม่พบงานนี้');
-  if (row.status === 'live') throw new CatalogError(409, 'LIVE', 'แบบนี้เผยแพร่ไปแล้ว');
-  if (row.status === 'wait' && user.role !== 'owner') throw new CatalogError(409, 'WAITING', 'ส่งไปแล้ว รอเจ้าของตรวจก่อน');
+  if (row.status === 'live') throw new CatalogError(409, 'LIVE', 'แบบนี้ขึ้นให้ลูกค้าแล้ว');
 }
 
 const valuesOf = (s: SubmissionInput) =>
   [s.name, s.kind, s.sourceAssetId, s.previewAssetId, s.imagePrompt, JSON.stringify(s.scenes), s.captionGuide, s.rightsConfirmed];
 
-export async function createSubmission(db: Db, user: StudioUser, body: Record<string, unknown>) {
+/** แถวที่บันทึกแล้ว → ร่างในคลัง → เผยแพร่ · ทำใน transaction ของผู้เรียก (q) ล้มแล้วย้อนทั้งหมด */
+async function publishRow(q: Db, row: SubmissionRow, input: SubmissionInput, user: StudioUser) {
+  // สิทธิ์เพิ่มให้ลูกค้าเห็นได้ทันที เจ้าของเป็นคนให้ไว้ (template_center_editors) ตรวจแล้วตอนเข้าหน้านี้
+  const actor: Actor = { userId: user.userId, canPublish: true };
+  const inner: TxDb = { query: (t, v) => q.query(t, v), tx: (fn) => fn(q) };
+  const saved = await saveDraft(inner, actor, { requestId: row.draft_request_id, draft: draftOf(input, row.id) }) as
+    { templateId: string; revision: number; digest: string };
+  await publish(inner, actor, saved.templateId, {
+    requestId: row.publish_request_id, revision: saved.revision, digest: saved.digest, expectedLiveRevision: null,
+  });
+  const r = await q.query(
+    `UPDATE template_center_submissions SET status = 'live', template_id = $2, reviewed_by = $3, review_note = NULL,
+       version = version + 1, updated_at = NOW() WHERE id = $1 RETURNING *`, [row.id, saved.templateId, user.userId]);
+  return r.rows[0] as SubmissionRow;
+}
+
+/** submit = เพิ่มให้ลูกค้าเห็นเลย · ไม่ submit = เก็บเป็นร่าง */
+export async function createSubmission(db: TxDb, user: StudioUser, body: Record<string, unknown>) {
   const input = readInput(body);
   const submit = body.submit === true;
   if (submit) requireComplete(input);
-  await requireOwnImage(db, input, user);
-  const r = await db.query(
-    `INSERT INTO template_center_submissions (name, kind, source_asset_id, preview_asset_id, image_prompt, scenes, caption_guide,
-       rights_confirmed, status, draft_request_id, publish_request_id, created_by)
-     VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9, $10, $11, $12) RETURNING *`,
-    [...valuesOf(input), submit ? 'wait' : 'draft', randomUUID(), randomUUID(), user.userId]);
-  return shapeSubmission(r.rows[0], user);
+  return db.tx(async (q) => {
+    await requireOwnImage(q, input, user);
+    const r = await q.query(
+      `INSERT INTO template_center_submissions (name, kind, source_asset_id, preview_asset_id, image_prompt, scenes, caption_guide,
+         rights_confirmed, status, draft_request_id, publish_request_id, created_by)
+       VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, 'draft', $9, $10, $11) RETURNING *`,
+      [...valuesOf(input), randomUUID(), randomUUID(), user.userId]);
+    const row = submit ? await publishRow(q, r.rows[0], input, user) : r.rows[0];
+    return shapeSubmission(row, user);
+  });
 }
 
 export async function updateSubmission(db: TxDb, user: StudioUser, id: number, body: Record<string, unknown>) {
   const input = readInput(body);
+  const submit = body.submit === true;
+  if (submit) requireComplete(input);
   return db.tx(async (q) => {
     const row = await load(q, id, true);
     requireEditable(row, user);
     requireVersion(row, body.version);
-    // เจ้าของแก้งานของคนอื่นแล้วยังต้องอยู่ในคิวเดิม ไม่ตกกลับเป็นร่างที่ไม่มีใครเห็น
-    const status = body.submit === true ? 'wait' : row.created_by === user.userId && row.status === 'wait' ? 'draft' : row.status;
-    if (status === 'wait') requireComplete(input);
     await requireOwnImage(q, input, user, row);
     // เนื้อหาเปลี่ยน = คำขอเข้าคลังชุดใหม่ (requestId เดิมใช้กับเนื้อหาอื่นไม่ได้)
     const r = await q.query(
       `UPDATE template_center_submissions SET name = $1, kind = $2, source_asset_id = $3, preview_asset_id = $4, image_prompt = $5,
-         scenes = $6::jsonb, caption_guide = $7, rights_confirmed = $8, status = $9, draft_request_id = $10, publish_request_id = $11,
-         version = version + 1, updated_at = NOW() WHERE id = $12 RETURNING *`,
-      [...valuesOf(input), status, randomUUID(), randomUUID(), id]);
-    return shapeSubmission(r.rows[0], user);
+         scenes = $6::jsonb, caption_guide = $7, rights_confirmed = $8, draft_request_id = $9, publish_request_id = $10,
+         version = version + 1, updated_at = NOW() WHERE id = $11 RETURNING *`,
+      [...valuesOf(input), randomUUID(), randomUUID(), id]);
+    const saved = submit ? await publishRow(q, r.rows[0], input, user) : r.rows[0];
+    return shapeSubmission(saved, user);
   });
 }
 
@@ -229,53 +248,10 @@ export async function deleteSubmission(db: TxDb, user: StudioUser, id: number, v
   return db.tx(async (q) => {
     const row = await load(q, id, true);
     if (row.created_by !== user.userId) throw new CatalogError(404, 'NOT_FOUND', 'ไม่พบงานนี้');
-    if (row.status !== 'draft' && row.status !== 'fix') throw new CatalogError(409, 'WAITING', 'ลบได้เฉพาะร่างหรืองานที่ขอให้แก้');
+    if (row.status === 'live') throw new CatalogError(409, 'LIVE', 'แบบนี้ขึ้นให้ลูกค้าแล้ว ลบไม่ได้ ให้เจ้าของปิดใช้แทน');
     requireVersion(row, version);
     await q.query(`DELETE FROM template_center_submissions WHERE id = $1`, [id]);
     return { deleted: true };
-  });
-}
-
-export async function returnSubmission(db: TxDb, user: StudioUser, id: number, body: Record<string, unknown>) {
-  requireOwner(user);
-  const why = text(body.note, 'สิ่งที่อยากให้แก้', NOTE_MAX);
-  if (!why) throw new CatalogError(422, 'NOTE', 'บอกสิ่งที่อยากให้แก้ก่อน');
-  return db.tx(async (q) => {
-    const row = await load(q, id, true);
-    if (row.status !== 'wait') throw new CatalogError(409, 'NOT_WAITING', 'งานนี้ไม่ได้รออนุมัติแล้ว');
-    requireVersion(row, body.version);
-    const r = await q.query(
-      `UPDATE template_center_submissions SET status = 'fix', review_note = $2, reviewed_by = $3, version = version + 1, updated_at = NOW()
-        WHERE id = $1 RETURNING *`, [id, why, user.userId]);
-    return shapeSubmission(r.rows[0], user);
-  });
-}
-
-/** อนุมัติฉบับที่เห็น → ร่างในคลัง → เผยแพร่ · ล้มกลางทางแล้วกดซ้ำได้ ขั้นที่ทำแล้วคืนผลเดิม */
-export async function approveSubmission(db: TxDb, user: StudioUser, id: number, version: unknown) {
-  requireOwner(user);
-  const actor: Actor = { userId: user.userId, canPublish: true };
-  // จองทั้งขั้นตอนไว้ใน transaction เดียว: คนส่งแก้หรือเจ้าของส่งกลับพร้อมกันไม่ได้
-  return db.tx(async (q) => {
-    const row = await load(q, id, true);
-    if (row.status === 'live') return shapeSubmission(row, user);
-    if (row.status !== 'wait') throw new CatalogError(409, 'NOT_WAITING', 'งานนี้ไม่ได้รออนุมัติแล้ว');
-    requireVersion(row, version);
-    const inner: TxDb = { query: (t, v) => q.query(t, v), tx: (fn) => fn(q) };
-    const input = readInput({
-      name: row.name, kind: row.kind, sourceAssetId: row.source_asset_id, previewAssetId: row.preview_asset_id,
-      imagePrompt: row.image_prompt, scenes: row.scenes, captionGuide: row.caption_guide, rightsConfirmed: row.rights_confirmed,
-    });
-    requireComplete(input);
-    const saved = await saveDraft(inner, actor, { requestId: row.draft_request_id, draft: draftOf(input, row.id) }) as
-      { templateId: string; revision: number; digest: string };
-    await publish(inner, actor, saved.templateId, {
-      requestId: row.publish_request_id, revision: saved.revision, digest: saved.digest, expectedLiveRevision: null,
-    });
-    const r = await q.query(
-      `UPDATE template_center_submissions SET status = 'live', template_id = $2, reviewed_by = $3, review_note = NULL,
-         version = version + 1, updated_at = NOW() WHERE id = $1 RETURNING *`, [id, saved.templateId, user.userId]);
-    return shapeSubmission(r.rows[0], user);
   });
 }
 

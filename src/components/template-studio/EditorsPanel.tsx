@@ -51,7 +51,7 @@ export function EditorsPanel() {
     <section className="space-y-4 rounded-xl border border-border bg-card/60 p-5" aria-labelledby="tc-editors">
       <div>
         <h2 id="tc-editors" className="text-base font-semibold">คนที่เพิ่มเทมเพลตได้</h2>
-        <p className="text-sm text-muted-foreground">เพื่อนต้องสมัครเว็บ Triple School ก่อน · ส่งเทมเพลตได้แต่เผยแพร่เองไม่ได้</p>
+        <p className="text-sm text-muted-foreground">เพื่อนต้องสมัครเว็บ Triple School ก่อน · เพิ่มแล้วขึ้นให้ลูกค้าเลย คุณได้อีเมลแจ้งและกดปิดใช้ได้</p>
       </div>
       <form onSubmit={add} className="flex flex-col gap-2 sm:flex-row">
         <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="อีเมลที่เพื่อนใช้ล็อกอิน" className="sm:max-w-sm" />

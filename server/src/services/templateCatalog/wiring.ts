@@ -58,8 +58,8 @@ export function productionTemplateStudioDeps(pool: Pool, env: NodeJS.ProcessEnv 
     ...productionTemplateCatalogDeps(pool, env),
     notifyOwner: ({ name, by }) => sendViaResend({
       to: env.TEMPLATE_CENTER_NOTIFY_EMAIL || env.FEEDBACK_EMAIL_TO || 'sangdaddad09@gmail.com',
-      subject: `มีเทมเพลตใหม่รออนุมัติ: ${name.replace(/\s+/g, ' ')}`,
-      html: `<p><b>${esc(name)}</b><br>ส่งโดย ${esc(by)}</p><p>เข้าหน้า "เทมเพลต Thaimart" ในเมนูผู้ดูแลของเว็บ Triple School เพื่อดูภาพและอนุมัติ</p>`,
+      subject: `เทมเพลตใหม่ขึ้นแล้ว: ${name.replace(/\s+/g, ' ')}`,
+      html: `<p><b>${esc(name)}</b><br>เพิ่มโดย ${esc(by)}</p><p>ลูกค้า Thaimart เห็นแล้ว ถ้าไม่เหมาะ เข้าหน้า "เทมเพลต Thaimart" ในเมนูผู้ดูแลของเว็บ Triple School แท็บ "ลูกค้าใช้อยู่" แล้วกดปิดใช้</p>`,
     }),
   };
 }

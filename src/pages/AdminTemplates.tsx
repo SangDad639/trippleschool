@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowLeft, LayoutTemplate, Loader2, Plus } from 'lucide-react';
 import { toast } from 'sonner';
@@ -8,23 +8,19 @@ import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { StudioImage } from '@/components/template-studio/StudioImage';
 import { TemplateForm } from '@/components/template-studio/TemplateForm';
-import { ReviewPanel } from '@/components/template-studio/ReviewPanel';
 import { EditorsPanel } from '@/components/template-studio/EditorsPanel';
 import { errorText, KIND_LABEL, STATUS } from '@/components/template-studio/labels';
 
 /**
- * /admin/templates — เพื่อนที่ได้สิทธิ์ส่งเทมเพลต Thaimart ใหม่ (ภาพ + Prompt ที่พิมพ์เอง)
- * เจ้าของอนุมัติแล้วขึ้นคลังกลาง ลูกค้าเห็นภายในราว 5 นาที · server: routes/templateStudio.ts
+ * /admin/templates — คนที่ได้สิทธิ์เพิ่มเทมเพลต Thaimart ใหม่ (ภาพ + Prompt ที่พิมพ์เอง)
+ * กด "เพิ่มเลย" แล้วขึ้นคลังกลางทันที ลูกค้าเห็นภายในราว 5 นาที · เจ้าของปิดใช้ได้ · server: routes/templateStudio.ts
  */
-type View = { name: 'list' } | { name: 'form'; item: StudioSubmission | null } | { name: 'review'; item: StudioSubmission };
-type Tab = 'all' | 'draft' | 'wait' | 'fix' | 'live';
+type View = { name: 'list' } | { name: 'form'; item: StudioSubmission | null };
+type Tab = 'live' | 'draft';
 
 const TABS: { key: Tab; label: string }[] = [
-  { key: 'all', label: 'ทั้งหมด' },
-  { key: 'draft', label: 'ร่าง' },
-  { key: 'wait', label: 'รออนุมัติ' },
-  { key: 'fix', label: 'ขอให้แก้' },
   { key: 'live', label: 'ลูกค้าใช้อยู่' },
+  { key: 'draft', label: 'ร่าง' },
 ];
 
 function SubmissionCard({ item, isOwner, onOpen }: { item: StudioSubmission; isOwner: boolean; onOpen(): void }) {
@@ -43,7 +39,7 @@ function SubmissionCard({ item, isOwner, onOpen }: { item: StudioSubmission; isO
         </div>
         <p className="truncate font-medium">{item.name || 'ยังไม่ตั้งชื่อ'}</p>
         {isOwner && !item.mine && <p className="truncate text-xs text-muted-foreground">{item.by}</p>}
-        {item.status === 'fix' && item.reviewNote && <p className="line-clamp-2 text-xs text-red-300">{item.reviewNote}</p>}
+        {item.reviewNote && <p className="line-clamp-2 text-xs text-red-300">{item.reviewNote}</p>}
       </div>
     </button>
   );
@@ -81,7 +77,7 @@ const AdminTemplates = () => {
   const [denied, setDenied] = useState(false);
   const [loadError, setLoadError] = useState('');
   const [view, setView] = useState<View>({ name: 'list' });
-  const [tab, setTab] = useState<Tab>('all');
+  const [tab, setTab] = useState<Tab>('live');
   const [toggling, setToggling] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -99,16 +95,8 @@ const AdminTemplates = () => {
   }, [load]);
 
   const isOwner = data?.role === 'owner';
-  const counts = useMemo(() => {
-    const c: Record<Tab, number> = { all: 0, draft: 0, wait: 0, fix: 0, live: 0 };
-    data?.submissions.forEach((s) => {
-      c[s.status as Tab] += 1;
-      c.all += 1;
-    });
-    c.live = data?.templates.filter((t) => t.enabled || isOwner).length ?? 0;
-    return c;
-  }, [data, isOwner]);
-  const waitingForMe = data?.submissions.filter((s) => s.status === 'wait' && !s.mine) ?? [];
+  const drafts = data?.submissions ?? [];
+  const counts: Record<Tab, number> = { live: data?.templates.length ?? 0, draft: drafts.length };
 
   // กลับมาหน้ารายการทุกครั้งต้องโหลดใหม่: งานอาจถูกแก้จากที่อื่น (เลข version เก่าจะถูกปฏิเสธ)
   const toList = () => {
@@ -117,13 +105,8 @@ const AdminTemplates = () => {
   };
   const done = (message: string) => {
     toast.success(message);
+    setTab(message.startsWith('เพิ่ม') ? 'live' : 'draft');
     toList();
-  };
-
-  const open = (item: StudioSubmission) => {
-    if (item.status === 'wait' && isOwner) return setView({ name: 'review', item });
-    if (item.status === 'wait') return toast.info('ส่งไปแล้ว รอเจ้าของตรวจ');
-    setView({ name: 'form', item });
   };
 
   const toggle = async (t: StudioTemplate) => {
@@ -141,7 +124,8 @@ const AdminTemplates = () => {
   };
 
   const back = () => (view.name === 'list' ? navigate(user?.isAdmin || user?.isSuperAdmin ? '/admin' : '/') : toList());
-  const title = view.name === 'list' ? 'เทมเพลต Thaimart' : view.name === 'review' ? 'ตรวจเทมเพลต' : view.item ? 'แก้เทมเพลต' : 'เพิ่มเทมเพลต';
+  const title = view.name === 'list' ? 'เทมเพลต Thaimart' : view.item ? 'แก้เทมเพลต' : 'เพิ่มเทมเพลต';
+  const startNew = () => setView({ name: 'form', item: null });
 
   if (denied) {
     return (
@@ -156,8 +140,6 @@ const AdminTemplates = () => {
     );
   }
 
-  const shown = data && tab !== 'live' ? data.submissions.filter((s) => tab === 'all' || s.status === tab) : [];
-
   return (
     <div className="page-wrapper">
       <div className="sticky top-0 z-10 border-b border-border bg-card/95 backdrop-blur">
@@ -169,12 +151,10 @@ const AdminTemplates = () => {
             <h1 className="flex items-center gap-2 truncate text-lg font-semibold">
               <LayoutTemplate className="h-5 w-5 shrink-0 text-[#FFB300]" /> {title}
             </h1>
-            <p className="truncate text-xs text-muted-foreground">
-              {isOwner ? 'งานที่ส่งมา อนุมัติแล้วลูกค้าเห็นภายในราว 5 นาที' : 'ใส่ภาพกับ Prompt แล้วส่งให้เจ้าของอนุมัติ'}
-            </p>
+            <p className="truncate text-xs text-muted-foreground">ใส่ภาพกับ Prompt แล้วกดเพิ่ม ลูกค้าเห็นภายในราว 5 นาที</p>
           </div>
           {view.name === 'list' && data && (
-            <Button onClick={() => setView({ name: 'form', item: null })} className="bg-[#FFB300] text-black hover:bg-[#FFB300]/90">
+            <Button onClick={startNew} className="bg-[#FFB300] text-black hover:bg-[#FFB300]/90">
               <Plus className="mr-1.5 h-4 w-4" /> เพิ่มเทมเพลต
             </Button>
           )}
@@ -194,25 +174,9 @@ const AdminTemplates = () => {
             )}
           </div>
         ) : view.name === 'form' ? (
-          <TemplateForm initial={view.item} isOwner={isOwner} onDone={done} onCancel={toList} />
-        ) : view.name === 'review' ? (
-          <ReviewPanel item={view.item} onEdit={() => setView({ name: 'form', item: view.item })} onDone={done} />
+          <TemplateForm initial={view.item} onDone={done} onCancel={toList} />
         ) : (
           <div className="space-y-10">
-            {isOwner && waitingForMe.length > 0 && (
-              <button
-                type="button"
-                onClick={() => setTab('wait')}
-                className="flex w-full items-center justify-between rounded-xl border border-[#FFB300]/50 bg-[#FFB300]/10 px-5 py-4 text-left hover:bg-[#FFB300]/15"
-              >
-                <span>
-                  <span className="block text-lg font-semibold text-[#FFB300]">รอคุณอนุมัติ {waitingForMe.length} แบบ</span>
-                  <span className="text-sm text-muted-foreground">กดเพื่อดูงานที่ส่งมา</span>
-                </span>
-                <span className="text-2xl text-[#FFB300]" aria-hidden>→</span>
-              </button>
-            )}
-
             <div>
               <div className="mb-5 flex gap-1 overflow-x-auto border-b border-border" role="tablist">
                 {TABS.map((t) => (
@@ -241,19 +205,17 @@ const AdminTemplates = () => {
                     ))}
                   </div>
                 )
-              ) : shown.length === 0 ? (
+              ) : drafts.length === 0 ? (
                 <div className="flex flex-col items-center gap-3 py-12 text-center text-muted-foreground">
-                  <p>{tab === 'all' ? 'ยังไม่มีงาน เริ่มเพิ่มเทมเพลตแรกได้เลย' : 'ไม่มีงานในหมวดนี้'}</p>
-                  {tab === 'all' && (
-                    <Button variant="outline" onClick={() => setView({ name: 'form', item: null })}>
-                      <Plus className="mr-1.5 h-4 w-4" /> เพิ่มเทมเพลต
-                    </Button>
-                  )}
+                  <p>ไม่มีร่างค้างอยู่</p>
+                  <Button variant="outline" onClick={startNew}>
+                    <Plus className="mr-1.5 h-4 w-4" /> เพิ่มเทมเพลต
+                  </Button>
                 </div>
               ) : (
                 <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
-                  {shown.map((s) => (
-                    <SubmissionCard key={s.id} item={s} isOwner={isOwner} onOpen={() => open(s)} />
+                  {drafts.map((s) => (
+                    <SubmissionCard key={s.id} item={s} isOwner={isOwner} onOpen={() => setView({ name: 'form', item: s })} />
                   ))}
                 </div>
               )}

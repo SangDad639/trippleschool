@@ -7,6 +7,10 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Checkbox } from '@/components/ui/checkbox';
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
+  AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { cn } from '@/lib/utils';
 import { ALBUM_SLOTS, DEFAULT_CAPTION, DEFAULT_SCENES, errorText, KIND_LABEL, LIMITS } from './labels';
 import { ImagePicker, type PickedImage } from './ImagePicker';
@@ -14,7 +18,6 @@ import { CustomerTile } from './CustomerTile';
 
 interface Props {
   initial: StudioSubmission | null;
-  isOwner: boolean;
   onDone(message: string): void;
   onCancel(): void;
 }
@@ -27,7 +30,7 @@ function Counter({ value, max }: { value: string; max: number }) {
   );
 }
 
-export function TemplateForm({ initial, isOwner, onDone, onCancel }: Props) {
+export function TemplateForm({ initial, onDone, onCancel }: Props) {
   const [kind, setKind] = useState<StudioKind>(initial?.kind ?? 'single');
   const [name, setName] = useState(initial?.name ?? '');
   const [imagePrompt, setImagePrompt] = useState(initial?.imagePrompt ?? '');
@@ -42,9 +45,8 @@ export function TemplateForm({ initial, isOwner, onDone, onCancel }: Props) {
   const [localPreview, setLocalPreview] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const [saving, setSaving] = useState<'draft' | 'send' | 'delete' | null>(null);
+  const [confirm, setConfirm] = useState(false);
 
-  // เจ้าของแก้งานที่คนอื่นส่งมา: บันทึกแล้วยังอยู่ในคิวรออนุมัติ
-  const othersWork = !!initial && !initial.mine;
   const imageReady = !!image && image.kind === kind;
 
   const changeKind = (next: StudioKind) => {
@@ -68,19 +70,22 @@ export function TemplateForm({ initial, isOwner, onDone, onCancel }: Props) {
     !rights && 'ยืนยันสิทธิ์ใช้ภาพ',
   ].filter(Boolean) as string[];
 
+  const askPublish = () => {
+    if (missing.length) return toast.error(`ยังขาด: ${missing.join(' · ')}`);
+    setConfirm(true);
+  };
+
   const save = async (submit: boolean) => {
-    if (submit && missing.length) return toast.error(`ยังขาด: ${missing.join(' · ')}`);
     setSaving(submit ? 'send' : 'draft');
     try {
-      const body = payload(submit || (othersWork && initial?.status === 'wait'));
+      const body = payload(submit);
       const out = initial ? await api.studioUpdate(initial.id, { ...body, version: initial.version }) : await api.studioCreate(body);
-      if (out.item.status === 'wait') {
-        onDone(isOwner ? 'บันทึกแล้ว อยู่ในคิวรออนุมัติ' : out.notified ? 'ส่งแล้ว แจ้งเจ้าของทางอีเมลแล้ว' : 'ส่งแล้ว รอเจ้าของอนุมัติ');
-      } else onDone('เก็บร่างแล้ว');
+      onDone(out.item.status === 'live' ? `เพิ่ม "${out.item.name}" แล้ว ลูกค้าเห็นภายในราว 5 นาที` : 'เก็บร่างแล้ว');
     } catch (err) {
       toast.error(errorText(err));
     } finally {
       setSaving(null);
+      setConfirm(false);
     }
   };
 
@@ -102,7 +107,7 @@ export function TemplateForm({ initial, isOwner, onDone, onCancel }: Props) {
   return (
     <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_280px]">
       <form className="min-w-0 space-y-8" onSubmit={(e) => e.preventDefault()}>
-        {initial?.status === 'fix' && initial.reviewNote && (
+        {initial?.reviewNote && (
           <div className="rounded-lg border border-red-500/40 bg-red-500/10 p-4">
             <p className="text-sm font-semibold text-red-300">เจ้าของขอให้แก้</p>
             <p className="mt-1 whitespace-pre-line text-sm">{initial.reviewNote}</p>
@@ -200,25 +205,47 @@ export function TemplateForm({ initial, isOwner, onDone, onCancel }: Props) {
         </section>
 
         <div className="flex flex-wrap items-center gap-3 border-t border-border pt-6">
-          {(!othersWork || initial?.status !== 'wait') && (
-            <Button type="button" onClick={() => save(true)} disabled={busy} className="bg-[#FFB300] text-black hover:bg-[#FFB300]/90">
-              {saving === 'send' ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Send className="mr-2 h-4 w-4" />}
-              {isOwner ? 'บันทึกเข้าคิวอนุมัติ' : 'ส่งให้เจ้าของอนุมัติ'}
-            </Button>
-          )}
+          <Button type="button" onClick={askPublish} disabled={busy} className="bg-[#FFB300] text-black hover:bg-[#FFB300]/90">
+            {saving === 'send' ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Send className="mr-2 h-4 w-4" />}
+            เพิ่มเลย
+          </Button>
           <Button type="button" variant="outline" onClick={() => save(false)} disabled={busy}>
             {saving === 'draft' ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Save className="mr-2 h-4 w-4" />}
-            {othersWork && initial?.status === 'wait' ? 'บันทึกที่แก้' : 'เก็บเป็นร่าง'}
+            เก็บเป็นร่าง
           </Button>
           <Button type="button" variant="ghost" onClick={onCancel} disabled={!!saving}>ยกเลิก</Button>
-          {initial?.mine && (initial.status === 'draft' || initial.status === 'fix') && (
+          {initial?.mine && (
             <Button type="button" variant="ghost" onClick={remove} disabled={busy} className="ml-auto text-red-400 hover:text-red-300">
               <Trash2 className="mr-2 h-4 w-4" /> ลบ
             </Button>
           )}
-          {missing.length > 0 && <p className="w-full text-xs text-muted-foreground">ก่อนส่งยังขาด: {missing.join(' · ')}</p>}
+          {missing.length > 0 && <p className="w-full text-xs text-muted-foreground">ก่อนเพิ่มยังขาด: {missing.join(' · ')}</p>}
         </div>
       </form>
+
+      <AlertDialog open={confirm} onOpenChange={(o) => !saving && setConfirm(o)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>เพิ่ม "{name.trim()}" ให้ลูกค้าเลย?</AlertDialogTitle>
+            <AlertDialogDescription>
+              ลูกค้า Thaimart ทุกคนจะเห็นเทมเพลตนี้ภายในราว 5 นาที
+              {kind === 'album' ? ' (แบบชุด 4 ภาพ เห็นเฉพาะโปรแกรมรุ่น 0.1.4 ขึ้นไป)' : ''} ขึ้นแล้วแก้ไม่ได้ ถ้าไม่เหมาะเจ้าของกดปิดใช้ได้
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={!!saving}>ยกเลิก</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={!!saving}
+              onClick={(e) => {
+                e.preventDefault();
+                save(true);
+              }}
+            >
+              {saving === 'send' && <Loader2 className="mr-2 h-4 w-4 animate-spin" />} เพิ่มเลย
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <aside className="max-w-[240px] lg:sticky lg:top-24 lg:max-w-none lg:self-start">
         <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">ลูกค้าจะเห็นแบบนี้</p>

@@ -150,70 +150,74 @@ test('ส่งงาน: ร่างไม่ครบเก็บได้ ·
   assert.equal((await call('DELETE', `/submissions/${draft.body.item.id}?version=1`, 'friend')).status, 200);
 });
 
-test('ส่งให้เจ้าของ: แจ้งทางอีเมล · ส่งแล้วแก้ไม่ได้ · คนอื่นไม่เห็นงาน', async () => {
-  const sent = await call('POST', '/submissions', 'friend', { ...album(state.img), submit: true });
-  assert.equal(sent.status, 201);
-  assert.equal(sent.body.item.status, 'wait');
-  assert.equal(sent.body.item.name, 'โฮมคาเฟ่ วันคริสต์มาส', 'อักขระที่มองไม่เห็นถูกตัดออก');
-  assert.equal(sent.body.notified, true);
+test('เก็บร่างแล้วกด "เพิ่มเลย": ขึ้นให้ลูกค้าทันที ไม่มีคิวรออนุมัติ · แจ้งเจ้าของทางอีเมล', async () => {
+  const draft = await call('POST', '/submissions', 'friend', album(state.img));
+  assert.equal(draft.status, 201);
+  assert.equal(draft.body.item.status, 'draft');
+  assert.equal(draft.body.item.name, 'โฮมคาเฟ่ วันคริสต์มาส', 'อักขระที่มองไม่เห็นถูกตัดออก');
+  assert.equal(draft.body.notified, false);
+  assert.equal((await call('GET', '/', 'other')).body.submissions.length, 0, 'คนอื่นไม่เห็นร่าง');
+  assert.equal((await call('GET', '/', 'owner')).body.submissions.length, 0, 'เจ้าของก็ไม่เห็นร่างของคนอื่น');
+  const live = await call('PUT', `/submissions/${draft.body.item.id}`, 'friend', { ...album(state.img), version: draft.body.item.version, submit: true });
+  assert.equal(live.status, 200, JSON.stringify(live.body));
+  assert.equal(live.body.item.status, 'live');
+  assert.equal(live.body.notified, true);
   assert.deepEqual(mails.at(-1), { name: 'โฮมคาเฟ่ วันคริสต์มาส', by: 'friend@test.local' });
-  Object.assign(state, { id: sent.body.item.id, version: sent.body.item.version });
-  assert.equal((await call('PUT', `/submissions/${state.id}`, 'friend', { ...album(state.img), version: state.version })).status, 409);
-  assert.equal((await call('GET', '/', 'other')).body.submissions.length, 0);
-  assert.equal((await call('GET', '/', 'owner')).body.submissions.find((s: any) => s.id === state.id)?.by, 'friend@test.local');
-  assert.equal((await call('POST', `/submissions/${state.id}/approve`, 'friend', { version: state.version })).status, 403);
-  assert.equal((await call('POST', `/submissions/${state.id}/approve`, 'admin', { version: state.version })).status, 403);
+  Object.assign(state, { id: live.body.item.id, version: live.body.item.version, templateId: live.body.item.templateId });
+  assert.equal((await call('PUT', `/submissions/${state.id}`, 'friend', { ...album(state.img), version: state.version })).status, 409, 'ขึ้นแล้วแก้ไม่ได้');
+  assert.equal((await call('DELETE', `/submissions/${state.id}?version=${state.version}`, 'friend')).status, 409, 'ขึ้นแล้วลบไม่ได้');
+  assert.equal((await call('POST', `/submissions/${state.id}/approve`, 'owner', { version: state.version })).status, 404, 'ไม่มีขั้นอนุมัติแล้ว');
 });
 
-test('ส่งกลับให้แก้ แล้วส่งใหม่ · อนุมัติฉบับเก่าไม่ได้', async () => {
-  assert.equal((await call('POST', `/submissions/${state.id}/return`, 'owner', { version: state.version, note: ' ' })).status, 422);
-  const back = await call('POST', `/submissions/${state.id}/return`, 'owner', { version: state.version, note: 'ขอแสงสว่างขึ้น' });
-  assert.equal(back.body.item.status, 'fix');
-  assert.equal(back.body.item.reviewNote, 'ขอแสงสว่างขึ้น');
-  const stale = state.version;
-  mailFails = true;
-  const again = await call('PUT', `/submissions/${state.id}`, 'friend', { ...album(state.img), imagePrompt: 'แสงสว่าง ' + album(state.img).imagePrompt, version: back.body.item.version, submit: true });
-  mailFails = false;
-  assert.equal(again.status, 200, 'อีเมลส่งไม่ได้ งานที่ส่งต้องไม่หาย');
-  assert.equal(again.body.item.status, 'wait');
-  assert.equal(again.body.notified, false);
-  assert.equal((await call('POST', `/submissions/${state.id}/approve`, 'owner', { version: stale })).status, 409);
-  state.version = again.body.item.version;
-});
-
-test('อนุมัติ: เข้าคลังและลูกค้า Thaimart รุ่นใหม่เห็น · ช่องที่เว้นว่างใช้ค่ามาตรฐาน · กดซ้ำไม่เกิดรายการซ้ำ', async () => {
-  const ok = await call('POST', `/submissions/${state.id}/approve`, 'owner', { version: state.version });
-  assert.equal(ok.status, 200, JSON.stringify(ok.body));
-  assert.equal(ok.body.item.status, 'live');
-  state.templateId = ok.body.item.templateId;
-  const again = await call('POST', `/submissions/${state.id}/approve`, 'owner', { version: state.version });
-  assert.equal(again.body.item.templateId, state.templateId);
+test('ขึ้นแล้วโปรแกรม Thaimart รุ่นใหม่เห็น · ช่องที่เว้นว่างใช้ค่ามาตรฐาน · รุ่นเก่าไม่เห็นชุด 4 ภาพ', async () => {
   assert.equal((await sb.db.query(`SELECT COUNT(*)::int AS n FROM template_center_templates`)).rows[0].n, 1);
   const deps = { offPrograms: () => [] };
-  const fresh = (await buildCatalog(sb.db, deps, THAIMART, 2)).body as any;
-  const item = fresh.items.find((x: any) => x.id === state.templateId);
+  const item = ((await buildCatalog(sb.db, deps, THAIMART, 2)).body as any).items.find((x: any) => x.id === state.templateId);
   assert.ok(item, 'โปรแกรมรุ่นใหม่ได้แบบนี้');
   assert.equal(item.payload.photoFormat, 'album');
   assert.deepEqual(item.payload.albumScenes, ['ภาพใกล้ เห็นพื้นผิวสินค้า', DEFAULT_SCENES[1], 'ภาพกว้างทั้งโต๊ะ']);
   assert.equal(item.payload.captionGuide, DEFAULT_CAPTION);
   const old = (await buildCatalog(sb.db, deps, THAIMART, 1)).body as any;
-  assert.equal(old.items.some((x: any) => x.id === state.templateId), false, 'รุ่นเก่าไม่เห็นแบบชุด 4 ภาพ');
+  assert.equal(old.items.some((x: any) => x.id === state.templateId), false);
   const list = (await call('GET', '/', 'friend')).body;
   assert.equal(list.submissions.length, 0);
   assert.deepEqual(list.templates.map((t: any) => [t.templateId, t.kind, t.mine]), [[state.templateId, 'album', true]]);
   assert.equal((await call('GET', `/images/${list.templates[0].previewAssetId}`, 'other')).status, 200, 'แบบที่ลูกค้าเห็นแล้ว ทีมเปิดดูได้');
 });
 
-test('ภาพเดี่ยว: ส่งจากเจ้าของไม่ต้องแจ้งตัวเอง · ฉากชุด 4 ภาพไม่ติดไป', async () => {
+test('เพิ่มไม่ผ่านการตรวจ: ไม่มีอะไรค้าง · อีเมลส่งไม่ได้ เทมเพลตยังขึ้น', async () => {
+  const count = async () => (await sb.db.query(`SELECT COUNT(*)::int AS n FROM template_center_submissions`)).rows[0].n;
+  const before = await count();
+  const bad = await call('POST', '/submissions', 'friend', { ...album(state.img), name: 'มีลิงก์', captionGuide: 'ดูที่ shop.com/x', submit: true });
+  assert.equal(bad.status, 422);
+  assert.equal(await count(), before);
+  mailFails = true;
+  const up = await uploadAs('friend', IMAGE2);
+  const ok = await call('POST', '/submissions', 'friend', { ...album(up.body), name: 'ขึ้นแม้อีเมลล่ม', submit: true });
+  mailFails = false;
+  assert.equal(ok.status, 201);
+  assert.equal(ok.body.item.status, 'live');
+  assert.equal(ok.body.notified, false);
+});
+
+test('ภาพเดี่ยวจากเจ้าของ: ขึ้นทันทีไม่แจ้งตัวเอง · ฉากชุด 4 ภาพไม่ติดไป · งานค้างจากคิวเดิมกดเพิ่มได้', async () => {
   const up = await uploadAs('owner', IMAGE2);
   const before = mails.length;
   const sent = await call('POST', '/submissions', 'owner', { ...album(up.body), kind: 'single', name: 'มุมกาแฟ', submit: true });
+  assert.equal(sent.body.item.status, 'live');
   assert.equal(sent.body.notified, false);
   assert.equal(mails.length, before);
-  const ok = await call('POST', `/submissions/${sent.body.item.id}/approve`, 'owner', { version: sent.body.item.version });
-  const item = ((await buildCatalog(sb.db, { offPrograms: () => [] }, THAIMART, 1)).body as any).items.find((x: any) => x.id === ok.body.item.templateId);
+  const item = ((await buildCatalog(sb.db, { offPrograms: () => [] }, THAIMART, 1)).body as any).items.find((x: any) => x.id === sent.body.item.templateId);
   assert.ok(item, 'ภาพเดี่ยวรุ่นเก่าก็เห็น');
   assert.equal(item.payload.albumScenes, undefined);
+  // แถวที่ค้างสถานะ wait จากรุ่นที่มีคิวอนุมัติ (มีอยู่จริงบน production 1 แถว)
+  const stuck = (await sb.db.query(
+    `INSERT INTO template_center_submissions (name, kind, source_asset_id, preview_asset_id, image_prompt, rights_confirmed, status, draft_request_id, publish_request_id, created_by)
+     VALUES ('ค้างคิว', 'single', $1, $2, 'วางสินค้าอ้างอิงบนโต๊ะ', true, 'wait', $3, $4, $5) RETURNING id, version`,
+    [up.body.sourceAssetId, up.body.previewAssetId, randomUUID(), randomUUID(), ids.owner])).rows[0];
+  assert.equal((await call('GET', '/', 'owner')).body.submissions.find((s: any) => s.id === stuck.id)?.status, 'wait');
+  const done = await call('PUT', `/submissions/${stuck.id}`, 'owner', { ...album(up.body), kind: 'single', name: 'ค้างคิว', version: stuck.version, submit: true });
+  assert.equal(done.body.item.status, 'live');
 });
 
 test('ปิดใช้แล้วลูกค้าไม่เห็น เปิดกลับได้ · คนที่ไม่ใช่เจ้าของสั่งไม่ได้ · ถอนสิทธิ์แล้วเข้าไม่ได้ทันที', async () => {
