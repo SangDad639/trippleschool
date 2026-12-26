@@ -27,6 +27,8 @@ import triplemusicRoutes from './routes/triplemusic.js';
 import tripleidolRoutes from './routes/tripleidol.js';
 import mvstudioRoutes from './routes/mvstudio.js';
 import purchaseSurveysRoutes from './routes/purchaseSurveys.js';
+import { templateCatalogRouters } from './routes/templateCatalog.js';
+import { productionTemplateCatalogDeps } from './services/templateCatalog/wiring.js';
 import pool from './db.js';
 import { startSubscriptionNotificationJob } from './jobs/subscriptionNotificationJob.js';
 import { runMigrations } from './migrations/runner.js';
@@ -126,6 +128,10 @@ app.get('/health', (req, res) => {
 // API Routes
 app.use('/api/auth', authRoutes);
 app.use('/api/subscription', subscriptionRoutes);
+// คลัง Template กลาง (docs/template-center) — ลงทะเบียนก่อน /api/admin ทั่วไป
+const templateCatalog = templateCatalogRouters(productionTemplateCatalogDeps(pool));
+app.use('/api/admin/template-center', templateCatalog.admin);
+app.use('/api/template-center/v1', templateCatalog.catalog);
 app.use('/api/admin', adminRoutes);
 app.use('/api/affiliate', affiliateRoutes);
 app.use('/api/tutorials', tutorialsRoutes);

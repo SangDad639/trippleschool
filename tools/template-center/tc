@@ -1,0 +1,4 @@
+#!/usr/bin/env sh
+# tc - Template Center CLI for agents (see AGENT.md)
+here="$(cd "$(dirname "$0")" && pwd)"
+exec node "$here/../../server/node_modules/tsx/dist/cli.mjs" "$here/cli.ts" "$@"
