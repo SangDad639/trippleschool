@@ -14,7 +14,9 @@
     "test:desktop": "tsx --test src/routes/__tests__/desktopVersion.test.ts",
     "test:tripleidol": "tsx --test src/routes/__tests__/tripleidol.test.ts",
     "test:mvstudio": "tsx --test src/routes/__tests__/mvstudio.test.ts src/routes/__tests__/mvstudioFeedback.test.ts",
-    "test:password": "tsx --test src/routes/__tests__/password.test.ts"
+    "test:password": "tsx --test src/routes/__tests__/password.test.ts",
+    "test:template-center": "tsx --test src/routes/__tests__/templateCatalog.test.ts",
+    "tc": "tsx ../tools/template-center/cli.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.39.0",
@@ -44,6 +46,7 @@
     "stripe": "^20.4.1"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.6.4",
     "@types/archiver": "^7.0.0",
     "@types/bcryptjs": "^2.4.6",
     "@types/cors": "^2.8.17",

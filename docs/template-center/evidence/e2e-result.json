@@ -1,0 +1,273 @@
+{
+ "startedAt": "2026-12-25 15:37:51",
+ "environment": "local sandbox (PGlite + disk) — not production",
+ "ok": true,
+ "steps": [
+  {
+   "step": "ผู้ดูแลล็อกอินด้วย CLI ได้ และเผยแพร่ได้",
+   "ok": true,
+   "detail": {
+    "summary": "ล็อกอินผู้ดูแลแล้ว · สร้างร่างได้ · เผยแพร่ได้"
+   }
+  },
+  {
+   "step": "บัญชีที่สิทธิ์ร่างอย่างเดียวเผยแพร่ไม่ได้",
+   "ok": true,
+   "detail": {
+    "summary": "ล็อกอินผู้ดูแลแล้ว · สร้างร่างได้ · เผยแพร่ไม่ได้"
+   }
+  },
+  {
+   "step": "เน็ตหลุดตอนส่งร่าง: รายงานตรง ๆ ไม่อ้างว่าอัปโหลดแล้ว",
+   "ok": true,
+   "detail": {
+    "summary": "ติดต่อ Server ไม่ได้ (fetch failed) — ข้อมูลส่วนกลางยังไม่เปลี่ยน ส่งคำสั่งเดิมซ้ำได้"
+   }
+  },
+  {
+   "step": "ส่งร่างซ้ำด้วย requestId เดิมไม่เกิดรายการซ้ำ",
+   "ok": true,
+   "detail": {
+    "templateId": "tpl_5ca4c621d4f0",
+    "revision": 1
+   }
+  },
+  {
+   "step": "ร่างยังไม่เผยแพร่: ทั้งสามโปรแกรมยังไม่เห็น",
+   "ok": true,
+   "detail": {
+    "affiliate-link-post": 0,
+    "shopee-affiliate-auto": 0,
+    "shopee-to-facebook-ads-affiliate": 0
+   }
+  },
+  {
+   "step": "แก้เฉพาะสีของ Ads: อีกสอง variant ไม่เปลี่ยน",
+   "ok": true,
+   "detail": {
+    "revision": 3,
+    "changes": {
+     "shared": [],
+     "programs": {
+      "shopee-to-facebook-ads-affiliate": [
+       "/variants/shopee-to-facebook-ads-affiliate/palette"
+      ]
+     }
+    },
+    "summary": "**ครัวเช้าวันหยุด** · รีวิวของใช้ในบ้าน · ร่าง 3 · ยังไม่เผยแพร่\n\nภาพที่แนบเป็นภาพอ้างอิง ตัวอย่างต่อไปนี้เป็นข้อความ ยังไม่ได้สร้างสื่อจริง\n\n- **Thaimart**\n  ภาพ: จัดภาพสินค้าอ้างอิงบนเคาน์เตอร์ไม้ในครัว แสงหน้าต่างนุ่มจากซ้าย คงรูปทรง สี และรายละเอียดสินค้า เว้นมุมบนให้หัวข้อ ไม่เพิ่มป้ายราคาเอง\n  แนวแคปชัน: เริ่มจากสถานการณ์ในครัว ตามด้วยข้อมูลจริงหนึ่งข้อ แล้วชวนดูรายละเอียด\n- **Shopee Auto**\n  Hook: เปิดด้วยคำถามสั้น ๆ เกี่ยวกับงานในครัวที่สินค้าเกี่ยวข้อง\n  ฉาก: ครัวบ้านช่วงเช้า เคาน์เตอร์ไม้ แสงเข้าจากซ้าย\n  ผู้เล่า: ผู้ใหญ่สาธิตด้วยมือ เล่าเป็นภาษาไทยเหมือนเพื่อนแนะนำ\n  การเคลื่อนไหว: เริ่มจากภาพกว้าง ตัดเข้าใกล้มือที่กำลังสาธิต จบที่รายละเอียดสินค้า\n  วิดีโอ: วิดีโอแนวตั้ง 9:16 ใช้สินค้าอ้างอิงชิ้นเดิมตลอด สาธิตเฉพาะวิธีใช้ที่ข้อมูลสินค้ารองรับ\n  แนวบท: หนึ่งประเด็นต่อช่วง จัดจำนวนช่วงตามเวลาที่ผู้ใช้เลือก\n  แนวแคปชัน: เล่าประโยชน์ที่ยืนยันได้ แยกคำชวนดูสินค้าตามช่องทาง ไม่ใส่ลิงก์เอง\n- **Shopee to Facebook Ads**\n  ภาพ: ฉากครัวโทนครีม แสงเช้า สินค้าเด่น มีพื้นที่ว่างสำหรับข้อความจริง · สี #FFF8E7 #805133 · เอียง 0°\n  ภาพเดี่ยว: ภาพเดี่ยว จัดสินค้าไว้กลางภาพและเว้นพื้นที่หัวข้อ\n  ภาพชุด: สี่ภาพเรียงจากสินค้าเต็มชิ้น รายละเอียด การใช้ และภาพสรุป\n  วิดีโอ: สาธิตสั้นในครัว สลับภาพกว้างกับรายละเอียดสินค้า\n  แคปชัน: กำลังมองหา{สินค้า}ไว้ใช้ในครัว ลองดูรายละเอียดที่ร้านได้เลย\n\nเปลี่ยนจากร่าง 2: Shopee to Facebook Ads (palette)\nทั้ง 3 แบบผ่านการตรวจข้อมูลแล้ว\n\nพิมพ์ “เผยแพร่ร่าง 3 ทั้งสามโปรแกรม” หรือบอกส่วนที่อยากแก้ได้เลย"
+   }
+  },
+  {
+   "step": "ผู้ไม่มีสิทธิ์เผยแพร่ไม่ได้",
+   "ok": true,
+   "detail": {
+    "summary": "บัญชีนี้สร้างร่างได้ แต่ไม่มีสิทธิ์เผยแพร่"
+   }
+  },
+  {
+   "step": "ไม่มี --yes = แสดงผลกระทบและรอเจ้าของยืนยัน",
+   "ok": true,
+   "detail": {
+    "summary": "จะเผยแพร่ **ครัวเช้าวันหยุด** ฉบับ 3 ไปที่ Thaimart, Shopee Auto, Shopee to Facebook Ads — รันซ้ำพร้อม --yes เมื่อเจ้าของสั่งเผยแพร่ฉบับนี้ชัดเจนแล้ว"
+   }
+  },
+  {
+   "step": "เผยแพร่ครั้งเดียว: id และ revision ตรงกันทั้งสามโปรแกรม",
+   "ok": true,
+   "detail": {
+    "releaseId": 1,
+    "server": {
+     "affiliate-link-post": {
+      "releaseId": 1,
+      "mode": "on",
+      "visible": true,
+      "revision": 3,
+      "checksum": "sha256:869866fefce766deda442a34e0f67932d87ec764c407141ac694243882152ac5"
+     },
+     "shopee-affiliate-auto": {
+      "releaseId": 1,
+      "mode": "on",
+      "visible": true,
+      "revision": 3,
+      "checksum": "sha256:d53cd1e13d77d2c540d5860193d20a557c739e2a5775a46b5c5a1a573c40943d"
+     },
+     "shopee-to-facebook-ads-affiliate": {
+      "releaseId": 1,
+      "mode": "on",
+      "visible": true,
+      "revision": 3,
+      "checksum": "sha256:3462871831a399e922eeebc627eaa6a478b9435156411e462a73e95711f0e773"
+     }
+    },
+    "programs": {
+     "affiliate-link-post": {
+      "id": "tpl_5ca4c621d4f0",
+      "revision": 3,
+      "releaseId": 1
+     },
+     "shopee-affiliate-auto": {
+      "id": "tpl_5ca4c621d4f0",
+      "revision": 3,
+      "releaseId": 1
+     },
+     "shopee-to-facebook-ads-affiliate": {
+      "id": "hub_tpl_5ca4c621d4f0",
+      "revision": 3,
+      "releaseId": 1
+     }
+    }
+   }
+  },
+  {
+   "step": "Thaimart: Prompt กลางอยู่ในคำขอเขียนบทและแผนสร้างภาพ",
+   "ok": true,
+   "detail": {
+    "creativeRequestTemplate": {
+     "id": "tpl_5ca4c621d4f0",
+     "prompt": "จัดภาพสินค้าอ้างอิงบนเคาน์เตอร์ไม้ในครัว แสงหน้าต่างนุ่มจากซ้าย คงรูปทรง สี และรายละเอียดสินค้า เว้นมุมบนให้หัวข้อ ไม่เพิ่มป้ายราคาเอง",
+     "captionGuide": "เริ่มจากสถานการณ์ในครัว ตามด้วยข้อมูลจริงหนึ่งข้อ แล้วชวนดูรายละเอียด"
+    },
+    "renderPromptHasTemplate": true,
+    "renderTemplateId": "tpl_5ca4c621d4f0",
+    "revision": 3
+   }
+  },
+  {
+   "step": "Shopee Auto: scene/presenter/motion/hook/videoPrompt อยู่ในคำขอวางบทจริง",
+   "ok": true,
+   "detail": {
+    "enabledStyle": {
+     "id": "tpl_5ca4c621d4f0",
+     "name": "ครัวเช้าวันหยุด",
+     "scene": "ครัวบ้านช่วงเช้า เคาน์เตอร์ไม้ แสงเข้าจากซ้าย",
+     "presenter": "ผู้ใหญ่สาธิตด้วยมือ เล่าเป็นภาษาไทยเหมือนเพื่อนแนะนำ",
+     "motion": "เริ่มจากภาพกว้าง ตัดเข้าใกล้มือที่กำลังสาธิต จบที่รายละเอียดสินค้า",
+     "hook": "เปิดด้วยคำถามสั้น ๆ เกี่ยวกับงานในครัวที่สินค้าเกี่ยวข้อง",
+     "videoPrompt": "วิดีโอแนวตั้ง 9:16 ใช้สินค้าอ้างอิงชิ้นเดิมตลอด สาธิตเฉพาะวิธีใช้ที่ข้อมูลสินค้ารองรับ",
+     "scriptGuide": "หนึ่งประเด็นต่อช่วง จัดจำนวนช่วงตามเวลาที่ผู้ใช้เลือก",
+     "captionGuide": "เล่าประโยชน์ที่ยืนยันได้ แยกคำชวนดูสินค้าตามช่องทาง ไม่ใส่ลิงก์เอง"
+    },
+    "revision": 3,
+    "allowedIds": [
+     "tpl_5ca4c621d4f0"
+    ]
+   }
+  },
+  {
+   "step": "Ads: คำแนะนำแต่ละรูปแบบอยู่ใน prompt ภาพ และแคปชันกลางใช้ได้",
+   "ok": true,
+   "detail": {
+    "squarePrompt": "Hero product shot. Hero. ฉากครัวโทนครีม แสงเช้า สินค้าเด่น มีพื้นที่ว่างสำหรับข้อความจริง ภาพเดี่ยว จัดสินค้าไว้กลางภาพและเว้นพื้นที่หัวข้อ Output exactly one full-bleed photograph. Never a collage, grid, split screen or contact sheet. Match the same reference product, color and model. No extra captions or invented offers.",
+    "carouselPrompt": "Hero photograph showing the full product. Detail. ฉากครัวโทนครีม แสงเช้า สินค้าเด่น มีพื้นที่ว่างสำหรับข้อความจริง สี่ภาพเรียงจากสินค้าเต็มชิ้น รายละเอียด การใช้ และภาพสรุป Output exactly one full-bleed photograph. Never a collage, grid, split screen or contact sheet. Match the same reference product, color and model. No extra captions or invented offers.",
+    "caption": "กำลังมองหา{สินค้า}ไว้ใช้ในครัว ลองดูรายละเอียดที่ร้านได้เลย",
+    "revision": 3
+   }
+  },
+  {
+   "step": "ซิงก์ซ้ำโดยไม่มีอะไรเปลี่ยน: ได้ 304 ไม่โหลดซ้ำ",
+   "ok": true,
+   "detail": {
+    "ok": true,
+    "changed": false,
+    "releaseId": 1,
+    "message": null,
+    "code": null
+   }
+  },
+  {
+   "step": "งานที่เริ่มแล้วคง revision 3 · งานใหม่ใช้ revision 4",
+   "ok": true,
+   "detail": {
+    "jobA": {
+     "affiliate-link-post": 3,
+     "shopee-affiliate-auto": 3,
+     "shopee-to-facebook-ads-affiliate": 3
+    },
+    "jobB": {
+     "affiliate-link-post": 4,
+     "shopee-affiliate-auto": 4,
+     "shopee-to-facebook-ads-affiliate": 4
+    },
+    "revision": 4
+   }
+  },
+  {
+   "step": "Shopee: retry งานเดิมยังได้ hook ฉบับเดิม",
+   "ok": true,
+   "detail": {
+    "hook": "เปิดด้วยคำถามสั้น ๆ เกี่ยวกับงานในครัวที่สินค้าเกี่ยวข้อง"
+   }
+  },
+  {
+   "step": "เน็ตหลุด: ทั้งสามโปรแกรมใช้คลังเดิม (revision 4) ต่อ",
+   "ok": true,
+   "detail": {
+    "affiliate-link-post": "ใช้คลังเดิมต่อ: เชื่อมต่อ Server ไม่ได้ ([WinError 10061] No connection could be made because the target machine actively refused it)",
+    "shopee-affiliate-auto": "ใช้คลังเดิมต่อ: เชื่อมต่อ Server ไม่ได้ ([WinError 10061] No connection could be made because the target machine actively refused it)",
+    "shopee-to-facebook-ads-affiliate": "ใช้คลังเดิมต่อ: เชื่อมต่อ Server ไม่ได้ ([WinError 10061] No connection could be made because the target machine actively refused it)"
+   }
+  },
+  {
+   "step": "ไฟล์ภาพเสีย: ซิงก์ครั้งถัดไปโหลดใหม่และตรวจ checksum ผ่าน",
+   "ok": true,
+   "detail": {
+    "files": 1
+   }
+  },
+  {
+   "step": "ถอด Ads: Ads ไม่เห็นรายการ อีกสองโปรแกรมยังเห็น",
+   "ok": true,
+   "detail": {
+    "affiliate-link-post": [
+     5
+    ],
+    "shopee-affiliate-auto": [
+     5
+    ],
+    "shopee-to-facebook-ads-affiliate": []
+   }
+  },
+  {
+   "step": "งาน Ads ที่ตรึงแล้วยังใช้ของเดิมได้หลังถูกถอด",
+   "ok": true,
+   "detail": {
+    "revision": 5
+   }
+  },
+  {
+   "step": "ปิดรายการ: หายจากทั้งสามโปรแกรมหลังซิงก์",
+   "ok": true,
+   "detail": {
+    "affiliate-link-post": 4,
+    "shopee-affiliate-auto": 4,
+    "shopee-to-facebook-ads-affiliate": 3
+   }
+  },
+  {
+   "step": "ปิดแล้วงานที่ตรึงไว้ยังเตรียมสื่อได้",
+   "ok": true,
+   "detail": {}
+  },
+  {
+   "step": "ย้อนรุ่นไปฉบับ 4: กลับมาครบสามโปรแกรม",
+   "ok": true,
+   "detail": {
+    "affiliate-link-post": 4,
+    "shopee-affiliate-auto": 4,
+    "shopee-to-facebook-ads-affiliate": 4
+   }
+  },
+  {
+   "step": "dry-run ย้ายของเดิม: สรุปจำนวนและรายการซ้ำ",
+   "ok": true,
+   "detail": {
+    "summary": "พบของเดิม 38 รายการ: Thaimart 10 · Shopee Auto 8 · Ads 20\nภาพเดียวกันหลายรายการ 10 กลุ่ม · ชื่อซ้ำ 10 กลุ่ม · ไม่มีภาพ 0 รายการ\nยังไม่ได้ลบ รวม หรือส่งอะไรขึ้น Server — ให้เจ้าของตัดสินกลุ่มที่ซ้ำก่อนนำเข้า",
+    "counts": {
+     "affiliate-link-post": 10,
+     "shopee-affiliate-auto": 8,
+     "shopee-to-facebook-ads-affiliate": 20
+    }
+   }
+  }
+ ]
+}

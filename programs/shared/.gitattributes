@@ -1,0 +1,3 @@
+# SOURCE.json ตรวจ sha256 ของไฟล์เหล่านี้ทีละไบต์ ห้ามแปลงตัวขึ้นบรรทัด
+template_catalog/** -text
+fixtures/** -text
