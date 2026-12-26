@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parent
 SLUG = "affiliate-link-post"
 DOCS = {"CHANGELOG.md", "ORIGINAL.json", "VERSION", "requirements.txt", "catalog.json", "เริ่มใช้งาน.txt"}
 APP_FILES = set("""
-app.js chrome_session.py creative_plan.py desktop_auth.py desktop_google.py engine.py
+album.py app.js chrome_session.py creative_plan.py desktop_auth.py desktop_google.py engine.py
 facebook_pages.py facebook_receipts.py feedback_cli.py feedback_host.py feedback_service.py
 folder_lock.py index.html install.ps1 product_relevance.py product_rules.py providers.py
 render_plan.py shared_accounts.py start.py style.css template_center.py thaimart_affiliate.py worker.py
@@ -37,6 +37,12 @@ tiktok_continue_watch tiktok_post_flow tiktok_post_truth tiktok_schedule veggie_
 """.split()
 
 
+def require_request_receipts(source):
+    """ตัวรับภาพต้องจดคำขอก่อนรอผล ไม่เช่นนั้นโปรแกรมที่ปิดกลางทางจะสั่งภาพซ้ำและเสียโควตา"""
+    if "frame_file" not in source.read_text(encoding="utf-8"):
+        raise SystemExit(f"{source} เป็นรุ่นเก่าที่ไม่จดคำขอสร้างภาพ ใช้รุ่นจาก Shopee to Facebook Ads 0.2.20 ขึ้นไปก่อน build")
+
+
 def runtime_files():
     from facebook_pages import auto_dom
     from providers import TRIPLE, SHOPEE
@@ -48,6 +54,7 @@ def runtime_files():
     facebook = Path(auto_dom().__file__).parent
     for name in ("facebook_cdp_dom.py", "facebook_reel_schedule.py"):
         yield facebook / name, "facebook/" + name
+    require_request_receipts(SHOPEE / "meta_media.py")
     for name in ("meta_media.py", "core.py"):
         yield SHOPEE / name, name
 

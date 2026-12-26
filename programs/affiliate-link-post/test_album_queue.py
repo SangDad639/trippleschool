@@ -1,0 +1,151 @@
+"""คิว: รูปแบบต่อโพสต์ การตรึงเทมเพลตตอนเริ่มงาน เทมเพลตที่ถูกปิด และการแทรกงานระหว่างภาพ"""
+import time
+from unittest.mock import patch
+
+from engine import launch_order
+from test_engine import FakeProvider, QueueTests as Base
+
+
+class CatalogProvider(FakeProvider):
+    def __init__(self):
+        super().__init__()
+        self.ids, self.central, self.synced, self.revision = ["a", "b"], ["a", "b"], True, 1
+
+    def template_state(self):
+        return dict(ids=list(self.ids), central=list(self.central), synced=self.synced)
+
+    def pin_template(self, design):
+        return dict(designId=design, revision=self.revision) if design in self.ids else None
+
+
+class AlbumQueueTests(Base):
+    for _name in [n for n in dir(Base) if n.startswith("test_")]:
+        locals()[_name] = None
+    del _name
+
+    def setUp(self):
+        with patch("test_engine.FakeProvider", CatalogProvider):
+            super().setUp()
+        self.save(designs=["a"])
+
+    def save(self, **value):
+        self.engine.action(dict(action="row", id=self.row["id"], value=value))
+
+    def start(self):
+        self.engine.action(dict(action="test", id=self.row["id"]))
+
+    def step(self):
+        self.engine.tick()
+        self.wait()
+        return self.engine.snapshot()
+
+    def test_format_defaults_to_single_and_is_drawn_once_when_both(self):
+        self.start()
+        self.assertEqual(self.engine.snapshot()["tasks"][0]["format"], "single")
+        self.save(formats=["album", "single"])
+        self.assertEqual(self.engine.snapshot()["rows"][0]["formats"], ["single", "album"])
+        with patch("engine.random.choice", side_effect=["a", "friend", "album"]) as choose:
+            self.engine.action(dict(action="test", id=self.row["id"], fresh=True))
+        self.assertEqual(choose.call_args_list[-1].args[0], ["single", "album"])
+        self.provider.fail = True
+        with patch("engine.random.choice", side_effect=AssertionError("ลองใหม่ห้ามสุ่มซ้ำ")):
+            self.assertEqual(self.step()["tasks"][-1]["format"], "album")
+
+    def test_bad_formats_are_refused(self):
+        for value in ([], ["video"], "album", None):
+            with self.assertRaisesRegex(ValueError, "4 ภาพ"):
+                self.save(formats=value)
+
+    def test_queued_task_takes_the_latest_revision_only_until_it_starts(self):
+        self.start()
+        self.provider.revision = 2
+        task = self.step()["tasks"][0]
+        self.assertEqual((task["stage"], task["templatePin"]["revision"]), ("creative", 2))
+        self.provider.revision = 3
+        self.assertEqual(self.step()["tasks"][0]["templatePin"]["revision"], 2)
+
+    def test_withdrawn_template_is_replaced_from_the_same_selection(self):
+        self.save(designs=["a", "b"])
+        with patch("engine.random.choice", side_effect=["a", "friend"]):
+            self.start()
+        self.provider.ids = ["b"]
+        self.assertEqual(self.step()["tasks"][0]["design"], "b")
+
+    def test_no_template_left_pauses_the_row_until_the_user_picks_again(self):
+        self.start()
+        self.provider.ids = ["b"]
+        state = self.step()
+        self.assertEqual((state["rows"][0]["hold"], state["tasks"][0]["stage"], self.provider.calls), ("template", "search", []))
+        self.assertIn("เลือกเทมเพลตใหม่", state["rows"][0]["events"][0]["text"])
+        self.save(designs=["b"])
+        self.start()
+        state = self.step()
+        self.assertNotIn("hold", state["rows"][0])
+        self.assertEqual((len(state["tasks"]), state["tasks"][0]["design"], state["tasks"][0]["stage"]), (1, "b", "creative"))
+
+    def test_unreadable_center_keeps_the_pinned_template(self):
+        self.start()
+        self.provider.ids, self.provider.synced = [], False
+        task = self.step()["tasks"][0]
+        self.assertEqual((task["design"], task["stage"], task["templatePin"]["revision"]), ("a", "creative", 1))
+
+    def test_central_template_under_an_old_id_is_not_replaced_by_the_bundled_one(self):
+        self.start()
+        with self.engine.lock:
+            state = self.engine.get("state")
+            state["tasks"][0]["templatePin"] = dict(designId="a", source="template-center", revision=7)
+            self.engine.commit(state)
+        self.provider.synced = False      # คลังกลางอ่านไม่ได้ แต่รหัสเดิม "a" ยังมีของที่มากับโปรแกรม
+        task = self.step()["tasks"][0]
+        self.assertEqual((task["templatePin"]["revision"], task["templateLocked"], task["stage"]), (7, True, "creative"))
+
+    def test_catalog_file_error_does_not_stop_the_round(self):
+        self.save(autoTemplates=True, seenTemplates=["a", "b"])
+        self.start()
+        with patch.object(self.provider, "template_state", side_effect=OSError("ไฟล์ถูกใช้งานอยู่")):
+            self.assertEqual(self.engine.template_pool(self.engine.snapshot()["rows"][0]), ["a"])
+            task = self.step()["tasks"][0]
+        self.assertEqual((task["design"], task["stage"], task["templatePin"]["revision"]), ("a", "creative", 1))
+
+    def test_new_central_templates_join_only_when_enabled(self):
+        self.save(designs=["a"], seenTemplates=["a", "b"], autoTemplates=False)
+        self.provider.ids = self.provider.central = ["a", "b", "new"]
+        row = self.engine.snapshot()["rows"][0]
+        self.assertEqual(self.engine.template_pool(row), ["a"])
+        self.save(autoTemplates=True)
+        row = self.engine.snapshot()["rows"][0]
+        self.assertEqual(self.engine.template_pool(row), ["a", "new"], "แบบที่เห็นแล้วไม่เลือก (b) ต้องไม่ถูกใช้")
+
+    def test_progress_note_is_shown_but_not_stored(self):
+        self.start()
+        with patch.object(self.provider, "perform", return_value=dict(stage="search", retryAt=0, shotsDone=1, note="สร้างภาพ 1 จาก 4 แล้ว")):
+            state = self.step()
+        self.assertEqual(state["rows"][0]["events"][0]["text"], "สร้างภาพ 1 จาก 4 แล้ว")
+        self.assertNotIn("note", state["tasks"][0])
+
+    def test_due_posts_go_before_the_next_photo(self):
+        album = dict(id="1", stage="render", shotsDone=2)
+        search, post = dict(id="2", stage="search"), dict(id="3", stage="publish")
+        self.assertEqual([t["id"] for t in launch_order([album, search, post])], ["3", "1", "2"])
+        plain = [dict(id="1", stage="render"), post]
+        self.assertIs(launch_order(plain), plain, "ไม่มีชุดค้างอยู่ ลำดับเดิมทุกอย่าง")
+
+    def test_another_row_posts_between_two_photos_of_an_album(self):
+        self.start()
+        with self.engine.lock:
+            state = self.engine.get("state")
+            first = state["tasks"][0]
+            first.update(stage="render", format="album", shotsDone=1, templateLocked=True)
+            other = dict(state["rows"][0], id="other", name="เพจสอง")
+            state["rows"].append(other)
+            state["tasks"].append(dict(first, id="b" * 32, key="k2", row="other", stage="publish", format="single", shotsDone=0))
+            self.engine.commit(state)
+        with patch.object(self.provider, "perform", side_effect=lambda t, s: self.provider.calls.append(t["stage"]) or
+                          (dict(stage="render", retryAt=0, shotsDone=2) if t["stage"] == "render" else dict(stage="comment"))):
+            self.step()
+            self.assertEqual(self.provider.calls, ["publish"], "บัญชีเดียวกัน: โพสต์ที่ถึงเวลาได้ทำก่อนภาพถัดไป")
+
+
+if __name__ == "__main__":
+    import unittest
+    unittest.main()

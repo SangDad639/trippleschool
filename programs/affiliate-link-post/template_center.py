@@ -56,9 +56,14 @@ def pin(catalog, center, design):
                 "revision": central["revision"], "releaseId": central["releaseId"], "checksum": central["checksum"],
                 "name": central["name"], "prompt": central["payload"]["imagePrompt"],
                 "captionGuide": central["payload"]["captionGuide"], "previewFile": central["previewFile"],
-                "previewSha256": central["previewSha256"], "previewKind": central["previewKind"]}
+                "previewSha256": central["previewSha256"], "previewKind": central["previewKind"],
+                **_scenes(central["payload"])}
     return {"designId": design, "source": "bundled", "templateId": design, "name": template.get("name", ""),
-            "prompt": template.get("prompt", ""), "preview": template.get("preview", "")}
+            "prompt": template.get("prompt", ""), "preview": template.get("preview", ""), **_scenes(template)}
+
+
+def _scenes(source):
+    return {"albumScenes": list(source["albumScenes"])} if source.get("albumScenes") else {}
 
 
 def from_pin(task):
@@ -66,7 +71,8 @@ def from_pin(task):
     p = task.get("templatePin")
     if not isinstance(p, dict) or p.get("designId") != task.get("design"):
         return None
-    t = {"id": p["designId"], "name": p.get("name", ""), "prompt": p.get("prompt", ""), "preview": p.get("preview", "")}
+    t = {"id": p["designId"], "name": p.get("name", ""), "prompt": p.get("prompt", ""), "preview": p.get("preview", ""),
+         **_scenes(p)}
     if p.get("source") == adapters.SOURCE:
         t.update(centralId=p["templateId"], revision=p["revision"], captionGuide=p.get("captionGuide", ""),
                  previewFile=p.get("previewFile"), previewSha256=p.get("previewSha256"))

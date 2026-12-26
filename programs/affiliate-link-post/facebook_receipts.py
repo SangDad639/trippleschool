@@ -71,7 +71,7 @@ def profile_aliases(page, page_id):
     return sorted(aliases)
 
 
-def post_url(value, page_id=None):
+def post_url(value, page_id=None, *, post_only=False):
     if not isinstance(value, str):
         raise ValueError("ยังอ่านลิงก์โพสต์ไม่ได้")
     if value.startswith("/") and not value.startswith("//"):
@@ -90,7 +90,7 @@ def post_url(value, page_id=None):
             raise ValueError("ยังยืนยันลิงก์โพสต์ไม่ได้")
         if page_id and query.get("id") != [str(page_id)]:
             raise ValueError("ลิงก์โพสต์เป็นของเพจอื่น")
-    elif parsed.path.rstrip("/") in {"/photo.php", "/photo"}:
+    elif parsed.path.rstrip("/") in {"/photo.php", "/photo"} and not post_only:
         if len(query.get("fbid", [])) != 1 or not query["fbid"][0].isdigit():
             raise ValueError("ยังยืนยันลิงก์ภาพโพสต์ไม่ได้")
     else:
@@ -103,7 +103,7 @@ def post_url(value, page_id=None):
     return "https://www.facebook.com" + parsed.path + "?" + urlencode({key: query[key][0] for key in keep if key in query})
 
 
-def choose_candidate(items, page_id, marker, caption):
+def choose_candidate(items, page_id, marker, caption, *, post_only=False):
     """No match and ambiguous matches both fail closed."""
     if not isinstance(items, list):
         return None
@@ -117,7 +117,7 @@ def choose_candidate(items, page_id, marker, caption):
         if normalize(caption) not in text:
             continue
         try:
-            url = post_url(item.get("url"), page_id)
+            url = post_url(item.get("url"), page_id, post_only=post_only)
         except ValueError:
             continue
         found.setdefault(url, {**item, "url": url})
@@ -142,7 +142,7 @@ _VISIBLE_TEXT_JS = r"""
  };
 """
 
-READ_POSTS = r"""({marker,pageId,aliases=[]}) => {
+READ_POSTS = r"""({marker,pageId,aliases=[],postOnly=false}) => {
  __VISIBLE_TEXT__
  const shown=e=>!!e&&e.getClientRects().length&&!e.closest('[role="navigation"],[role="banner"]');
  const idFrom=a=>{
@@ -166,7 +166,7 @@ READ_POSTS = r"""({marker,pageId,aliases=[]}) => {
    const author=links.find(a=>[pageId,...aliases].includes(idFrom(a)));
    const photos=[...root.querySelectorAll('img')].filter(img=>shown(img)&&!nested(img)&&img.naturalWidth>=100&&img.naturalHeight>=100&&img.getBoundingClientRect().width>=100);
    const storyLinks=links.filter(a=>/\/(posts|permalink)\/|[?&]story_fbid=/.test(a.href));
-   const urls=[...new Set((storyLinks.length?storyLinks:links.filter(isPost)).map(a=>a.href))];
+   const urls=[...new Set((storyLinks.length||postOnly?storyLinks:links.filter(isPost)).map(a=>a.href))];
    if(!author||!photos.length||!urls.length)continue;
    const enclosing=root.closest('[role="article"],[role="dialog"]');
    if(enclosing&&!enclosing.querySelector('[role="navigation"],[role="banner"]'))root=enclosing;
@@ -182,6 +182,31 @@ READ_POSTS = r"""({marker,pageId,aliases=[]}) => {
  }
  return candidates;
 }""".replace("__VISIBLE_TEXT__", _VISIBLE_TEXT_JS)
+
+# One tile per photo: tiles link to distinct fbids. Avatars and nested comments are excluded.
+COUNT_PHOTOS = r"""root => {
+ const own=e=>{const article=e.closest('[role="article"]');return !article||article===root||article.contains(root)};
+ const large=img=>img.naturalWidth>=100&&img.naturalHeight>=100&&img.getBoundingClientRect().width>=60;
+ const ids=new Set();
+ for(const a of root.querySelectorAll('a[href]')){
+  if(!own(a)||![...a.querySelectorAll('img')].some(large))continue;
+  try{const id=new URL(a.href).searchParams.get('fbid');if(id)ids.add(id)}catch{}
+ }
+ return ids.size;
+}"""
+
+
+def require_post_photos(page, root, expected, timeout=15):
+    """The post must show every photo before its receipt or comment may exist."""
+    deadline = time.monotonic() + timeout
+    count = root.evaluate(COUNT_PHOTOS)
+    while count != expected and time.monotonic() < deadline:
+        page.wait_for_timeout(500)
+        count = root.evaluate(COUNT_PHOTOS)
+    if count != expected:
+        raise RuntimeError(f"พบโพสต์แล้วแต่เห็นรูป {count} จาก {expected} รูป จึงยังไม่แปะลิงก์และจะไม่โพสต์ซ้ำ")
+    return count
+
 
 DIAGNOSTIC_JS = r"""({marker}) => {
  __VISIBLE_TEXT__
@@ -249,23 +274,24 @@ def record_scan(page, folder, task_id, marker, phase, actions=None, reason=None)
         return
 
 
-def _read(page, page_id, marker, caption, aliases):
-    return choose_candidate(page.evaluate(READ_POSTS, {"pageId": str(page_id), "marker": marker,
-                                                     "aliases": aliases}),
-                            page_id, marker, caption)
+def _read(page, page_id, marker, caption, aliases, post_only=False):
+    query = {"pageId": str(page_id), "marker": marker, "aliases": aliases}
+    if post_only:
+        query["postOnly"] = True
+    return choose_candidate(page.evaluate(READ_POSTS, query), page_id, marker, caption, post_only=post_only)
 
 
 def find_existing_post(page, page_id, marker, caption, check, hint=None, aliases=(),
-                       *, diagnostic_folder=None, task_id=None):
+                       *, diagnostic_folder=None, task_id=None, post_only=False):
     """Expand/scroll a bounded feed, then independently read its permalink."""
     if hint:
-        page.goto(post_url(hint, page_id), wait_until="domcontentloaded")
+        page.goto(post_url(hint, page_id, post_only=post_only), wait_until="domcontentloaded")
         page.wait_for_timeout(1500)
         check(page)
     record_scan(page, diagnostic_folder, task_id, marker, "start")
     candidate = None
     for scan in range(4):
-        candidate = _read(page, page_id, marker, caption, aliases)
+        candidate = _read(page, page_id, marker, caption, aliases, post_only)
         if candidate:
             break
         record_scan(page, diagnostic_folder, task_id, marker, "before-expand-" + str(scan + 1))
@@ -285,7 +311,7 @@ def find_existing_post(page, page_id, marker, caption, check, hint=None, aliases
                 break
         actions["remainingButtons"] = more.count()
         record_scan(page, diagnostic_folder, task_id, marker, "after-expand-" + str(scan + 1), actions)
-        candidate = _read(page, page_id, marker, caption, aliases)
+        candidate = _read(page, page_id, marker, caption, aliases, post_only)
         if candidate:
             break
         page.evaluate("() => window.scrollBy(0, Math.min(window.innerHeight, 900))")
@@ -298,7 +324,7 @@ def find_existing_post(page, page_id, marker, caption, check, hint=None, aliases
     page.goto(candidate["url"], wait_until="domcontentloaded")
     page.wait_for_timeout(1500)
     check(page)
-    verified = _read(page, page_id, marker, caption, aliases)
+    verified = _read(page, page_id, marker, caption, aliases, post_only)
     if not verified or verified["url"] != candidate["url"]:
         raise RuntimeError("พบโพสต์ในรายการแล้ว แต่ยังยืนยันเนื้อหาที่ลิงก์โพสต์ไม่ได้")
     root = page.locator('[data-affiliate-receipt-root="' + verified["tag"] + '"]')

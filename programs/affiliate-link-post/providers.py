@@ -18,6 +18,7 @@ from urllib.parse import urlsplit
 from uuid import UUID
 from chrome_session import endpoint as chrome_endpoint, open_login
 from facebook_pages import collect_pages, normalize_pages, switch_page
+import album
 import template_center
 
 APP=Path(__file__).resolve().parent
@@ -62,6 +63,26 @@ def facebook_publish_button(page,dialog):
     # Confirm that the final control can be clicked before recording a submit attempt.
     post.click(trial=True)
     return post
+
+COMPOSER_PHOTOS=r"""dialog=>{
+ const shown=e=>{const r=e.getBoundingClientRect();return r.width>=60&&r.height>=60};
+ const src=[...dialog.querySelectorAll('img')].filter(shown).map(i=>i.currentSrc||i.src).filter(s=>/^(blob:|data:image|https:)/.test(s));
+ const busy=[...dialog.querySelectorAll('[role="progressbar"]')].some(e=>e.getClientRects().length);
+ return {src:[...new Set(src)],busy};
+}"""
+
+def attach_photos(page,dialog,file_input,files,timeout=120):
+    """แนบทุกไฟล์ในคำสั่งเดียว แล้วรอจนเห็นครบและอัปโหลดนิ่ง · ยังไม่ครบ = ยังไม่กดโพสต์"""
+    before=set(dialog.evaluate(COMPOSER_PHOTOS)["src"])
+    file_input.set_input_files([str(x) for x in files])
+    deadline,stable,count=time.monotonic()+timeout,0,0
+    while time.monotonic()<deadline:
+        page.wait_for_timeout(700)
+        now=dialog.evaluate(COMPOSER_PHOTOS)
+        count=len(set(now["src"])-before)
+        stable=stable+1 if count==len(files) and not now["busy"] else 0
+        if stable>=3:return
+    raise RuntimeError(f"Facebook แสดงรูปที่แนบ {count} จาก {len(files)} รูป จึงยังไม่กดโพสต์")
 
 def record_unsubmitted_publish(folder,task):
     """Retain proof of a pre-click locator failure without discarding the attempt."""
@@ -123,6 +144,13 @@ class Provider:
     def pin_template(self,design):
         """ตรึง Prompt/แนวแคปชัน/ภาพอ้างอิงของเทมเพลตที่สุ่มได้ไว้กับงานตอนสร้างงาน"""
         return template_center.pin(self.catalog(),self.center,design)
+    def template_state(self):
+        """เทมเพลตที่เลือกได้ตอนนี้ และคลังกลางอ่านได้จริงหรือไม่ (แยกการถอนออกจากการอ่านไม่ได้ชั่วคราว)"""
+        catalog=self.catalog()
+        center=catalog.get("center")
+        return {"ids":[x["id"] for x in catalog["templates"]],
+                "central":[x["id"] for x in catalog["templates"] if x.get("source")=="template-center"],
+                "synced":bool(center) and not center.get("usingFallback")}
     def task_template(self,t):
         """เทมเพลตของงาน: ใช้ที่ตรึงไว้ก่อน (ขั้นเขียนบทกับขั้นเรนเดอร์ได้ชุดเดียวกัน) · งานเก่าอ่านจากคลังตาม id"""
         pinned=template_center.from_pin(t)
@@ -385,6 +413,8 @@ class Provider:
             client._persist_dir=lambda account_id: original
             from render_plan import compile_render_plan, cached_render, save_render_result, archive_completed_legacy_request
             template=self.task_template(t)
+            meta=(client,cdp_meta_ai,meta_media)
+            if album.is_album(t):return self.render_album(t,meta,template,folder)
             template_image=self.template_reference(template,folder)
             plan=compile_render_plan(t,template,folder/"reference.jpg",template_image)
             write(folder/"render-plan.json",plan)
@@ -396,24 +426,51 @@ class Provider:
                 raise RuntimeError("ต้องตรวจสอบหลักฐานสร้างภาพเดิมก่อนผลิตภาพใหม่")
             if t.get("regenerateLegacyImage"):
                 archive_completed_legacy_request(folder,t,plan)
-            client.frame_file=folder/"image.request.json"
-            client.frame_identity=plan["identity"]
-            async def generate():
-                recovered=await meta_media.recover(client,cdp_meta_ai,folder,plan["prompt"])
-                if recovered:return recovered
-                if client.frame_file.exists():raise RuntimeError("รอตรวจคำขอสร้างภาพเดิมก่อนส่งใหม่")
-                attachments=[str(folder/"reference.jpg")]+([str(template_image)] if template_image else [])
-                return await meta_media.generate(client,cdp_meta_ai,folder,"","affiliate",plan["prompt"],media="image",
-                    options={"aspect":"1:1"},attachments=attachments)
-            try:
-                result=asyncio.run(generate())
-                meta_media.validate_image(result.data)
-                save_render_result(folder,plan,result.data,getattr(result,"source_url",None) or getattr(result,"url",None))
-            except cdp_meta_ai.MetaAiSessionExpired as exc:raise ServiceError("login","Meta AI หลุดจากระบบ") from exc
-            except cdp_meta_ai.MetaAiQuotaExhausted as exc:raise ServiceError("credit","Meta AI โควตาหมด") from exc
+            attachments=[folder/"reference.jpg"]+([template_image] if template_image else [])
+            self.render_photo(meta,folder,plan,attachments,lambda data,url:save_render_result(folder,plan,data,url))
             return dict(image="/media/"+t["id"]+"/image.png",stage=target,
                         renderedAt=read(folder/"render-receipt.json").get("renderedAt"),regenerateLegacyImage=False)
         return self.facebook(t,accounts["fb"],folder)
+    def render_photo(self,meta,home,plan,attachments,save):
+        """สร้างหนึ่งภาพ หรือรับผลจากแชตเดิม แล้วส่งให้ save · ใช้ทั้งภาพเดี่ยวและแต่ละภาพของชุด"""
+        client,api,media=meta
+        client.frame_file=home/"image.request.json"
+        client.frame_identity=plan["identity"]
+        async def generate():
+            recovered=await media.recover(client,api,home,plan["prompt"])
+            if recovered:return recovered
+            if client.frame_file.exists():raise RuntimeError("รอตรวจคำขอสร้างภาพเดิมก่อนส่งใหม่")
+            return await media.generate(client,api,home,"","affiliate",plan["prompt"],media="image",
+                options={"aspect":"1:1"},attachments=[str(x) for x in attachments])
+        try:
+            result=asyncio.run(generate())
+            media.validate_image(result.data)
+            save(result.data,getattr(result,"source_url",None) or getattr(result,"url",None))
+        except api.MetaAiSessionExpired as exc:raise ServiceError("login","Meta AI หลุดจากระบบ") from exc
+        except api.MetaAiQuotaExhausted as exc:raise ServiceError("credit","Meta AI โควตาหมด") from exc
+    def render_album(self,t,meta,template,folder):
+        """หนึ่งรอบทำหนึ่งภาพที่ยังขาด แล้วคืนบัญชีให้งานอื่น · ครบ 4 ภาพจึงไปขั้นถัดไป"""
+        frozen=folder/album.TEMPLATE_IMAGE
+        template_image=frozen if album.started(folder) and frozen.is_file() else self.template_reference(template,folder)
+        plans=album.compile_plans(t,template,folder,template_image)
+        missing=album.missing(folder,plans)
+        if missing:
+            shot=missing.pop(0)
+            home,plan=album.shot_folder(folder,shot),plans[shot]
+            album.require_new_request(home)
+            try:
+                self.render_photo(meta,home,plan,[folder/"reference.jpg",template_image],
+                                  lambda data,url:album.save_shot(folder,shot,plan,data,url))
+            except album.DuplicateShot as duplicate:
+                # AI ให้ภาพเดิมซ้ำเป็นเรื่องปกติ ไม่ใช่ข้อผิดพลาดของโปรแกรม: ขอภาพใหม่ในรอบหน้า (จำกัดจำนวนใน require_new_request)
+                album.retire_request(home)
+                return dict(stage="render",retryAt=time.time()+30,shotsDone=album.SHOT_COUNT-len(missing)-1,note=str(duplicate))
+        done=album.SHOT_COUNT-len(missing)
+        if missing:return dict(stage="render",retryAt=0,shotsDone=done,note=f"สร้างภาพ {done} จาก {album.SHOT_COUNT} แล้ว")
+        images=[album.media_url(t["id"],n) for n in range(1,album.SHOT_COUNT+1)]
+        rendered=max(read(album.shot_folder(folder,n)/"render-receipt.json").get("renderedAt",0) for n in plans)
+        return dict(stage="review" if t["test"] and not t["publish"] else "publish",image=images[0],images=images,
+                    shotsDone=done,renderedAt=rendered)
     def template_reference(self,template,folder):
         """Use the selected template's image as a second visual reference."""
         preview=template.get("preview","")
@@ -454,17 +511,20 @@ class Provider:
         from thaimart_affiliate import valid_affiliate_link
         from facebook_receipts import (post_url as receipt_url, find_existing_post,
                                        read_hint, capture_publication_hint, save_diagnostic, profile_aliases,
-                                       record_scan, wait_for_create_response, comment_textbox, affiliate_link_matches)
+                                       record_scan, wait_for_create_response, comment_textbox, affiliate_link_matches,
+                                       require_post_photos)
         page_id=str(t["config"]["page"])
         if not page_id.isdigit():raise RuntimeError("รหัสเพจไม่ถูกต้อง")
         placement=t["config"].get("linkPlacement","comment")
+        is_album=album.is_album(t)
+        proof={}
         if placement not in {"comment","caption"}:raise RuntimeError("ตำแหน่งลิงก์ไม่ถูกต้อง")
         link=t["affiliate"]
         if not valid_affiliate_link(link):
             raise RuntimeError("ลิงก์ Affiliate ไม่ถูกต้อง")
         folder=Path(folder)
         def post_url(raw):
-            try:return receipt_url(raw,page_id)
+            try:return receipt_url(raw,page_id,post_only=is_album)
             except ValueError as exc:raise RuntimeError(str(exc)) from exc
         def affiliate_visible(article,comments=False):
             hrefs=article.evaluate("""(post,comments)=>{
@@ -477,7 +537,7 @@ class Provider:
             return any(affiliate_link_matches(href,link) for href in hrefs)
         def confirm(kind,url):
             receipt=folder/(kind+"-receipt.json")
-            if not receipt.exists():write(receipt,dict(at=time.time(),post_url=url,affiliate=link,linkPlacement="comment" if kind=="comment" else placement))
+            if not receipt.exists():write(receipt,dict(at=time.time(),post_url=url,affiliate=link,linkPlacement="comment" if kind=="comment" else placement,**proof))
         with self.browser(a) as (ctx,page):
             def is_target():
                 cookies=ctx.cookies(["https://www.facebook.com/"])
@@ -514,10 +574,14 @@ class Provider:
                 # Reconcile before every attempt, including a crash after the submit click.
                 hint=read_hint(folder,t["id"],page_id,"#ref"+marker)
                 found=find_existing_post(page,page_id,"#ref"+marker,original_caption,check,hint,aliases,
-                                         diagnostic_folder=folder,task_id=t["id"])
+                                         diagnostic_folder=folder,task_id=t["id"],post_only=is_album)
                 if found:
                     article,raw_url=found
                     url=post_url(raw_url)
+                    if is_album:
+                        attempt=read(folder/"publish-attempt.json") if (folder/"publish-attempt.json").exists() else {}
+                        proof=dict(format="album",imageCount=require_post_photos(page,article,album.SHOT_COUNT),
+                                   imageHashes=attempt.get("imageHashes",[]))
                     if placement=="caption":
                         if not affiliate_visible(article):raise RuntimeError("พบโพสต์เดิมแล้ว แต่ยังยืนยันลิงก์ Affiliate ในโพสต์ไม่ได้")
                         confirm("publication",url)
@@ -531,13 +595,16 @@ class Provider:
                     raise RuntimeError("ยังยืนยันผลโพสต์เดิมไม่ได้ จึงรอตรวจซ้ำก่อน")
                 from render_plan import require_render_receipt
                 try:
-                    rendered=require_render_receipt(folder)
+                    if is_album:
+                        photos,hashes=album.verified(folder,t)
+                        rendered=dict(taskId=t["id"],templateId=t["design"])
+                    else:rendered=require_render_receipt(folder)
                     if rendered.get("taskId")!=t["id"] or rendered.get("templateId")!=t["design"]:
                         raise RuntimeError("ยังยืนยันภาพใหม่จากเทมเพลตของงานนี้ไม่ได้")
                 except (OSError,ValueError,RuntimeError):
                     # An unsubmitted legacy image must be regenerated. Attempted
                     # posts were reconciled or blocked above and never enter here.
-                    return dict(stage="render",retryAt=0,regenerateLegacyImage=True)
+                    return dict(stage="render",retryAt=0,**({"shotsDone":0} if is_album else {"regenerateLegacyImage":True}))
                 require_target()
                 page.get_by_text(re.compile("What's on your mind|คุณกำลังคิดอะไร",re.I)).first.click()
                 # Facebook nests a heading-only dialog inside the composer dialog.
@@ -547,11 +614,18 @@ class Provider:
                 if not file_input.count():
                     dialog.get_by_role("button",name=re.compile("Photo/video|รูปภาพ/วิดีโอ",re.I)).first.click()
                     file_input=dialog.locator('input[type="file"]').first
-                file_input.set_input_files(str(folder/"image.png"))
-                page.wait_for_timeout(2000)
+                if is_album:attach_photos(page,dialog,file_input,photos)
+                else:
+                    file_input.set_input_files(str(folder/"image.png"))
+                    page.wait_for_timeout(2000)
                 post_button=facebook_publish_button(page,dialog)
                 require_target()
+                if os.environ.get("AFFILIATE_STOP_BEFORE_POST")=="1":
+                    # โหมดตรวจกับบัญชีจริง: แนบรูปและพร้อมกดโพสต์แล้ว แต่ไม่กดและไม่บันทึกว่าพยายามโพสต์
+                    page.screenshot(path=str(folder/"composer-check.png"))
+                    return dict(stage="review",retryAt=0)
                 attempt=dict(at=time.time(),marker=marker,linkPlacement=placement)
+                if is_album:attempt.update(format="album",imageCount=len(photos),imageHashes=hashes)
                 if prior_attempt:attempt["preSubmitHistory"]=[prior_attempt]
                 write(folder/"publish-attempt.json",attempt)
                 with capture_publication_hint(page,folder,t["id"],page_id,"#ref"+marker,original_caption) as capture:
@@ -560,13 +634,16 @@ class Provider:
                     check(page)
                     record_scan(page,folder,t["id"],"#ref"+marker,"submit-end")
                 return dict(stage="publish",retryAt=time.time()+20)
+            if is_album and (folder/"publication-receipt.json").exists():
+                receipt=read(folder/"publication-receipt.json")
+                proof={key:receipt[key] for key in ("format","imageCount","imageHashes") if key in receipt}
             # An existing comment-stage task retains that step even after a Row is edited.
             url=post_url(t.get("post_url",""))
             page.goto(url,wait_until="domcontentloaded")
             page.wait_for_timeout(2500)
             check(page)
             found=find_existing_post(page,page_id,"#ref"+marker,original_caption,check,url,aliases,
-                                     diagnostic_folder=folder,task_id=t["id"])
+                                     diagnostic_folder=folder,task_id=t["id"],post_only=is_album)
             if not found:raise RuntimeError("ยังยืนยันโพสต์เดิมสำหรับแปะลิงก์ไม่ได้")
             article,verified_url=found
             if post_url(verified_url)!=url:raise RuntimeError("ลิงก์โพสต์สำหรับแปะลิงก์ไม่ตรงกับงาน")

@@ -17,6 +17,7 @@ from product_rules import validate_product_rules
 BKK = timezone(timedelta(hours=7))
 HUMAN = {"login", "captcha", "credit"}
 TERMINAL = {"done", "review", "cancelled"}
+FORMATS = ("single", "album")
 def uid():
     return uuid.uuid4().hex
 def moment():
@@ -31,6 +32,22 @@ def validate_schedule(s):
         if type(s.get(key)) is not int or not 0 <= s[key] <= hi:
             raise ValueError("ค่าระยะเวลาไม่ถูกต้อง")
     return {"times":sorted(times),"lead":s["lead"],"jitter":s["jitter"]}
+
+def validate_formats(value):
+    if not isinstance(value,list) or not value or any(x not in FORMATS for x in value):
+        raise ValueError("เลือกภาพเดี่ยว ชุด 4 ภาพ หรือทั้งสองแบบ")
+    return [x for x in FORMATS if x in value]
+
+def validate_seen(value):
+    if (not isinstance(value,list) or len(value)>1000
+            or any(not isinstance(x,str) or len(x)>120 for x in value)):
+        raise ValueError("รายการเทมเพลตไม่ถูกต้อง")
+    return list(dict.fromkeys(value))
+
+def launch_order(tasks):
+    """งานโพสต์และคอมเมนต์ได้บัญชีก่อนภาพถัดไปของชุด 4 ภาพ · ไม่มีชุดค้างอยู่ = ลำดับเดิม"""
+    if not any(t["stage"]=="render" and t.get("shotsDone") for t in tasks):return tasks
+    return sorted(tasks,key=lambda t:t["stage"] not in {"publish","comment"})
 
 class Engine:
     def __init__(self, root, provider=None, *, wait_for_run=False, allowed=None, data_lock=None):
@@ -102,14 +119,15 @@ class Engine:
             if act=="add":
                 row=dict(id=uid(),name="",photo="",tm="",fb="",ai="",page="",
                     schedule=dict(times=["09:00"],lead=60,jitter=0),rule="",commission=0,
-                    repeat=30,extra=False,flash=False,designs=[],styles=[],custom="",linkPlacement="comment",active=False,events=[])
+                    repeat=30,extra=False,flash=False,designs=[],styles=[],custom="",linkPlacement="comment",
+                    formats=["single"],autoTemplates=False,seenTemplates=[],active=False,events=[])
                 s["rows"].append(row)
             elif act=="row":
                 if not row: raise ValueError("ไม่พบ Row")
                 if row["active"] or any(t.get("running") and t["row"]==row["id"] for t in s["tasks"]):
                     raise ValueError("พัก Row ก่อนแก้การตั้งค่า")
                 v=p["value"]
-                allowed={"name","photo","tm","fb","ai","page","schedule","rule","commission","repeat","extra","flash","designs","styles","custom","productRules","linkPlacement"}
+                allowed={"name","photo","tm","fb","ai","page","schedule","rule","commission","repeat","extra","flash","designs","styles","custom","productRules","linkPlacement","formats","autoTemplates","seenTemplates"}
                 for k in allowed & v.keys():
                     row[k]=v[k]
                 if "productRules" in v:
@@ -118,6 +136,10 @@ class Engine:
                     row["commission"]=row["productRules"]["rate"]
                 if row.get("linkPlacement","comment") not in {"comment","caption"}:
                     raise ValueError("เลือกตำแหน่งลิงก์ในโพสต์หรือคอมเมนต์แรก")
+                row["formats"]=validate_formats(row.get("formats",["single"]))
+                row["seenTemplates"]=validate_seen(row.get("seenTemplates",[]))
+                if type(row.setdefault("autoTemplates",False)) is not bool:
+                    raise ValueError("ตัวเลือกเทมเพลตใหม่ไม่ถูกต้อง")
                 row["schedule"]=validate_schedule(row["schedule"])
                 for k in ("tm","fb","ai"):
                     if row[k] and not any(a["id"]==row[k] and a["service"]==k for a in s["accounts"]):
@@ -288,17 +310,56 @@ class Engine:
         has_rule=isinstance(r.get("productRules"),dict) or bool(r["rule"])
         if not r["page"] or not has_rule or not r["designs"] or not (r["styles"] or r["custom"]):
             raise ValueError("เลือกเพจ กฎสินค้า เทมเพลต และสไตล์ให้ครบ")
+    def template_pool(self,r):
+        """แบบที่เลือกไว้ + แบบใหม่จากคลังกลางที่เพิ่มหลังบันทึก Row (เมื่อเปิดใช้เทมเพลตใหม่อัตโนมัติ)"""
+        if not r.get("autoTemplates") or not hasattr(self.provider,"template_state"):return r["designs"]
+        known={*r["designs"],*r.get("seenTemplates",[])}
+        try:central=self.provider.template_state()["central"]
+        except (OSError,ValueError):central=[]  # อ่านคลังไม่ได้รอบนี้: ใช้เฉพาะแบบที่เลือกไว้
+        return r["designs"]+[x for x in central if x not in known]
+    def lock_template(self,r,t):
+        """ตรึงเทมเพลตรุ่นล่าสุดตอนงานเริ่มจริง แล้วไม่เปลี่ยนอีก · คืน False เมื่อไม่เหลือแบบให้ใช้และพัก Row แล้ว"""
+        if t["stage"]!="search" or t.get("templateLocked") or not hasattr(self.provider,"template_state"):return True
+        design=t["design"]
+        try:
+            state=self.provider.template_state()
+            available=set(state["ids"])
+            queued=t.get("templatePin") or {}
+            # อ่านคลังกลางไม่ได้ชั่วคราว ไม่ใช่การถอนเทมเพลต: ใช้ชุดที่ตรึงไว้ตอนเข้าคิว
+            # (แบบที่ผูกรหัสเดิมไว้ยังเห็นในคลัง แต่เป็นของที่มากับโปรแกรม ห้ามเอามาทับของกลาง)
+            if queued and not state["synced"] and (design not in available or queued.get("source")=="template-center"):
+                t["templateLocked"]=True
+                return True
+            if design not in available:
+                choices=([x for x in t["config"]["designs"] if x in available]
+                         or [x for x in r["designs"] if x in available])
+                if not choices:
+                    r.update(hold="template",active=False,pausedAt=moment().isoformat())
+                    self.started_rows.discard(r["id"])
+                    self.event(r,"เทมเพลตที่เลือกไว้ไม่มีในคลังแล้ว เลือกเทมเพลตใหม่แล้วกดเริ่มอีกครั้ง")
+                    return False
+                design=random.choice(choices)
+            pin=self.provider.pin_template(design)
+        except (OSError,ValueError):
+            # ไฟล์คลังอ่านไม่ได้รอบนี้: ทำต่อด้วยชุดเดิม ไม่ให้ Row อื่นหยุดตาม
+            return True
+        if design!=t["design"]:t.pop("templatePin",None)
+        if isinstance(pin,dict):t["templatePin"]=pin
+        t.update(design=design,templateLocked=True)
+        return True
     def enqueue(self,s,r,at,test=False,publish=False):
         key=(r["id"]+":"+at.strftime("%Y-%m-%d:%H:%M")) if not test else uid()
         if not test and r.get("flowGeneration"):key+=":"+r["flowGeneration"]
         if any(t["key"]==key for t in s["tasks"]): return
         jitter=random.randint(-r["schedule"]["jitter"],r["schedule"]["jitter"]) if not test else 0
         at+=timedelta(minutes=jitter)
-        design=random.choice(r["designs"])
+        design=random.choice(self.template_pool(r))
         task=dict(id=uid(),key=key,row=r["id"],name=r["name"],at=at.isoformat(),
             start=(at-timedelta(minutes=r["schedule"]["lead"])).isoformat(),stage="search",
             test=test,publish=publish,config=copy.deepcopy(r),renderVersion=2,attempts=0,retryAt=0,running=False,
             design=design,style=random.choice(r["styles"]) if r["styles"] else None)
+        formats=r.get("formats") or ["single"]
+        task["format"]=formats[0] if len(formats)==1 else random.choice(formats)
         # ตรึงเทมเพลตไว้กับงาน: revision ใหม่ในคลังไม่เปลี่ยนงานที่สร้างแล้ว และ retry ได้ข้อมูลเดิม
         pin=self.provider.pin_template(design) if hasattr(self.provider,"pin_template") else None
         if isinstance(pin,dict):task["templatePin"]=pin
@@ -318,7 +379,7 @@ class Engine:
                             dt=datetime.fromisoformat(str(day)+"T"+text).replace(tzinfo=BKK)
                             if dt+timedelta(minutes=r["schedule"]["jitter"])>=at:
                                 self.enqueue(s,r,dt)
-            for t in s["tasks"]:
+            for t in launch_order(s["tasks"]):
                 r=next((r for r in s["rows"] if r["id"]==t["row"]),None)
                 if not self.execution_enabled(t["row"],t["id"]):continue
                 if not r or r.get("hold") or (not r["active"] and not t["test"]):continue
@@ -332,6 +393,7 @@ class Engine:
                     if account["id"] in keys and account.get("sharedProfile"):
                         keys.add("profile:"+str(Path(account["sharedProfile"]).resolve()).lower())
                 if keys & self.busy:continue
+                if not self.lock_template(r,t):continue
                 self.busy.update(keys)
                 t["running"]=True
                 launch.append((copy.deepcopy(t),keys))
@@ -383,7 +445,7 @@ class Engine:
                 else:
                     self.event(r,"กำลังแก้ไขอัตโนมัติ · "+str(error)[:180])
             else:
-                live.update(result)
+                live.update({k:v for k,v in result.items() if k!="note"})
                 live.pop("error",None)
                 live["attempts"]=0
                 live["retryAt"]=result.get("retryAt",0)
@@ -392,7 +454,8 @@ class Engine:
                     message="โพสต์ภาพพร้อมลิงก์ Affiliate แล้ว"
                 if t["stage"]=="publish" and result.get("stage")=="render":
                     message="กำลังสร้างภาพใหม่ตามเทมเพลตก่อนโพสต์"
-                self.event(r,"กำลังตรวจสอบผลจากบริการ" if result.get("stage")==t["stage"] else message)
+                if result.get("stage")==t["stage"]:message=result.get("note") or "กำลังตรวจสอบผลจากบริการ"
+                self.event(r,message)
             self.commit(s)
             if not error and live["stage"]=="done":resolved_task=copy.deepcopy(live)
         if resolved_task and self.provider and hasattr(self.provider,"resolve_incident"):

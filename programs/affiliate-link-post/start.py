@@ -152,9 +152,9 @@ class Handler(SimpleHTTPRequestHandler):
                     continue
             return self.reply({"items":[],"updatedAt":None,"message":"ผลคัดสินค้าจะปรากฏเมื่อระบบค้นหาครั้งแรก"})
         if path.startswith("/media/"):
-            if not re.fullmatch(r"/media/[a-f0-9]{32}/image.png",path):
+            if not re.fullmatch(r"/media/[a-f0-9]{32}/(?:shot-[2-4]/)?image\.png",path):
                 return self.reply({"error":"Not found"},404)
-            file=self.server.engine.root/"tasks"/path.split("/")[2]/"image.png"
+            file=(self.server.engine.root/"tasks").joinpath(*path.split("/")[2:])
             if not file.is_file():return self.reply({"error":"Not found"},404)
             raw=file.read_bytes()
             self.send_response(200)

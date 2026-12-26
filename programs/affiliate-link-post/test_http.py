@@ -82,6 +82,17 @@ class HttpTests(unittest.TestCase):
         with urlopen(Request(self.base+"/api/action",data=b'{"action":"add"}',headers={"X-App-Token":data["token"],"Content-Type":"application/json"})) as res:
             self.assertTrue(json.load(res)["ok"])
         self.assertEqual(len(self.engine.snapshot()["rows"]),1)
+    def test_serves_only_the_four_photos_of_a_task(self):
+        folder=self.engine.root/"tasks"/("a"*32)
+        for part in ("","shot-2","shot-3","shot-4","shot-5"):
+            (folder/part).mkdir(parents=True,exist_ok=True);(folder/part/"image.png").write_bytes(b"photo"+part.encode())
+        (folder/"shot-2"/"render-receipt.json").write_text("{}")
+        base=self.base+"/media/"+"a"*32+"/"
+        for part in ("","shot-2/","shot-3/","shot-4/"):
+            with urlopen(base+part+"image.png") as response:self.assertEqual(response.read(),b"photo"+part.strip("/").encode())
+        for path in ("shot-1/image.png","shot-5/image.png","shot-2/render-receipt.json","shot-2/../render-plan.json","shot-2//image.png"):
+            with self.assertRaises(HTTPError,msg=path) as result:urlopen(base+path)
+            self.assertEqual(result.exception.code,404,path)
     def test_rejects_foreign_host(self):
         with self.assertRaises(HTTPError) as result:urlopen(Request(self.base+"/api/state",headers={"Host":"evil.example"}))
         self.assertEqual(result.exception.code,403)
