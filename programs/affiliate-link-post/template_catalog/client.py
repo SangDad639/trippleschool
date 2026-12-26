@@ -183,6 +183,8 @@ class TemplateCatalog:
             return {"ok": False, "busy": True, "message": "กำลังอัปเดตคลังอยู่"}
         try:
             return self._sync_locked(manual)
+        except OSError as e:  # ดิสก์เต็มหรือไฟล์ถูกล็อกนาน: รอบถัดไปลองใหม่ ตัวตั้งเวลาต้องไม่ตาย
+            return {"ok": False, "message": f"บันทึกคลังลงเครื่องไม่สำเร็จ ({e.strerror or e})", "code": "DISK"}
         finally:
             self._flight.release()
 

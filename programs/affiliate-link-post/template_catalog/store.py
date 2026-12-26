@@ -14,6 +14,7 @@ import hashlib
 import json
 import os
 import shutil
+import time
 import uuid
 from pathlib import Path
 
@@ -26,9 +27,28 @@ def account_key(user_id):
     return ACCOUNT_DIR + hashlib.sha256(f"triple-school:{user_id}".encode()).hexdigest()[:16]
 
 
+def _while_locked(action, tries=40):
+    """Windows ปฏิเสธไฟล์ที่อีก thread/process กำลังอ่านหรือแทนที่อยู่ชั่วครู่: รอแล้วลองใหม่ (สูงสุดราว 1 วินาที)"""
+    for left in range(tries - 1, -1, -1):
+        try:
+            return action()
+        except PermissionError:
+            if not left:
+                raise
+            time.sleep(0.025)
+
+
+def _replace(tmp, path):
+    try:
+        _while_locked(lambda: os.replace(tmp, path))
+    except OSError:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
 def read_json(path, default=None):
     try:
-        return json.loads(Path(path).read_text(encoding="utf-8-sig"))
+        return json.loads(_while_locked(lambda: Path(path).read_text(encoding="utf-8-sig")))
     except (OSError, ValueError):
         return default
 
@@ -39,7 +59,7 @@ def write_json(path, data):
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f"{path.name}.{uuid.uuid4().hex[:8]}.tmp")
     tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
-    os.replace(tmp, path)
+    _replace(tmp, path)
 
 
 def write_bytes(path, raw):
@@ -47,7 +67,7 @@ def write_bytes(path, raw):
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f"{path.name}.{uuid.uuid4().hex[:8]}.tmp")
     tmp.write_bytes(raw)
-    os.replace(tmp, path)
+    _replace(tmp, path)
 
 
 class Store:

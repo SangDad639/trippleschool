@@ -14,6 +14,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from template_catalog import TemplateCatalog, adapters, validate  # noqa: E402
 from template_catalog import client as client_module  # noqa: E402
+from template_catalog import store as store_module  # noqa: E402
 
 PROGRAM = "affiliate-link-post"
 JPEG = b"\xff\xd8\xff\xe0" + b"preview-bytes" * 50
@@ -104,6 +105,44 @@ class Clock:
 
     def __call__(self):
         return self.t
+
+
+class FileClashTests(unittest.TestCase):
+    """Windows ไม่ให้แทนที่ไฟล์ที่อีก thread กำลังอ่านหรือเขียน: หน้าเว็บกับตัวซิงก์แตะไฟล์เดียวกันได้ตอนเปิดโปรแกรม"""
+
+    def test_writers_and_readers_share_a_file_without_errors(self):
+        import time
+        with tempfile.TemporaryDirectory() as root:
+            path, errors, until = Path(root) / "a.json", [], time.monotonic() + 1.5
+            store_module.write_json(path, {"a": 1})
+
+            def run(step):
+                while time.monotonic() < until:
+                    try:
+                        step()
+                    except Exception as e:
+                        errors.append(repr(e))
+                    time.sleep(0.001)
+
+            def read():
+                assert store_module.read_json(path) == {"a": 1}, "อ่านไฟล์ไม่ได้ระหว่างที่อีกฝั่งเขียน"
+
+            threads = [threading.Thread(target=run, args=(s,)) for s in (lambda: store_module.write_json(path, {"a": 1}), read) * 2]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+            self.assertEqual(errors[:3], [])
+            self.assertEqual([p.name for p in Path(root).iterdir()], ["a.json"])
+
+    def test_sync_reports_a_disk_error_and_can_run_again(self):
+        with tempfile.TemporaryDirectory() as root:
+            catalog = TemplateCatalog("affiliate-link-post", root, credentials=lambda: {"token": "t", "device_id": "d", "user_id": 7})
+            catalog.store.set_account = lambda key: (_ for _ in ()).throw(PermissionError("locked"))
+            for _ in range(2):
+                result = catalog.maybe_sync()
+                self.assertFalse(result["ok"])
+                self.assertEqual(result["code"], "DISK")
 
 
 class CatalogTests(unittest.TestCase):
