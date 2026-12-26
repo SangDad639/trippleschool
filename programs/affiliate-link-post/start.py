@@ -15,11 +15,16 @@ from engine import Engine
 from folder_lock import FolderInUse, lock_folder
 from providers import Provider
 import template_center
+import updater
 from shared_accounts import import_connections
 
 APP=Path(__file__).resolve().parent
 sys.path.insert(0,str(APP/".deps"))
 from desktop_auth import DesktopAccount, CHECK_SECONDS
+
+UPDATE_FIRST_CHECK=60  # seconds after opening
+UPDATE_CHECK_EVERY=6*3600
+UPDATE_BUSY="รอขั้นตอนที่กำลังทำอยู่ให้จบก่อน แล้วกดอัปเดตอีกครั้ง"
 
 class Server(ThreadingHTTPServer):
     daemon_threads=True
@@ -31,6 +36,36 @@ class Server(ThreadingHTTPServer):
         self.login_cancel={}
         self.feedback_lock=threading.Lock()
         self.feedback=None
+        self.update_info=None  # a newer release from Triple School, see updater.py
+        self.update_lock=threading.Lock()
+        self.start_args=sys.argv[1:]  # the restarted copy opens the same way
+    def check_update(self):
+        if not updater.updates_enabled():return None
+        current=updater.current_version()
+        info=updater.check(self.account.token(),self.account.device,current)
+        self.update_info=info if info and updater.is_newer(info["latest"],current) else None
+        return self.update_info
+    def update_busy(self):
+        with self.engine.lock:return bool(self.engine.busy or self.login_status)
+    def update_status(self,result=None):
+        info=self.update_info or {}
+        return dict(current=updater.current_version(),latest=info.get("latest"),
+                    notes=str(info.get("notes") or "")[:2000],busy=self.update_busy(),
+                    enabled=updater.updates_enabled(),result=result)
+    def install_update(self):
+        """Download and stage the release while still running, then hand over to updater.py and close."""
+        info=self.update_info
+        if not updater.updates_enabled() or not info:raise updater.UpdateError("ไม่มีรุ่นใหม่ให้อัปเดต")
+        if self.update_busy():raise updater.UpdateError(UPDATE_BUSY)
+        updater.prepare(info)
+        with self.engine.lock:
+            if self.engine.busy or self.login_status:raise updater.UpdateError(UPDATE_BUSY)
+            self.engine.paused=True  # no new step starts from here on
+        try:updater.hand_over(info["latest"],self.start_args)
+        except OSError:
+            self.engine.paused=False
+            raise updater.UpdateError("เปิดตัวอัปเดตไม่ได้") from None
+        return info["latest"]
     def check_shared(self):
         def inspect_accounts():
             for account in self.engine.snapshot()["accounts"]:
@@ -130,6 +165,8 @@ class Handler(SimpleHTTPRequestHandler):
             return self.reply(dict(state=state,token=self.server.token))
         if path=="/api/catalog":
             return self.reply(self.server.engine.provider.catalog())
+        if path=="/api/update":
+            return self.reply(self.server.update_status(updater.read_result()))
         if path=="/api/product-preview":
             row_id=parse_qs(urlsplit(self.path).query).get("row",[""])[0]
             state=self.server.engine.snapshot()
@@ -174,6 +211,9 @@ class Handler(SimpleHTTPRequestHandler):
         if path=="/api/feedback" or path.startswith("/api/feedback/"):
             import feedback_host
             return feedback_host.post(self,path)
+        if path in {"/api/update/check","/api/update/apply"}:
+            if not self.server.account.allowed():return self.account_required()
+            return self.update_post(path)
         account_action=re.fullmatch(r"/api/account/(login|recheck|google|logout)",path)
         if not account_action and path!="/api/action":return self.reply({"error":"Not found"},404)
         if not account_action and not self.server.account.allowed():return self.account_required()
@@ -238,6 +278,26 @@ class Handler(SimpleHTTPRequestHandler):
         except (ValueError,KeyError,TypeError,StopIteration) as exc:
             return self.reply({"error":str(exc)},400)
 
+    def update_post(self,path):
+        server=self.server
+        if not server.update_lock.acquire(blocking=False):
+            return self.reply({"error":"กำลังอัปเดตอยู่ รอสักครู่"},409)
+        handed=False
+        try:
+            if path=="/api/update/check":
+                server.check_update()
+                return self.reply(server.update_status())
+            version=server.install_update()
+            handed=True
+        except updater.UpdateError as exc:
+            return self.reply({"error":str(exc)},409)
+        except (ValueError,OSError) as exc:  # not signed in / disk
+            return self.reply({"error":str(exc) or "อัปเดตไม่สำเร็จ"},502)
+        finally:
+            if not handed:server.update_lock.release()
+        self.reply({"ok":True,"version":version})
+        threading.Timer(0.5,server.shutdown).start()  # after the answer has left
+
 def page_url(port):
     """The version makes a new address after each update, so the browser cannot reuse the old page."""
     return f"http://127.0.0.1:{port}/?v="+(APP/"VERSION").read_text(encoding="utf-8").strip()
@@ -296,9 +356,18 @@ def main():
                     started=True
                 engine.provider.maintain_catalog()
             account.changed.wait(30)
+    def watch_updates():
+        if engine.closed.wait(UPDATE_FIRST_CHECK):return
+        while not engine.closed.is_set():
+            if account.allowed():
+                try:server.check_update()
+                except (updater.UpdateError,ValueError,OSError):pass  # offline: the button asks again
+            engine.closed.wait(UPDATE_CHECK_EVERY)
     threading.Thread(target=refresh_account,daemon=True).start()
     if not args.ui_only:threading.Thread(target=services,daemon=True).start()
-    if not args.no_browser:webbrowser.open(page_url(args.port))
+    threading.Thread(target=watch_updates,daemon=True).start()
+    reopened=os.environ.pop("THAIMART_REOPEN",None)=="1"  # updater.py: the page reloads by itself
+    if not args.no_browser and not reopened:webbrowser.open(page_url(args.port))
     print(f"Thaimart Affiliate Auto http://127.0.0.1:{args.port}/",flush=True)
     try:server.serve_forever()
     except KeyboardInterrupt:pass

@@ -22,7 +22,7 @@ function setup() {
   const objects = new Map<string, Buffer>();
   const mails: Mail[] = [];
   let live: Record<string, { latest: string }> | undefined;
-  let motionLive: { latest: string; key: string } | undefined;
+  const programLive = new Map<string, { latest: string; key: string }>();
   const db = {
     async query(sql: string, params: unknown[] = []) {
       if (sql.startsWith('INSERT INTO mvstudio_feedback')) {
@@ -35,11 +35,15 @@ function setup() {
         return { rows: [] };
       }
       if (sql.startsWith('UPDATE mvstudio_feedback SET notified_at')) return { rows: [] };
-      if (sql.startsWith('SELECT manifest FROM program_live_release')) return { rows: motionLive ? [{ manifest: motionLive }] : [] };
+      if (sql.startsWith('SELECT manifest FROM program_live_release')) {
+        const m = programLive.get(String(params[0]));
+        return { rows: m ? [{ manifest: m }] : [] };
+      }
       if (sql.includes('INSERT INTO program_live_release')) {
         const m = JSON.parse(String(params[1]));
-        if (motionLive && motionLive.latest >= m.latest) return { rows: [] };
-        motionLive = m;
+        const current = programLive.get(String(params[3]));
+        if (current && current.latest >= m.latest) return { rows: [] };
+        programLive.set(String(params[3]), m);
         rows.filter((r) => r.status === 'fixed' && r.fixed_version === params[2] && r.product === params[3])
           .forEach((r) => { r.status = 'released'; });
         return { rows: [{ app: params[3] }] };
@@ -72,7 +76,8 @@ function setup() {
     sendMail: async (m) => { mails.push(m); },
     config: () => ({ to: 'owner@example.com', publicApi: 'https://api.test', secret: SECRET, adminKey: ADMIN }),
   });
-  return { h, rows, objects, mails, live: () => live, motionLive: () => motionLive };
+  return { h, rows, objects, mails, live: () => live, motionLive: () => programLive.get('vdo-eng-post'),
+    thaimartLive: () => programLive.get('affiliate-link-post') };
 }
 
 function res() {
@@ -365,4 +370,44 @@ test('mine: no ?product= lists every report of the account (Auto Motion Post 0.3
   await h.mine({ userId: 3, query: { product: 'x' } } as never, bad.api);
   assert.deepEqual(seen, [[3, 'all'], [3, 'vdo-eng-post']]);
   assert.equal(bad.r.code, 400);
+});
+
+test('Thaimart release: staged build goes live on its own feed after the email confirm, never Auto Motion Post\'s', async () => {
+  const ctx = setup();
+  const { h, objects, mails } = ctx;
+  const version = '0.1.5';
+  const sha256 = 'd'.repeat(64);
+  const key = `affiliate-link-post/${version}/${sha256}/affiliate-link-post-${version}.zip`;
+  objects.set(key, Buffer.from('zipzipzip'));
+  objects.set('affiliate-link-post/staging/manifest.json', Buffer.from(JSON.stringify({ latest: version, key, sha256, size: 9 })));
+  const ask = res();
+  await h.releaseRequest({ headers: { 'x-feedback-key': ADMIN }, body: { version, product: 'affiliate-link-post' } } as never, ask.api);
+  assert.equal(ask.r.code, 200);
+  assert.equal(mails.at(-1)!.subject, `[Thaimart Affiliate Auto] แก้แล้ว · พร้อมปล่อยรุ่น ${version}`);
+  const url = new URL(mails.at(-1)!.html.match(/href="([^"]+)"/)![1].replaceAll('&amp;', '&'));
+  const body = Object.fromEntries(url.searchParams);
+  assert.equal(body.p, 'affiliate-link-post');
+  const pg = res();
+  await h.releasePage({ query: body } as never, pg.api);
+  assert.match(String(pg.r.body), /Thaimart Affiliate Auto 0\.1\.5/);
+  const moved = res();
+  await h.release({ body: { ...body, p: 'vdo-eng-post' } } as never, moved.api);
+  assert.equal(moved.r.code, 403);
+  for (const expected of [200, 409]) {
+    const out = res();
+    await h.release({ body } as never, out.api);
+    assert.equal(out.r.code, expected);
+  }
+  assert.equal(ctx.thaimartLive()?.key, key);
+  assert.equal(ctx.motionLive(), undefined);
+  // A wrong zip name (another program's) is never staged.
+  objects.set('affiliate-link-post/staging/manifest.json', Buffer.from(JSON.stringify({
+    latest: '0.1.6', key: `vdo-eng-post/0.1.6/${sha256}/vdo-eng-post-0.1.6.zip`, sha256, size: 9 })));
+  const bad = res();
+  await h.releaseRequest({ headers: { 'x-feedback-key': ADMIN }, body: { version: '0.1.6', product: 'affiliate-link-post' } } as never, bad.api);
+  assert.equal(bad.r.code, 409);
+  // Thaimart has releases only: feedback tickets still refuse it.
+  const ticket = res();
+  await h.create({ body: { requestId, product: 'affiliate-link-post', kind: 'bug', title: 'x' } } as never, ticket.api);
+  assert.equal(ticket.r.code, 400);
 });

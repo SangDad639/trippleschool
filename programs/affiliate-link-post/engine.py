@@ -76,6 +76,7 @@ class Engine:
         self.busy = set()
         self.provider = provider
         self.closed = threading.Event()
+        self.paused = False  # start.py: an update is about to close the program
         self.wake = threading.Event()
         self.wait_for_run = wait_for_run
         self.started_rows = set()
@@ -404,6 +405,7 @@ class Engine:
         at=at or moment()
         launch=[]
         with self.lock:
+            if self.paused:return
             s=self.get("state")
             for r in s["rows"]:
                 if r["active"] and self.execution_enabled(r["id"]):

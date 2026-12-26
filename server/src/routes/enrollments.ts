@@ -11,7 +11,7 @@ import multer from 'multer';
 import pool from '../db.js';
 import { authenticate, authenticateQueryOrHeader, AuthRequest } from '../middleware/auth.js';
 import { uploadFile, getFile, getFileSize, streamToResponse } from '../utils/s3.js';
-import { thaimartKey } from '../services/autoMotionPost.js';
+import { thaimartZipKey } from './programs.js';
 import { createAffiliateCommission } from '../services/stripeService.js';
 import { checkCheckoutCode, bindReferrerIfEmpty, applyRefDiscount } from '../services/refcode.js';
 import { cancelCommissionsBySource } from '../services/affiliateRules.js';
@@ -202,7 +202,7 @@ router.post('/:courseId/enroll', authenticate, uploadSlip, async (req: AuthReque
     const courseRow = courseResult.rows[0];
     if (courseRow.slug === 'affiliate-link-post') {
       if (courseRow.content_type !== 'program' || courseRow.is_free || !(Number(courseRow.discount_price ?? courseRow.price) > 0)
-          || !(await getFileSize(thaimartKey))) {
+          || !(await getFileSize(await thaimartZipKey()))) {
         return res.status(503).json({ error: 'ไฟล์ติดตั้ง Thaimart ยังไม่พร้อม กรุณาเก็บสลิปไว้แล้วลองใหม่' });
       }
       if (!req.file) return res.status(400).json({ error: 'กรุณาแนบสลิปการโอนเงิน' });

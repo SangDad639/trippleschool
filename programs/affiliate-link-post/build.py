@@ -7,6 +7,7 @@ so the Google button shows on a customer's machine. It is read from this folder,
 import hashlib
 import json
 import re
+from datetime import datetime, timezone
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
@@ -19,7 +20,7 @@ APP_FILES = set("""
 album.py app.js chrome_session.py creative_plan.py desktop_auth.py desktop_google.py engine.py
 facebook_pages.py facebook_receipts.py feedback_cli.py feedback_host.py feedback_service.py
 folder_lock.py index.html install.ps1 product_relevance.py product_rules.py providers.py
-render_plan.py shared_accounts.py start.py style.css template_center.py thaimart_affiliate.py worker.py
+render_plan.py shared_accounts.py start.py style.css template_center.py thaimart_affiliate.py updater.py worker.py
 """.split()) | {"เปิด Affiliate Link Post.cmd", "เปิด Thaimart Affiliate Auto.cmd"}
 
 # Only the import closure used by the image worker, never the sibling projects' data or settings.
@@ -123,6 +124,14 @@ def main():
     temporary.replace(target)
     digest = hashlib.sha256(target.read_bytes()).hexdigest()
     target.with_suffix(".zip.sha256").write_text(f"{digest}  {target.name}\n", encoding="ascii")
+    # publish.py stages this; the 🚀 ปล่อยอัพเดท email makes it what updater.py and the website read.
+    manifest = {
+        "latest": version, "key": f"{SLUG}/{version}/{digest}/{target.name}", "sha256": digest,
+        "signature": "", "notes": "", "mandatory": False, "min_supported_version": None,
+        "size": target.stat().st_size, "platform": "win-x64",
+        "published_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    }
+    (dist / "manifest.json").write_text(json.dumps(manifest, indent=1), encoding="utf-8")
     print(target)
 
 

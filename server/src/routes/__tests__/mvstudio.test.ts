@@ -968,6 +968,10 @@ test('Thaimart sales use the discounted price and only Thaimart or active annual
   assert.equal((await motionProduct(db,42,slug))?.owned,true);
   assert.deepEqual((await download()).body,{url:'signed/'+thaimartKey});
   assert.equal((await motionDownload(db,42,'other.zip',async key=>key,async()=>10)).status,403);
+  assert.equal(await motionCanUpdate(db,42,slug),true,'Thaimart buyer gets Thaimart updates');
+  assert.equal(await motionCanUpdate(db,42),false,'but not Auto Motion Post updates');
+  state.enrollments[0].status='pending';
+  assert.equal(await motionCanUpdate(db,42,slug),false,'pending purchase gets no update');
   state.product=null;
   assert.equal(await motionProduct(db,42,slug), null);
 });

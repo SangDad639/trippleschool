@@ -37,7 +37,7 @@ export async function motionDownload(db: Db, userId: number, key: string,
   return { status: 200, body: { url: await sign(key, 600) } };
 }
 
-/** Update feed (GET /api/programs/vdo-eng-post/version): the same paid access as the download. */
-export async function motionCanUpdate(db: Db, userId: number) {
-  return (await viewer(db, userId))?.edition === 'full';
+/** Update feed (GET /api/programs/<slug>/version): the same paid access as the download. */
+export async function motionCanUpdate(db: Db, userId: number, slug: PostProgram = SLUG) {
+  return (await viewer(db, userId, slug))?.edition === 'full';
 }

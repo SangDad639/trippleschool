@@ -14,7 +14,7 @@ import pool from '../db.js';
 import { authenticate, optionalAuth, requireAdmin, AuthRequest } from '../middleware/auth.js';
 import { motionCanUpdate, motionDownload, motionProduct, thaimartKey } from '../services/autoMotionPost.js';
 import { getFileSize, getObjectBuffer, getSignedFileUrl } from '../utils/s3.js';
-import { MOTION_MANIFEST, readMotionManifest } from './mvstudioFeedback.js';
+import { MOTION_MANIFEST, THAIMART_MANIFEST, readMotionManifest } from './mvstudioFeedback.js';
 import { desktopVersionHandler } from './desktopVersion.js';
 import { isProgramSlug, parseVideoId, readProgramVideoBody, PROGRAM_VIDEOS_MAX } from '../utils/programVideos.js';
 import motionAuth, { thaimartAuth } from './motionAuth.js';
@@ -27,22 +27,27 @@ const motionKey = process.env.VDO_ENG_POST_WIN_KEY?.trim() || 'vdo-eng-post/wind
 // 🚀 ปล่อยอัพเดท in the email (routes/mvstudioFeedback.ts), and the released manifest (program_live_release)
 // is what the app reads here and what the website's download button serves. Telemetry app_key 'vdo-eng-post'.
 const readMotion = (key: string) => readMotionManifest(pool, getObjectBuffer, key);
-const motionFeed = desktopVersionHandler(
-  { app: 'vdo-eng-post' }, { readObject: readMotion, signUrl: getSignedFileUrl, db: pool });
+const feedDeps = { readObject: readMotion, signUrl: getSignedFileUrl, db: pool };
+const motionFeed = desktopVersionHandler({ app: 'vdo-eng-post' }, feedDeps);
+// Thaimart 0.1.5+ asks the same way (updater.py); telemetry app_key 'affiliate-link-post'.
+const thaimartFeed = desktopVersionHandler({ app: 'affiliate-link-post' }, feedDeps);
 
-/** The released zip; before the first release, the zip uploaded by hand to VDO_ENG_POST_WIN_KEY. */
-async function motionZipKey(): Promise<string> {
-  const raw = await readMotion(MOTION_MANIFEST);
+/** The released zip of a program; before its first release, the zip uploaded by hand (fallback). */
+async function releasedZipKey(app: string, manifestKey: string, fallback: string): Promise<string> {
+  const raw = await readMotion(manifestKey);
   try {
     const key = raw && JSON.parse(raw.toString('utf8'))?.key;
-    if (typeof key === 'string' && key.startsWith('vdo-eng-post/') && key.endsWith('.zip')) return key;
+    if (typeof key === 'string' && key.startsWith(`${app}/`) && key.endsWith('.zip')) return key;
   } catch { /* legacy or broken manifest: fall back */ }
-  return motionKey;
+  return fallback;
 }
+const motionZipKey = () => releasedZipKey('vdo-eng-post', MOTION_MANIFEST, motionKey);
+/** What a new Thaimart buyer downloads: the released build, else AFFILIATE_LINK_POST_WIN_KEY. */
+export const thaimartZipKey = () => releasedZipKey('affiliate-link-post', THAIMART_MANIFEST, thaimartKey);
 
 const postProducts = [
   { slug: 'vdo-eng-post', name: 'Auto Motion Post', zipKey: motionZipKey },
-  { slug: 'affiliate-link-post', name: 'Thaimart Affiliate Auto', zipKey: async () => thaimartKey },
+  { slug: 'affiliate-link-post', name: 'Thaimart Affiliate Auto', zipKey: thaimartZipKey },
 ] as const;
 
 for (const { slug, name, zipKey } of postProducts) {
@@ -70,18 +75,25 @@ for (const { slug, name, zipKey } of postProducts) {
   });
 }
 
-router.get('/vdo-eng-post/version', authenticate, async (req: AuthRequest, res: Response) => {
-  try {
-    if (!(await motionCanUpdate(pool, req.userId!))) {
-      res.set('Cache-Control', 'no-store');
-      return res.status(403).json({ error: 'บัญชีนี้ยังไม่มีสิทธิ์อัปเดต Auto Motion Post', code: 'NOT_PURCHASED' });
+const updateFeeds = [
+  { slug: 'vdo-eng-post', name: 'Auto Motion Post', feed: motionFeed },
+  { slug: 'affiliate-link-post', name: 'Thaimart Affiliate Auto', feed: thaimartFeed },
+] as const;
+
+for (const { slug, name, feed } of updateFeeds) {
+  router.get(`/${slug}/version`, authenticate, async (req: AuthRequest, res: Response) => {
+    try {
+      if (!(await motionCanUpdate(pool, req.userId!, slug))) {
+        res.set('Cache-Control', 'no-store');
+        return res.status(403).json({ error: `บัญชีนี้ยังไม่มีสิทธิ์อัปเดต ${name}`, code: 'NOT_PURCHASED' });
+      }
+      return await feed(req, res);
+    } catch (err) {
+      console.error('[programs]', name, 'version failed', err);
+      return res.status(500).json({ error: 'ตรวจรุ่นใหม่ไม่สำเร็จ' });
     }
-    return await motionFeed(req, res);
-  } catch (err) {
-    console.error('[programs] Auto Motion Post version failed', err);
-    return res.status(500).json({ error: 'ตรวจรุ่นใหม่ไม่สำเร็จ' });
-  }
-});
+  });
+}
 
 /** links = manual buttons under the clip: [{ label, url }] (migration 076) */
 const VIDEO_COLUMNS = `id, program_slug, title, url, links, is_active, display_order`;

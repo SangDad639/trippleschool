@@ -45,7 +45,20 @@ export const PRODUCTS = {
 export type Product = keyof typeof PRODUCTS;
 const MOTION = 'vdo-eng-post';
 export const MOTION_MANIFEST = `${MOTION}/manifest.json`;
-const MOTION_STAGING = `${MOTION}/staging/manifest.json`;
+/** Single-channel programs with in-app updates: publish.py stages <app>/staging/manifest.json, the owner
+ *  presses 🚀 ปล่อยอัพเดท, and program_live_release holds what the app and website read. Thaimart has no
+ *  feedback tickets here (it is not in PRODUCTS), only releases. */
+export const PROGRAM_APPS = { 'vdo-eng-post': 'Auto Motion Post', 'affiliate-link-post': 'Thaimart Affiliate Auto' } as const;
+export type ProgramApp = keyof typeof PROGRAM_APPS;
+type ReleaseProduct = 'mvstudio' | ProgramApp;
+export const THAIMART_MANIFEST = 'affiliate-link-post/manifest.json';
+
+/** body.product / ?p= of a release: like productOf, plus the programs that only release. */
+function releaseProductOf(v: unknown): ReleaseProduct | '' {
+  if (typeof v === 'string' && Object.hasOwn(PROGRAM_APPS, v)) return v as ProgramApp;
+  return productOf(v);
+}
+const releaseName = (p: ReleaseProduct) => p === 'mvstudio' ? PRODUCTS.mvstudio.name : PROGRAM_APPS[p];
 
 /** ?product= / body.product · ไม่ส่ง = mvstudio · ค่าอื่น = '' (ปฏิเสธ) */
 export function productOf(v: unknown): Product | '' {
@@ -53,15 +66,16 @@ export function productOf(v: unknown): Product | '' {
   return typeof v === 'string' && Object.hasOwn(PRODUCTS, v) ? v as Product : '';
 }
 
-/** The Auto Motion Post feed and website download read the released manifest, else the legacy S3 object. */
+/** A program's update feed and website download read the released manifest, else the legacy S3 object. */
 export async function readMotionManifest(db: Db, legacy: FeedbackDeps['readObject'], key: string) {
-  if (key !== MOTION_MANIFEST) return legacy(key);
+  const app = (Object.keys(PROGRAM_APPS) as ProgramApp[]).find((a) => key === `${a}/manifest.json`);
+  if (!app) return legacy(key);
   try {
-    const { rows } = await db.query('SELECT manifest FROM program_live_release WHERE app = $1', [MOTION]);
+    const { rows } = await db.query('SELECT manifest FROM program_live_release WHERE app = $1', [app]);
     if (rows.length) return Buffer.from(JSON.stringify(rows[0].manifest));
   } catch (error) {
     // A missing table (migration 084 not applied yet) must not take the product page and feed down.
-    console.error('[vdo-eng-post] live release read failed, using S3:', (error as Error)?.message);
+    console.error(`[${app}] live release read failed, using S3:`, (error as Error)?.message);
   }
   return legacy(key);
 }
@@ -77,7 +91,7 @@ function newerThanLive(parts: number[], live: Buffer | null): boolean {
   return diff >= 0 && parts[diff] > prev[diff];
 }
 
-function releasePurpose(p: Product, v: string, d: string, e: string): string {
+function releasePurpose(p: ReleaseProduct, v: string, d: string, e: string): string {
   // MV keeps its original purpose so release links already in the inbox stay valid.
   return p === 'mvstudio' ? `release:${v}:${d}:${e}` : `release:${p}:${v}:${d}:${e}`;
 }
@@ -416,27 +430,27 @@ ${section('log', report.log, true)}${keys.length ? `<p>📎 รูปแนบ $
     return { manifests, parts, digest: hash.digest('hex') };
   }
 
-  /** Auto Motion Post has one channel: build.py's manifest, uploaded by publish.py to staging. */
-  async function motionCandidate(version: string) {
+  /** A single-channel program: build.py's manifest, uploaded by publish.py to <app>/staging. */
+  async function programCandidate(app: ProgramApp, version: string) {
     const parts = version.split('.').map(Number);
-    const raw = await deps.readObject(MOTION_STAGING);
+    const raw = await deps.readObject(`${app}/staging/manifest.json`);
     if (!raw) return null;
     let m;
     try { m = JSON.parse(raw.toString('utf8')); } catch { return null; }
     if (m?.latest !== version || m.exeKey || typeof m.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(m.sha256) ||
-        m.key !== `${MOTION}/${version}/${m.sha256}/${MOTION}-${version}.zip` ||
+        m.key !== `${app}/${version}/${m.sha256}/${app}-${version}.zip` ||
         !Number.isSafeInteger(m.size) || m.size <= 0 || await deps.fileSize(m.key) !== m.size) return null;
-    if (!newerThanLive(parts, await readMotionManifest(db, deps.readObject, MOTION_MANIFEST))) return null;
+    if (!newerThanLive(parts, await readMotionManifest(db, deps.readObject, `${app}/manifest.json`))) return null;
     return { manifest: m, parts, digest: crypto.createHash('sha256').update(raw).digest('hex') };
   }
 
-  function staged(p: Product, version: string) {
-    return p === 'mvstudio' ? candidate(version) : motionCandidate(version);
+  function staged(p: ReleaseProduct, version: string) {
+    return p === 'mvstudio' ? candidate(version) : programCandidate(p, version);
   }
 
   function validRelease(fields: Record<string, unknown> | undefined) {
     const { v, d, e, t } = fields ?? {};
-    const p = productOf(fields?.p);
+    const p = releaseProductOf(fields?.p);
     if (!p || typeof v !== 'string' || !VERSION_RE.test(v) || typeof d !== 'string' || !/^[a-f0-9]{64}$/.test(d) ||
         typeof e !== 'string' || !/^\d{10}$/.test(e) || Number(e) <= Date.now() / 1000 ||
         !signOk(deps.config().secret, releasePurpose(p, v, d, e), t)) return null;
@@ -447,9 +461,9 @@ ${section('log', report.log, true)}${keys.length ? `<p>📎 รูปแนบ $
     if (!adminOk(req, res)) return;
     try {
       const version = clip(req.body?.version, 32);
-      const p = productOf(req.body?.product);
-      if (!VERSION_RE.test(version) || !p) return res.status(400).json({ error: 'version x.y.z · product mvstudio|vdo-eng-post' });
-      const name = PRODUCTS[p].name;
+      const p = releaseProductOf(req.body?.product);
+      if (!VERSION_RE.test(version) || !p) return res.status(400).json({ error: 'version x.y.z · product mvstudio|vdo-eng-post|affiliate-link-post' });
+      const name = releaseName(p);
       const ready = await staged(p, version);
       if (!ready) {
         return res.status(409).json({ error: p === 'mvstudio'
@@ -484,7 +498,7 @@ ${section('log', report.log, true)}${keys.length ? `<p>📎 รูปแนบ $
     const fields = validRelease(req.query);
     if (!fields) return res.status(403).send(page('ไม่ถูกต้อง', '<h1>ลิงก์ไม่ถูกต้องหรือหมดอายุ</h1>'));
     const { p, v, d, e, t } = fields;
-    return res.send(page('ปล่อยอัพเดท', `<h1>🚀 ปล่อยอัพเดท ${esc(PRODUCTS[p].name)} ${esc(v)}</h1>
+    return res.send(page('ปล่อยอัพเดท', `<h1>🚀 ปล่อยอัพเดท ${esc(releaseName(p))} ${esc(v)}</h1>
 <p>กดแล้วลูกค้าทุกคนจะได้รุ่นนี้ตอนเปิดโปรแกรมครั้งถัดไป</p>
 <form method="post"><input type="hidden" name="p" value="${p}"><input type="hidden" name="v" value="${esc(v)}"><input type="hidden" name="d" value="${d}"><input type="hidden" name="e" value="${e}"><input type="hidden" name="t" value="${esc(t)}">
 <button style="background:#ff9a1f">ยืนยันปล่อยอัพเดท</button></form>`));
@@ -523,7 +537,7 @@ ${section('log', report.log, true)}${keys.length ? `<p>📎 รูปแนบ $
   }
 
   /** Same rules as MV's pair, one manifest: never moves the live version backwards, closes only this product's tickets. */
-  async function releaseProgram(res: Response, p: Product, v: string, parts: number[], manifest: unknown) {
+  async function releaseProgram(res: Response, p: ProgramApp, v: string, parts: number[], manifest: unknown) {
     const result = await db.query(
       `WITH promoted AS (
          INSERT INTO program_live_release (app, version_parts, manifest) VALUES ($4::varchar, $1::integer[], $2::jsonb)
@@ -537,7 +551,7 @@ ${section('log', report.log, true)}${keys.length ? `<p>📎 รูปแนบ $
       [parts, JSON.stringify(manifest), v, p],
     );
     if (!result.rows.length) return res.status(409).send(page('ซ้ำ', '<h1>ปล่อยรุ่นนี้หรือรุ่นใหม่กว่าแล้ว</h1>'));
-    return res.send(page('ปล่อยแล้ว', `<h1>✅ ปล่อย ${esc(PRODUCTS[p].name)} ${esc(v)} แล้ว</h1><p>ลูกค้าได้รุ่นนี้ตอนเปิดโปรแกรมครั้งถัดไป</p>`));
+    return res.send(page('ปล่อยแล้ว', `<h1>✅ ปล่อย ${esc(releaseName(p))} ${esc(v)} แล้ว</h1><p>ลูกค้าได้รุ่นนี้ตอนเปิดโปรแกรมครั้งถัดไป</p>`));
   }
 
   return { create, mine, decidePage, decide, queue, setStatus, releaseRequest, releasePage, release };

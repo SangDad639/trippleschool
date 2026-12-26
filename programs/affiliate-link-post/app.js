@@ -5,7 +5,7 @@ const icon=n=>icons[n]||'';
 const button=(a,label,cls='',disabled=false)=>'<button type="button" data-action="'+a+'" class="'+cls+'" '+(disabled?'disabled':'')+'>'+label+'</button>';
 const opt=(v,l,chosen)=>'<option value="'+esc(v)+'" '+(v===chosen?'selected':'')+'>'+esc(l)+'</option>';
 const routeTab=()=>['home','input','flow','dashboard'].includes(location.hash.slice(1))?location.hash.slice(1):'home';
-let state,catalog,token,tab=routeTab(),current,draft,preset='',filter='',query='',poll,timer,photo='',connection='';
+let state,catalog,token,tab=routeTab(),current,draft,preset='',filter='',query='',poll,updateTimer,timer,photo='',connection='';
 let productPreview={items:[]},productPreviewFilter='pass';
 let startPending=false,activityRow='',launchRequestId='';
 const services={tm:'Thaimart',fb:'Facebook',ai:'Meta AI'};
@@ -66,6 +66,68 @@ async function refresh(drawPage=true){
 async function act(action,extra={}){
   try{const result=await request({action,...extra});await refresh();return result}
   catch(error){notify(error.message,true);throw error}
+}
+// ⟳ อัปเดต: templates first, then the program itself (updater.py). The program closes and opens again.
+async function updateRequest(kind,timeout=30000){
+  return fetchJSON('/api/update/'+kind,{method:'POST',headers:{'Content-Type':'application/json','X-App-Token':token},body:'{}'},timeout);
+}
+function markUpdate(info){
+  const el=$('[data-action=updateAll]');if(!el||el.disabled)return;
+  el.classList.toggle('has-update',!!info?.latest);
+  el.textContent=info?.latest?'⟳ อัปเดต · มีรุ่นใหม่':'⟳ อัปเดต';
+}
+async function watchUpdate(){
+  try{
+    const info=await fetchJSON('/api/update');markUpdate(info);
+    const r=info.result;
+    if(r)notify(r.ok?'อัปเดตโปรแกรมเป็นรุ่น v'+r.version+' แล้ว':r.message||'อัปเดตไม่สำเร็จ ใช้รุ่นเดิมต่อ',!r.ok);
+  }catch{}
+}
+async function updateAll(el){
+  el.disabled=true;el.textContent='กำลังอัปเดต…';
+  let info;
+  try{
+    let templates;
+    try{
+      const r=await request({action:'syncCatalog'});catalog=await fetchJSON('/api/catalog');await refresh();
+      const c=r?.center||{};templates=c.ok?'อัปเดตเทมเพลตแล้ว':c.busy?'กำลังอัปเดตเทมเพลตอยู่':'ใช้เทมเพลตเดิมต่อ ('+(c.message||'อัปเดตไม่สำเร็จ')+')';
+    }catch(error){templates='ใช้เทมเพลตเดิมต่อ ('+error.message+')'}
+    try{info=await updateRequest('check')}
+    catch(error){return notify(templates+' · ตรวจรุ่นโปรแกรมไม่สำเร็จ: '+error.message,true)}
+    if(!info.enabled)return notify(templates+' · ชุดนี้เป็นโค้ดสำหรับพัฒนา ไม่อัปเดตตัวเอง');
+    if(!info.latest)return notify(templates+' · โปรแกรมเป็นรุ่นล่าสุดแล้ว (v'+info.current+')');
+    popup('มีโปรแกรมรุ่นใหม่ v'+esc(info.latest),'<div class="stack"><p>'+esc(templates)+'</p>'+
+      '<p>ตอนนี้ใช้ v'+esc(info.current)+' กด "อัปเดตเลย" แล้วโปรแกรมจะดาวน์โหลดรุ่นใหม่ ปิดตัวเอง แล้วเปิดใหม่เอง หน้านี้จะโหลดใหม่เมื่อเสร็จ</p>'+
+      '<p class="muted">บัญชี คิวงาน และตารางโพสต์อยู่ครบเหมือนเดิม</p>'+
+      (info.notes?'<p class="muted" style="white-space:pre-wrap">'+esc(info.notes)+'</p>':'')+
+      (info.busy?'<p class="modal-notice is-error" id="updateBusy" role="alert">รอขั้นตอนที่กำลังทำอยู่ให้จบก่อน ปุ่มอัปเดตจะกดได้เองเมื่อเสร็จ</p>':'')+'</div>',
+      button('close','ไว้ทีหลัง')+button('installUpdate','อัปเดตเลย','hot',info.busy));
+    if(info.busy)waitUntilIdle();
+  }finally{el.disabled=false;markUpdate(info)}
+}
+// The popup opened while a step ran (e.g. the Facebook check after opening): enable it once that ends.
+function waitUntilIdle(){
+  const wait=setInterval(async()=>{
+    const install=$('dialog[open] [data-action=installUpdate]');
+    if(!install){clearInterval(wait);return}
+    try{
+      const info=await fetchJSON('/api/update');
+      if(info.busy||!info.latest)return;
+      clearInterval(wait);install.disabled=false;$('#updateBusy')?.remove();
+    }catch{}
+  },3000);
+}
+function showUpdating(version){
+  clearInterval(poll);clearInterval(updateTimer);
+  popup('กำลังอัปเดตเป็น v'+esc(version),'<div class="stack"><p>โปรแกรมกำลังปิดแล้วเปิดใหม่ หน้านี้จะโหลดใหม่เองเมื่อเสร็จ</p><p class="muted">ไม่ต้องปิดหน้านี้ ถ้ามีหน้าต่างดำเปิดขึ้นมาใหม่ ปล่อยไว้ได้เลย นั่นคือโปรแกรมรุ่นใหม่</p></div>');
+  let down=false,ups=0;const started=Date.now();
+  const tick=setInterval(async()=>{
+    let up=false;
+    try{up=(await fetch('/api/account',{cache:'no-store'})).ok}catch{}
+    if(!up){down=true;ups=0}
+    else if(down&&++ups>=2){clearInterval(tick);location.replace('/?v='+encodeURIComponent(version))}  // answered twice: really up
+    if(Date.now()-started>10*60*1000){clearInterval(tick);notify('โปรแกรมยังไม่เปิดขึ้นมาใหม่ ลองเปิดจากไอคอน เปิด Thaimart Affiliate Auto อีกครั้ง',true)}
+  },2000);
 }
 function title(text,sub,action=''){return '<div class="pair heading"><div><h1>'+text+'</h1><p>'+sub+'</p></div>'+action+'</div>'}
 function empty(text,desc,action){return '<div class="block empty"><span class="symbol">'+icon('Workflow')+'</span><h2>'+text+'</h2><p>'+desc+'</p>'+action+'</div>'}
@@ -633,6 +695,13 @@ document.addEventListener('click',async event=>{
  if(action==='close')return modal.close();
  if(action==='tab'){tab=key;location.hash=key;modal.close();return draw()}
  if(action==='reload')return location.reload();
+ if(action==='updateAll')return updateAll(el);
+ if(action==='installUpdate'){
+  el.disabled=true;el.textContent='กำลังดาวน์โหลด…';
+  try{showUpdating((await updateRequest('apply',10*60*1000)).version)}
+  catch(error){notify(error.message,true);el.disabled=false;el.textContent='อัปเดตเลย'}
+  return;
+ }
  if(action==='syncCatalog'){const label=el.textContent;el.disabled=true;el.textContent='กำลังอัปเดต…';try{const r=await act('syncCatalog');catalog=await (await fetch('/api/catalog')).json();const c=r?.center||{};notify(c.ok?'อัปเดตเทมเพลตแล้ว':(c.busy?'กำลังอัปเดตเทมเพลตอยู่':'ใช้เทมเพลตเดิมต่อ: '+(c.message||'อัปเดตไม่สำเร็จ')),!c.ok&&!c.busy&&!r?.legacy?.ok)}finally{el.disabled=false;el.textContent=label}return}
  if(action==='settings')return popup('ตั้งค่าโปรแกรม','<div class="stack">'+'<p class="muted">'+esc(centerStatus())+'</p>'+button('syncCatalog','อัปเดตคลัง Template')+field('คลัง Template ของคุณเอง (HTTPS URL ไม่บังคับ)','template_url',state.settings.template_url,'url')+field('Codex thread สำรอง','thread',state.settings.thread)+'<small>เลือกแชทล่าสุดของ workspace อัตโนมัติทุกครั้งที่ส่งเรื่อง · ใช้ thread สำรองเมื่ออ่านแชทล่าสุดไม่ได้</small><p>โปรแกรมใช้เวลาไทย และต้องเปิดบริการกับเครื่องไว้เพื่อรันตามตาราง</p></div>',footer('saveSettings'));
  if(action==='saveSettings'){await act('settings',{value:{template_url:$('#template_url').value.trim(),thread:$('#thread').value.trim()}});modal.close();return}
@@ -771,6 +840,7 @@ window.addEventListener('hashchange',()=>{tab=routeTab();draw()});
 async function boot(){
  try{
   const res=await fetch('/api/catalog');catalog=await res.json();await refresh();
+  watchUpdate();updateTimer=setInterval(watchUpdate,30*60*1000);
   poll=setInterval(async()=>{try{
    // เปิดครั้งแรกก่อนคลังซิงก์เสร็จ: รอบถัดไปจึงมีเทมเพลตให้หน้าแรกและ Flow
    if(!catalog.templates.length)catalog=await fetchJSON('/api/catalog');
