@@ -3705,6 +3705,13 @@ class ApiClient {
       method: 'POST', body: JSON.stringify({ enabled, liveRevision }),
     }, 0);
   }
+  /** เทมเพลตที่ขึ้นแล้ว: อ่านมาแก้ · บันทึกแล้วขึ้นฉบับใหม่ทันที (id เดิม) */
+  async studioGetTemplate(templateId: string): Promise<StudioLiveTemplate> {
+    return this.request(`/api/template-center/studio/templates/${encodeURIComponent(templateId)}`, {}, 1);
+  }
+  async studioUpdateTemplate(templateId: string, body: Omit<StudioInput, 'submit'> & { liveRevision: number }): Promise<{ templateId: string; liveRevision: number }> {
+    return this.request(`/api/template-center/studio/templates/${encodeURIComponent(templateId)}`, { method: 'PUT', body: JSON.stringify(body) }, 0, 60000);
+  }
   async studioEditors(): Promise<{ editors: { id: number; email: string }[] }> {
     return this.request('/api/template-center/studio/editors', {}, 1);
   }
@@ -3750,6 +3757,17 @@ export interface StudioTemplate {
   mine: boolean;
   by: string | null;
   updatedAt: string;
+}
+export interface StudioLiveTemplate {
+  templateId: string;
+  liveRevision: number;
+  name: string;
+  kind: StudioKind;
+  sourceAssetId: string | null;
+  previewAssetId: string | null;
+  imagePrompt: string;
+  scenes: string[];
+  captionGuide: string;
 }
 export interface StudioList {
   role: 'owner' | 'editor';

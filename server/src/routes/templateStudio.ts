@@ -15,7 +15,8 @@ import { ASSET_ID_RE } from '../services/templateCatalog/schema.js';
 import { CatalogError, uploadAsset, disable, rollback } from '../services/templateCatalog/service.js';
 import {
   studioRole, listStudio, createSubmission, updateSubmission, deleteSubmission,
-  recordUpload, studioAsset, listEditors, grantEditor, revokeEditor, requireThaimartOnly, type StudioUser,
+  recordUpload, studioAsset, listEditors, grantEditor, revokeEditor, requireThaimartOnly, getLiveTemplate, updateLiveTemplate,
+  type StudioUser,
 } from '../services/templateCatalog/studio.js';
 import { wrap, type TemplateCatalogDeps } from './templateCatalog.js';
 
@@ -105,6 +106,9 @@ export function templateStudioRouter(deps: TemplateStudioDeps) {
     return { item, notified: item.status === 'live' && await notify(item, me(req)) };
   }));
   router.delete('/submissions/:id', wrap(async (req) => deleteSubmission(deps.db, me(req), idOf(req), Number(req.query.version))));
+
+  router.get('/templates/:templateId', wrap(async (req) => getLiveTemplate(deps.db, me(req), req.params.templateId)));
+  router.put('/templates/:templateId', wrap(async (req) => updateLiveTemplate(deps.db, me(req), req.params.templateId, req.body ?? {})));
 
   /** ปิดหรือเปิดแบบที่อยู่ในคลัง · expectedLiveRevision กันสั่งทับการเปลี่ยนจากที่อื่น */
   router.post('/templates/:templateId/enabled', wrap(async (req) => {

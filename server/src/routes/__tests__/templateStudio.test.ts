@@ -99,7 +99,7 @@ const album = (img: { sourceAssetId: string; previewAssetId: string }, extra: Re
   scenes: ['ภาพใกล้ เห็นพื้นผิวสินค้า', '', 'ภาพกว้างทั้งโต๊ะ'], captionGuide: '', ...extra,
 });
 
-const state = { img: { sourceAssetId: '', previewAssetId: '' }, id: 0, version: 0, templateId: '' };
+const state = { img: { sourceAssetId: '', previewAssetId: '' }, id: 0, version: 0, templateId: '', friendSingle: '', friendSingleImg: { sourceAssetId: '', previewAssetId: '' } };
 
 test('สิทธิ์: คนทั่วไป token โปรแกรม และ token ของ CLI เข้าไม่ได้ · แอดมินอื่นเข้าได้แต่ไม่ใช่เจ้าของ', async () => {
   for (const who of ['stranger', 'friend', 'friendDesktop', 'ownerCli']) {
@@ -198,6 +198,29 @@ test('เพิ่มไม่ผ่านการตรวจ: ไม่มี
   assert.equal(ok.status, 201);
   assert.equal(ok.body.item.status, 'live');
   assert.equal(ok.body.notified, false);
+  Object.assign(state, { friendSingle: ok.body.item.templateId, friendSingleImg: up.body });
+});
+
+test('แก้เทมเพลตที่ขึ้นแล้ว: id เดิม ฉบับใหม่ขึ้นทันที · แก้ได้เฉพาะของตัวเอง · เปลี่ยนแบบโพสต์ไม่ได้', async () => {
+  const id = state.friendSingle;
+  const cur = await call('GET', `/templates/${id}`, 'friend');
+  assert.equal(cur.status, 200, JSON.stringify(cur.body));
+  assert.equal(cur.body.liveRevision, 1);
+  assert.equal(cur.body.name, 'ขึ้นแม้อีเมลล่ม');
+  assert.equal((await call('GET', `/templates/${id}`, 'other')).status, 404, 'คนอื่นแก้ของเพื่อนไม่ได้');
+  const edit = { ...cur.body, rightsConfirmed: true, name: 'แก้ชื่อแล้ว', imagePrompt: 'วางสินค้าอ้างอิงบนโต๊ะหินอ่อน หัวข้อตัวหนาสีขาวด้านบน' };
+  assert.equal((await call('PUT', `/templates/${id}`, 'friend', { ...edit, kind: 'single' })).status, 422, 'เดิมเป็นชุด 4 ภาพ');
+  const ok = await call('PUT', `/templates/${id}`, 'friend', edit);
+  assert.equal(ok.status, 200, JSON.stringify(ok.body));
+  assert.equal(ok.body.liveRevision, 2);
+  assert.equal((await call('PUT', `/templates/${id}`, 'friend', edit)).status, 409, 'แก้จากฉบับเก่าไม่ได้');
+  const item = ((await buildCatalog(sb.db, { offPrograms: () => [] }, THAIMART, 2)).body as any).items.find((x: any) => x.id === id);
+  assert.equal(item.name, 'แก้ชื่อแล้ว');
+  assert.equal(item.payload.imagePrompt, edit.imagePrompt);
+  const stolen = { ...edit, liveRevision: 2, previewAssetId: state.img.previewAssetId, sourceAssetId: state.img.sourceAssetId };
+  assert.equal((await call('PUT', `/templates/${id}`, 'owner', stolen)).status, 422, 'ภาพที่ไม่ได้อัปเองใช้ไม่ได้ แม้เป็นเจ้าของ');
+  const byOwner = await call('PUT', `/templates/${id}`, 'owner', { ...edit, liveRevision: 2, name: 'เจ้าของแก้' });
+  assert.equal(byOwner.body.liveRevision, 3);
 });
 
 test('ภาพเดี่ยวจากเจ้าของ: ขึ้นทันทีไม่แจ้งตัวเอง · ฉากชุด 4 ภาพไม่ติดไป · งานค้างจากคิวเดิมกดเพิ่มได้', async () => {

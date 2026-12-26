@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowLeft, LayoutTemplate, Loader2, Plus } from 'lucide-react';
+import { ArrowLeft, LayoutTemplate, Loader2, Pencil, Plus } from 'lucide-react';
 import { toast } from 'sonner';
-import { api, type StudioList, type StudioSubmission, type StudioTemplate } from '@/lib/api';
+import { api, type StudioList, type StudioLiveTemplate, type StudioSubmission, type StudioTemplate } from '@/lib/api';
 import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
@@ -15,7 +15,7 @@ import { errorText, KIND_LABEL, STATUS } from '@/components/template-studio/labe
  * /admin/templates — คนที่ได้สิทธิ์เพิ่มเทมเพลต Thaimart ใหม่ (ภาพ + Prompt ที่พิมพ์เอง)
  * กด "เพิ่มเลย" แล้วขึ้นคลังกลางทันที ลูกค้าเห็นภายในราว 5 นาที · เจ้าของปิดใช้ได้ · server: routes/templateStudio.ts
  */
-type View = { name: 'list' } | { name: 'form'; item: StudioSubmission | null };
+type View = { name: 'list' } | { name: 'form'; item: StudioSubmission | null; live?: StudioLiveTemplate };
 type Tab = 'live' | 'draft';
 
 const TABS: { key: Tab; label: string }[] = [
@@ -45,7 +45,8 @@ function SubmissionCard({ item, isOwner, onOpen }: { item: StudioSubmission; isO
   );
 }
 
-function TemplateCard({ t, isOwner, onToggle, busy }: { t: StudioTemplate; isOwner: boolean; onToggle(): void; busy: boolean }) {
+function TemplateCard({ t, isOwner, onToggle, onEdit, busy }: { t: StudioTemplate; isOwner: boolean; onToggle(): void; onEdit(): void; busy: boolean }) {
+  const canEdit = !t.shared && (isOwner || t.mine);
   return (
     <div className={cn('overflow-hidden rounded-xl border border-border bg-card', !t.enabled && 'opacity-60')}>
       <StudioImage assetId={t.previewAssetId} alt={t.name} />
@@ -59,11 +60,20 @@ function TemplateCard({ t, isOwner, onToggle, busy }: { t: StudioTemplate; isOwn
         <p className="truncate font-medium">{t.name}</p>
         {t.mine && <p className="text-xs text-[#FFB300]">ของคุณ</p>}
         {isOwner && t.shared && <p className="text-xs text-muted-foreground">ใช้ร่วมกับโปรแกรมอื่น</p>}
-        {isOwner && !t.shared && (
-          <Button size="sm" variant="outline" className="mt-1 w-full" onClick={onToggle} disabled={busy}>
-            {busy && <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" />}
-            {t.enabled ? 'ปิดใช้' : 'เปิดใช้อีกครั้ง'}
-          </Button>
+        {(canEdit || (isOwner && !t.shared)) && (
+          <div className="mt-1 flex gap-2">
+            {canEdit && (
+              <Button size="sm" variant="outline" className="flex-1" onClick={onEdit} disabled={busy}>
+                <Pencil className="mr-1.5 h-3.5 w-3.5" /> แก้
+              </Button>
+            )}
+            {isOwner && !t.shared && (
+              <Button size="sm" variant="outline" className="flex-1" onClick={onToggle} disabled={busy}>
+                {busy && <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" />}
+                {t.enabled ? 'ปิดใช้' : 'เปิดใช้'}
+              </Button>
+            )}
+          </div>
         )}
       </div>
     </div>
@@ -105,7 +115,7 @@ const AdminTemplates = () => {
   };
   const done = (message: string) => {
     toast.success(message);
-    setTab(message.startsWith('เพิ่ม') ? 'live' : 'draft');
+    setTab(message.startsWith('เก็บร่าง') || message.startsWith('ลบ') ? 'draft' : 'live');
     toList();
   };
 
@@ -123,8 +133,19 @@ const AdminTemplates = () => {
     }
   };
 
+  const editLive = async (t: StudioTemplate) => {
+    setToggling(t.templateId);
+    try {
+      setView({ name: 'form', item: null, live: await api.studioGetTemplate(t.templateId) });
+    } catch (err) {
+      toast.error(errorText(err));
+    } finally {
+      setToggling(null);
+    }
+  };
+
   const back = () => (view.name === 'list' ? navigate(user?.isAdmin || user?.isSuperAdmin ? '/admin' : '/') : toList());
-  const title = view.name === 'list' ? 'เทมเพลต Thaimart' : view.item ? 'แก้เทมเพลต' : 'เพิ่มเทมเพลต';
+  const title = view.name === 'list' ? 'เทมเพลต Thaimart' : view.item || view.live ? 'แก้เทมเพลต' : 'เพิ่มเทมเพลต';
   const startNew = () => setView({ name: 'form', item: null });
 
   if (denied) {
@@ -174,7 +195,7 @@ const AdminTemplates = () => {
             )}
           </div>
         ) : view.name === 'form' ? (
-          <TemplateForm initial={view.item} onDone={done} onCancel={toList} />
+          <TemplateForm key={view.live?.templateId ?? view.item?.id ?? 'new'} initial={view.item} live={view.live} onDone={done} onCancel={toList} />
         ) : (
           <div className="space-y-10">
             <div>
@@ -201,7 +222,7 @@ const AdminTemplates = () => {
                 ) : (
                   <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
                     {data.templates.map((t) => (
-                      <TemplateCard key={t.templateId} t={t} isOwner={isOwner} busy={toggling === t.templateId} onToggle={() => toggle(t)} />
+                      <TemplateCard key={t.templateId} t={t} isOwner={isOwner} busy={toggling === t.templateId} onToggle={() => toggle(t)} onEdit={() => editLive(t)} />
                     ))}
                   </div>
                 )

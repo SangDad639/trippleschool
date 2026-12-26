@@ -8,7 +8,7 @@
  */
 import { randomUUID } from 'crypto';
 import { SCHEMA_VERSION, validateDraft, ALBUM_SCENE_COUNT, LIMITS, ASSET_ID_RE, type Issue } from './schema.js';
-import { CatalogError, saveDraft, publish, type Actor, type Db, type TxDb } from './service.js';
+import { CatalogError, saveDraft, publish, loadRevision, contentOf, type Actor, type Db, type TxDb } from './service.js';
 
 const PROGRAM = 'affiliate-link-post';
 /** แบบที่เพิ่มจากหน้านี้ต่อท้ายชุดเดิม (100–390) เรียงตามลำดับที่ส่ง */
@@ -147,7 +147,8 @@ function requireComplete(input: SubmissionInput) {
 }
 
 /** คู่ภาพต้องเป็นของจริงที่คนนี้มีสิทธิ์ใช้: อัปเอง หรือเป็นภาพของงานนี้อยู่แล้ว */
-async function requireOwnImage(q: Db, input: SubmissionInput, user: StudioUser, current?: SubmissionRow) {
+type ImagePair = { preview_asset_id: string | null; source_asset_id: string | null };
+async function requireOwnImage(q: Db, input: SubmissionInput, user: StudioUser, current?: ImagePair) {
   if (!input.previewAssetId && !input.sourceAssetId) return;
   if (current && current.preview_asset_id === input.previewAssetId && current.source_asset_id === input.sourceAssetId) return;
   const r = await q.query(
@@ -252,6 +253,78 @@ export async function deleteSubmission(db: TxDb, user: StudioUser, id: number, v
     requireVersion(row, version);
     await q.query(`DELETE FROM template_center_submissions WHERE id = $1`, [id]);
     return { deleted: true };
+  });
+}
+
+// ---------------------------------------------------------------- แก้เทมเพลตที่ขึ้นแล้ว
+
+/** แก้ได้: เจ้าของ (ทุกแบบที่ใช้กับ Thaimart อย่างเดียว) · คนอื่นเฉพาะแบบที่ตัวเองเพิ่ม */
+async function loadLiveForEdit(q: Db, user: StudioUser, templateId: string, lock = false) {
+  const t = (await q.query(
+    `SELECT id, latest_revision, live_revision, enabled FROM template_center_templates WHERE id = $1${lock ? ' FOR UPDATE' : ''}`,
+    [templateId])).rows[0] as { id: string; latest_revision: number; live_revision: number | null; enabled: boolean } | undefined;
+  const rev = t?.live_revision ? await loadRevision(q, templateId, t.live_revision) : null;
+  const content = rev ? contentOf(rev) : null;
+  if (!t || !content || !content.targets.includes(PROGRAM)) throw new CatalogError(404, 'NOT_FOUND', 'ไม่พบเทมเพลตนี้');
+  if (user.role !== 'owner') {
+    const mine = await q.query(`SELECT 1 FROM template_center_submissions WHERE template_id = $1 AND created_by = $2`, [templateId, user.userId]);
+    if (!mine.rows.length) throw new CatalogError(404, 'NOT_FOUND', 'ไม่พบเทมเพลตนี้');
+  }
+  if (content.targets.some((p) => p !== PROGRAM)) {
+    throw new CatalogError(409, 'SHARED', 'เทมเพลตนี้ใช้ร่วมกับโปรแกรมอื่น แก้จากหน้านี้ไม่ได้');
+  }
+  const variant = (content.variants as Record<string, Record<string, unknown>>)[PROGRAM] ?? {};
+  const previewAssetId = (variant.previewAssetId as string | undefined) ?? content.previewAssetId;
+  return { t, content, variant, previewAssetId };
+}
+
+export async function getLiveTemplate(db: Db, user: StudioUser, templateId: string) {
+  const { t, content, variant, previewAssetId } = await loadLiveForEdit(db, user, templateId);
+  const scenes = Array.isArray(variant.albumScenes) ? (variant.albumScenes as string[]) : ['', '', ''];
+  return {
+    templateId, liveRevision: t.live_revision, name: content.name,
+    kind: variant.photoFormat === 'album' ? 'album' : 'single',
+    sourceAssetId: content.sourceAssetId, previewAssetId,
+    imagePrompt: String(variant.imagePrompt ?? ''), scenes, captionGuide: String(variant.captionGuide ?? ''),
+  };
+}
+
+/** บันทึกฉบับใหม่ของเทมเพลตเดิม แล้วเผยแพร่ทันที · ลูกค้าที่เลือกแบบนี้ไว้ได้ฉบับใหม่เอง (id เดิม) */
+export async function updateLiveTemplate(db: TxDb, user: StudioUser, templateId: string, body: Record<string, unknown>) {
+  const input = readInput(body);
+  requireComplete(input);
+  return db.tx(async (q) => {
+    const { t, content, variant, previewAssetId } = await loadLiveForEdit(q, user, templateId, true);
+    if (body.liveRevision !== t.live_revision || t.latest_revision !== t.live_revision) {
+      throw new CatalogError(409, 'CHANGED', 'เทมเพลตนี้ถูกแก้จากที่อื่นแล้ว เปิดดูใหม่ก่อน');
+    }
+    // เปลี่ยนแบบโพสต์ไม่ได้: ลูกค้าที่เลือกแบบนี้ไว้ในแถวภาพเดี่ยวจะใช้ต่อไม่ได้ (และโปรแกรมรุ่นเก่าจะมองไม่เห็นแบบชุด 4 ภาพ)
+    if (input.kind !== (variant.photoFormat === 'album' ? 'album' : 'single')) {
+      throw new CatalogError(422, 'KIND', 'เปลี่ยนแบบโพสต์ของเทมเพลตที่ขึ้นแล้วไม่ได้ ให้เพิ่มเป็นเทมเพลตใหม่แทน');
+    }
+    const sameImage = input.previewAssetId === previewAssetId && input.sourceAssetId === content.sourceAssetId;
+    if (!sameImage) await requireOwnImage(q, input, user);
+    const nextVariant: Record<string, unknown> = { ...variant, imagePrompt: input.imagePrompt, captionGuide: input.captionGuide || DEFAULT_CAPTION };
+    if (input.kind === 'album') nextVariant.albumScenes = input.scenes.map((s, i) => s || DEFAULT_SCENES[i]);
+    if (!sameImage) delete nextVariant.previewAssetId;
+    const draft = {
+      ...content,
+      templateId, baseRevision: t.latest_revision,
+      name: input.name,
+      sourceAssetId: sameImage ? content.sourceAssetId : input.sourceAssetId,
+      previewAssetId: sameImage ? content.previewAssetId : input.previewAssetId,
+      previewCleared: true,
+      variants: { ...content.variants, [PROGRAM]: nextVariant },
+    };
+    const actor: Actor = { userId: user.userId, canPublish: true };
+    const inner: TxDb = { query: (text, v) => q.query(text, v), tx: (fn) => fn(q) };
+    // คนแก้ตั้งใจเปลี่ยนฟิลด์เหล่านี้เอง จึงเขียนทับค่าที่เคยแก้มือไว้ได้
+    const changes = ['/name', '/sourceAssetId', '/previewAssetId', '/previewCleared', `/variants/${PROGRAM}`];
+    const saved = await saveDraft(inner, actor, { requestId: randomUUID(), draft, changes }) as { revision: number; digest: string };
+    await publish(inner, actor, templateId, {
+      requestId: randomUUID(), revision: saved.revision, digest: saved.digest, expectedLiveRevision: t.live_revision,
+    });
+    return { templateId, liveRevision: saved.revision };
   });
 }
 
