@@ -56,5 +56,7 @@ body[data-account-locked="true"]{overflow:hidden} .motion-account-ui .modal{z-in
 #school .sheet-head .hint{color:#ff9a1f}
 #accountEmail{overflow-wrap:anywhere}
 #aff9 .school-tools{display:flex;gap:6px;align-items:center}
+#aff9 .school-tools [data-action=syncCatalog]{white-space:nowrap}
+#aff9 .school-tools [data-action=syncCatalog]:disabled{opacity:.6;cursor:progress}
 #aff9 #schoolAccount{max-width:clamp(80px,18vw,240px);white-space:nowrap;text-overflow:ellipsis;overflow:hidden;display:block}
 @media(max-width:600px){#aff9 .bar{flex-wrap:wrap;gap:6px}#aff9 .school-tools{margin-left:auto}}

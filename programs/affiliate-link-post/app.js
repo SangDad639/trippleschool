@@ -633,7 +633,7 @@ document.addEventListener('click',async event=>{
  if(action==='close')return modal.close();
  if(action==='tab'){tab=key;location.hash=key;modal.close();return draw()}
  if(action==='reload')return location.reload();
- if(action==='syncCatalog'){const r=await act('syncCatalog');catalog=await (await fetch('/api/catalog')).json();const c=r?.center||{};notify(c.ok?'อัปเดตคลัง Template แล้ว':(c.busy?'กำลังอัปเดตคลังอยู่':'ใช้คลังเดิมต่อ: '+(c.message||'อัปเดตไม่สำเร็จ')),!c.ok&&!c.busy&&!r?.legacy?.ok);return}
+ if(action==='syncCatalog'){const label=el.textContent;el.disabled=true;el.textContent='กำลังอัปเดต…';try{const r=await act('syncCatalog');catalog=await (await fetch('/api/catalog')).json();const c=r?.center||{};notify(c.ok?'อัปเดตเทมเพลตแล้ว':(c.busy?'กำลังอัปเดตเทมเพลตอยู่':'ใช้เทมเพลตเดิมต่อ: '+(c.message||'อัปเดตไม่สำเร็จ')),!c.ok&&!c.busy&&!r?.legacy?.ok)}finally{el.disabled=false;el.textContent=label}return}
  if(action==='settings')return popup('ตั้งค่าโปรแกรม','<div class="stack">'+'<p class="muted">'+esc(centerStatus())+'</p>'+button('syncCatalog','อัปเดตคลัง Template')+field('คลัง Template ของคุณเอง (HTTPS URL ไม่บังคับ)','template_url',state.settings.template_url,'url')+field('Codex thread สำรอง','thread',state.settings.thread)+'<small>เลือกแชทล่าสุดของ workspace อัตโนมัติทุกครั้งที่ส่งเรื่อง · ใช้ thread สำรองเมื่ออ่านแชทล่าสุดไม่ได้</small><p>โปรแกรมใช้เวลาไทย และต้องเปิดบริการกับเครื่องไว้เพื่อรันตามตาราง</p></div>',footer('saveSettings'));
  if(action==='saveSettings'){await act('settings',{value:{template_url:$('#template_url').value.trim(),thread:$('#thread').value.trim()}});modal.close();return}
  if(action==='deleteAccount'){
