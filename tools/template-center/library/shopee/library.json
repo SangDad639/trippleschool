@@ -1,0 +1,42 @@
+[
+ {
+  "key": "authentic",
+  "name": "ใช้งานจริง",
+  "legacyId": "authentic"
+ },
+ {
+  "key": "review",
+  "name": "ถือสินค้า",
+  "legacyId": "review"
+ },
+ {
+  "key": "feature-demo",
+  "name": "เดโมสินค้า",
+  "legacyId": "feature-demo"
+ },
+ {
+  "key": "ugc-quick-review",
+  "name": "รีวิวตัดไว",
+  "legacyId": "ugc-quick-review"
+ },
+ {
+  "key": "showroom-host",
+  "name": "พิธีกรหน้าร้าน",
+  "legacyId": "showroom-host"
+ },
+ {
+  "key": "minimal",
+  "name": "มินิมอล",
+  "legacyId": "minimal"
+ },
+ {
+  "key": "warehouse",
+  "name": "โกดัง",
+  "legacyId": "warehouse"
+ },
+ {
+  "key": "product-curation",
+  "name": "คัดของน่าซื้อ",
+  "legacyId": "product-curation"
+ }
+]

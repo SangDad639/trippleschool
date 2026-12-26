@@ -83,6 +83,8 @@ tools\template-center\tc.cmd login --server https://be-production-0eef4.up.railw
 
 นำเข้าของเดิมทีละรายการหลังเจ้าของตัดสินกลุ่มที่ซ้ำ: `tc draft <ไฟล์> --image <ภาพเดิม> --legacy '[{"program":"affiliate-link-post","legacyId":"c0aee1000004"}]'` รายการกลางที่ผูก legacyId จะแสดงแทนรายการเดิมในโปรแกรมโดยใช้ id เดิม Flow และงานของลูกค้าจึงไม่ต้องย้าย
 
+ร่างของแนวคลิปเดิม 8 แบบใน Shopee Affiliate Auto อยู่ที่ [library/shopee](library/shopee) (`library.json` บอก legacyId ของแต่ละไฟล์) ยังไม่มีภาพตัวอย่าง เจ้าของให้ทำภาพด้วย AI (`docs/shopee-affiliate-auto/GPT-HANDOFF.md`) คง `previewKind` เป็น `reference` ใช้ `generated` เฉพาะภาพนิ่งจากคลิปที่โปรแกรมทำจริง ห้ามใช้ภาพเทมเพลตคริสต์มาสของ Thaimart แทน เช่น `tc draft library/shopee/review.draft.json --image <ภาพ> --legacy '[{"program":"shopee-affiliate-auto","legacyId":"review"}]'`
+
 ## ข้อมูลร่าง (schemaVersion 1)
 
 | ฟิลด์ | กฎ |

@@ -1,10 +1,12 @@
 import type { Db } from './desktopAppAccess.js';
-import { loadMvStudioEnrollment, mvstudioEdition, shapeMvStudioProduct, type MvStudioUserRow } from './mvstudioAccess.js';
+import { isComingSoon, loadMvStudioEnrollment, mvstudioEdition, shapeMvStudioProduct, type MvStudioUserRow } from './mvstudioAccess.js';
 
 const SLUG = 'vdo-eng-post';
 export const thaimartKey = process.env.AFFILIATE_LINK_POST_WIN_KEY?.trim()
   || 'affiliate-link-post/windows/0.1.4.zip';
-type PostProgram = typeof SLUG | 'affiliate-link-post';
+export const shopeeKey = process.env.SHOPEE_AFFILIATE_AUTO_WIN_KEY?.trim()
+  || 'shopee-affiliate-auto/windows/latest.zip';
+type PostProgram = typeof SLUG | 'affiliate-link-post' | 'shopee-affiliate-auto';
 
 async function viewer(db: Db, userId?: number, slug: PostProgram = SLUG) {
   if (!userId) return null;
@@ -14,6 +16,7 @@ async function viewer(db: Db, userId?: number, slug: PostProgram = SLUG) {
 }
 
 export async function motionProduct(db: Db, userId?: number, slug: PostProgram = SLUG) {
+  if (isComingSoon(slug)) return null;
   const result = await db.query(
     `SELECT id, slug, name, price, discount_price, is_free, auto_approve_slip
        FROM courses WHERE slug = $1 AND content_type = 'program' AND is_active

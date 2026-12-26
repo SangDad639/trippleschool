@@ -1,4 +1,4 @@
-import { Fragment, useEffect } from 'react';
+import { Fragment, Suspense, lazy, useEffect } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import PublicHeader from '@/components/PublicHeader';
 import { Button } from '@/components/ui/button';
@@ -10,15 +10,27 @@ import AffiliateLinkPostLanding from '@/pages/AffiliateLinkPostLanding';
 import AutoMotionPostLanding from '@/pages/AutoMotionPostLanding';
 import { getProgram, isDirectFileUrl } from '@/components/programs/programsData';
 import { useAuth } from '@/contexts/AuthContext';
-import { Crown, Gift, ArrowRight, ArrowLeft, CheckCircle2, Download, Pencil, Cpu, ListChecks, Info } from 'lucide-react';
+import { Crown, Gift, ArrowRight, ArrowLeft, CheckCircle2, Download, Pencil, Cpu, ListChecks, Info, Loader2 } from 'lucide-react';
+
+// โหลดแยกไฟล์: คนที่เปิดหน้านี้ไม่ได้จะไม่ได้โหลดเนื้อหาของโปรแกรมที่ยังซ่อนอยู่
+const ShopeeAffiliateAutoLanding = lazy(() => import('@/pages/ShopeeAffiliateAutoLanding'));
+
+const LoadingPage = () => (
+  <div className="min-h-screen bg-background text-foreground">
+    <PublicHeader />
+    <p role="status" className="flex justify-center gap-2 py-24 text-gray-400"><Loader2 aria-hidden="true" className="size-5 motion-safe:animate-spin" />กำลังโหลด…</p>
+  </div>
+);
 
 // หน้ารายละเอียดโปรแกรม /programs/:slug — ภาพ + ฟีเจอร์ + ปุ่มดาวน์โหลด
 const ProgramDetail = () => {
   const navigate = useNavigate();
   const { slug } = useParams();
   const { hash } = useLocation();
-  const { user } = useAuth();
-  const program = getProgram(slug);
+  const { user, loading } = useAuth();
+  const found = getProgram(slug);
+  // โปรแกรมที่ยังซ่อนอยู่: คนทั่วไปเห็นเหมือนไม่มีโปรแกรมนี้
+  const program = found?.hidden && !user?.isAdmin ? undefined : found;
 
   // เข้ามาจากการ์ดกลางหน้า /programs ถ้าไม่รีเซ็ต จะเปิดหน้าใหม่ค้างอยู่ตรงกลางหน้า
   useEffect(() => {
@@ -30,10 +42,13 @@ const ProgramDetail = () => {
     window.scrollTo(0, 0);
   }, [slug, hash]);
 
+  if (found?.hidden && loading) return <LoadingPage />;
+
   // MV Studio ขายตัวเต็ม → ใช้หน้าขายของตัวเอง (pages/MvStudioLanding.tsx) แทนแม่แบบโปรแกรมแจกฟรี
   if (slug === 'mv-studio') return <MvStudioLanding />;
   if (slug === 'affiliate-link-post') return <AffiliateLinkPostLanding />;
   if (slug === 'vdo-eng-post') return <AutoMotionPostLanding />;
+  if (program?.slug === 'shopee-affiliate-auto') return <Suspense fallback={<LoadingPage />}><ShopeeAffiliateAutoLanding /></Suspense>;
 
   if (!program) {
     return (

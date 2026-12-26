@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 540 960" width="540" height="960">
+  <defs>
+    <linearGradient id="beam" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffd08a" stop-opacity=".95"/><stop offset="1" stop-color="#ff9a1f" stop-opacity=".12"/></linearGradient>
+  </defs>
+  <rect width="540" height="960" fill="#241814"/>
+  <circle cx="300" cy="470" r="330" fill="#3a251b"/>
+  <circle cx="300" cy="470" r="230" fill="#4d2f1e"/>
+  <path d="M150 452 414 452 560 960H0z" fill="url(#beam)"/>
+  <path d="M282 0v178" stroke="#f3e3cd" stroke-width="26"/>
+  <rect x="240" y="150" width="84" height="62" rx="16" fill="#d9825a"/>
+  <path d="M204 206h156c40 34 66 118 74 226H130c8-108 34-192 74-226z" fill="#f3e3cd"/>
+  <path d="M204 206h60c-34 40-50 120-54 226h-80c8-108 34-192 74-226z" fill="#fff6e6"/>
+  <rect x="118" y="426" width="328" height="30" rx="15" fill="#d8bf9d"/>
+  <ellipse cx="282" cy="456" rx="132" ry="20" fill="#fff3d6"/>
+  <g transform="translate(362 322)"><circle r="31" fill="#d9825a"/><circle r="21" fill="#b8623e"/><path d="M0-15V-3" stroke="#fff6e6" stroke-width="6" stroke-linecap="round"/></g>
+</svg>

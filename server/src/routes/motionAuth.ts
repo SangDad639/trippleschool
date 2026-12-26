@@ -22,6 +22,9 @@ export const requireMotionToken = requireProgramToken(MOTION_APP_KEY, 'Auto Moti
 
 export const THAIMART_PROGRAM: DesktopProgram = {
   appKey: 'affiliate-link-post', productSlug: 'affiliate-link-post', logTag: 'thaimart-affiliate' };
+/** Not on sale yet: anyone can sign in, only admins get edition 'full' (COMING_SOON_PROGRAMS). */
+export const SHOPEE_PROGRAM: DesktopProgram = {
+  appKey: 'shopee-affiliate-auto', productSlug: 'shopee-affiliate-auto', logTag: 'shopee-affiliate' };
 
 /** The desktop sign-in API of one program: /login, /google, /me, /refresh, /logout. */
 export function desktopProgramAuth(program: DesktopProgram, name: string) {
@@ -55,4 +58,5 @@ return router;
 }
 
 export const thaimartAuth = desktopProgramAuth(THAIMART_PROGRAM, 'Thaimart Affiliate Auto');
+export const shopeeAuth = desktopProgramAuth(SHOPEE_PROGRAM, 'Shopee Affiliate Auto');
 export default desktopProgramAuth(MOTION_PROGRAM, 'Auto Motion Post');

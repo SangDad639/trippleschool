@@ -49,6 +49,11 @@ export type Program = {
   /** แสดงสถานะรอเปิดตัวแทนปุ่มซื้อและดาวน์โหลด */
   comingSoon?: boolean;
   /**
+   * ยังไม่ประกาศ: ไม่ขึ้นในหน้าแรก หน้ารวม และผลค้นหา · เปิดลิงก์ตรงได้ "ไม่พบโปรแกรม" ยกเว้นแอดมิน
+   * ซ่อนจากหน้าจอเท่านั้น (ชื่อยังอยู่ในไฟล์ JS ของเว็บ) สิทธิ์จริงอยู่ที่ COMING_SOON_PROGRAMS ใน server/src/services/mvstudioAccess.ts
+   */
+  hidden?: boolean;
+  /**
    * ลิงก์วิดีโอสำรอง — คลิปคู่มือตัวจริงแอดมินใส่ที่ /admin/programs (ตาราง program_videos)
    * ค่านี้ใช้เฉพาะตอนที่ยังไม่มีคลิปใน DB หรือโหลด API ไม่ได้
    */
@@ -464,7 +469,30 @@ export const PROGRAMS: Program[] = [
     highlights: [{ label: '1 แถว', sub: 'ต่อ 1 เพจ Facebook' }],
     downloads: [{ key: 'windows', label: 'ดาวน์โหลดสำหรับ Windows', platform: 'Windows', icon: Monitor, url: '' }],
   },
+  {
+    // ยังไม่เปิดขาย: ขั้นตอนวันเปิดขายอยู่ใน docs/shopee-affiliate-auto/SERVER-CHANGES.md
+    slug: 'shopee-affiliate-auto',
+    name: 'Shopee Affiliate Auto',
+    access: 'paid',
+    comingSoon: true,
+    tagline: 'หาของใน Shopee ทำเป็นคลิป โพสต์พร้อมลิงก์',
+    version: '1.0.0',
+    logo: '/programs/shopee-affiliate-auto/icon.svg',
+    thumbnail: '/programs/shopee-affiliate-auto/cover.svg',
+    screenshots: [],
+    summary: 'หาสินค้า Shopee ตามกฎ ทำลิงก์ Affiliate เขียนบท ทำคลิปแนวตั้งด้วยบัญชี Meta AI ของคุณ แล้วโพสต์ลง Facebook Reels, YouTube Shorts และ Shopee Video',
+    features: [
+      { icon: Pencil, text: 'กรองสินค้าด้วยคำค้น ราคา ค่าคอม ยอดขาย และคะแนนรีวิว' },
+      { icon: Sparkles, text: 'ทำคลิป 9:16 ยาว 10, 20 หรือ 30 วินาที' },
+      { icon: CalendarClock, text: 'ตั้งเวลาได้ถึง 30 คลิปต่อวันต่อชุด' },
+    ],
+    highlights: [],
+    downloads: [{ key: 'windows', label: 'ดาวน์โหลดสำหรับ Windows', platform: 'Windows', icon: Monitor, url: '' }],
+  },
 ];
+
+/** โปรแกรมที่ประกาศแล้ว — หน้าไหนที่ลิสต์หรือค้นหาโปรแกรมให้คนทั่วไปเห็น ต้องใช้ตัวนี้ ไม่ใช่ PROGRAMS */
+export const VISIBLE_PROGRAMS: readonly Program[] = PROGRAMS.filter((p) => !p.hidden);
 
 export const getProgram = (slug?: string): Program | undefined =>
   PROGRAMS.find((p) => p.slug === slug);

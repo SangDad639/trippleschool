@@ -14,6 +14,7 @@
     "test:desktop": "tsx --test src/routes/__tests__/desktopVersion.test.ts",
     "test:tripleidol": "tsx --test src/routes/__tests__/tripleidol.test.ts",
     "test:mvstudio": "tsx --test src/routes/__tests__/mvstudio.test.ts src/routes/__tests__/mvstudioFeedback.test.ts",
+    "test:shopee": "tsx --test src/routes/__tests__/shopeeAuto.test.ts src/migrations/__tests__/shopeeMigration.test.ts",
     "test:password": "tsx --test src/routes/__tests__/password.test.ts",
     "test:template-center": "tsx --test src/routes/__tests__/templateCatalog.test.ts",
     "test:template-studio": "tsx --test src/routes/__tests__/templateStudio.test.ts",

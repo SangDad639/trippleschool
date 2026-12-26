@@ -23,6 +23,7 @@ import type { Db } from '../services/desktopAppAccess.js';
 //   Auto Motion Post (programs/vdo-eng-post) ใช้ระบบเดียวกัน: ส่ง product='vdo-eng-post' · /mine, /queue รับ ?product=
 //   (ไม่ส่ง = mvstudio · queue รับ all) · release-request {product:'vdo-eng-post'} ตรวจ vdo-eng-post/staging/manifest.json
 //   แล้วปล่อยลง program_live_release (migration 084) ซึ่ง feed อัปเดตกับปุ่มดาวน์โหลดบนเว็บอ่าน
+//   Shopee Affiliate Auto (programs/shopee-affiliate-auto) เหมือนกัน: product='shopee-affiliate-auto' (คอลัมน์ product ขยายใน 091)
 //
 //   env: RESEND_API_KEY · FEEDBACK_EMAIL_TO (ค่าเริ่มต้น sangdaddad09@gmail.com) · FEEDBACK_EMAIL_FROM
 //        FEEDBACK_ADMIN_KEY (≥16 ตัว · ไม่ตั้ง = ปิด endpoint ฝั่งผู้พัฒนา) · FEEDBACK_SECRET (ไม่ตั้ง = ใช้ JWT_SECRET)
@@ -41,17 +42,26 @@ type Channel = typeof CHANNELS[number];
 export const PRODUCTS = {
   mvstudio: { name: 'MV Studio', fix: 'เปิด Claude Code ที่เครื่องคุณ แล้วพิมพ์ <b>/mv-studio-fixes</b>' },
   'vdo-eng-post': { name: 'Auto Motion Post', fix: 'เปิด Claude Code ใน repo trippleschool แล้วสั่งแก้เรื่องนี้ใน programs/vdo-eng-post' },
+  'shopee-affiliate-auto': { name: 'Shopee Affiliate Auto', fix: 'เปิด Claude Code ใน repo trippleschool แล้วสั่งแก้เรื่องนี้ใน programs/shopee-affiliate-auto' },
 } as const;
 export type Product = keyof typeof PRODUCTS;
 const MOTION = 'vdo-eng-post';
+const SHOPEE = 'shopee-affiliate-auto';
+/** Clients whose report names the program only in app.agent: Auto Motion Post 0.3.6, and programs using the
+ *  shared widget (programs/desktop-feedback, what Thaimart sends today). Thaimart itself stays under mvstudio. */
+const productOfAgent = (agent: unknown): Product | undefined => typeof agent !== 'string' ? undefined
+  : agent.startsWith(PRODUCTS[MOTION].name) ? MOTION : agent.startsWith(PRODUCTS[SHOPEE].name) ? SHOPEE : undefined;
 export const MOTION_MANIFEST = `${MOTION}/manifest.json`;
 /** Single-channel programs with in-app updates: publish.py stages <app>/staging/manifest.json, the owner
  *  presses 🚀 ปล่อยอัพเดท, and program_live_release holds what the app and website read. Thaimart has no
  *  feedback tickets here (it is not in PRODUCTS), only releases. */
-export const PROGRAM_APPS = { 'vdo-eng-post': 'Auto Motion Post', 'affiliate-link-post': 'Thaimart Affiliate Auto' } as const;
+export const PROGRAM_APPS = {
+  'vdo-eng-post': 'Auto Motion Post', 'affiliate-link-post': 'Thaimart Affiliate Auto', 'shopee-affiliate-auto': 'Shopee Affiliate Auto',
+} as const;
 export type ProgramApp = keyof typeof PROGRAM_APPS;
 type ReleaseProduct = 'mvstudio' | ProgramApp;
 export const THAIMART_MANIFEST = 'affiliate-link-post/manifest.json';
+export const SHOPEE_MANIFEST = `${SHOPEE}/manifest.json`;
 
 /** body.product / ?p= of a release: like productOf, plus the programs that only release. */
 function releaseProductOf(v: unknown): ReleaseProduct | '' {
@@ -200,9 +210,7 @@ export function mvstudioFeedbackHandlers(db: Db, deps: FeedbackDeps) {
       const images = parseImages(b.images);
       if (typeof images === 'string') return res.status(400).json({ error: images, code: 'INVALID_IMAGES' });
       const app = typeof b.app === 'object' && b.app ? b.app : {};
-      // Auto Motion Post 0.3.6 sent no product; its agent field names it.
-      const product = b.product === undefined && typeof app.agent === 'string' && app.agent.startsWith('Auto Motion Post')
-        ? MOTION : productOf(b.product);
+      const product = (b.product === undefined && productOfAgent(app.agent)) || productOf(b.product);
       if (!product) return res.status(400).json({ error: 'ไม่รู้จักโปรแกรมนี้', code: 'INVALID_PRODUCT' });
       const name = PRODUCTS[product].name;
       // 0.3.6 put the name in the title too; the subject already carries it.
@@ -361,7 +369,7 @@ ${section('log', report.log, true)}${keys.length ? `<p>📎 รูปแนบ $
       const status = typeof req.query.status === 'string' ? req.query.status : 'approved';
       // /mv-studio-fixes reads the queue without ?product=: it must keep seeing MV Studio only.
       const product = req.query.product === 'all' ? 'all' : productOf(req.query.product);
-      if (!product) return res.status(400).json({ error: 'product ต้องเป็น mvstudio | vdo-eng-post | all' });
+      if (!product) return res.status(400).json({ error: 'product ต้องเป็น mvstudio | vdo-eng-post | shopee-affiliate-auto | all' });
       const r = await db.query(
         `SELECT id, kind, title, email, report, image_keys, status, fixed_version, created_at, product
          FROM mvstudio_feedback WHERE status = $1 AND ($2::varchar = 'all' OR product = $2::varchar) ORDER BY created_at LIMIT 50`,
@@ -430,6 +438,16 @@ ${section('log', report.log, true)}${keys.length ? `<p>📎 รูปแนบ $
     return { manifests, parts, digest: hash.digest('hex') };
   }
 
+  /** manifest.setup (Shopee's publish.py): the .exe a new customer downloads. Named = must be uploaded whole. */
+  async function setupReady(app: ProgramApp, version: string, setup: unknown): Promise<boolean> {
+    if (setup === undefined) return true;
+    const { key, name, sha256, size } = (setup ?? {}) as Record<string, unknown>;
+    return typeof name === 'string' && /^[A-Za-z0-9._-]+\.exe$/.test(name)
+      && typeof sha256 === 'string' && /^[0-9a-f]{64}$/.test(sha256)
+      && key === `${app}/${version}/${sha256}/${name}`
+      && Number.isSafeInteger(size) && (size as number) > 0 && await deps.fileSize(key) === size;
+  }
+
   /** A single-channel program: build.py's manifest, uploaded by publish.py to <app>/staging. */
   async function programCandidate(app: ProgramApp, version: string) {
     const parts = version.split('.').map(Number);
@@ -440,6 +458,7 @@ ${section('log', report.log, true)}${keys.length ? `<p>📎 รูปแนบ $
     if (m?.latest !== version || m.exeKey || typeof m.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(m.sha256) ||
         m.key !== `${app}/${version}/${m.sha256}/${app}-${version}.zip` ||
         !Number.isSafeInteger(m.size) || m.size <= 0 || await deps.fileSize(m.key) !== m.size) return null;
+    if (!(await setupReady(app, version, m.setup))) return null;
     if (!newerThanLive(parts, await readMotionManifest(db, deps.readObject, `${app}/manifest.json`))) return null;
     return { manifest: m, parts, digest: crypto.createHash('sha256').update(raw).digest('hex') };
   }
@@ -462,7 +481,7 @@ ${section('log', report.log, true)}${keys.length ? `<p>📎 รูปแนบ $
     try {
       const version = clip(req.body?.version, 32);
       const p = releaseProductOf(req.body?.product);
-      if (!VERSION_RE.test(version) || !p) return res.status(400).json({ error: 'version x.y.z · product mvstudio|vdo-eng-post|affiliate-link-post' });
+      if (!VERSION_RE.test(version) || !p) return res.status(400).json({ error: 'version x.y.z · product mvstudio|vdo-eng-post|affiliate-link-post|shopee-affiliate-auto' });
       const name = releaseName(p);
       const ready = await staged(p, version);
       if (!ready) {

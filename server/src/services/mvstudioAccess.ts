@@ -72,9 +72,21 @@ export async function isActiveYearlyMember(db: Db, userId: number): Promise<bool
   return membership.active && membership.isYearly;
 }
 
-/** กติกาเดียวใช้ทั้ง /auth/* (user.edition) และ /version/pro */
+/**
+ * โปรแกรมที่ทำเสร็จแล้วแต่ยังไม่เปิดขาย: แอดมินใช้ได้คนเดียว (ลองล็อกอิน ดาวน์โหลด อัปเดต คลัง Template)
+ * สมาชิกรายปีและคนที่มีแถวซื้อยังได้ 'free' · ซื้อไม่ได้แม้แถว courses ถูกเปิดขายโดยพลาด
+ * เปิดขาย = ลบ slug ออกจากรายการนี้ + สร้างแถว courses (แบบ migration 088)
+ */
+export const COMING_SOON_PROGRAMS: readonly string[] = ['shopee-affiliate-auto'];
+
+export function isComingSoon(slug: string | null | undefined): boolean {
+  return !!slug && COMING_SOON_PROGRAMS.includes(slug);
+}
+
+/** กติกาเดียวใช้ทั้ง /auth/* (user.edition), ดาวน์โหลด, /version และสิทธิ์อ่านคลัง Template */
 export async function mvstudioEdition(db: Db, row: MvStudioUserRow, slug = mvstudioCourseSlug()): Promise<MvStudioEdition> {
   if (isAdminRow(row)) return 'full';
+  if (isComingSoon(slug)) return 'free';
   if (await hasPurchasedMvStudio(db, row.id, slug)) return 'full';
   return (await isActiveYearlyMember(db, row.id)) ? 'full' : 'free';
 }

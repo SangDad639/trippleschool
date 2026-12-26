@@ -12,6 +12,7 @@
 //   ไฟล์นี้ไม่แตะ db.ts ตอน import (รับ db/pool จากคนเรียก) → ทดสอบแบบ offline ได้
 import { chargesVat, withVat, type TxPool } from './courseSlipAutoApprove.js';
 import type { Db } from './desktopAppAccess.js';
+import { COMING_SOON_PROGRAMS } from './mvstudioAccess.js';
 import { isProgramRow } from './programProducts.js';
 
 /** กันยิงชุดใหญ่เกินใน transaction เดียว — มากกว่าจำนวนรายการที่เปิดขายทั้งเว็บ */
@@ -20,7 +21,8 @@ const PG_INT_MAX = 2_147_483_647;
 
 /** ราคาขายปัจจุบัน + เงื่อนไข "เปิดขายอยู่" — ตรงกับตอนลูกค้าซื้อเอง (POST /:courseId/enroll) */
 const PRICE_SQL = 'COALESCE(c.discount_price, c.price)';
-const SELLABLE_SQL = `c.is_active = true AND c.is_free = false AND ${PRICE_SQL} > 0`;
+const SELLABLE_SQL = `c.is_active = true AND c.is_free = false AND ${PRICE_SQL} > 0
+  AND c.slug <> ALL('{${COMING_SOON_PROGRAMS.join(',')}}'::text[])`;
 
 /**
  * owned = ซื้อแล้ว · member = ดูได้จากสมาชิก (อนุมัติเพื่อเปลี่ยนเป็นสิทธิ์ถาวรได้) ·
