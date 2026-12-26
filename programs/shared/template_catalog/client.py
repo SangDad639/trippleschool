@@ -260,7 +260,7 @@ class TemplateCatalog:
             except validate.InvalidCatalog:
                 current = None  # ไฟล์ในเครื่องเสีย: ไม่ส่ง ETag เดิม เพื่อให้ได้คลังเต็มกลับมา
         etag = current["pointer"].get("etag") if current else None
-        response = self._request(CATALOG_PATH + self.program, creds, etag=etag)
+        response = self._request(f"{CATALOG_PATH}{self.program}?schema={validate.SCHEMA_VERSION}", creds, etag=etag)
         if response is None:
             # คลังไม่เปลี่ยน — ซ่อมภาพที่หายหรือเสียในเครื่องโดยไม่สลับรุ่น
             self._ensure_assets(key, current["manifest"], creds)

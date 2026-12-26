@@ -64,7 +64,7 @@ class Fake:
                     return self.send(401, b'{"error":"no","code":"UNAUTHORIZED"}')
                 if fake.status != 200:
                     return self.send(fake.status, json.dumps({"error": "ไม่มีสิทธิ์", "code": "NOT_ENTITLED"}).encode())
-                if self.path == f"/api/template-center/v1/catalog/{PROGRAM}":
+                if self.path.split("?")[0] == f"/api/template-center/v1/catalog/{PROGRAM}":
                     body = fake.raw if fake.raw is not None else json.dumps(fake.manifest, ensure_ascii=False).encode()
                     etag = '"' + hashlib.sha256(body).hexdigest()[:20] + '"'
                     if self.headers.get("If-None-Match") == etag:
@@ -95,7 +95,7 @@ class Fake:
         self.httpd.server_close()
 
     def catalog_calls(self):
-        return [p for p, _ in self.requests if p.endswith(PROGRAM)]
+        return [p for p, _ in self.requests if p.split("?")[0].endswith(PROGRAM)]
 
 
 class Clock:
@@ -200,10 +200,38 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(self.cat.items()[0]["payload"]["imagePrompt"], "รุ่นใหม่")
 
     def test_newer_schema_asks_for_program_update(self):
-        self.fake.manifest = dict(manifest(), schemaVersion=2)
+        self.fake.manifest = dict(manifest(), schemaVersion=3)
         r = self.cat.sync()
         self.assertIn("อัปเดตโปรแกรม", r["message"])
         self.assertTrue(self.cat.status()["usingFallback"])
+
+    # ---- ข้อมูลรุ่น 2 (ฉากชุด 4 ภาพ)
+
+    def album(self, scenes=("ใกล้", "ใช้งาน", "กว้าง"), version=2):
+        entry = item()
+        entry["payload"] = dict(entry["payload"], albumScenes=list(scenes))
+        entry["checksum"] = validate.checksum(entry["payload"])
+        return dict(manifest(items=[entry]), schemaVersion=version)
+
+    def test_client_asks_for_schema_2_and_keeps_scenes(self):
+        self.fake.manifest = self.album()
+        self.assertTrue(self.cat.sync()["ok"])
+        self.assertTrue(self.fake.catalog_calls()[0].endswith("?schema=2"))
+        template = adapters.thaimart_template(self.cat.items()[0], None, lambda i: "")
+        self.assertEqual(template["albumScenes"], ["ใกล้", "ใช้งาน", "กว้าง"])
+        self.assertEqual(self.cat.pin(self.cat.items()[0]["id"])["payload"]["albumScenes"], ["ใกล้", "ใช้งาน", "กว้าง"])
+
+    def test_schema_1_answer_and_old_cache_still_work(self):
+        self.assertTrue(self.cat.sync()["ok"], "Server ที่ยังไม่อัปเดตตอบรุ่น 1")
+        self.fake.status = 500
+        self.cat.sync(manual=True)
+        self.assertEqual(len(self.cat.items()), 1, "cache รุ่น 1 ใช้ต่อได้ตอนออฟไลน์หลังอัปเดตโปรแกรม")
+        self.assertNotIn("albumScenes", adapters.thaimart_template(self.cat.items()[0], None, lambda i: ""))
+
+    def test_scenes_must_be_three_texts_and_only_in_schema_2(self):
+        for bad in (self.album(("หนึ่ง", "สอง")), self.album(("ก", "ข", " ")), self.album(("ก", "ข", "ค" * 601)), self.album(version=1)):
+            with self.assertRaises(validate.InvalidCatalog):
+                validate.manifest(bad, PROGRAM)
 
     def test_revoked_access_stops_central_items_until_restored(self):
         self.cat.sync()

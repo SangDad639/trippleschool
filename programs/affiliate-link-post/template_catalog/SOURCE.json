@@ -1,11 +1,11 @@
 {
  "package": "template_catalog",
- "version": "1.0.0",
+ "version": "1.1.0",
  "files": {
-  "__init__.py": "86ef73054dda7b1925f7682aefa67a3ca45fe87beffb20dc2e8273ec86f26a28",
-  "adapters.py": "90ece0c753cf81169b6702c5521eeaef9d5089e641e1457cd02a644ff3e26c6f",
-  "client.py": "9807ed7c6c013fd9510889d014bf022ba8a54c9b2209ea7ee4060366f591b1b5",
+  "__init__.py": "b7b18efa2915d57d6444fd906bb2ef8b468dab5abf6c1f011a5bc653f9e9abae",
+  "adapters.py": "9251de60a6d982036e702c5feadc0a38657c42537dce783a376b474252cf6234",
+  "client.py": "741fcc1b5dcf41464dec66b4d72b1012101aaf8edc9f18711b43b9dcdce2b444",
   "store.py": "65f70ad6dad8d410b4da09ac96411ab7bc970832c2f9206d270ac46274ec6a71",
-  "validate.py": "9e5ba9f2ef07de24652974ec2c9304c1b57333759eab3367d8d8c5a50400fe7e"
+  "validate.py": "5752e76d85cd993177ed5fa72fbe31d842fcab1307538cc89c0fe3b60b598de7"
  }
 }

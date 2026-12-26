@@ -7,7 +7,7 @@ from .client import TemplateCatalog, SyncError, server_url, start_background
 from .store import Store, account_key
 from . import adapters, validate
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 
 __all__ = ["TemplateCatalog", "SyncError", "server_url", "start_background", "Store", "account_key",
            "adapters", "validate", "VERSION"]

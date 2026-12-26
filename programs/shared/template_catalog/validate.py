@@ -7,7 +7,8 @@ import hashlib
 import json
 import re
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2          # รุ่นที่ client นี้ขอจาก Server (?schema=2)
+SUPPORTED = (1, 2)         # รุ่น 1 ยังรับ: Server ที่ยังไม่อัปเดต และ cache ที่ค้างในเครื่องหลังอัปเดตโปรแกรม
 PROGRAMS = ("affiliate-link-post", "shopee-affiliate-auto", "shopee-to-facebook-ads-affiliate")
 MAX_ITEMS = 500
 MAX_ASSETS = 500
@@ -26,6 +27,9 @@ TEXT = {
     "shopee-to-facebook-ads-affiliate": {"description": 600, "captionPattern": 600},
 }
 EXTRA = {"shopee-to-facebook-ads-affiliate": {"palette", "angle", "formats", "directions"}}
+# ฟิลด์ไม่บังคับ → รุ่นข้อมูลที่เริ่มมี (ตรงกับ FIELD_SINCE ใน schema.ts)
+OPTIONAL = {"affiliate-link-post": {"albumScenes": 2}}
+ALBUM_SCENE_COUNT = 3
 
 
 class InvalidCatalog(ValueError):
@@ -46,15 +50,22 @@ def _text(value, limit, where):
         raise InvalidCatalog(f"{where} ต้องเป็นข้อความไม่ว่าง ยาวไม่เกิน {limit}")
 
 
-def _payload(program, payload, where):
+def _payload(program, payload, where, version):
     if not isinstance(payload, dict):
         raise InvalidCatalog(f"{where} ไม่ใช่ object")
-    allowed = set(TEXT[program]) | EXTRA.get(program, set())
+    optional = {key for key, since in OPTIONAL.get(program, {}).items() if since <= version}
+    allowed = set(TEXT[program]) | EXTRA.get(program, set()) | optional
     unknown = set(payload) - allowed
     if unknown:
         raise InvalidCatalog(f"{where} มีฟิลด์ที่โปรแกรมนี้ไม่รู้จัก: {sorted(unknown)}")
     for key, limit in TEXT[program].items():
         _text(payload.get(key), limit, f"{where}.{key}")
+    if "albumScenes" in payload:
+        scenes = payload["albumScenes"]
+        if not isinstance(scenes, list) or len(scenes) != ALBUM_SCENE_COUNT:
+            raise InvalidCatalog(f"{where}.albumScenes ต้องมี {ALBUM_SCENE_COUNT} ข้อ")
+        for i, scene in enumerate(scenes):
+            _text(scene, 600, f"{where}.albumScenes[{i}]")
     if program != "shopee-to-facebook-ads-affiliate":
         return
     palette = payload.get("palette")
@@ -84,7 +95,7 @@ def manifest(data, program):
         raise InvalidCatalog("ไม่มี schemaVersion")
     if version > SCHEMA_VERSION:
         raise InvalidCatalog(f"คลังรุ่น {version} ใหม่กว่าโปรแกรมนี้ อัปเดตโปรแกรมก่อน")
-    if version != SCHEMA_VERSION:
+    if version not in SUPPORTED:
         raise InvalidCatalog(f"ไม่รองรับคลังรุ่น {version}")
     if data.get("program") != program:
         raise InvalidCatalog("คลังที่ได้รับเป็นของโปรแกรมอื่น")
@@ -127,7 +138,7 @@ def manifest(data, program):
         legacy = item.get("legacyIds")
         if not isinstance(legacy, list) or not all(isinstance(x, str) and LEGACY_ID.match(x) for x in legacy):
             raise InvalidCatalog(f"{where}.legacyIds ไม่ถูกต้อง")
-        _payload(program, item.get("payload"), f"{where}.payload")
+        _payload(program, item.get("payload"), f"{where}.payload", version)
         if item.get("checksum") != checksum(item["payload"]):
             raise InvalidCatalog(f"{where} checksum ไม่ตรงกับข้อมูล (ไฟล์อาจเสียระหว่างทาง)")
         preview = item.get("preview")

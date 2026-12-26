@@ -35,7 +35,8 @@ def _meta(item, local_id):
 def thaimart_template(item, local_id, preview_url):
     p = item["payload"]
     return {"id": local_id or item["id"], "name": item["name"], "prompt": p["imagePrompt"],
-            "captionGuide": p["captionGuide"], "preview": preview_url(item) or "", **_meta(item, local_id)}
+            "captionGuide": p["captionGuide"], "preview": preview_url(item) or "",
+            **({"albumScenes": list(p["albumScenes"])} if p.get("albumScenes") else {}), **_meta(item, local_id)}
 
 
 # ---------------------------------------------------------------- Shopee Affiliate Auto
