@@ -208,7 +208,10 @@ const FORMAT_TH: Record<string, string> = { square: 'ภาพเดี่ยว
 function variantLine(p: Program, v: Record<string, any>): string {
   const lines = (title: string, rows: [string, unknown][]) => [title, ...rows.map(([k, val]) => `  ${k}: ${val}`)].join('\n');
   if (p === 'affiliate-link-post') {
-    return lines('**Thaimart**', [['ภาพ', v.imagePrompt], ['แนวแคปชัน', v.captionGuide]]);
+    const scenes = Array.isArray(v.albumScenes) ? v.albumScenes : [];
+    return lines('**Thaimart**', [['ภาพ', v.imagePrompt], ['แนวแคปชัน', v.captionGuide],
+      ...(scenes.length ? scenes.map((s, i) => [`ชุด 4 ภาพ ภาพที่ ${i + 2}`, s] as [string, unknown])
+        : [['ชุด 4 ภาพ', 'ใช้ฉากมาตรฐาน'] as [string, unknown]])]);
   }
   if (p === 'shopee-affiliate-auto') {
     return lines('**Shopee Auto**', [['Hook', v.hook], ['ฉาก', v.scene], ['ผู้เล่า', v.presenter], ['การเคลื่อนไหว', v.motion],
@@ -563,8 +566,9 @@ const commands: Record<string, Cmd> = {
   async catalog(a) {
     const program = flag(a, 'program', true)!;
     if (!isProgram(program)) throw new CliError(2, 'USAGE', `ไม่รู้จักโปรแกรม ${program}`);
-    const c = await api('GET', `${ADMIN}/catalog/${program}`);
-    out('catalog', { ...c, summary: `${PROGRAM_LABELS[program]}: ${c.items.length} รายการ · release ${c.releaseId} · ${c.mode === 'off' ? 'ปิดคลังกลางอยู่' : 'เปิดใช้'}` });
+    const version = intFlag(a, 'schema');
+    const c = await api('GET', `${ADMIN}/catalog/${program}${version === undefined ? '' : `?schema=${version}`}`);
+    out('catalog', { ...c, summary: `${PROGRAM_LABELS[program]}: ${c.items.length} รายการ · ข้อมูลรุ่น ${c.schemaVersion} · release ${c.releaseId} · ${c.mode === 'off' ? 'ปิดคลังกลางอยู่' : 'เปิดใช้'}` });
   },
 
   async grant(a) {

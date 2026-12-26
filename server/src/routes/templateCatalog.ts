@@ -12,7 +12,7 @@ import jwt from 'jsonwebtoken';
 import multer from 'multer';
 import { authenticate, JWT_SECRET, type AuthRequest } from '../middleware/auth.js';
 import { rateLimit } from '../middleware/rateLimit.js';
-import { isProgram, ASSET_ID_RE, TEMPLATE_ID_RE } from '../services/templateCatalog/schema.js';
+import { isProgram, parseCatalogSchema, CATALOG_SCHEMA_MAX, ASSET_ID_RE, TEMPLATE_ID_RE } from '../services/templateCatalog/schema.js';
 import { AssetError, MAX_UPLOAD_BYTES, type BlobStore, type Transcode } from '../services/templateCatalog/assets.js';
 import {
   CatalogError, type Actor, type TxDb,
@@ -136,7 +136,8 @@ export function templateCatalogRouters(deps: TemplateCatalogDeps) {
 
   admin.get('/catalog/:program', wrap(async (req) => {
     if (!isProgram(req.params.program)) throw new CatalogError(404, 'PROGRAM', 'ไม่รู้จักโปรแกรมนี้');
-    return (await buildCatalog(deps.db, deps, req.params.program)).body;
+    // ผู้ดูแลเห็นรุ่นล่าสุดเสมอ · ใส่ ?schema=1 เพื่อดูสิ่งที่โปรแกรมรุ่นเก่าได้รับ
+    return (await buildCatalog(deps.db, deps, req.params.program, parseCatalogSchema(req.query.schema ?? String(CATALOG_SCHEMA_MAX)))).body;
   }));
 
   admin.get('/:id', wrap(async (req) => getTemplate(deps.db, req.params.id)));
@@ -164,7 +165,7 @@ export function templateCatalogRouters(deps: TemplateCatalogDeps) {
 
   catalog.get('/catalog/:program', manifestLimit, wrap(async (req, res) => {
     const program = await access(req, req.params.program);
-    const { body, etag } = await buildCatalog(deps.db, deps, program);
+    const { body, etag } = await buildCatalog(deps.db, deps, program, parseCatalogSchema(req.query.schema));
     res.set({ ETag: etag, 'Cache-Control': 'private, no-cache', Vary: 'Authorization' });
     if (req.headers['if-none-match'] === etag) {
       res.status(304).end();

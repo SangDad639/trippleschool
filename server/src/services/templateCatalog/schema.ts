@@ -8,7 +8,10 @@
  */
 import { createHash } from 'crypto';
 
+/** รุ่นของ "ร่าง" ที่ Agent เขียน — คนละเลขกับรุ่นข้อมูลที่ส่งให้โปรแกรมด้านล่าง */
 export const SCHEMA_VERSION = 1;
+/** รุ่นข้อมูลที่ส่งให้โปรแกรม — โปรแกรมขอด้วย ?schema=N · ไม่ส่งมา = 1 (Thaimart 0.1.2/0.1.3) */
+export const CATALOG_SCHEMA_MAX = 2;
 
 /** รหัสโปรแกรมปลายทาง — ตรงกับชื่อโฟลเดอร์ programs/<id> และ slug ฝั่ง server */
 export const PROGRAMS = ['affiliate-link-post', 'shopee-affiliate-auto', 'shopee-to-facebook-ads-affiliate'] as const;
@@ -62,10 +65,22 @@ const TEXT_FIELDS: Record<Program, { required: Record<string, number>; optional:
 };
 /** ฟิลด์ที่ไม่ใช่ข้อความของแต่ละโปรแกรม (ตรวจแยกในฟังก์ชันของโปรแกรมนั้น) */
 const EXTRA_FIELDS: Record<Program, string[]> = {
-  'affiliate-link-post': ['previewAssetId'],
+  'affiliate-link-post': ['previewAssetId', 'albumScenes'],
   'shopee-affiliate-auto': ['previewAssetId'],
   'shopee-to-facebook-ads-affiliate': ['previewAssetId', 'palette', 'angle', 'formats', 'directions'],
 };
+
+/**
+ * ฟิลด์ที่เพิ่มหลังข้อมูลรุ่น 1 — โปรแกรมที่ขอรุ่นต่ำกว่านี้ไม่ได้รับฟิลด์นั้น
+ * (ตัวตรวจของโปรแกรมรุ่นเก่าเจอฟิลด์ที่ไม่รู้จักแล้วทิ้งทั้งชุด) · เพิ่มฟิลด์ใหม่ทุกครั้งต้องลงตารางนี้
+ */
+const FIELD_SINCE: Record<Program, Record<string, number>> = {
+  'affiliate-link-post': { albumScenes: 2 },
+  'shopee-affiliate-auto': {},
+  'shopee-to-facebook-ads-affiliate': {},
+};
+/** ฉากของภาพที่ 2, 3 และ 4 ในโพสต์ชุด 4 ภาพ (ภาพที่ 1 ใช้ imagePrompt) */
+export const ALBUM_SCENE_COUNT = 3;
 
 const TOP_FIELDS = [
   'schemaVersion', 'templateId', 'baseRevision', 'name', 'category', 'sortOrder',
@@ -222,6 +237,20 @@ function checkAds(issues: Issue[], v: Record<string, unknown>, base: string) {
   }
 }
 
+function checkThaimart(issues: Issue[], v: Record<string, unknown>, base: string) {
+  const program: Program = 'affiliate-link-post';
+  const scenes = v.albumScenes;
+  if (scenes === undefined || scenes === null) return;   // ไม่ใส่ = โปรแกรมใช้ฉากมาตรฐาน
+  if (!Array.isArray(scenes) || scenes.length !== ALBUM_SCENE_COUNT) {
+    issues.push({ path: `${base}/albumScenes`, program, code: 'ALBUM_SCENES', message: `ต้องมีฉากของภาพที่ 2, 3 และ 4 ครบ ${ALBUM_SCENE_COUNT} ข้อ` });
+    return;
+  }
+  scenes.forEach((scene, i) => {
+    checkText(issues, scene, `${base}/albumScenes/${i}`, LIMITS.shortText, program);
+    checkNoUrl(issues, scene, `${base}/albumScenes/${i}`, program);
+  });
+}
+
 function checkVariant(issues: Issue[], program: Program, v: unknown, base: string) {
   if (!isPlainObject(v)) {
     issues.push({ path: base, program, code: 'VARIANT', message: 'ต้องเป็น object ของรูปแบบโปรแกรมนี้' });
@@ -241,6 +270,7 @@ function checkVariant(issues: Issue[], program: Program, v: unknown, base: strin
     checkNoUrl(issues, v[key], `${base}/${key}`, program);
   }
   checkAssetRef(issues, v.previewAssetId, `${base}/previewAssetId`, program);
+  if (program === 'affiliate-link-post') checkThaimart(issues, v, base);
   if (program === 'shopee-to-facebook-ads-affiliate') checkAds(issues, v, base);
 }
 
@@ -437,11 +467,16 @@ export function issuesByProgram(issues: Issue[]): Record<string, Issue[]> {
 }
 
 /** payload ที่ส่งให้โปรแกรมหนึ่งตัว — เฉพาะ variant ของโปรแกรมนั้น ไม่ส่ง brief/ภาพต้นฉบับ/ประวัติ */
-export function programPayload(content: RevisionContent, program: Program): Record<string, unknown> | null {
+export function programPayload(content: RevisionContent, program: Program, catalogSchema = 1): Record<string, unknown> | null {
   if (!content.targets.includes(program)) return null;
-  const v = { ...(content.variants[program] ?? {}) };
-  delete v.previewAssetId;
-  return v;
+  const since = FIELD_SINCE[program];
+  return Object.fromEntries(Object.entries(content.variants[program] ?? {})
+    .filter(([key, value]) => key !== 'previewAssetId' && value !== null && (since[key] ?? 1) <= catalogSchema));
+}
+
+/** ?schema=N จากโปรแกรม → รุ่นข้อมูลที่จะส่ง · ค่าแปลก/ไม่ส่ง = 1 · ใหม่กว่าที่ Server รู้จัก = รุ่นล่าสุดของ Server */
+export function parseCatalogSchema(raw: unknown): number {
+  return typeof raw === 'string' && /^[1-9]\d{0,3}$/.test(raw) ? Math.min(Number(raw), CATALOG_SCHEMA_MAX) : 1;
 }
 
 export function previewAssetFor(content: RevisionContent, program: Program): string | null {

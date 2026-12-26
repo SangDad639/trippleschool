@@ -244,7 +244,20 @@ def scenario(e):
     check(all(central(r, tid) and central(r, tid)[0]["revision"] == 4 for r in back.values()),
           "ย้อนรุ่นไปฉบับ 4: กลับมาครบทุกโปรแกรมที่ต่อแล้ว", {p: central(r, tid)[0]["revision"] for p, r in back.items()})
 
-    # 11) ย้ายข้อมูลเดิมแบบ dry-run (ไม่ลบ ไม่รวม ไม่ส่งขึ้น Server)
+    # 11) ฉากชุด 4 ภาพ (ข้อมูลรุ่น 2): โปรแกรมที่ยังไม่รู้จักฟิลด์นี้ต้องใช้คลังต่อได้
+    scenes = ["หัวเตาและพื้นผิวระยะใกล้", "มือกำลังใช้สินค้าบนเคาน์เตอร์", "ครัวทั้งห้องพร้อมสินค้า"]
+    e.tc("revise", "--template", tid, "--base", "5", "--set", f"/variants/{THAI}/albumScenes={json.dumps(scenes, ensure_ascii=False)}")
+    review = e.tc("review", "--template", tid)
+    rv = review["publishArgs"]
+    e.tc("publish", "--template", tid, "--revision", str(rv["revision"]), "--digest", rv["digest"], "--expected-live", "4", "--yes")
+    sent = {n: next(i for i in e.tc("catalog", "--program", THAI, "--schema", n)["items"] if i["id"] == tid)["payload"] for n in ("1", "2")}
+    check("albumScenes" not in sent["1"] and sent["2"]["albumScenes"] == scenes and all(s in review["summary"] for s in scenes),
+          "ฉากชุด 4 ภาพ: Server ส่งเฉพาะโปรแกรมที่ขอข้อมูลรุ่น 2 และเจ้าของเห็นในสรุป", sent)
+    now = e.probe(THAI, "sync")
+    check(now["sync"]["ok"] and central(now, tid)[0]["revision"] == 6, "ฉากชุด 4 ภาพ: Thaimart ใน branch นี้ซิงก์ได้ ไม่ทิ้งคลัง",
+          {"sync": now["sync"], "revision": central(now, tid)[0]["revision"]})
+
+    # 12) ย้ายข้อมูลเดิมแบบ dry-run (ไม่ลบ ไม่รวม ไม่ส่งขึ้น Server)
     inv = e.tc("import-legacy")
     check(inv["dryRun"] and inv["total"] >= 1, "dry-run ย้ายของเดิม: สรุปจำนวนและรายการซ้ำ", {"summary": inv["summary"], "counts": inv["counts"]})
 

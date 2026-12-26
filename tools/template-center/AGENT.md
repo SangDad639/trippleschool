@@ -77,7 +77,7 @@ tools\template-center\tc.cmd login --server https://be-production-0eef4.up.railw
 | `tc revise --file <ไฟล์> --set ... [--out <ไฟล์ใหม่>]` | แก้ร่างในเครื่องแบบออฟไลน์ |
 | `tc disable --template <id> --expected-live <n> [--yes]` | ปิดการเลือกใหม่ทั้งรายการ ไม่มี `--yes` = แสดงผลกระทบก่อน |
 | `tc rollback --template <id> --revision <n> --expected-live <n> [--yes]` | กลับไปฉบับที่เคยเผยแพร่ (สร้าง release ใหม่ ประวัติไม่หาย) |
-| `tc catalog --program <program>` | ดูคลังที่โปรแกรมนั้นจะได้รับ |
+| `tc catalog --program <program> [--schema 1]` | ดูคลังที่โปรแกรมนั้นจะได้รับ ใส่ `--schema 1` เพื่อดูแบบที่โปรแกรมรุ่นเก่าได้รับ (Thaimart 0.1.2/0.1.3 ไม่มี `albumScenes`) |
 | `tc grant --user-id <n> --program <program> [--revoke]` | ให้/ถอนสิทธิ์อ่านคลังรายบัญชี (บัญชีทดสอบ และลูกค้า Ads ที่ใช้บัญชี MV Studio) |
 | `tc import-legacy` | dry-run ของเดิมสามโปรแกรม: จำนวน ภาพซ้ำ ชื่อซ้ำ (ไม่แก้อะไร) |
 
@@ -94,12 +94,21 @@ tools\template-center\tc.cmd login --server https://be-production-0eef4.up.railw
 | `previewKind` | `reference` (ภาพอ้างอิงต้นทาง) หรือ `generated` (ผลสร้างจริงที่อนุญาต) |
 | `previewCleared` | ต้องเป็น `true` ก่อนเผยแพร่ — เจ้าของเป็นคนยืนยัน |
 | `targets` | ไม่ซ้ำ จาก `affiliate-link-post`, `shopee-affiliate-auto`, `shopee-to-facebook-ads-affiliate` |
-| `variants.affiliate-link-post` | `imagePrompt` (≤ 2000), `captionGuide` (≤ 600) |
+| `variants.affiliate-link-post` | `imagePrompt` (≤ 2000), `captionGuide` (≤ 600) · ไม่บังคับ: `albumScenes` ฉากของภาพที่ 2, 3, 4 ในโพสต์ชุด 4 ภาพ ครบ 3 ข้อ ข้อละ ≤ 600 ไม่ใส่ = ฉากมาตรฐานของโปรแกรม |
 | `variants.shopee-affiliate-auto` | `scene`, `presenter`, `motion`, `hook`, `scriptGuide`, `captionGuide` (≤ 600), `videoPrompt` (≤ 2000) |
 | `variants.shopee-to-facebook-ads-affiliate` | `description`, `palette` (HEX สองค่า), `angle` (−30..30), `formats` (square/carousel/video ไม่ซ้ำ), `directions` (ครบทุกรูปแบบที่เลือก), `captionPattern` (ตัวแปรได้เฉพาะ `{สินค้า}` `{ราคา}`) |
 | `variants.<program>.previewAssetId` | ไม่บังคับ: ภาพตัวอย่างแยกของโปรแกรมนั้น |
 
 `variants` ต้องตรงกับ `targets` ทุกตัว ถ้ารูปแบบใดไม่ผ่าน ทั้งชุดไม่ผ่าน `captionGuide` เป็นแนวทางให้ AI ไม่ใช่แคปชันสำเร็จรูป
+
+### ฉากชุด 4 ภาพของ Thaimart (`albumScenes`)
+
+Thaimart โพสต์ได้ทั้งภาพเดี่ยวและชุด 4 ภาพจาก Template เดียวกัน ภาพที่ 1 เป็นปก ใช้ `imagePrompt` และมีหัวข้อภาษาไทย ส่วนภาพที่ 2–4 เป็นภาพถ่ายล้วนไม่มีตัวอักษร ใช้ `albumScenes` ทีละข้อ ดูตัวอย่างที่ [examples/four-photo.draft.json](examples/four-photo.draft.json)
+
+- เขียนให้สามภาพเล่าคนละเรื่อง เช่น รายละเอียดระยะใกล้ → กำลังใช้งาน → ภาพกว้างทั้งฉาก ห้ามเป็นมุมเดิมซ้ำ (โปรแกรมทิ้งภาพที่ซ้ำกันแล้วสร้างใหม่ ทำให้เสียโควตา)
+- คุมโทน แสง และสถานที่ให้ต่อเนื่องกับ `imagePrompt` และให้สินค้าอ้างอิงเป็นชิ้นเดิมทุกภาพ
+- ไม่สั่งให้มีตัวอักษร ป้าย ราคา โลโก้ หรือภาพหลายช่องในภาพเดียว
+- ไม่ใส่ `albumScenes` ก็โพสต์ 4 ภาพได้ โปรแกรมใช้ฉากมาตรฐานแทน ใส่เฉพาะเมื่ออยากคุมฉากเอง
 
 ## ระบบทดสอบในเครื่อง (ไม่แตะ production)
 

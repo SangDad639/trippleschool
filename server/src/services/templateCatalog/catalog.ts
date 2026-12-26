@@ -9,7 +9,7 @@
  * สิทธิ์: token ต้องออกให้โปรแกรมที่อ่าน (claim app) + เครื่องที่ถือเซสชัน + สิทธิ์ใช้โปรแกรม
  *   แยกจากสถานะเปิดขาย (desktopPrograms.sale) — ดู CATALOG_ACCESS ด้านล่าง
  */
-import { type Program, PROGRAMS, canonicalJson, sha256Hex, programPayload, previewAssetFor, SCHEMA_VERSION } from './schema.js';
+import { type Program, PROGRAMS, canonicalJson, sha256Hex, programPayload, previewAssetFor } from './schema.js';
 import { contentOf, loadRevision, type Db, CatalogError } from './service.js';
 
 export const CATALOG_API_PREFIX = '/api/template-center/v1/catalog';
@@ -95,7 +95,7 @@ export interface CatalogBody {
 }
 
 /** manifest ของโปรแกรม — ETag คำนวณจากโปรแกรม + เนื้อหาที่ส่ง (ไม่รวมเวลา) */
-export async function buildCatalog(db: Db, deps: Pick<CatalogDeps, 'offPrograms'>, program: Program): Promise<{ body: CatalogBody; etag: string }> {
+export async function buildCatalog(db: Db, deps: Pick<CatalogDeps, 'offPrograms'>, program: Program, catalogSchema = 1): Promise<{ body: CatalogBody; etag: string }> {
   const rel = await db.query(
     `SELECT COALESCE(MAX(release_id), 0)::int AS release_id FROM template_center_releases WHERE jsonb_exists(affected_programs, $1)`, [program]);
   const releaseId = Number(rel.rows[0].release_id);
@@ -114,7 +114,7 @@ export async function buildCatalog(db: Db, deps: Pick<CatalogDeps, 'offPrograms'
 
     for (const row of live.rows as LiveRow[]) {
       const content = contentOf((await loadRevision(db, row.id, row.live_revision))!);
-      const payload = programPayload(content, program)!;
+      const payload = programPayload(content, program, catalogSchema)!;
       const previewId = content.previewCleared ? previewAssetFor(content, program) : null;
       let preview: Record<string, unknown> | null = null;
       if (previewId) {
@@ -143,7 +143,7 @@ export async function buildCatalog(db: Db, deps: Pick<CatalogDeps, 'offPrograms'
       || String(a.name).localeCompare(String(b.name)) || String(a.id).localeCompare(String(b.id)));
   }
   const body: CatalogBody = {
-    schemaVersion: SCHEMA_VERSION,
+    schemaVersion: catalogSchema,
     program,
     mode: off ? 'off' : 'on',
     releaseId,
