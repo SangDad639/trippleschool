@@ -79,6 +79,7 @@ class TemplateCatalog:
         # track_account: เขียน current-account.json ให้ worker process อ่าน (โปรแกรมที่ไม่มี worker ปิดได้)
         self.track_account = track_account
         self._flight = threading.Lock()
+        self._asked = None  # บัญชีที่ซิงก์แล้วตั้งแต่เปิดโปรแกรม
 
     # ------------------------------------------------------------ อ่าน (ใช้ได้ทั้ง main และ worker)
 
@@ -167,13 +168,14 @@ class TemplateCatalog:
     # ------------------------------------------------------------ ซิงก์ (main process เท่านั้น)
 
     def maybe_sync(self):
-        """รอบอัตโนมัติ: ทุก ~5 นาที และเว้นช่วงยาวขึ้นเมื่อเชื่อมต่อไม่ได้"""
+        """รอบอัตโนมัติ: ทุก ~5 นาที และเว้นช่วงยาวขึ้นเมื่อเชื่อมต่อไม่ได้
+        เปิดโปรแกรมหรือเปลี่ยนบัญชีแล้วซิงก์ทันทีหนึ่งครั้ง ไม่รอเวลาที่โปรแกรมรุ่นก่อนจดไว้"""
         creds = self._creds()
         if not creds:
             return None
         key = account_key(creds["user_id"])
         s = self.store.status(key)
-        if self.clock() < float(s.get("nextAttemptAt") or 0):
+        if self._asked == key and self.clock() < float(s.get("nextAttemptAt") or 0):
             return None
         return self.sync()
 
@@ -203,6 +205,7 @@ class TemplateCatalog:
             return {"ok": False, "message": "เข้าสู่ระบบก่อนจึงอัปเดตคลังได้"}
         key = account_key(creds["user_id"])
         self.store.set_account(key)
+        self._asked = key
         now = self.clock()
         status = dict(self.store.status(key))
         status["lastAttemptAt"] = now

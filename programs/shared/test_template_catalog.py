@@ -244,6 +244,15 @@ class CatalogTests(unittest.TestCase):
         self.assertIn("อัปเดตโปรแกรม", r["message"])
         self.assertTrue(self.cat.status()["usingFallback"])
 
+    def test_updated_program_syncs_at_start_despite_the_old_wait(self):
+        self.fake.manifest = dict(manifest(), schemaVersion=3)
+        self.cat.maybe_sync()                       # รุ่นเก่าอ่านไม่ได้ แล้วจดเวลารอไว้
+        self.fake.manifest = manifest()
+        self.assertIsNone(self.cat.maybe_sync(), "โปรแกรมเดิมยังรอตามเวลา")
+        self.cat._asked = None                      # เปิดโปรแกรมใหม่
+        self.assertTrue(self.cat.maybe_sync()["ok"])
+        self.assertIsNone(self.cat.maybe_sync(), "หลังรอบแรกกลับไปทุก 5 นาที")
+
     # ---- ข้อมูลรุ่น 2 (ฉากชุด 4 ภาพ)
 
     def album(self, scenes=("ใกล้", "ใช้งาน", "กว้าง"), version=2):

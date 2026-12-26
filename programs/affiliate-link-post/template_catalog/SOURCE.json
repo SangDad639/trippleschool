@@ -4,7 +4,7 @@
  "files": {
   "__init__.py": "b7b18efa2915d57d6444fd906bb2ef8b468dab5abf6c1f011a5bc653f9e9abae",
   "adapters.py": "2d4e90985c34796923cc066892452136cb785df3edb205fc5cfaa222853c30d0",
-  "client.py": "1eda9d4a1050693e11d0518979c5b0ab06c1a31aae73a5d0b6292cccda74ef1c",
+  "client.py": "489782125ebe09934bfc59f84c77fdf7751e85dd0d757aded2b54950286c46ef",
   "store.py": "2663da8489b8997a5471cb188dbe59f014e6c4555f9ec8091edf5dc38d41b2c8",
   "validate.py": "3996469829f7ac7b36eefbfa7d11c3667739c025ab101dbe688287d5114e000c"
  }
