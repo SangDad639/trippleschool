@@ -666,7 +666,9 @@ document.addEventListener('click',async event=>{
  if(action==='formatKind'){draft.formats=[key];return drawFormat()}
  if(action==='saveFormat'){
   const changed=rowFormat(draft)!==rowFormat(current);
-  await saveRow({linkPlacement:draft.linkPlacement,formats:draft.formats});
+  // ชนิดที่ยังไม่เคยเลือก: แบบที่มีอยู่ตอนนี้ต้องให้ผู้ใช้เลือกเอง ไม่นับเป็นแบบใหม่ที่สุ่มใช้อัตโนมัติ
+  const unseen=changed&&!draft.designs.some(id=>design(id)&&ofFormat(design(id),rowFormat(draft)))?pickerItems('templates').map(t=>t.id):[];
+  await saveRow({linkPlacement:draft.linkPlacement,formats:draft.formats,seenTemplates:[...new Set([...(draft.seenTemplates||[]),...unseen])].slice(-1000)});
   const saved=state.rows.find(r=>r.id===current.id);
   // เปลี่ยนชนิดแล้วยังไม่มีเทมเพลตของชนิดนั้น: พาไปเลือกต่อเลย
   if(changed&&saved&&!rowDesigns(saved).length){notify('บันทึกแล้ว เลือกเทมเพลต'+formatLabel(saved)+'ต่อได้เลย');return edit('templates',saved)}
@@ -698,7 +700,7 @@ document.addEventListener('click',async event=>{
  if(action==='savePicker'){
   if(key==='templates'&&!pickerItems(key).some(t=>draft.designs.includes(t.id)))throw Error('เลือกอย่างน้อย 1 เทมเพลต');
   if(key==='styles'&&!draft.styles.length&&!$('#custom').value.trim())throw Error('เลือกสไตล์หรือเขียนเอง');
-  return await saveRow(key==='templates'?{designs:draft.designs,autoTemplates:!!$('#autoTemplates')?.checked,seenTemplates:[...new Set([...(draft.seenTemplates||[]),...catalog.templates.map(t=>t.id)])].slice(-1000)}:{styles:draft.styles,custom:$('#custom').value.trim()});
+  return await saveRow(key==='templates'?{designs:draft.designs,autoTemplates:!!$('#autoTemplates')?.checked,seenTemplates:[...new Set([...(draft.seenTemplates||[]),...pickerItems(key).map(t=>t.id)])].slice(-1000)}:{styles:draft.styles,custom:$('#custom').value.trim()});
  }
  if(action==='task')return taskView(state.tasks.find(t=>t.id===key));
  if(action==='cancelTask'){

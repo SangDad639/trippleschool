@@ -13,6 +13,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from folder_lock import lock_folder
 from product_rules import validate_product_rules
+from template_center import is_album
 
 BKK = timezone(timedelta(hours=7))
 HUMAN = {"login", "captcha", "credit"}
@@ -42,6 +43,7 @@ def validate_formats(value):
     if not isinstance(value,list) or len(value)!=1 or value[0] not in FORMATS:
         raise ValueError("เลือกภาพเดี่ยวหรือชุด 4 ภาพ อย่างใดอย่างหนึ่ง")
     return list(value)
+def format_name(kind):return "ชุด 4 ภาพ" if kind=="album" else "ภาพเดี่ยว"
 def of_format(state,designs,kind):
     """เฉพาะเทมเพลตชนิดเดียวกับรูปแบบโพสต์ของ Row"""
     albums=set(state.get("album",[]))
@@ -324,7 +326,7 @@ class Engine:
         except (OSError,ValueError):return
         kind=row_format(r)
         if state["synced"] and not of_format(state,[x for x in self.template_pool(r) if x in state["ids"]],kind):
-            raise ValueError("เลือกเทมเพลต"+("ชุด 4 ภาพ" if kind=="album" else "ภาพเดี่ยว")+"อย่างน้อย 1 แบบ")
+            raise ValueError("เลือกเทมเพลต"+format_name(kind)+"อย่างน้อย 1 แบบ")
     def template_pool(self,r):
         """แบบที่เลือกไว้ + แบบใหม่จากคลังกลางที่เพิ่มหลังบันทึก Row (เมื่อเปิดใช้เทมเพลตใหม่อัตโนมัติ)
         เฉพาะชนิดที่ตรงกับรูปแบบโพสต์ · Row จำแบบของอีกชนิดไว้ให้ เผื่อเปลี่ยนกลับ"""
@@ -337,21 +339,22 @@ class Engine:
     def lock_template(self,r,t):
         """ตรึงเทมเพลตรุ่นล่าสุดตอนงานเริ่มจริง แล้วไม่เปลี่ยนอีก · คืน False เมื่อไม่เหลือแบบให้ใช้และพัก Row แล้ว"""
         if t["stage"]!="search" or t.get("templateLocked") or not hasattr(self.provider,"template_state"):return True
-        design=t["design"]
+        design,kind=t["design"],row_format(r)
+        queued=t.get("templatePin") or {}
+        # ชุดที่ตรึงไว้เป็นคนละชนิดกับ Row ใช้ไม่ได้ มิฉะนั้นจำนวนภาพกับเทมเพลตจะไม่ตรงกัน
+        matching=is_album(queued)==(kind=="album")
         try:
             state=self.provider.template_state()
-            kind=row_format(r)
             available=set(of_format(state,state["ids"],kind))
-            queued=t.get("templatePin") or {}
             # อ่านคลังกลางไม่ได้ชั่วคราว ไม่ใช่การถอนเทมเพลต: ใช้ชุดที่ตรึงไว้ตอนเข้าคิว
             # (แบบที่ผูกรหัสเดิมไว้ยังเห็นในคลัง แต่เป็นของที่มากับโปรแกรม ห้ามเอามาทับของกลาง)
             usable=bool(queued) and (not hasattr(self.provider,"pin_usable") or self.provider.pin_usable(queued))
-            if usable and not state["synced"] and (design not in available or queued.get("source")=="template-center"):
-                t["templateLocked"]=True
+            if usable and matching and not state["synced"] and (design not in available or queued.get("source")=="template-center"):
+                t.update(format=kind,templateLocked=True)
                 return True
             if design not in available:
                 choices=([x for x in t["config"]["designs"] if x in available]
-                         or [x for x in r["designs"] if x in available])
+                         or [x for x in self.template_pool(r) if x in available])
                 if not choices and not state["synced"]:
                     # ยังไม่เคยได้คลังจาก Server (เช่น เพิ่งอัปเดตโปรแกรม): รอซิงก์ ไม่ใช่เทมเพลตถูกถอน
                     if not t["test"] and datetime.fromisoformat(t["at"])<=moment():
@@ -366,13 +369,15 @@ class Engine:
                 if not choices:
                     r.update(hold="template",active=False,pausedAt=moment().isoformat())
                     self.started_rows.discard(r["id"])
-                    self.event(r,"เทมเพลตที่เลือกไว้ไม่มีในคลังแล้ว เลือกเทมเพลตใหม่แล้วกดเริ่มอีกครั้ง")
+                    self.event(r,"ไม่เหลือเทมเพลต"+format_name(kind)+"ที่ใช้ได้ เลือกเทมเพลตใหม่แล้วกดเริ่มอีกครั้ง")
                     return False
                 design=random.choice(choices)
             pin=self.provider.pin_template(design)
         except (OSError,ValueError):
             # ไฟล์คลังอ่านไม่ได้รอบนี้: ทำต่อด้วยชุดเดิม ไม่ให้ Row อื่นหยุดตาม
-            return True
+            if not queued or matching:return True
+            t["retryAt"]=time.time()+TEMPLATE_WAIT
+            return False
         if design!=t["design"]:t.pop("templatePin",None)
         if isinstance(pin,dict):t["templatePin"]=pin
         t.pop("waitingTemplates",None)

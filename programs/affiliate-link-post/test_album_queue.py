@@ -17,7 +17,9 @@ class CatalogProvider(FakeProvider):
         return dict(ids=list(self.ids), central=list(self.central), synced=self.synced, album=list(self.album))
 
     def pin_template(self, design):
-        return dict(designId=design, revision=self.revision) if design in self.ids else None
+        if design not in self.ids: return None
+        kind = dict(photoFormat="album") if design in self.album else {}
+        return dict(designId=design, revision=self.revision, **kind)
 
 
 class AlbumQueueTests(Base):
@@ -66,6 +68,35 @@ class AlbumQueueTests(Base):
         self.save(formats=["album"])
         with self.assertRaisesRegex(ValueError, "ชุด 4 ภาพอย่างน้อย 1"):
             self.start()
+
+    def test_pin_of_the_other_format_waits_until_the_center_is_back(self):
+        for broken in ("unsynced", "unreadable"):
+            with self.subTest(broken):
+                self.setUp()
+                self.start()                               # ตรึงแบบภาพเดี่ยวไว้ แล้วเปลี่ยนเป็นชุด 4 ภาพ
+                self.save(formats=["album"], designs=["a", "four"])
+                self.provider.synced = False
+                fail = OSError("ไฟล์ถูกใช้งานอยู่") if broken == "unreadable" else None
+                with patch.object(self.provider, "template_state", side_effect=fail, return_value=self.provider.template_state()):
+                    state = self.step()
+                self.assertEqual((state["tasks"][0]["stage"], self.provider.calls), ("search", []))
+                self.assertNotIn("hold", state["rows"][0])
+                self.albums("four")
+                self.provider.synced = True
+                with self.engine.lock:
+                    stored = self.engine.get("state")
+                    stored["tasks"][0]["retryAt"] = 0
+                    self.engine.commit(stored)
+                task = self.step()["tasks"][0]
+                self.assertEqual((task["format"], task["design"], task["templatePin"]["photoFormat"]), ("album", "four", "album"))
+
+    def test_queued_task_can_move_to_an_auto_added_template_of_the_new_format(self):
+        self.start()
+        self.save(formats=["album"], autoTemplates=True, seenTemplates=["a", "b"])
+        self.albums("new-album")
+        state = self.step()
+        self.assertNotIn("hold", state["rows"][0])
+        self.assertEqual((state["tasks"][0]["format"], state["tasks"][0]["design"]), ("album", "new-album"))
 
     def test_row_saved_with_both_formats_becomes_single(self):
         with self.engine.lock:

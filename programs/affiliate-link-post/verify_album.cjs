@@ -45,7 +45,7 @@ const assert=require('node:assert/strict');
  await page.locator('#autoTemplates').check();
  await hit('savePicker:templates');await closed();
  let saved=await savedRow();
- assert.equal(saved.designs.length,2);assert.equal(saved.autoTemplates,true);assert.equal(saved.seenTemplates.length,21);
+ assert.equal(saved.designs.length,2);assert.equal(saved.autoTemplates,true);assert.equal(saved.seenTemplates.length,11,"นับว่าเห็นแล้วเฉพาะชนิดที่แสดง");
  center='waiting';                              // อ่านคลังไม่ได้ชั่วคราว: สิ่งที่เลือกไว้ต้องไม่หาย
  await hit('templates:'+id);await page.locator('.picker-waiting').waitFor();
  center='ready';
@@ -75,7 +75,7 @@ const assert=require('node:assert/strict');
  await shot('album-picker.png');
  await hit('savePicker:templates');await closed();
  saved=await savedRow();
- assert.deepEqual([saved.formats,saved.designs.length],[['album'],12],'จำแบบภาพเดี่ยวไว้เผื่อเปลี่ยนกลับ');
+ assert.deepEqual([saved.formats,saved.designs.length],[['album'],12],'จำแบบภาพเดี่ยวไว้เผื่อเปลี่ยนกลับ');assert.equal(saved.seenTemplates.length,21);
  await page.reload();await cell().waitFor();
  assert.match(await cell().innerText(),/^\s*4\s*$/);assert.match(await cell().getAttribute('aria-label'),/ชุด 4 ภาพ/);
  assert.match(await page.locator('[data-action="templates:'+id+'"]').innerText(),/\+9/);
