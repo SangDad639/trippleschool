@@ -194,6 +194,7 @@ class Updater(TestCase):
         for outcome in (None, updater.UpdateError("พัง")):
             started.clear()
             with patch.object(updater, "wait_for_exit", return_value=True), \
+                    patch.object(updater, "data_folder", return_value=self.dir / "data"), \
                     patch.object(updater, "apply", side_effect=outcome), \
                     patch.object(updater, "write_result") as result, \
                     patch.object(updater, "start_detached", lambda args, cwd, **kw: started.append((args, kw))):
@@ -211,6 +212,64 @@ class Updater(TestCase):
             self.assertEqual(updater.main(["--apply", "0.1.5", "--pid", "1"]), 1)
         apply.assert_not_called()
         start.assert_not_called()
+
+    def test_a_failed_move_puts_every_replaced_file_back(self):
+        staging = self.staged()
+        real, calls = updater.os.replace, []
+
+        def flaky(a, b):
+            calls.append(b)
+            if Path(b).name == "VERSION" and Path(a).parent == staging:
+                raise OSError("disk")
+            return real(a, b)
+        with patch.object(updater.os, "replace", flaky):
+            with self.assertRaises(OSError):
+                updater.swap(staging, self.dir)
+        self.assertEqual((self.dir / "VERSION").read_text().strip(), "0.1.4")
+        self.assertEqual((self.dir / "start.py").read_text(), "old start")
+        self.assertFalse((self.dir / "updater.py").exists())  # new files are taken out again
+        self.assertFalse((self.dir / "build" / "backup").exists())
+        self.assertEqual((self.dir / "data" / "state.sqlite").read_text(), "customer work")
+
+    def test_a_briefly_locked_file_is_retried(self):
+        tries = []
+
+        def locked(a, b):
+            tries.append(1)
+            if len(tries) < 3:
+                raise PermissionError("in use")
+        with patch.object(updater.os, "replace", locked):
+            updater.replace("a", "b", sleep=lambda s: None)
+        self.assertEqual(len(tries), 3)
+
+    def test_the_program_cannot_be_opened_half_updated(self):
+        from folder_lock import lock_folder
+        held = lock_folder(self.dir / "data")  # the customer opened it again meanwhile
+        try:
+            with patch.object(updater, "wait_for_exit", return_value=True), \
+                    patch.object(updater, "data_folder", return_value=self.dir / "data"), \
+                    patch.object(updater, "LOCK_WAIT_S", 0), \
+                    patch.object(updater, "apply") as apply, patch.object(updater, "write_result") as result, \
+                    patch.object(updater, "start_detached") as start:
+                self.assertEqual(updater.main(["--apply", "0.1.5", "--pid", "1"]), 1)
+        finally:
+            updater.os.close(held)
+        apply.assert_not_called()
+        start.assert_not_called()
+        self.assertFalse(result.call_args.args[0])
+        handle = updater.lock_data(self.dir / "data", wait=0)  # and the lock is free once it closes
+        self.assertIsNotNone(handle)
+        updater.os.close(handle)
+
+    def test_data_folder_follows_the_start_arguments(self):
+        self.assertEqual(updater.data_folder([]), updater.HERE / "data")
+        self.assertEqual(updater.data_folder(["--port", "1", "--data", "D:/x"]), Path("D:/x"))
+        self.assertEqual(updater.data_folder(["--data=rel"]), updater.HERE / "rel")
+
+    def test_names_windows_would_rewrite_are_refused(self):
+        for name in ("data./state.sqlite", "data /x", "a/b."):
+            self.assertFalse(updater.safe_name(name), name)
+        self.assertTrue(updater.safe_name("runtime/core.py"))
 
     def test_a_source_checkout_never_updates_itself(self):
         self.assertTrue((updater.HERE / "build.py").exists())

@@ -80,6 +80,8 @@
     byId('backToStudio').onclick = () => { showing = false; render(account); };
     render(await request());
     async function poll() {
+      // app.js showUpdating(): the program closes and reopens on purpose; that page reloads itself.
+      if (window.thaimartUpdating) return;
       if (!busy) {
         try {
           const data = await request();

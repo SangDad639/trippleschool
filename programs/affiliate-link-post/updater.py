@@ -8,8 +8,9 @@
 3. start.py starts `updater.py --apply <version> --pid <its pid> -- <its own arguments>` outside its
    window and exits. This helper waits for that process to end, pip installs the staged requirements
    only when they changed, then moves the files in, VERSION last, and opens start.py again in a new
-   window with the same arguments. A failure before the move leaves the installed version as it was;
-   one during the move is redone by the next update (VERSION is still the old one).
+   window with the same arguments. It holds the data folder's lock (data/app.lock, like start.py)
+   the whole time, so the program cannot be opened half-updated. A failure before the move leaves the
+   installed version as it was; one during the move puts every replaced file back from build/backup.
    The result goes to build/update-result.json, which the page shows after it reloads.
 
 Customer data (data/, the Chrome profiles it points to) is never touched. A source checkout (build.py
@@ -43,7 +44,9 @@ CHECK_TIMEOUT = 10
 DOWNLOAD_TIMEOUT = 300
 PIP_TIMEOUT = 900
 SHA256_HEX = 64
-EXIT_WAIT_S = 120  # how long the old program may take to close after the customer agreed
+EXIT_WAIT_S = 10 * 60  # the old program finishes closing (a step it was in) before files move
+LOCK_WAIT_S = 10  # Windows frees data/app.lock a moment after the old process ends
+REPLACE_TRIES = 6  # antivirus or an indexer can hold a file for a moment
 LOCK_STALE_S = 60 * 60
 BUILD = HERE / "build"
 STAGING = BUILD / "staging"
@@ -118,7 +121,8 @@ def safe_name(name):
     """A plain relative path: no backslash, drive or stream colon, empty/'.'/'..' part or device name."""
     parts = name.split("/")
     return ("\\" not in name and ":" not in name and not name.startswith("/")
-            and all(p not in ("", ".", "..") and p.split(".")[0].upper() not in RESERVED for p in parts))
+            and all(p not in ("", ".", "..") and p.split(".")[0].upper() not in RESERVED
+                    and not p.endswith((".", " ")) for p in parts))  # Windows drops those: "data." is data
 
 
 def members(z):
@@ -192,17 +196,52 @@ def install_requirements(requirements, python=sys.executable):
         raise UpdateError("ติดตั้งส่วนเสริมของรุ่นใหม่ไม่สำเร็จ")
 
 
-def swap(staging, dest):
-    """Move every staged file into dest, VERSION last: an interrupted swap keeps the old VERSION.
+def replace(src, target, tries=REPLACE_TRIES, sleep=time.sleep):
+    for attempt in range(tries):
+        try:
+            return os.replace(src, target)
+        except PermissionError:
+            if attempt == tries - 1:
+                raise
+            sleep(0.5)
+
+
+def swap(staging, dest, backup=None):
+    """Move every staged file into dest, VERSION last. Each file it replaces is first moved to
+    build/backup; on any failure they all go back, so the installed version still opens.
     A launcher .cmd waits beside itself as .cmd.next (see CMDS)."""
+    backup = backup or dest / "build" / "backup"
+    shutil.rmtree(backup, ignore_errors=True)
     files = sorted((p for p in staging.rglob("*") if p.is_file()), key=lambda p: p.name == "VERSION")
-    for src in files:
-        rel = src.relative_to(staging)
-        target = dest / rel
-        if rel.as_posix() in CMDS:
-            target = target.with_name(target.name + ".next")
-        target.parent.mkdir(parents=True, exist_ok=True)
-        os.replace(src, target)
+    done = []  # (installed path, its previous copy in backup or None when it is new)
+    try:
+        for src in files:
+            rel = src.relative_to(staging)
+            target = dest / rel
+            if rel.as_posix() in CMDS:
+                target = target.with_name(target.name + ".next")
+            saved = None
+            if target.exists():
+                saved = backup / target.relative_to(dest)
+                saved.parent.mkdir(parents=True, exist_ok=True)
+                replace(target, saved)
+            done.append((target, saved))
+            target.parent.mkdir(parents=True, exist_ok=True)
+            replace(src, target)
+    except BaseException:
+        restored = True
+        for target, saved in reversed(done):
+            try:
+                if saved:
+                    replace(saved, target)
+                else:
+                    target.unlink(missing_ok=True)
+            except OSError:
+                restored = False
+        if restored:  # otherwise build/backup is the only copy left: keep it
+            shutil.rmtree(backup, ignore_errors=True)
+        raise
+    shutil.rmtree(backup, ignore_errors=True)
 
 
 def settle_cmds(dest):
@@ -241,6 +280,33 @@ def wait_for_exit(pid, seconds=EXIT_WAIT_S, sleep=time.sleep, alive=process_aliv
             return True
         sleep(0.5)
     return False
+
+
+def data_folder(start_args):
+    """The folder start.py is told to use (--data), else its default data/ beside it."""
+    folder = HERE / "data"
+    for i, arg in enumerate(start_args):
+        if arg == "--data" and i + 1 < len(start_args):
+            folder = Path(start_args[i + 1])
+        elif arg.startswith("--data="):
+            folder = Path(arg.split("=", 1)[1])
+    return folder if folder.is_absolute() else HERE / folder
+
+
+def lock_data(folder, wait=LOCK_WAIT_S, sleep=time.sleep):
+    """Take start.py's own lock on the data folder (see folder_lock.py; copied, not imported).
+    Returns the handle, or None when a copy of the program holds it (opened again meanwhile)."""
+    import msvcrt
+    Path(folder).mkdir(parents=True, exist_ok=True)
+    for _ in range(int(wait * 2) + 1):
+        handle = os.open(Path(folder) / "app.lock", os.O_RDWR | os.O_CREAT)
+        try:
+            msvcrt.locking(handle, msvcrt.LK_NBLCK, 1)
+            return handle
+        except OSError:
+            os.close(handle)
+            sleep(0.5)
+    return None
 
 
 class update_lock:
@@ -303,9 +369,9 @@ def start_detached(args, cwd, new_console=False, env=None):
     if sys.platform == "win32":
         flags = subprocess.CREATE_NEW_PROCESS_GROUP | (
             subprocess.CREATE_NEW_CONSOLE if new_console else subprocess.DETACHED_PROCESS)
-    opts = dict(cwd=str(cwd), stdin=subprocess.DEVNULL, close_fds=True, env=env)
-    if not new_console:
-        opts.update(stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    opts = dict(cwd=str(cwd), env=env)
+    if not new_console:  # a new console gets no std handles at all, so its own window shows the output
+        opts.update(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
     try:  # a terminal or agent may run us inside a job that is closed with it
         return subprocess.Popen(args, creationflags=flags | getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0), **opts)
     except OSError:
@@ -336,9 +402,14 @@ def main(argv=None):
     args = parser.parse_args(argv)
     start_args = [a for a in args.start_args if a != "--"]
     before = current_version()
-    if not wait_for_exit(args.pid):
+    if not wait_for_exit(args.pid):  # still running: it keeps working as it is
         write_result(False, before, "โปรแกรมเดิมยังไม่ปิด จึงยังอัปเดตไม่ได้ ลองกดอัปเดตอีกครั้ง")
         log(f"old program {args.pid} did not exit")
+        return 1
+    handle = lock_data(data_folder(start_args))
+    if handle is None:  # the customer opened it again meanwhile: leave that copy alone
+        write_result(False, before, "ยังไม่ได้อัปเดต เพราะโปรแกรมถูกเปิดขึ้นมาก่อน กดอัปเดตอีกครั้งได้เลย")
+        log("data folder in use: update skipped")
         return 1
     try:
         apply(args.apply)
@@ -347,6 +418,8 @@ def main(argv=None):
     except Exception as e:  # the installed version must always open again
         write_result(False, before, f"อัปเดตไม่สำเร็จ ({e}) ใช้รุ่นเดิมต่อ")
         log(f"update to {args.apply} failed: {e!r}")
+    finally:
+        os.close(handle)  # released just before the program takes it again
     env = {**os.environ, "THAIMART_REOPEN": "1"}  # the page is already open: start.py opens no new tab
     start_detached([sys.executable, str(HERE / "start.py"), *start_args], HERE, new_console=True, env=env)
     return 0

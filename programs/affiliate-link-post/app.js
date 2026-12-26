@@ -118,14 +118,15 @@ function waitUntilIdle(){
   },3000);
 }
 function showUpdating(version){
-  clearInterval(poll);clearInterval(updateTimer);
+  window.thaimartUpdating=true;clearInterval(poll);clearInterval(updateTimer);
   popup('กำลังอัปเดตเป็น v'+esc(version),'<div class="stack"><p>โปรแกรมกำลังปิดแล้วเปิดใหม่ หน้านี้จะโหลดใหม่เองเมื่อเสร็จ</p><p class="muted">ไม่ต้องปิดหน้านี้ ถ้ามีหน้าต่างดำเปิดขึ้นมาใหม่ ปล่อยไว้ได้เลย นั่นคือโปรแกรมรุ่นใหม่</p></div>');
-  let down=false,ups=0;const started=Date.now();
+  // Every start makes a new page token: a different one, seen twice, is the reopened program.
+  const before=token;let ups=0;const started=Date.now();
   const tick=setInterval(async()=>{
-    let up=false;
-    try{up=(await fetch('/api/account',{cache:'no-store'})).ok}catch{}
-    if(!up){down=true;ups=0}
-    else if(down&&++ups>=2){clearInterval(tick);location.replace('/?v='+encodeURIComponent(version))}  // answered twice: really up
+    let now='';
+    try{const res=await fetch('/api/account',{cache:'no-store'});if(res.ok)now=(await res.json()).token||''}catch{}
+    ups=now&&now!==before?ups+1:0;
+    if(ups>=2){clearInterval(tick);location.replace('/?v='+encodeURIComponent(version))}
     if(Date.now()-started>10*60*1000){clearInterval(tick);notify('โปรแกรมยังไม่เปิดขึ้นมาใหม่ ลองเปิดจากไอคอน เปิด Thaimart Affiliate Auto อีกครั้ง',true)}
   },2000);
 }

@@ -100,6 +100,19 @@ class UpdateApiTests(unittest.TestCase):
         self.assertTrue(self.engine.paused)
         self.assertEqual(self.post("/api/update/apply")[0], 409)  # no second hand-over
 
+    def test_the_program_still_closes_when_the_page_went_away(self):
+        self.server.update_info = NEWER
+        closed = threading.Event()
+        with patch.object(updater, "prepare"), patch.object(updater, "hand_over"), \
+                patch.object(self.server, "shutdown", side_effect=closed.set), \
+                patch.object(Handler, "reply", autospec=True, side_effect=[ConnectionAbortedError()]):
+            try:
+                urlopen(Request(self.base + "/api/update/apply", data=b"{}",
+                                headers={"X-App-Token": self.server.token}), timeout=5)
+            except Exception:
+                pass
+            self.assertTrue(closed.wait(5))
+
     def test_a_failed_download_keeps_the_program_running(self):
         self.server.update_info = NEWER
         with patch.object(updater, "prepare", side_effect=updater.UpdateError("ไฟล์เสีย")), \

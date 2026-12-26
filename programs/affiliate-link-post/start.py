@@ -295,8 +295,10 @@ class Handler(SimpleHTTPRequestHandler):
             return self.reply({"error":str(exc) or "อัปเดตไม่สำเร็จ"},502)
         finally:
             if not handed:server.update_lock.release()
-        self.reply({"ok":True,"version":version})
-        threading.Timer(0.5,server.shutdown).start()  # after the answer has left
+        # Close even when the page has gone meanwhile (reloaded, timed out): updater.py is waiting.
+        threading.Timer(0.5,server.shutdown).start()
+        try:self.reply({"ok":True,"version":version})
+        except OSError:pass
 
 def page_url(port):
     """The version makes a new address after each update, so the browser cannot reuse the old page."""
