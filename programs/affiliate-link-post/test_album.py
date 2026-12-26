@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from PIL import Image
 
 import album
+from central_fixture import plant_library
 from providers import Provider, ServiceError, read
 from render_plan import compile_render_plan
 
@@ -108,6 +109,7 @@ class AlbumRenderTests(AlbumTests):
     def setUp(self):
         super().setUp()
         self.template_image.unlink()  # รอบแรก provider ต้องเตรียมภาพตัวอย่างเอง
+        plant_library(self.root)
         self.provider = Provider(SimpleNamespace(root=self.root))
         accounts = [{"id": str(n) * 32, "service": key} for n, key in enumerate(("tm", "fb", "ai"), 1)]
         self.state = {"accounts": accounts}

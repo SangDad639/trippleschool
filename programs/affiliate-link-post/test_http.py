@@ -224,7 +224,8 @@ class HttpTests(unittest.TestCase):
         self.assertEqual(self.engine.snapshot()["accounts"][0]["id"],account["id"])
     def test_template_hub_admin_and_catalog(self):
         root=Path(self.temp.name)/"hub";(root/"assets").mkdir(parents=True)
-        source=Path(__file__).parent/"catalog.json";shutil.copyfile(source,root/"catalog.json")
+        sample=dict(id="sample",name="ตัวอย่าง",prompt="Sample prompt",preview="assets/sample.jpg")
+        (root/"catalog.json").write_text(json.dumps(dict(templates=[sample],styles=[])),"utf8")
         hub=ThreadingHTTPServer(("127.0.0.1",0),HubHandler)
         hub.root=root;hub.lock=threading.Lock();hub.token="test-token";hub.public_url="https://templates.example"
         thread=threading.Thread(target=hub.serve_forever,daemon=True);thread.start()

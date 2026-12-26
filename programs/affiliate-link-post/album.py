@@ -4,7 +4,10 @@
 แต่ละโฟลเดอร์มีแผน คำขอ และใบรับรองของตัวเอง จึงใช้ render_plan / meta_media เดิมได้โดยไม่แก้
 """
 import json
+from io import BytesIO
 from pathlib import Path
+
+from PIL import Image
 
 from render_plan import (RECEIPT_FILE, cached_render, compile_photo_plan, compile_render_plan, has_publication,
                          require_render_receipt, same_image, save_render_result, write_plan)
@@ -15,6 +18,7 @@ PLAN_FILE = "render-plan.json"
 REQUEST_FILE = "image.request.json"
 CHAT_FILE = "meta-page-debug.json"      # แชตที่ meta_media.recover ใช้รับภาพเดิม
 TEMPLATE_IMAGE = "template-reference.jpg"
+COVER_CELL = (0.49, 0.36)               # ช่องซ้ายบน เว้นเส้นแบ่งและแถบหัวข้อ
 DEFAULT_SCENES = (
     "Macro detail of a visible feature or texture of the product.",
     "Realistic use of the product in context, from a different angle than a front view.",
@@ -44,6 +48,17 @@ def scenes(template):
     if isinstance(own, list) and len(own) == SHOT_COUNT - 1 and all(isinstance(s, str) and s.strip() for s in own):
         return tuple(own)
     return DEFAULT_SCENES
+
+
+def cover_reference(preview):
+    """ภาพตัวอย่างของแบบชุดเป็น 4 ช่องและมีหัวข้อพาดตรงกลาง: ส่งให้ AI เฉพาะช่องแรก ส่วนที่อยู่เหนือหัวข้อ
+    ไม่เช่นนั้น AI จะวาดภาพแบ่งช่องหรือลอกตัวอักษรตาม"""
+    with Image.open(BytesIO(preview)) as image:
+        width, height = image.size
+        cell = image.convert("RGB").crop((0, 0, int(width * COVER_CELL[0]), int(height * COVER_CELL[1])))
+    output = BytesIO()
+    cell.save(output, "JPEG", quality=94)
+    return output.getvalue()
 
 
 def started(folder):

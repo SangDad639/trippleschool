@@ -150,7 +150,10 @@ class Provider:
         center=catalog.get("center")
         return {"ids":[x["id"] for x in catalog["templates"]],
                 "central":[x["id"] for x in catalog["templates"] if x.get("source")=="template-center"],
+                "album":[x["id"] for x in catalog["templates"] if template_center.is_album(x)],
                 "synced":bool(center) and not center.get("usingFallback")}
+    def pin_usable(self,pin):
+        return template_center.usable_pin(pin,APP)
     def task_template(self,t):
         """เทมเพลตของงาน: ใช้ที่ตรึงไว้ก่อน (ขั้นเขียนบทกับขั้นเรนเดอร์ได้ชุดเดียวกัน) · งานเก่าอ่านจากคลังตาม id"""
         pinned=template_center.from_pin(t)
@@ -471,6 +474,9 @@ class Provider:
         rendered=max(read(album.shot_folder(folder,n)/"render-receipt.json").get("renderedAt",0) for n in plans)
         return dict(stage="review" if t["test"] and not t["publish"] else "publish",image=images[0],images=images,
                     shotsDone=done,renderedAt=rendered)
+    def synced_preview(self,source):
+        if not source or not source.is_file():raise RuntimeError("ยังไม่มีภาพตัวอย่างของเทมเพลตนี้ รอดึงเทมเพลตจาก Server")
+        return source.read_bytes()
     def template_reference(self,template,folder):
         """Use the selected template's image as a second visual reference."""
         preview=template.get("preview","")
@@ -485,8 +491,14 @@ class Provider:
                 raise RuntimeError("ภาพตัวอย่างที่ตรึงไว้เสีย (checksum ไม่ตรง)")
         elif re.fullmatch(r"assets/[A-Za-z0-9_.-]+",preview):
             source=APP/preview
-            if not source.is_file():raise RuntimeError("ไม่พบภาพตัวอย่างเทมเพลตที่เลือก")
-            data=source.read_bytes()
+            if not source.is_file():
+                # งานที่ค้างมาจากรุ่นที่ยังแถมภาพในโปรแกรม: ใช้ภาพของแบบเดียวกันจากคลังกลาง
+                now=next((x for x in self.catalog()["templates"] if x["id"]==template.get("id")),{})
+                source=self.center.preview_file(self.center.item(now.get("centralId")))
+            data=self.synced_preview(source)
+        elif template_center.PREVIEW_PATH.match(preview):
+            # งานเก่าที่ไม่มีเทมเพลตตรึงไว้: ภาพของคลังกลางที่ซิงก์มาแล้ว
+            data=self.synced_preview(template_center.preview_file(self.center,preview))
         else:
             import ipaddress
             parsed=urlsplit(preview)
@@ -504,6 +516,7 @@ class Provider:
         from io import BytesIO
         from PIL import Image
         with Image.open(BytesIO(data)) as image:image.verify()
+        if template_center.is_album(template):data=album.cover_reference(data)
         path=Path(folder)/"template-reference.jpg"
         path.write_bytes(data)
         return path

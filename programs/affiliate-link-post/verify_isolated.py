@@ -7,11 +7,13 @@ import tempfile
 import threading
 from unittest.mock import patch
 
+from central_fixture import plant_library
 from start import APP, DesktopAccount, Engine, Handler, Provider, Server
 
 
 def main():
     with tempfile.TemporaryDirectory() as data, Server(("127.0.0.1", 0), Handler) as server:
+        plant_library(data, user_id=1)
         server.engine = Engine(data)
         server.engine.provider = Provider(server.engine)
         server.token = secrets.token_urlsafe(32)

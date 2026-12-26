@@ -99,6 +99,40 @@ class AlbumQueueTests(Base):
         task = self.step()["tasks"][0]
         self.assertEqual((task["templatePin"]["revision"], task["templateLocked"], task["stage"]), (7, True, "creative"))
 
+    def test_first_sync_not_finished_waits_instead_of_pausing_the_row(self):
+        with patch.object(self.provider, "pin_template", return_value=None):
+            self.start()
+        self.provider.ids, self.provider.synced = [], False
+        state = self.step()
+        task = state["tasks"][0]
+        self.assertNotIn("hold", state["rows"][0])
+        self.assertEqual((task["stage"], task["design"], self.provider.calls), ("search", "a", []))
+        self.assertIn("รอดึงเทมเพลตจาก Server", state["rows"][0]["events"][0]["text"])
+        self.provider.ids, self.provider.synced = ["a"], True
+        with self.engine.lock:
+            stored = self.engine.get("state")
+            stored["tasks"][0]["retryAt"] = 0
+            self.engine.commit(stored)
+        task = self.step()["tasks"][0]
+        self.assertEqual((task["stage"], task["design"], task["templatePin"]["revision"]), ("creative", "a", 1))
+        self.assertNotIn("waitingTemplates", task)
+
+    def test_album_template_always_posts_four_photos(self):
+        pin = dict(designId="a", revision=1, photoFormat="album")
+        with patch.object(self.provider, "pin_template", return_value=pin):
+            self.start()
+            self.assertEqual(self.engine.snapshot()["tasks"][0]["format"], "album")
+        self.assertEqual(self.step()["tasks"][0]["format"], "single", "แบบเดียวกันถูกแก้เป็นภาพเดี่ยวก่อนงานเริ่ม")
+
+    def test_single_only_row_does_not_pull_new_album_templates(self):
+        self.save(autoTemplates=True, seenTemplates=["a", "b"])
+        self.provider.ids = self.provider.central = ["a", "b", "new", "new-album"]
+        full = self.provider.template_state()
+        with patch.object(self.provider, "template_state", return_value=dict(full, album=["new-album"])):
+            self.assertEqual(self.engine.template_pool(self.engine.snapshot()["rows"][0]), ["a", "new"])
+            self.save(formats=["single", "album"])
+            self.assertEqual(self.engine.template_pool(self.engine.snapshot()["rows"][0]), ["a", "new", "new-album"])
+
     def test_catalog_file_error_does_not_stop_the_round(self):
         self.save(autoTemplates=True, seenTemplates=["a", "b"])
         self.start()

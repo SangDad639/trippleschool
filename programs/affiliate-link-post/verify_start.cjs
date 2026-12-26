@@ -9,7 +9,7 @@ const base=new URL(address);
 assert(['127.0.0.1','localhost'].includes(base.hostname),'Only isolated localhost servers are supported');
 assert.notEqual(base.port,'8874','The production app must never be used by this test');
 const rowId='a'.repeat(32),taskId='b'.repeat(32);
-const catalog={templates:[{id:'template',name:'ตัวอย่าง',prompt:'Square advertisement',preview:'assets/c0aee1000003.jpg'}],styles:[{name:'friendly',text:'Friendly'}]};
+const catalog={templates:[{id:'template',name:'ตัวอย่าง',prompt:'Square advertisement',preview:'assets/thaimart-icon.png'}],styles:[{name:'friendly',text:'Friendly'}]};
 function fixture({active=false,pending=false,scheduled=false,mode='running'}={}){
  const row={id:rowId,name:'เพจทดสอบปุ่ม',photo:'',tm:'1'.repeat(32),fb:'2'.repeat(32),ai:'3'.repeat(32),page:'123',
   schedule:{times:['14:00'],lead:60,jitter:0},rule:'',productRules:{terms:'ครัว'},commission:0,repeat:7,

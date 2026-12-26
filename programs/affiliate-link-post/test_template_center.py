@@ -13,13 +13,14 @@ from types import SimpleNamespace
 
 import build
 import template_center
+from central_fixture import LIBRARY, plant_library
 from creative_plan import create_creative
 from providers import APP, Provider
 from render_plan import compile_render_plan
 from template_catalog import account_key, validate
 
 FIXTURE = APP.parent.parent / "tools" / "template-center" / "fixtures" / "morning-kitchen-reference.jpg"
-JPEG = FIXTURE.read_bytes() if FIXTURE.exists() else (APP / "assets" / "c0aee1000004.jpg").read_bytes()
+JPEG = FIXTURE.read_bytes() if FIXTURE.exists() else (LIBRARY / "c0aee1000004.jpg").read_bytes()
 SHA = hashlib.sha256(JPEG).hexdigest()
 NEW_ID = "tpl_0123456789ab"
 LEGACY_ID = "tpl_ba9876543210"
@@ -58,7 +59,7 @@ class TemplateCenterTests(unittest.TestCase):
         return dict(id="f" * 32, design=design, style="เพื่อนบอกต่อ", config={"custom": "", "rule": ""},
                     product={"name": "หม้อทอดไร้น้ำมัน", "price": 1290}, **extra)
 
-    def test_without_sync_bundled_catalog_is_unchanged(self):
+    def test_without_sync_there_are_no_templates_but_styles_stay(self):
         base = json.loads((APP / "catalog.json").read_text(encoding="utf-8"))
         merged = self.provider.catalog()
         self.assertEqual(merged["templates"], base["templates"])
@@ -69,8 +70,7 @@ class TemplateCenterTests(unittest.TestCase):
         plant(self.root, 3, [central(LEGACY_ID, "ฉากซานต้ารุ่นใหม่", legacy=["c0aee1000004"]), central(NEW_ID, "จัดสินค้าบนเคาน์เตอร์ไม้ในครัว")])
         templates = self.provider.catalog()["templates"]
         ids = [t["id"] for t in templates]
-        self.assertEqual(len(ids), 11, "คลังแถม 10 รายการต้องอยู่ครบ + รายการใหม่ 1")
-        self.assertEqual(ids[-1], NEW_ID)
+        self.assertEqual(ids, ["c0aee1000004", NEW_ID], "โปรแกรมไม่แถมเทมเพลตแล้ว เห็นเฉพาะที่ Server ส่งมา")
         replaced = next(t for t in templates if t["id"] == "c0aee1000004")
         self.assertEqual((replaced["prompt"], replaced["centralId"]), ("ฉากซานต้ารุ่นใหม่", LEGACY_ID),
                          "รายการที่แทนของเดิมใช้ id เดิม — Flow ที่เลือกไว้ได้เนื้อหาใหม่โดยไม่ต้องย้ายข้อมูล")
@@ -159,11 +159,30 @@ class TemplateCenterTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "ตรึงไว้"):
             self.provider.template_reference({"previewFile": str(outside), "preview": ""}, self.root)
 
-    def test_bundled_template_is_pinned_too(self):
-        pin = self.provider.pin_template("c0aee1000004")
-        self.assertEqual(pin["source"], "bundled")
-        t = self.task("c0aee1000004", templatePin=pin)
-        self.assertEqual(self.provider.task_template(t)["preview"], "assets/c0aee1000004.jpg")
+    def bundled_pin(self):
+        return {"designId": "c0aee1000004", "source": "bundled", "templateId": "c0aee1000004", "name": "เดิม",
+                "prompt": "ฉากเดิม", "preview": "assets/c0aee1000004.jpg"}
+
+    def test_job_left_from_a_version_with_bundled_images_uses_the_server_image(self):
+        t = self.task("c0aee1000004", templatePin=self.bundled_pin())
+        template = self.provider.task_template(t)
+        self.assertEqual(template["prompt"], "ฉากเดิม")
+        self.assertFalse(self.provider.pin_usable(t["templatePin"]), "ไฟล์ภาพที่เคยแถมไม่มีแล้ว")
+        with self.assertRaisesRegex(RuntimeError, "Server"):
+            self.provider.template_reference(template, self.root)
+        plant_library(self.root)
+        self.assertEqual(self.provider.template_reference(template, self.root).read_bytes(), (LIBRARY / "c0aee1000004.jpg").read_bytes())
+
+    def test_album_template_sends_only_the_clean_first_cell_as_reference(self):
+        from PIL import Image
+        plant_library(self.root)
+        album_template = next(t for t in self.provider.catalog()["templates"] if t.get("photoFormat") == "album")
+        self.assertIn(album_template["id"], self.provider.template_state()["album"])
+        pin = self.provider.pin_template(album_template["id"])
+        self.assertEqual((pin["photoFormat"], len(pin["albumScenes"])), ("album", 3))
+        template = self.provider.task_template(self.task(album_template["id"], templatePin=pin))
+        with Image.open(self.provider.template_reference(template, self.root)) as image:
+            self.assertEqual(image.size, (529, 388))
 
     def test_packaged_files_import_client_without_repo(self):
         files = list(build.files())

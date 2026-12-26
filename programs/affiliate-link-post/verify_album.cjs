@@ -20,28 +20,41 @@ const assert=require('node:assert/strict');
 
  // เลือกเทมเพลตก่อน เพื่อให้มีภาพตัวอย่างจริงของเทมเพลต
  const savedRow=()=>page.evaluate(async()=>(await (await fetch('/api/state')).json()).state.rows[0]);
- await hit('templates:'+id);
- assert(await page.locator('#autoTemplates').isDisabled(),'ยังไม่เคยโหลดคลังกลาง: เปิดใช้เทมเพลตใหม่อัตโนมัติไม่ได้');
- await hit('close');
- let synced=true;
+ // คลังจาก Server: ยังไม่มา → มาแล้ว → อ่านไม่ได้ชั่วคราว
+ let center='waiting';
  await page.route('**/api/catalog',async route=>{
   const response=await route.fetch(),data=await response.json();
-  if(synced){
-   data.center={...data.center,usingFallback:false};
-   data.templates.push({...data.templates[0],id:'hub_new',name:'เทมเพลตใหม่จากคลังกลาง',source:'template-center',albumScenes:['ก','ข','ค']});
-  }
+  if(center==='waiting'){data.templates=[];data.center={...data.center,usingFallback:true}}
+  if(center==='newer')data.templates.push({...data.templates[0],id:'hub_new',name:'เทมเพลตใหม่จากคลังกลาง'});
   await route.fulfill({response,json:data});
  });
- await hit('templates:'+id);await page.locator('.tile-badge').waitFor();
- assert.equal(await page.locator('.tile-badge').innerText(),'ฉาก 4 ภาพเฉพาะ','เห็นเทมเพลตที่ซิงก์มาหลังเปิดหน้าโปรแกรม');
+ await page.reload();await cell().waitFor();
+ await hit('templates:'+id);
+ assert.match(await page.locator('.picker-waiting').innerText(),/กำลังดึงเทมเพลตจาก Server/);
+ assert(await page.locator('#autoTemplates').isDisabled(),'ยังไม่เคยโหลดคลังกลาง: เปิดใช้เทมเพลตใหม่อัตโนมัติไม่ได้');
+ await shot('album-waiting.png');
+ center='newer';                                // ซิงก์เสร็จระหว่างที่หน้าต่างเปิดอยู่
+ await page.locator('.tile-badge').first().waitFor();
+ assert.equal(await page.locator('.tile-badge').count(),10,'แบบชุด 4 ภาพครบ 10 แบบ');
+ assert.equal(await page.locator('.templates .tile').count(),21);
+ assert.deepEqual(await page.locator('.picker-group').evaluateAll(a=>a.map(x=>x.firstChild.textContent.trim())),['ภาพเดี่ยว','ชุด 4 ภาพ']);
+ await page.waitForFunction(()=>[...document.querySelectorAll('.templates img')].every(i=>i.complete&&i.naturalWidth));
+ await shot('album-picker-top.png');
+ await page.locator('.templates .tile:has(.tile-badge)').first().scrollIntoViewIfNeeded();await shot('album-picker.png');
  if(await page.locator('.templates .tile[aria-pressed="true"]').count()===0)await page.locator('.templates .tile').first().click();
- await page.locator('#autoTemplates').check();await shot('album-picker.png');
+ const albumTile=page.locator('.templates .tile:has(.tile-badge)').first();
+ if(await albumTile.getAttribute('aria-pressed')==='false')await albumTile.click();
+ await page.locator('#autoTemplates').check();
  await hit('savePicker:templates');await closed();
  let saved=await savedRow();
- assert.equal(saved.autoTemplates,true);assert.equal(saved.seenTemplates.length,11);
- synced=false;                                  // คลังกลางอ่านไม่ได้ชั่วคราว แล้วบันทึกหน้าเดิมอีกครั้ง
- await hit('templates:'+id);await page.waitForFunction(()=>!document.querySelector('.tile-badge'));await hit('savePicker:templates');await closed();
+ const chosen=saved.designs.length;
+ assert.equal(saved.autoTemplates,true);assert.equal(saved.seenTemplates.length,21);
+ center='waiting';                              // อ่านคลังไม่ได้ชั่วคราว: สิ่งที่เลือกไว้ต้องไม่หาย
+ await hit('templates:'+id);await page.locator('.picker-waiting').waitFor();
+ center='ready';
+ await page.locator('.tile-badge').first().waitFor();await hit('savePicker:templates');await closed();
  saved=await savedRow();
+ assert.equal(saved.designs.length,chosen,'คลังหายชั่วคราวแล้วกลับมา แบบที่เลือกยังครบ');
  assert.equal(saved.autoTemplates,true);assert(saved.seenTemplates.includes('hub_new'),'แบบที่เคยเห็นแล้วไม่เลือกต้องไม่กลายเป็นแบบใหม่');
 
  await hit('format:'+id);
@@ -52,8 +65,7 @@ const assert=require('node:assert/strict');
  await hit('formatKind:album');
  assert.equal(await page.locator('#modalNotice').count(),0,'เลือกถูกแล้วต้องไม่ค้างข้อความเตือน');
  assert(await page.locator('#formatAlbum').isVisible());
- assert.equal(await page.locator('#formatAlbum img').count(),1,'ยังไม่มีงานจริง: มีแค่ปกจากเทมเพลต');
- assert.equal(await page.locator('#formatAlbum span').count(),3);
+ assert.equal(await page.locator('#formatAlbum .album-cell').count(),4,'ยังไม่มีงานจริง: แสดงตัวอย่าง 4 ช่องของแบบชุด');
  assert.match(await page.locator('#formatNote').innerText(),/สุ่ม 1 แบบ/);
  await shot('album-format.png');
  await hit('saveFormat');await closed();await page.reload();await cell().waitFor();
@@ -64,7 +76,7 @@ const assert=require('node:assert/strict');
  const urls=['','shot-2/','shot-3/','shot-4/'].map(p=>'/media/'+done+'/'+p+'image.png');
  const fs=require('fs'),path=require('path');
  for(const [i,url] of urls.entries())await page.route('**'+url,route=>route.fulfill({contentType:'image/jpeg',
-  body:fs.readFileSync(path.join(__dirname,'assets',sources[i]+'.jpg'))}));
+  body:fs.readFileSync(path.join(__dirname,'../../tools/template-center/library/thaimart',sources[i]+'.jpg'))}));
  let running=false,hold=false;
  await page.route('**/api/state',async route=>{
   const response=await route.fetch(),data=await response.json(),row=data.state.rows[0];

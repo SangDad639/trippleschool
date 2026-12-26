@@ -7,6 +7,7 @@ from unittest.mock import patch, MagicMock
 from types import SimpleNamespace
 from urllib.parse import urlencode
 import chrome_session
+from central_fixture import plant_library
 from engine import Engine
 from providers import CHROME, Provider, facebook_composer_dialog, facebook_publish_button, record_unsubmitted_publish, write, read
 
@@ -271,11 +272,14 @@ class ProviderTests(unittest.TestCase):
         with self.engine.lock:
             s=self.engine.get("state");s["settings"]["template_url"]="https://127.0.0.1/catalog";self.engine.commit(s)
         with self.assertRaisesRegex(ValueError,"สาธารณะ"):self.provider.sync_catalog()
-    def test_legacy_catalog_and_styles_loaded(self):
+    def test_templates_come_from_server_only(self):
         data=self.provider.catalog()
-        self.assertEqual(len(data["templates"]),10)
-        self.assertEqual(len(data["styles"]),10)
-        self.assertTrue(all(t["prompt"] and t["preview"] for t in data["templates"]))
+        self.assertEqual((data["templates"],len(data["styles"])),([],10))
+        plant_library(self.provider.root)
+        data=self.provider.catalog()
+        self.assertEqual(len(data["templates"]),20)
+        self.assertTrue(all(t["prompt"] and t["preview"] and t["source"]=="template-center" for t in data["templates"]))
+        self.assertEqual(sum(t.get("photoFormat")=="album" for t in data["templates"]),10)
     def test_shared_facebook_refresh_reads_pages_instead_of_only_cookies(self):
         page=MagicMock()
         page.context.cookies.return_value=[{"name":"c_user","value":"123"}]

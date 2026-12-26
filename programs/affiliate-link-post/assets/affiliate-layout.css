@@ -298,6 +298,11 @@
 #aff9 .result-thumb{position:relative;flex:none;display:block}
 #aff9 .result-thumb b{position:absolute;right:3px;bottom:3px;min-width:18px;padding:0 5px;border-radius:5px;background:#101113d9;color:#fff;font-size:11px;line-height:18px;text-align:center}
 #aff9 .tile .tile-badge{color:var(--gold)}
+#aff9 .format-album>.album-cell{background-size:200% 200%;background-repeat:no-repeat}
+#aff9 .picker-group{grid-column:1/-1;margin:6px 0 0;font-size:15px}
+#aff9 .picker-group small{color:var(--soft);font-weight:400}
+#aff9 .picker-waiting{grid-column:1/-1;margin:0;padding:40px 12px;text-align:center;color:var(--soft)}
+#aff9 .picker-waiting small{display:block;margin-top:6px}
 #aff9 .picker-auto{display:flex;align-items:flex-start;gap:10px;margin-top:14px;padding:12px;border:1px solid var(--edge);border-radius:8px}
 #aff9 .picker-auto input{width:18px;height:18px;margin:3px 0 0;flex:none}
 #aff9 .picker-auto small{display:block;color:var(--soft)}

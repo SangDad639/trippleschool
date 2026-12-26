@@ -24,6 +24,7 @@ const design=id=>catalog.templates.find(t=>t.id===id);
 const thumb=id=>design(id)?'<img class="thumb" src="'+esc(design(id).preview)+'" alt="'+esc(design(id).name)+'">':'';
 const dot=color=>'<i class="dot '+color+'"></i>';
 const linkPlacement=r=>r?.linkPlacement==='caption'?'caption':'comment';
+const isAlbum=t=>t?.photoFormat==='album';
 const formatNames={single:'ภาพเดี่ยว',album:'ชุด 4 ภาพ'};
 const rowFormats=r=>{const chosen=Object.keys(formatNames).filter(key=>(r?.formats||[]).includes(key));return chosen.length?chosen:['single']};
 const formatCount=r=>rowFormats(r).map(key=>key==='album'?'4':'1').join('·');
@@ -100,7 +101,7 @@ function homeView(){
  const looks=catalog.templates.slice(0,3).map(t=>'<figure><img src="'+esc(t.preview)+'" alt="'+esc(t.name)+'" width="240" height="240"><figcaption>'+esc(t.name)+'</figcaption></figure>').join('');
  const steps=[['input','01','เชื่อมบัญชี','Thaimart · Facebook · Meta AI'],['flow','02','ตั้งค่าแต่ละเพจ','สินค้า · Preset · เทมเพลต'],['flow','03','เริ่ม Flow','ผลิตภาพ · โพสต์ · แปะลิงก์'],['dashboard','04','ติดตามผล','ดูคิวและผลงานทุกเพจ']];
  const cards=state.rows.map(r=>{const [text,color]=status(r);return button('tab:flow',pic(r)+'<span class="grow"><b>'+esc(name(r))+'</b><small class="blockline">'+r.schedule.times.length+' โพสต์ / วัน</small></span><span class="'+color+'">'+dot(color)+text+'</span>'+icon('ChevronRight'),'home-page')}).join('');
- return '<section class="hero affiliate-intro home-intro" aria-label="แนะนำ Thaimart Affiliate Auto"><div class="home-intro-main"><div class="hero-in"><span class="badge">Thaimart Affiliate Auto</span><h1>ทำโพสต์ Affiliate ด้วย AI<br><span class="home-accent">ดูแลหลายเพจในที่เดียว</span></h1><span class="home-tagline">ตั้งค่าเพจครั้งเดียว วางคิวโพสต์ได้ทุกวัน</span><p>กำหนดกฎสินค้า Thaimart เลือกเทมเพลต ให้ AI สร้างภาพและแคปชัน แล้วโพสต์พร้อมแปะลิงก์ Affiliate ใต้โพสต์ตามเวลาที่ตั้งไว้</p><div class="home-benefits"><span>'+icon('Check')+' แยกบัญชีได้ทุกเพจ</span><span>'+icon('Check')+' บันทึกตารางเป็น Preset</span></div><div class="line wrap">'+button('tab:'+(ready?'flow':'input'),icon('Plus')+(ready?' เริ่มตั้งค่าเพจ':' เริ่มเชื่อมบัญชี'),'hot')+button('tab:dashboard',icon('LayoutDashboard')+' ดู Dashboard')+'</div></div><div class="home-motion-preview" aria-label="ตัวอย่างเทมเพลตภาพนิ่ง">'+looks+'</div></div><div class="hero-steps">'+steps.map(([view,n,title,hint])=>button('tab:'+view,'<span class="num">'+n+'</span><b>'+title+'</b><small>'+hint+'</small>','')).join('')+'</div></section><section class="home-workspace"><div class="pair channels-head"><div><h2>เพจของฉัน</h2><small>'+state.rows.length+' เพจ · กำลังทำงาน '+state.rows.filter(r=>r.active&&!r.hold).length+' เพจ</small></div>'+button('tab:flow',icon('Workflow')+' จัดการ Flow')+'</div>'+(cards?'<div class="home-pages">'+cards+'</div>':'<div class="home-empty"><span class="symbol">'+icon('Workflow')+'</span><div><h3>เริ่มสร้าง Flow สำหรับเพจแรก</h3><small>เชื่อมบัญชี แล้วเพิ่ม Row เพื่อเลือกเพจ สินค้า และเวลาโพสต์</small></div>'+button('tab:'+(ready?'flow':'input'),ready?'เพิ่มเพจแรก':'เชื่อมบัญชีก่อนเริ่ม','hot')+'</div>')+'</section>';
+ return '<section class="hero affiliate-intro home-intro" aria-label="แนะนำ Thaimart Affiliate Auto"><div class="home-intro-main"><div class="hero-in"><span class="badge">Thaimart Affiliate Auto</span><h1>ทำโพสต์ Affiliate ด้วย AI<br><span class="home-accent">ดูแลหลายเพจในที่เดียว</span></h1><span class="home-tagline">ตั้งค่าเพจครั้งเดียว วางคิวโพสต์ได้ทุกวัน</span><p>กำหนดกฎสินค้า Thaimart เลือกเทมเพลต ให้ AI สร้างภาพและแคปชัน แล้วโพสต์พร้อมแปะลิงก์ Affiliate ใต้โพสต์ตามเวลาที่ตั้งไว้</p><div class="home-benefits"><span>'+icon('Check')+' แยกบัญชีได้ทุกเพจ</span><span>'+icon('Check')+' บันทึกตารางเป็น Preset</span></div><div class="line wrap">'+button('tab:'+(ready?'flow':'input'),icon('Plus')+(ready?' เริ่มตั้งค่าเพจ':' เริ่มเชื่อมบัญชี'),'hot')+button('tab:dashboard',icon('LayoutDashboard')+' ดู Dashboard')+'</div></div><div class="home-motion-preview" aria-label="ตัวอย่างเทมเพลตภาพนิ่ง">'+(looks||'<p role="status">กำลังดึงเทมเพลตจาก Server</p>')+'</div></div><div class="hero-steps">'+steps.map(([view,n,title,hint])=>button('tab:'+view,'<span class="num">'+n+'</span><b>'+title+'</b><small>'+hint+'</small>','')).join('')+'</div></section><section class="home-workspace"><div class="pair channels-head"><div><h2>เพจของฉัน</h2><small>'+state.rows.length+' เพจ · กำลังทำงาน '+state.rows.filter(r=>r.active&&!r.hold).length+' เพจ</small></div>'+button('tab:flow',icon('Workflow')+' จัดการ Flow')+'</div>'+(cards?'<div class="home-pages">'+cards+'</div>':'<div class="home-empty"><span class="symbol">'+icon('Workflow')+'</span><div><h3>เริ่มสร้าง Flow สำหรับเพจแรก</h3><small>เชื่อมบัญชี แล้วเพิ่ม Row เพื่อเลือกเพจ สินค้า และเวลาโพสต์</small></div>'+button('tab:'+(ready?'flow':'input'),ready?'เพิ่มเพจแรก':'เชื่อมบัญชีก่อนเริ่ม','hot')+'</div>')+'</section>';
 }
 function inputAccount(key){
  const rows=state.accounts.filter(a=>a.service===key);
@@ -183,7 +184,7 @@ function flowView(){
  cell('schedule','<b>'+r.schedule.times.length+'</b>','',String(r.schedule.times.length))+
  cell('rules',icon('ListFilter')+'<span>'+((r.productRules||r.rule)?'ตั้งกฎ':'+ กฎ')+'</span>',(r.productRules||r.rule)?'chosen':'',(r.productRules?.terms||r.rule||'').slice(0,300))+
  cell('format',icon('Image')+'<span>'+formatCount(r)+'</span><span class="format-link-mark" aria-hidden="true">'+placementIcon(linkPlacement(r))+'</span>','',formatLabel(r)+' · ลิงก์ใน'+placementName(linkPlacement(r)))+
- cell('templates',template,'',r.designs.map(id=>design(id)?.name||id).join(', ')||'ยังไม่เลือก')+
+ cell('templates',template,'',r.designs.map(id=>design(id)?.name||'กำลังโหลดเทมเพลต').join(', ')||'ยังไม่เลือก')+
  cell('styles','<span>'+esc(style||'เลือก')+'</span>'+icon('ChevronDown'),style?'chosen':'',r.custom.slice(0,300)||r.styles.join(', ')||'ยังไม่เลือก')+
  cell('results','<span>'+resultCount+'</span>','',String(resultCount))+cell('activity',dot(color)+'<span>'+esc(s)+'</span>',color,s)+cell('play',icon(r.active?'Pause':'Play'),'run')+
  cell('delete',icon('Trash2'),'trash')+'</tr>';
@@ -404,7 +405,7 @@ function taskPhotos(task){
 }
 function centerStatus(){
  const c=catalog?.center||{};
- if(c.usingFallback)return 'คลัง Template กลาง: '+(c.reason||'ใช้คลังที่มากับโปรแกรม');
+ if(c.usingFallback)return 'คลัง Template กลาง: ยังไม่ได้ดึงเทมเพลตจาก Server'+(c.lastError?' · '+c.lastError:'');
  const at=c.lastSuccessAt?new Date(c.lastSuccessAt*1000).toLocaleString('th-TH'):'-';
  return 'คลัง Template กลาง: รุ่น '+c.releaseId+' · '+c.items+' รายการ · อัปเดตล่าสุด '+at+(c.lastError?' · ล่าสุดใช้ของเดิมต่อ: '+c.lastError:'');
 }
@@ -429,7 +430,8 @@ function formatPreview(row){
   return Number(second.known)-Number(first.known)||second.milliseconds-first.milliseconds;
  });
  const rendered=recent.find(task=>safeRenderedImage(task));
- const selected=(draft.designs||[]).map(id=>design(id)).find(template=>template&&templatePreviewImage(template));
+ const usable=(draft.designs||[]).map(id=>design(id)).filter(template=>template&&templatePreviewImage(template));
+ const selected=usable.find(template=>!isAlbum(template))||usable[0];
  const product=recent.map(task=>task.product).find(item=>item&&safeProductImage(item.image));
  const choices=[
   rendered?{image:safeRenderedImage(rendered),caption:rendered.creative?.caption||'รอสร้างแคปชัน',headline:rendered.creative?.headline||'',affiliate:rendered.affiliate||'',source:'ผลงานล่าสุดของเพจ'}:null,
@@ -455,6 +457,9 @@ function nextFormatImage(image){
 /** ตัวอย่างชุดจากงานจริงล่าสุด · ยังไม่มีงานจริง = ปกจากภาพตัวอย่าง และเว้นภาพ 2-4 ไว้ ไม่ใช้ภาพปลอม */
 function albumSample(row,cover){
  const done=jobs(row).filter(t=>t.stage!=='cancelled'&&taskImages(t).length).sort((a,b)=>previewTaskTime(a).milliseconds-previewTaskTime(b).milliseconds).pop();
+ const example=!done&&(draft.designs||[]).map(id=>design(id)).find(template=>isAlbum(template)&&templatePreviewImage(template));
+ // ภาพตัวอย่างของแบบชุดมี 4 ช่องอยู่แล้ว: แสดงช่องละภาพ
+ if(example)return ['0 0','100% 0','0 100%','100% 100%'].map((spot,i)=>'<span class="album-cell" role="img" aria-label="ตัวอย่างภาพที่ '+(i+1)+' ของ '+esc(example.name)+'" style="background-image:url(&quot;'+esc(templatePreviewImage(example))+'&quot;);background-position:'+spot+'"></span>').join('');
  const images=done?taskImages(done):[cover,'','',''];
  return images.map((src,i)=>src?'<img src="'+esc(src)+'" alt="ภาพที่ '+(i+1)+'" referrerpolicy="no-referrer">':'<span>ภาพ '+(i+1)+'<small>สร้างตอนทำงานจริง</small></span>').join('');
 }
@@ -466,7 +471,7 @@ function formatView(){
 }
 function drawFormat(){
  $$('[data-action^="formatKind:"]').forEach(b=>b.setAttribute('aria-pressed',String(draft.formats.includes(b.dataset.action.split(':')[1]))));
- $('#formatNote').textContent=(draft.formats.length>1?'ระบบสุ่ม 1 แบบต่อโพสต์':'')+(draft.formats.includes('album')?(draft.formats.length>1?' · ':'')+'ชุด 4 ภาพใช้เวลาสร้างนานขึ้น ควรตั้งเวลาผลิตล่วงหน้าเพิ่ม':'');
+ $('#formatNote').textContent=(draft.formats.length>1?'ระบบสุ่ม 1 แบบต่อโพสต์':(draft.designs||[]).some(id=>isAlbum(design(id)))&&!draft.formats.includes('album')?'เทมเพลตชุด 4 ภาพที่เลือกไว้จะโพสต์เป็น 4 ภาพเสมอ':'')+(draft.formats.includes('album')?(draft.formats.length>1?' · ':'')+'ชุด 4 ภาพใช้เวลาสร้างนานขึ้น ควรตั้งเวลาผลิตล่วงหน้าเพิ่ม':'');
  $('#formatAlbum').hidden=draft.sample!=='album';
  $('.format-photo').hidden=draft.sample==='album';
  $$('[data-action^="linkPlacement:"]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.action.split(':')[1]===draft.linkPlacement)));
@@ -501,20 +506,38 @@ function edit(action,r){
 }
 /** คลังอาจซิงก์เสร็จหลังเปิดโปรแกรม: เปิดหน้าเลือกทันที แล้ววาดใหม่ถ้ารายการเปลี่ยน โดยคงสิ่งที่เลือกค้างไว้ */
 async function refreshPicker(){
+ const row=current?.id,showing=()=>modal.open&&current?.id===row&&$('.templates');
+ await loadTemplates(showing);
+ while(!catalog.templates.length&&showing()){
+  await new Promise(done=>setTimeout(done,3000));
+  await loadTemplates(showing);
+ }
+}
+async function loadTemplates(showing){
  const key=()=>JSON.stringify([catalog.templates.map(t=>[t.id,t.revision]),!!catalog.center?.usingFallback]),before=key();
  try{catalog=await fetchJSON('/api/catalog')}catch{return}
- if(key()===before||!modal.open||!$('.templates'))return;
+ if(key()===before||!showing())return;
  draft.autoTemplates=$('#autoTemplates')?.checked??draft.autoTemplates;
  picker('templates');
 }
 function picker(key){
  const tpl=key==='templates',list=tpl?catalog.templates:catalog.styles,available=new Set(list.map(x=>tpl?x.id:x.name));
- const selected=[...new Set(tpl?draft.designs:draft.styles)].filter(id=>available.has(id));
+ const waiting=tpl&&!list.length;
+ // คลังยังมาไม่ถึง: เก็บแบบที่เคยเลือกไว้ ไม่ตัดทิ้ง
+ const selected=[...new Set(tpl?draft.designs:draft.styles)].filter(id=>waiting||available.has(id));
  if(tpl)draft.designs=selected;else draft.styles=selected;
  const bulk='<div class="picker-bulk">'+button('selectAll:'+key,'เลือกทั้งหมด')+button('clearSelection:'+key,'ล้างการเลือก','bare')+'</div>';
- popup(tpl?'เลือกเทมเพลต':'เลือกสไตล์คำพาดหัวและแคปชัน','<div class="stack"><div class="picker-note"><small>ระบบจะสุ่มใช้ 1 แบบจากที่เลือกไว้สำหรับแต่ละโพสต์</small><small data-picker-count="'+key+'" role="status" aria-live="polite"></small></div><div class="'+(tpl?'templates':'styles')+'">'+list.map((x,i)=>{const id=tpl?x.id:x.name,on=selected.includes(id);
- return '<button type="button" class="tile '+(on?'on':'')+'" data-action="toggle:'+key+':'+i+'" aria-pressed="'+on+'"><span class="tick">'+icon('Check')+'</span>'+(tpl?'<img src="'+esc(x.preview)+'" alt="'+esc(x.name)+'">':'')+'<b>'+esc(x.name)+'</b>'+(tpl&&x.albumScenes?'<small class="tile-badge">ฉาก 4 ภาพเฉพาะ</small>':'')+(!tpl?'<small>'+esc(x.text)+'</small>':'')+'</button>'}).join('')+'</div>'+(tpl&&catalog.center?'<label class="picker-auto"><input type="checkbox" id="autoTemplates" '+(draft.autoTemplates?'checked':'')+(catalog.center.usingFallback&&!draft.autoTemplates?' disabled':'')+'><span>ใช้เทมเพลตใหม่จากคลังกลางอัตโนมัติ<small>'+(catalog.center.usingFallback?'เปิดได้หลังโปรแกรมโหลดคลังกลางสำเร็จ':'แบบที่เพิ่มหลังจากวันนี้จะเข้าร่วมการสุ่มเอง แบบที่ไม่ได้เลือกในหน้านี้จะไม่ถูกใช้')+'</small></span></label>':'')+(!tpl?'<label>เขียนเองแทนการสุ่ม<textarea id="custom" rows="2" maxlength="1200">'+esc(draft.custom)+'</textarea></label>':'')+'</div>',bulk+'<div class="picker-confirm">'+footer('savePicker:'+key,'ยืนยัน')+'</div>',true);
+ const tile=(x,i)=>{const id=tpl?x.id:x.name,on=selected.includes(id);
+ return '<button type="button" class="tile '+(on?'on':'')+'" data-action="toggle:'+key+':'+i+'" aria-pressed="'+on+'"><span class="tick">'+icon('Check')+'</span>'+(tpl?'<img src="'+esc(x.preview)+'" alt="'+esc(x.name)+'">':'')+'<b>'+esc(x.name)+'</b>'+(tpl&&isAlbum(x)?'<small class="tile-badge">ชุด 4 ภาพ</small>':'')+(!tpl?'<small>'+esc(x.text)+'</small>':'')+'</button>'};
+ popup(tpl?'เลือกเทมเพลต':'เลือกสไตล์คำพาดหัวและแคปชัน','<div class="stack"><div class="picker-note"><small>ระบบจะสุ่มใช้ 1 แบบจากที่เลือกไว้สำหรับแต่ละโพสต์</small><small data-picker-count="'+key+'" role="status" aria-live="polite"></small></div><div class="'+(tpl?'templates':'styles')+'">'+(tpl?templateTiles(list,tile):list.map(tile).join(''))+'</div>'+(tpl&&catalog.center?'<label class="picker-auto"><input type="checkbox" id="autoTemplates" '+(draft.autoTemplates?'checked':'')+(catalog.center.usingFallback&&!draft.autoTemplates?' disabled':'')+'><span>ใช้เทมเพลตใหม่จากคลังกลางอัตโนมัติ<small>'+(catalog.center.usingFallback?'เปิดได้หลังโปรแกรมโหลดคลังกลางสำเร็จ':'แบบที่เพิ่มหลังจากวันนี้จะเข้าร่วมการสุ่มเอง แบบที่ไม่ได้เลือกในหน้านี้จะไม่ถูกใช้')+'</small></span></label>':'')+(!tpl?'<label>เขียนเองแทนการสุ่ม<textarea id="custom" rows="2" maxlength="1200">'+esc(draft.custom)+'</textarea></label>':'')+'</div>',bulk+'<div class="picker-confirm">'+footer('savePicker:'+key,'ยืนยัน')+'</div>',true);
  updatePicker(key);
+}
+/** แยกหมวดให้เห็นว่าแบบไหนโพสต์ภาพเดียว แบบไหนโพสต์เป็นชุด · เลขลำดับยังอ้างรายการเต็ม */
+function templateTiles(list,tile){
+ if(!list.length)return '<p class="picker-waiting" role="status">'+icon('RefreshCw')+(catalog.center&&!catalog.center.usingFallback?' ยังไม่มีเทมเพลตใน Server':' กำลังดึงเทมเพลตจาก Server')+(catalog.center?.lastError?'<small>'+esc(catalog.center.lastError)+'</small>':'')+'</p>';
+ const items=list.map((x,i)=>[x,i]);
+ return [['ภาพเดี่ยว','โพสต์ 1 ภาพ หรือ 4 ภาพตามรูปแบบโพสต์ของ Row',items.filter(([x])=>!isAlbum(x))],['ชุด 4 ภาพ','โพสต์เป็น 4 ภาพเสมอ',items.filter(([x])=>isAlbum(x))]]
+  .filter(([, ,group])=>group.length).map(([name,hint,group])=>'<h3 class="picker-group">'+name+' <small>'+group.length+' แบบ · '+hint+'</small></h3>'+group.map(([x,i])=>tile(x,i)).join('')).join('');
 }
 function updatePicker(key){
  const tpl=key==='templates',list=tpl?catalog.templates:catalog.styles,selected=new Set(tpl?draft.designs:draft.styles);
@@ -739,6 +762,8 @@ async function boot(){
  try{
   const res=await fetch('/api/catalog');catalog=await res.json();await refresh();
   poll=setInterval(async()=>{try{
+   // เปิดครั้งแรกก่อนคลังซิงก์เสร็จ: รอบถัดไปจึงมีเทมเพลตให้หน้าแรกและ Flow
+   if(!catalog.templates.length)catalog=await fetchJSON('/api/catalog');
    await refresh(!modal.open&&!document.activeElement?.matches('input,select,textarea'));
    if(activityRow&&modal.open&&!startPending){
     const row=state.rows.find(r=>r.id===activityRow);

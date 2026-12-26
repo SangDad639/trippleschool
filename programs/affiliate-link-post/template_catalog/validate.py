@@ -28,7 +28,7 @@ TEXT = {
 }
 EXTRA = {"shopee-to-facebook-ads-affiliate": {"palette", "angle", "formats", "directions"}}
 # ฟิลด์ไม่บังคับ → รุ่นข้อมูลที่เริ่มมี (ตรงกับ FIELD_SINCE ใน schema.ts)
-OPTIONAL = {"affiliate-link-post": {"albumScenes": 2}}
+OPTIONAL = {"affiliate-link-post": {"albumScenes": 2, "photoFormat": 2}}
 ALBUM_SCENE_COUNT = 3
 
 
@@ -66,6 +66,8 @@ def _payload(program, payload, where, version):
             raise InvalidCatalog(f"{where}.albumScenes ต้องมี {ALBUM_SCENE_COUNT} ข้อ")
         for i, scene in enumerate(scenes):
             _text(scene, 600, f"{where}.albumScenes[{i}]")
+    if "photoFormat" in payload and (payload["photoFormat"] != "album" or "albumScenes" not in payload):
+        raise InvalidCatalog(f"{where}.photoFormat ไม่ถูกต้อง")
     if program != "shopee-to-facebook-ads-affiliate":
         return
     palette = payload.get("palette")

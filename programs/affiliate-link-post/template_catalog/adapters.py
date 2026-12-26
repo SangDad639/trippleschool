@@ -3,6 +3,7 @@
 กติการวม (เหมือนกันทุกโปรแกรม):
 - รายการกลางที่ผูก legacyIds กับรายการเดิมของโปรแกรม → แสดงแทนที่ตำแหน่งเดิม "โดยใช้ id เดิม"
   จึงไม่ต้องย้ายข้อมูล Flow/งานของลูกค้า (แถวที่เลือก id เดิมไว้ได้เนื้อหาใหม่หลังเผยแพร่)
+- รายการกลางที่ผูก legacyIds ไว้ แต่โปรแกรมไม่ได้แถมรายการนั้นมาแล้ว → ต่อท้ายโดยยังใช้ id เดิม
 - รายการกลางใหม่ต่อท้ายตามลำดับกลาง (sortOrder) ด้วย id กลาง
 - รายการเดิมที่ไม่ถูกแทนคงอยู่ครบ · ไม่แตะรายการที่ลูกค้าสร้างเอง
 """
@@ -20,7 +21,14 @@ def merge(base, items, convert, base_id="id"):
                 replaced[legacy] = it
     out = [convert(replaced[str(b.get(base_id))], str(b.get(base_id))) if str(b.get(base_id)) in replaced else b for b in base]
     used = {id(v) for v in replaced.values()}
-    out.extend(convert(it, None) for it in items if id(it) not in used)
+    taken = set(base_ids)
+    for it in items:
+        if id(it) in used:
+            continue
+        kept = next((x for x in it.get("legacyIds", []) if x not in taken), None)
+        if kept:
+            taken.add(kept)
+        out.append(convert(it, kept))
     return out
 
 
@@ -36,7 +44,8 @@ def thaimart_template(item, local_id, preview_url):
     p = item["payload"]
     return {"id": local_id or item["id"], "name": item["name"], "prompt": p["imagePrompt"],
             "captionGuide": p["captionGuide"], "preview": preview_url(item) or "",
-            **({"albumScenes": list(p["albumScenes"])} if p.get("albumScenes") else {}), **_meta(item, local_id)}
+            **({"albumScenes": list(p["albumScenes"])} if p.get("albumScenes") else {}),
+            **({"photoFormat": p["photoFormat"]} if p.get("photoFormat") else {}), **_meta(item, local_id)}
 
 
 # ---------------------------------------------------------------- Shopee Affiliate Auto

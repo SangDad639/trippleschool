@@ -63,7 +63,19 @@ def pin(catalog, center, design):
 
 
 def _scenes(source):
-    return {"albumScenes": list(source["albumScenes"])} if source.get("albumScenes") else {}
+    return {**({"albumScenes": list(source["albumScenes"])} if source.get("albumScenes") else {}),
+            **({"photoFormat": "album"} if is_album(source) else {})}
+
+
+def is_album(source):
+    """แบบชุด 4 ภาพ: ภาพตัวอย่างเป็น 4 ช่อง และโพสต์เป็น 4 ภาพเสมอ"""
+    return bool(source) and source.get("photoFormat") == "album"
+
+
+def usable_pin(pin, app):
+    """pin จากรุ่นก่อนที่อ้างภาพแถมในโปรแกรม ใช้ต่อได้เมื่อไฟล์นั้นยังอยู่ (รุ่นนี้ไม่มีภาพแถมแล้ว)"""
+    preview = str(pin.get("preview") or "")
+    return pin.get("source") != "bundled" or not preview.startswith("assets/") or (app / preview).is_file()
 
 
 def from_pin(task):

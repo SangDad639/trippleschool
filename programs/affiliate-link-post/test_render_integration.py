@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from PIL import Image
+from central_fixture import plant_library
 from providers import Provider
 
 
@@ -21,6 +22,7 @@ class RenderIntegrationTests(unittest.TestCase):
             output=BytesIO()
             Image.new("RGB",(512,512),(200,70,20)).save(output,format="PNG")
             provider=Provider(SimpleNamespace(root=root))
+            plant_library(root)
             template=next(t for t in provider.catalog()["templates"] if t["id"]=="c0aee1000004")
             accounts=[{"id":str(n)*32,"service":key} for n,key in enumerate(("tm","fb","ai"),1)]
             task=dict(id=task_id,stage="render",design=template["id"],test=True,publish=False,

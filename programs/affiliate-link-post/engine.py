@@ -13,11 +13,13 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from folder_lock import lock_folder
 from product_rules import validate_product_rules
+from template_center import is_album
 
 BKK = timezone(timedelta(hours=7))
 HUMAN = {"login", "captcha", "credit"}
 TERMINAL = {"done", "review", "cancelled"}
 FORMATS = ("single", "album")
+TEMPLATE_WAIT = 20  # วินาทีระหว่างรอคลังเทมเพลตซิงก์ครั้งแรก
 def uid():
     return uuid.uuid4().hex
 def moment():
@@ -33,6 +35,9 @@ def validate_schedule(s):
             raise ValueError("ค่าระยะเวลาไม่ถูกต้อง")
     return {"times":sorted(times),"lead":s["lead"],"jitter":s["jitter"]}
 
+def draw_format(row):
+    formats=row.get("formats") or ["single"]
+    return formats[0] if len(formats)==1 else random.choice(formats)
 def validate_formats(value):
     if not isinstance(value,list) or not value or any(x not in FORMATS for x in value):
         raise ValueError("เลือกภาพเดี่ยว ชุด 4 ภาพ หรือทั้งสองแบบ")
@@ -314,7 +319,11 @@ class Engine:
         """แบบที่เลือกไว้ + แบบใหม่จากคลังกลางที่เพิ่มหลังบันทึก Row (เมื่อเปิดใช้เทมเพลตใหม่อัตโนมัติ)"""
         if not r.get("autoTemplates") or not hasattr(self.provider,"template_state"):return r["designs"]
         known={*r["designs"],*r.get("seenTemplates",[])}
-        try:central=self.provider.template_state()["central"]
+        try:
+            state=self.provider.template_state()
+            # Row ที่ตั้งภาพเดี่ยวอย่างเดียว ไม่ดึงแบบชุด 4 ภาพเข้ามาเอง
+            skipped=set() if "album" in (r.get("formats") or []) else set(state.get("album",[]))
+            central=[x for x in state["central"] if x not in skipped]
         except (OSError,ValueError):central=[]  # อ่านคลังไม่ได้รอบนี้: ใช้เฉพาะแบบที่เลือกไว้
         return r["designs"]+[x for x in central if x not in known]
     def lock_template(self,r,t):
@@ -327,12 +336,18 @@ class Engine:
             queued=t.get("templatePin") or {}
             # อ่านคลังกลางไม่ได้ชั่วคราว ไม่ใช่การถอนเทมเพลต: ใช้ชุดที่ตรึงไว้ตอนเข้าคิว
             # (แบบที่ผูกรหัสเดิมไว้ยังเห็นในคลัง แต่เป็นของที่มากับโปรแกรม ห้ามเอามาทับของกลาง)
-            if queued and not state["synced"] and (design not in available or queued.get("source")=="template-center"):
+            usable=bool(queued) and (not hasattr(self.provider,"pin_usable") or self.provider.pin_usable(queued))
+            if usable and not state["synced"] and (design not in available or queued.get("source")=="template-center"):
                 t["templateLocked"]=True
                 return True
             if design not in available:
                 choices=([x for x in t["config"]["designs"] if x in available]
                          or [x for x in r["designs"] if x in available])
+                if not choices and not state["synced"]:
+                    # ยังไม่เคยได้คลังจาก Server (เช่น เพิ่งอัปเดตโปรแกรม): รอซิงก์ ไม่ใช่เทมเพลตถูกถอน
+                    if not t.get("waitingTemplates"):self.event(r,"รอดึงเทมเพลตจาก Server แล้วจะทำต่อเอง")
+                    t.update(waitingTemplates=True,retryAt=time.time()+TEMPLATE_WAIT)
+                    return False
                 if not choices:
                     r.update(hold="template",active=False,pausedAt=moment().isoformat())
                     self.started_rows.discard(r["id"])
@@ -343,8 +358,12 @@ class Engine:
         except (OSError,ValueError):
             # ไฟล์คลังอ่านไม่ได้รอบนี้: ทำต่อด้วยชุดเดิม ไม่ให้ Row อื่นหยุดตาม
             return True
+        was_album=is_album(t.get("templatePin"))
         if design!=t["design"]:t.pop("templatePin",None)
         if isinstance(pin,dict):t["templatePin"]=pin
+        if is_album(t.get("templatePin")):t["format"]="album"
+        elif was_album:t["format"]=draw_format(t["config"])
+        t.pop("waitingTemplates",None)
         t.update(design=design,templateLocked=True)
         return True
     def enqueue(self,s,r,at,test=False,publish=False):
@@ -358,11 +377,11 @@ class Engine:
             start=(at-timedelta(minutes=r["schedule"]["lead"])).isoformat(),stage="search",
             test=test,publish=publish,config=copy.deepcopy(r),renderVersion=2,attempts=0,retryAt=0,running=False,
             design=design,style=random.choice(r["styles"]) if r["styles"] else None)
-        formats=r.get("formats") or ["single"]
-        task["format"]=formats[0] if len(formats)==1 else random.choice(formats)
+        task["format"]=draw_format(r)
         # ตรึงเทมเพลตไว้กับงาน: revision ใหม่ในคลังไม่เปลี่ยนงานที่สร้างแล้ว และ retry ได้ข้อมูลเดิม
         pin=self.provider.pin_template(design) if hasattr(self.provider,"pin_template") else None
         if isinstance(pin,dict):task["templatePin"]=pin
+        if is_album(pin):task["format"]="album"
         s["tasks"].append(task)
     def tick(self,at=None):
         if self.allowed and not self.allowed():return
