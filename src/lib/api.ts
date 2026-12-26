@@ -3460,6 +3460,23 @@ class ApiClient {
   async bulkApproveEnrollments(enrollment_ids: number[]) {
     return this.request('/api/enrollments/admin/bulk-approve', { method: 'POST', body: JSON.stringify({ enrollment_ids }) });
   }
+  /** รายการที่เปิดขายทั้งหมด พร้อมสถานะของลูกค้าคนนี้และยอดที่จะบันทึก (/admin ▸ Users ▸ อนุมัติคอร์ส / โปรแกรม) */
+  async getUserProducts(userId: number): Promise<{
+    products: ApprovableProductDto[];
+    membership: { active: boolean; isYearly: boolean };
+  }> {
+    return this.request(`/api/enrollments/admin/users/${userId}/products`);
+  }
+  /** เปิดสิทธิ์ + บันทึกเป็นยอดขาย — ยิงซ้ำได้: รายการที่อนุมัติไปแล้วกลับมาใน skipped ไม่เกิดยอดซ้ำ */
+  async approveUserProducts(userId: number, courseIds: number[]): Promise<{
+    approved: Array<{ course_id: number; name: string; amount: number }>;
+    skipped: number[];
+  }> {
+    return this.request(`/api/enrollments/admin/users/${userId}/products`, {
+      method: 'POST',
+      body: JSON.stringify({ course_ids: courseIds }),
+    });
+  }
 
   // ---------- Agent Chat (FAB widget) ----------
   // Sends carry retries=0 + a long timeout: a timed-out LLM call must NOT be
@@ -3741,6 +3758,20 @@ export interface GuideClipDto {
   display_order: number;
   created_at?: string;
   updated_at?: string;
+}
+
+/** สัญญากับ server/src/services/adminProductApproval.ts (ApprovableProduct) */
+export interface ApprovableProductDto {
+  id: number;
+  name: string;
+  content_type: 'program' | 'course' | 'tip';
+  state: 'owned' | 'member' | 'pending' | 'rejected' | 'none';
+  /** ยอดขายที่จะบันทึก — โปรแกรมรวม VAT แล้ว */
+  amount: number;
+  slip_url: string | null;
+  /** โค้ดส่วนลดในคำสั่งซื้อ และเจ้าของโค้ด */
+  refcode: string | null;
+  code_owner: string | null;
 }
 
 /** คลิปคู่มือของโปรแกรม — ผูกกับ slug ใน programsData.ts */

@@ -22,6 +22,7 @@ import AdminPackagesPanel from '@/components/admin/AdminPackagesPanel';
 import AdminTiersPanel from '@/components/admin/AdminTiersPanel';
 import AdminTaxInvoicesPanel from '@/components/admin/AdminTaxInvoicesPanel';
 import UserCommissionDialog from '@/components/admin/UserCommissionDialog';
+import ApproveProductsDialog from '@/components/admin/ApproveProductsDialog';
 import type { AffiliateTierRecord } from '@/types/affiliate';
 import {
   Dialog,
@@ -251,6 +252,7 @@ const Admin = () => {
   const [processingUsers, setProcessingUsers] = useState<Set<number>>(new Set());
   const [filter, setFilter] = useState<FilterType>('all');
   const [changePlanUser, setChangePlanUser] = useState<AdminUser | null>(null);
+  const [approveProductsUser, setApproveProductsUser] = useState<AdminUser | null>(null);
   // Per-(user × plan) commission override dialog (super admin only)
   const [commissionUser, setCommissionUser] = useState<AdminUser | null>(null);
   // แก้โค้ดแนะนำ (custom refcode) ให้ผู้ใช้ — ข้ามคำสงวนได้ ห้ามซ้ำกับคนอื่น
@@ -1396,6 +1398,10 @@ const Admin = () => {
                                 <Crown className="h-4 w-4 mr-2" />
                                 Change package
                               </DropdownMenuItem>
+                              <DropdownMenuItem onClick={() => setApproveProductsUser(u)} className="text-green-400">
+                                <CheckCircle className="h-4 w-4 mr-2" />
+                                อนุมัติคอร์ส / โปรแกรม
+                              </DropdownMenuItem>
                               {/* Per-(user × plan) commission overrides — super admin only.
                                   The backend PUT/DELETE also enforce super-admin so this is UX. */}
                               {TIERS_UI_ENABLED && user?.isSuperAdmin && (
@@ -2212,6 +2218,12 @@ const Admin = () => {
         userEmail={commissionUser?.email}
         open={!!commissionUser}
         onOpenChange={(o) => !o && setCommissionUser(null)}
+      />
+
+      <ApproveProductsDialog
+        user={approveProductsUser}
+        onClose={() => setApproveProductsUser(null)}
+        onSlip={openReportSlip}
       />
 
       <Dialog open={salesScope !== null} onOpenChange={open => { if (!open) setSalesScope(null); }}>

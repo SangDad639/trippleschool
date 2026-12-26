@@ -142,7 +142,8 @@ test('all-time scope only includes approved direct program purchases with eviden
   assert.match(sql, /rt.product_type = 'program'/);
   assert.doesNotMatch(sql, /rt.created_at AT TIME ZONE 'UTC' >=/);
   assert.match(sql, /e.source = 'purchase' AND e.status = 'approved'/);
-  assert.match(sql, /r.enrollment_id = e.id AND r.slip_url = e.slip_url/);
+  // A sale an admin recorded without a slip keeps its receipt under '' (services/adminProductApproval.ts).
+  assert.match(sql, /r\.enrollment_id = e\.id AND r\.slip_url = COALESCE\(e\.slip_url, ''\)/);
   assert.match(sql, /vs.created_at = e.approved_at/);
   assert.match(sql, /COALESCE\(v.amount, r.amount\)/);
 });
