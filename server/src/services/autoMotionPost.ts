@@ -3,7 +3,7 @@ import { loadMvStudioEnrollment, mvstudioEdition, shapeMvStudioProduct, type MvS
 
 const SLUG = 'vdo-eng-post';
 export const thaimartKey = process.env.AFFILIATE_LINK_POST_WIN_KEY?.trim()
-  || 'affiliate-link-post/windows/affiliate-link-post-0.1.2.zip';
+  || 'affiliate-link-post/windows/0.1.4.zip';
 type PostProgram = typeof SLUG | 'affiliate-link-post';
 
 async function viewer(db: Db, userId?: number, slug: PostProgram = SLUG) {

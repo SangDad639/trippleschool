@@ -448,7 +448,7 @@ export const PROGRAMS: Program[] = [
     name: 'Thaimart Affiliate Auto',
     access: 'paid',
     tagline: 'ทำ Thaimart Affiliate ตั้งแต่หาของยันแปะลิงก์',
-    version: '0.1.3',
+    version: '0.1.4',
     logo: '/programs/affiliate-link-post/thaimart-icon.png',
     thumbnail: '/programs/affiliate-link-post/templates/c0aee3000080.jpg',
     screenshots: [
