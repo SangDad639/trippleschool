@@ -1,6 +1,5 @@
 import crypto from 'crypto';
 import express, { Request, Response } from 'express';
-import axios from 'axios';
 import pool from '../db.js';
 import { authenticate, AuthRequest, JWT_SECRET } from '../middleware/auth.js';
 import { rateLimit } from '../middleware/rateLimit.js';
@@ -91,13 +90,9 @@ export async function readLiveManifest(db: Db, legacy: FeedbackDeps['readObject'
 }
 const QUEUE_URL_TTL_S = 60 * 60;
 
-export interface Mail {
-  deliveryKey?: string;
-  to: string;
-  subject: string;
-  html: string;
-  attachments?: { filename: string; content: string }[]; // base64
-}
+export type { Mail } from '../utils/resendMail.js';
+import type { Mail } from '../utils/resendMail.js';
+import { sendViaResend } from '../utils/resendMail.js';
 
 export interface FeedbackDeps {
   putObject: (buf: Buffer, key: string, type: string) => Promise<void>;
@@ -548,15 +543,6 @@ ${section('log', report.log, true)}${keys.length ? `<p>📎 รูปแนบ $
   return { create, mine, decidePage, decide, queue, setStatus, releaseRequest, releasePage, release };
 }
 
-async function sendViaResend(mail: Mail): Promise<void> {
-  const key = process.env.RESEND_API_KEY;
-  if (!key) throw new Error('RESEND_API_KEY not set');
-  await axios.post(
-    'https://api.resend.com/emails',
-    { from: process.env.FEEDBACK_EMAIL_FROM || 'MV Studio <onboarding@resend.dev>', to: [mail.to], subject: mail.subject, html: mail.html, attachments: mail.attachments },
-    { headers: { Authorization: `Bearer ${key}`, ...(mail.deliveryKey ? { 'Idempotency-Key': mail.deliveryKey } : {}) }, timeout: 12000 },
-  );
-}
 
 const handlers = mvstudioFeedbackHandlers(pool, {
   putObject: (buf, key, type) => uploadFile(buf, key, type),

@@ -39,7 +39,7 @@ function send(res: Response, err: unknown) {
 }
 
 /** async handler ใน Express 4: error ที่หลุดต้องตอบเอง ไม่งั้นเป็น unhandled rejection */
-const wrap = (fn: Handler) => (req: Request, res: Response) => {
+export const wrap = (fn: Handler) => (req: Request, res: Response) => {
   fn(req as AuthRequest, res).then((body) => {
     if (body !== undefined && !res.headersSent) res.json(body);
   }).catch((err) => send(res, err));

@@ -1046,6 +1046,12 @@ const Admin = () => {
               </Button>
               <Button
                 variant="outline"
+                onClick={() => navigate('/admin/templates')}
+              >
+                เทมเพลต Thaimart
+              </Button>
+              <Button
+                variant="outline"
                 onClick={() => navigate('/admin/programs')}
               >
                 คลิปโปรแกรม

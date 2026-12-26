@@ -16,6 +16,7 @@
     "test:mvstudio": "tsx --test src/routes/__tests__/mvstudio.test.ts src/routes/__tests__/mvstudioFeedback.test.ts",
     "test:password": "tsx --test src/routes/__tests__/password.test.ts",
     "test:template-center": "tsx --test src/routes/__tests__/templateCatalog.test.ts",
+    "test:template-studio": "tsx --test src/routes/__tests__/templateStudio.test.ts",
     "tc": "tsx ../tools/template-center/cli.ts",
     "test:enrollments": "tsx --test src/routes/__tests__/adminProductApproval.test.ts"
   },

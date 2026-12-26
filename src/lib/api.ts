@@ -3669,6 +3669,103 @@ class ApiClient {
   async agentChatKnowledgeDelete(id: number) {
     return this.request(`/api/agent-chat/admin/knowledge/${id}`, { method: 'DELETE' });
   }
+
+  // ============================================
+  // หน้าเพิ่มเทมเพลต Thaimart — server/src/routes/templateStudio.ts
+  // ============================================
+  async studioList(): Promise<StudioList> {
+    return this.request('/api/template-center/studio', {}, 1);
+  }
+  async studioUploadImage(image: Blob): Promise<{ sourceAssetId: string; previewAssetId: string }> {
+    const form = new FormData();
+    form.append('image', image, 'template.jpg');
+    // ภาพเดียวกันได้ asset เดิม ส่งซ้ำได้
+    return this.request('/api/template-center/studio/images', { method: 'POST', body: form }, 2, 90000);
+  }
+  /** ภาพตัวอย่างต้องส่ง token ไปด้วย จึงคืนเป็น blob URL · ผู้เรียกต้อง revokeObjectURL เอง */
+  async studioImageUrl(assetId: string): Promise<string> {
+    const r = await fetch(`${this.apiUrl}/api/template-center/studio/images/${encodeURIComponent(assetId)}`, {
+      headers: { Authorization: `Bearer ${this.token}` },
+    });
+    if (!r.ok) throw new Error(`โหลดภาพไม่ได้ (${r.status})`);
+    return URL.createObjectURL(await r.blob());
+  }
+  /** สร้างใหม่ไม่ลองซ้ำเอง: ถ้าคำขอแรกเข้าแล้วจะได้งานซ้ำสองชิ้น */
+  async studioCreate(body: StudioInput): Promise<StudioSaved> {
+    return this.request('/api/template-center/studio/submissions', { method: 'POST', body: JSON.stringify(body) }, 0);
+  }
+  async studioUpdate(id: number, body: StudioInput & { version: number }): Promise<StudioSaved> {
+    return this.request(`/api/template-center/studio/submissions/${id}`, { method: 'PUT', body: JSON.stringify(body) }, 0);
+  }
+  async studioDelete(id: number, version: number) {
+    return this.request(`/api/template-center/studio/submissions/${id}?version=${version}`, { method: 'DELETE' }, 0);
+  }
+  /** อนุมัติซ้ำได้ผลเดิม (server ผูก requestId กับฉบับที่ส่ง) */
+  async studioApprove(id: number, version: number): Promise<{ item: StudioSubmission }> {
+    return this.request(`/api/template-center/studio/submissions/${id}/approve`, { method: 'POST', body: JSON.stringify({ version }) }, 2, 60000);
+  }
+  async studioReturn(id: number, version: number, note: string): Promise<{ item: StudioSubmission }> {
+    return this.request(`/api/template-center/studio/submissions/${id}/return`, { method: 'POST', body: JSON.stringify({ version, note }) }, 0);
+  }
+  async studioSetEnabled(templateId: string, liveRevision: number, enabled: boolean) {
+    return this.request(`/api/template-center/studio/templates/${encodeURIComponent(templateId)}/enabled`, {
+      method: 'POST', body: JSON.stringify({ enabled, liveRevision }),
+    }, 0);
+  }
+  async studioEditors(): Promise<{ editors: { id: number; email: string }[] }> {
+    return this.request('/api/template-center/studio/editors', {}, 1);
+  }
+  async studioGrant(email: string): Promise<{ id: number; email: string }> {
+    return this.request('/api/template-center/studio/editors', { method: 'POST', body: JSON.stringify({ email }) }, 0);
+  }
+  async studioRevoke(id: number) {
+    return this.request(`/api/template-center/studio/editors/${id}`, { method: 'DELETE' }, 0);
+  }
+}
+
+export type StudioKind = 'single' | 'album';
+export interface StudioInput {
+  name: string;
+  kind: StudioKind;
+  sourceAssetId: string | null;
+  previewAssetId: string | null;
+  imagePrompt: string;
+  scenes: string[];
+  captionGuide: string;
+  rightsConfirmed: boolean;
+  submit?: boolean;
+}
+export interface StudioSubmission extends Omit<StudioInput, 'submit'> {
+  id: number;
+  status: 'draft' | 'wait' | 'fix' | 'live';
+  version: number;
+  reviewNote: string | null;
+  templateId: string | null;
+  mine: boolean;
+  by: string | null;
+  updatedAt: string;
+}
+export interface StudioTemplate {
+  templateId: string;
+  name: string;
+  enabled: boolean;
+  liveRevision: number;
+  kind: StudioKind;
+  previewAssetId: string | null;
+  /** ใช้ร่วมกับโปรแกรมอื่น: ปิดจากหน้านี้ไม่ได้ */
+  shared: boolean;
+  mine: boolean;
+  by: string | null;
+  updatedAt: string;
+}
+export interface StudioList {
+  role: 'owner' | 'editor';
+  submissions: StudioSubmission[];
+  templates: StudioTemplate[];
+}
+export interface StudioSaved {
+  item: StudioSubmission;
+  notified: boolean;
 }
 
 /**

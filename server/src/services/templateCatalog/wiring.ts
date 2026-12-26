@@ -9,6 +9,8 @@ import { ffmpegPreview, type BlobStore } from './assets.js';
 import { parseOffPrograms } from './catalog.js';
 import type { TxDb } from './service.js';
 import type { TemplateCatalogDeps } from '../../routes/templateCatalog.js';
+import type { TemplateStudioDeps } from '../../routes/templateStudio.js';
+import { sendViaResend } from '../../utils/resendMail.js';
 
 export function pgTxDb(pool: Pool): TxDb {
   return {
@@ -46,5 +48,18 @@ export function productionTemplateCatalogDeps(pool: Pool, env: NodeJS.ProcessEnv
     offPrograms: () => parseOffPrograms(env.TEMPLATE_CENTER_OFF_PROGRAMS),
     // ต้องตั้งก่อนเผยแพร่ได้ เช่น TEMPLATE_CENTER_PUBLISHERS=owner@example.com (ว่าง = ร่างได้อย่างเดียว)
     publishers: () => (env.TEMPLATE_CENTER_PUBLISHERS ?? '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean),
+  };
+}
+
+const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+export function productionTemplateStudioDeps(pool: Pool, env: NodeJS.ProcessEnv = process.env): TemplateStudioDeps {
+  return {
+    ...productionTemplateCatalogDeps(pool, env),
+    notifyOwner: ({ name, by }) => sendViaResend({
+      to: env.TEMPLATE_CENTER_NOTIFY_EMAIL || env.FEEDBACK_EMAIL_TO || 'sangdaddad09@gmail.com',
+      subject: `มีเทมเพลตใหม่รออนุมัติ: ${name.replace(/\s+/g, ' ')}`,
+      html: `<p><b>${esc(name)}</b><br>ส่งโดย ${esc(by)}</p><p>เข้าหน้า "เทมเพลต Thaimart" ในเมนูผู้ดูแลของเว็บ Triple School เพื่อดูภาพและอนุมัติ</p>`,
+    }),
   };
 }

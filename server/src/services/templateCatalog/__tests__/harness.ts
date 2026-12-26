@@ -9,7 +9,10 @@ import { PGlite } from '@electric-sql/pglite';
 import type { Db, TxDb } from '../service.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
-export const MIGRATION = join(here, '..', '..', '..', 'migrations', 'sql', '089_template_center.sql');
+const SQL = join(here, '..', '..', '..', 'migrations', 'sql');
+export const MIGRATION = join(SQL, '089_template_center.sql');
+/** คลังกลาง + หน้าเพิ่มเทมเพลต ตามลำดับเดียวกับ production */
+export const MIGRATIONS = [MIGRATION, join(SQL, '090_template_submissions.sql')];
 
 const BASE_SCHEMA = `
 CREATE TABLE users (
@@ -40,7 +43,7 @@ export async function sandboxDb(dataDir?: string): Promise<SandboxDb> {
   const fresh = !(await pg.query(`SELECT to_regclass('public.users') AS t`)).rows.some((r: any) => r.t);
   if (fresh) {
     await pg.exec(BASE_SCHEMA);
-    await pg.exec(readFileSync(MIGRATION, 'utf-8'));
+    for (const file of MIGRATIONS) await pg.exec(readFileSync(file, 'utf-8'));
   }
   const asDb = (q: { query: PGlite['query'] }): Db => ({
     query: async (text, values) => {

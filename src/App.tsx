@@ -68,6 +68,7 @@ const AdminArticles = lazy(() => import("@/pages/AdminArticles"));
 const AdminEbooks = lazy(() => import("@/pages/AdminEbooks"));
 const GuideGroup = lazy(() => import("@/pages/GuideGroup"));
 const AdminGuide = lazy(() => import("@/pages/AdminGuide"));
+const AdminTemplates = lazy(() => import("@/pages/AdminTemplates"));
 const AdminEnrollments = lazy(() => import("@/pages/AdminEnrollments"));
 const AdminChats = lazy(() => import("@/pages/AdminChats"));
 const AdminPromos = lazy(() => import("@/pages/AdminPromos"));
@@ -289,6 +290,16 @@ const AuthPage = () => {
 };
 
 // Protected route wrapper
+/** ยังไม่ล็อกอิน: ไปหน้าล็อกอินแล้วกลับมาหน้าเดิม (ProtectedRoute ส่งไป /login เฉย ๆ) */
+const LoginThenBack = ({ children }: { children: React.ReactNode }) => {
+  const { user, loading } = useAuth();
+  const location = useLocation();
+  if (!loading && !user && !api.getToken()) {
+    return <Navigate to={`/login?redirect=${encodeURIComponent(location.pathname)}`} replace />;
+  }
+  return <>{children}</>;
+};
+
 const ProtectedRoute = ({ children, allowPending = false }: { children: React.ReactNode; allowPending?: boolean }) => {
   const { user, loading } = useAuth();
   const { t } = useLanguage();
@@ -442,6 +453,8 @@ function AppRoutes() {
       <Route path="/admin/articles" element={<ProtectedRoute><AdminArticles /></ProtectedRoute>} />
       <Route path="/admin/ebooks" element={<ProtectedRoute><AdminEbooks /></ProtectedRoute>} />
       <Route path="/admin/guide" element={<ProtectedRoute><AdminGuide /></ProtectedRoute>} />
+      {/* เพื่อนที่เพิ่มเทมเพลตไม่ใช่แอดมิน และอาจเพิ่งสมัคร: ไม่ต้องรออนุมัติบัญชี · ล็อกอินแล้วกลับมาหน้านี้ */}
+      <Route path="/admin/templates" element={<LoginThenBack><ProtectedRoute allowPending><AdminTemplates /></ProtectedRoute></LoginThenBack>} />
       <Route path="/admin/enrollments" element={<ProtectedRoute><AdminEnrollments /></ProtectedRoute>} />
       <Route path="/admin/chats" element={<ProtectedRoute><AdminChats /></ProtectedRoute>} />
       <Route path="/admin/promos" element={<ProtectedRoute><AdminPromos /></ProtectedRoute>} />
