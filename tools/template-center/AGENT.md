@@ -94,7 +94,7 @@ tools\template-center\tc.cmd login --server https://be-production-0eef4.up.railw
 | `previewKind` | `reference` (ภาพอ้างอิงต้นทาง) หรือ `generated` (ผลสร้างจริงที่อนุญาต) |
 | `previewCleared` | ต้องเป็น `true` ก่อนเผยแพร่ — เจ้าของเป็นคนยืนยัน |
 | `targets` | ไม่ซ้ำ จาก `affiliate-link-post`, `shopee-affiliate-auto`, `shopee-to-facebook-ads-affiliate` |
-| `variants.affiliate-link-post` | `imagePrompt` (≤ 2000), `captionGuide` (≤ 600) · ไม่บังคับ: `albumScenes` ฉากของภาพที่ 2, 3, 4 ในโพสต์ชุด 4 ภาพ ครบ 3 ข้อ ข้อละ ≤ 600 ไม่ใส่ = ฉากมาตรฐานของโปรแกรม |
+| `variants.affiliate-link-post` | `imagePrompt` (≤ 2000), `captionGuide` (≤ 600) · ไม่บังคับ: `albumScenes` ฉากของภาพที่ 2, 3, 4 ในโพสต์ชุด 4 ภาพ ครบ 3 ข้อ ข้อละ ≤ 600 ไม่ใส่ = ฉากมาตรฐานของโปรแกรม · `photoFormat: "album"` สำหรับแบบที่โพสต์ 4 ภาพเสมอ (ต้องมี `albumScenes`) |
 | `variants.shopee-affiliate-auto` | `scene`, `presenter`, `motion`, `hook`, `scriptGuide`, `captionGuide` (≤ 600), `videoPrompt` (≤ 2000) |
 | `variants.shopee-to-facebook-ads-affiliate` | `description`, `palette` (HEX สองค่า), `angle` (−30..30), `formats` (square/carousel/video ไม่ซ้ำ), `directions` (ครบทุกรูปแบบที่เลือก), `captionPattern` (ตัวแปรได้เฉพาะ `{สินค้า}` `{ราคา}`) |
 | `variants.<program>.previewAssetId` | ไม่บังคับ: ภาพตัวอย่างแยกของโปรแกรมนั้น |
@@ -108,6 +108,7 @@ Thaimart โพสต์ได้ทั้งภาพเดี่ยวแล�
 - เขียนให้สามภาพเล่าคนละเรื่อง เช่น รายละเอียดระยะใกล้ → กำลังใช้งาน → ภาพกว้างทั้งฉาก ห้ามเป็นมุมเดิมซ้ำ (โปรแกรมทิ้งภาพที่ซ้ำกันแล้วสร้างใหม่ ทำให้เสียโควตา)
 - คุมโทน แสง และสถานที่ให้ต่อเนื่องกับ `imagePrompt` และให้สินค้าอ้างอิงเป็นชิ้นเดิมทุกภาพ
 - ไม่สั่งให้มีตัวอักษร ป้าย ราคา โลโก้ หรือภาพหลายช่องในภาพเดียว
+- แบบที่ภาพตัวอย่างเป็นภาพ 4 ช่อง ให้ใส่ `photoFormat: "album"` ด้วย โปรแกรมจะจัดไว้ในหมวด "ชุด 4 ภาพ" โพสต์ 4 ภาพเสมอ และส่งให้ AI ดูเฉพาะช่องซ้ายบนส่วนที่อยู่เหนือหัวข้อ (สูง 36% ของภาพ) จึงต้องวางหัวข้อไว้กลางภาพ แบบนี้ส่งให้เฉพาะ Thaimart 0.1.4 ขึ้นไป รุ่นเก่ามองไม่เห็น
 - ไม่ใส่ `albumScenes` ก็โพสต์ 4 ภาพได้ โปรแกรมใช้ฉากมาตรฐานแทน ใส่เฉพาะเมื่ออยากคุมฉากเอง
 
 ## ระบบทดสอบในเครื่อง (ไม่แตะ production)

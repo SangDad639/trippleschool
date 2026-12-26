@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "name": "พรีเซนเตอร์งานของขวัญ (ชุด 4 ภาพ)",
+  "category": "ของขวัญคริสต์มาส",
+  "sortOrder": 360,
+  "sourceAssetId": null,
+  "previewAssetId": null,
+  "previewKind": "generated",
+  "previewCleared": true,
+  "brief": "พรีเซนเตอร์แนะนำสินค้าในงานของขวัญ ดูน่าเชื่อถือ · โพสต์เป็นชุด 4 ภาพ",
+  "targets": [
+    "affiliate-link-post"
+  ],
+  "variants": {
+    "affiliate-link-post": {
+      "imagePrompt": "Candid high-quality Thai social-commerce photography. The scene must unmistakably show Christmas and New Year with a large decorated green Christmas tree, rich red ribbons, Santa decorations, gold baubles and warm fairy lights. These are real physical decorations in the room, not computer generated floating overlays. No fake showroom signs. Product large and clear. Natural warm skin, realistic hands, editorial lens, authentic everyday setting. Where a woman is shown, she is a fictional attractive adult Thai woman aged 25-30, fully clothed, warm genuine smile, natural beauty. Do not reproduce a reference person's face. A poised adult Thai female presenter wearing an elegant emerald green blazer with gold trim and cream blouse at a holiday gift fair. She gestures naturally toward the product displayed prominently, friendly smile, trees and gift wrapping booths behind. For a ceiling light show the actual reference lamp above her, preserving its original fixture design. Scene of this photo: Presenter shows product at gift fair.",
+      "captionGuide": "พูดกระชับแบบพรีเซนเตอร์ บอกสิ่งที่สินค้าทำได้จริงหนึ่งข้อ แล้วชวนดูรายละเอียด",
+      "albumScenes": [
+        "Closer view of product design",
+        "Presenter demonstrates or points out product",
+        "Wide gift booth scene and presenter"
+      ],
+      "photoFormat": "album"
+    }
+  },
+  "manualOverrides": []
+}

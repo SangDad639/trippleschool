@@ -256,6 +256,13 @@ def scenario(e):
     now = e.probe(THAI, "sync")
     check(now["sync"]["ok"] and central(now, tid)[0]["revision"] == 6, "ฉากชุด 4 ภาพ: Thaimart ใน branch นี้ซิงก์ได้ ไม่ทิ้งคลัง",
           {"sync": now["sync"], "revision": central(now, tid)[0]["revision"]})
+    if (PROGRAMS / THAI / "album.py").is_file():
+        e.probe(THAI, "pin", central(now, tid)[0]["id"], "jobAlbum")
+        album = e.probe(THAI, "prep", "jobAlbum")["prep"]
+        check(central(now, tid)[0]["albumScenes"] == scenes and album["coverIsSinglePlan"] and len(album["albumPrompts"]) == 4
+              and all(json.dumps(s, ensure_ascii=False) in p for s, p in zip(scenes, album["albumPrompts"][1:])),
+              "ฉากชุด 4 ภาพ: ฉากที่เขียนบน Server อยู่ใน prompt ภาพที่ 2-4 ของ Thaimart และปกใช้แผนเดียวกับภาพเดี่ยว",
+              {"prompts": [p[:160] for p in album["albumPrompts"]]})
 
     # 12) ย้ายข้อมูลเดิมแบบ dry-run (ไม่ลบ ไม่รวม ไม่ส่งขึ้น Server)
     inv = e.tc("import-legacy")

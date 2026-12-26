@@ -50,7 +50,7 @@ def thaimart():
 
 
 def thaimart_items(p):
-    return [dict(id=t["id"], centralId=t["centralId"], revision=t["revision"], prompt=t["prompt"])
+    return [dict(id=t["id"], centralId=t["centralId"], revision=t["revision"], prompt=t["prompt"], albumScenes=t.get("albumScenes"))
             for t in p.catalog()["templates"] if t.get("source") == "template-center"]
 
 
@@ -75,8 +75,14 @@ def thaimart_prep(p, pin):
     shutil.copyfile(template["previewFile"], folder / "reference.jpg")
     image = p.template_reference(template, folder)
     plan = compile_render_plan(task, template, folder / "reference.jpg", image)
-    return {"creativeRequestTemplate": seen["template"], "renderPromptHasTemplate": template["prompt"] in plan["prompt"],
-            "renderTemplateId": plan["templateId"], "revision": pin["revision"]}
+    prepared = {"creativeRequestTemplate": seen["template"], "renderPromptHasTemplate": template["prompt"] in plan["prompt"],
+                "renderTemplateId": plan["templateId"], "revision": pin["revision"]}
+    try:
+        import album
+    except ImportError:       # Thaimart ก่อน 0.1.4 ไม่มีชุด 4 ภาพ
+        return prepared
+    plans = album.compile_plans(dict(task, format="album"), template, folder, image)
+    return {**prepared, "coverIsSinglePlan": plans[1] == plan, "albumPrompts": [plans[shot]["prompt"] for shot in sorted(plans)]}
 
 
 # ---------------------------------------------------------------- Shopee Affiliate Auto

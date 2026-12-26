@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "name": "รีวิวหน้าต้นคริสต์มาส (ชุด 4 ภาพ)",
+  "category": "รีวิวช่วงคริสต์มาส",
+  "sortOrder": 320,
+  "sourceAssetId": null,
+  "previewAssetId": null,
+  "previewKind": "generated",
+  "previewCleared": true,
+  "brief": "นั่งแนะนำสินค้าข้างต้นคริสต์มาสและเตาผิง บรรยากาศอบอุ่น · โพสต์เป็นชุด 4 ภาพ",
+  "targets": [
+    "affiliate-link-post"
+  ],
+  "variants": {
+    "affiliate-link-post": {
+      "imagePrompt": "Candid high-quality Thai social-commerce photography. The scene must unmistakably show Christmas and New Year with a large decorated green Christmas tree, rich red ribbons, Santa decorations, gold baubles and warm fairy lights. These are real physical decorations in the room, not computer generated floating overlays. No fake showroom signs. Product large and clear. Natural warm skin, realistic hands, editorial lens, authentic everyday setting. Where a woman is shown, she is a fictional attractive adult Thai woman aged 25-30, fully clothed, warm genuine smile, natural beauty. Do not reproduce a reference person's face. A beautiful adult Thai woman in a cream cable knit sweater and red Santa hat sits beside a large decorated tree and stone fireplace. She presents the product to the camera with a delighted natural smile, medium portrait, product in sharp focus. Scene of this photo: Woman presents product beside tree.",
+      "captionGuide": "เล่าแบบเพื่อนแนะนำของข้างต้นคริสต์มาส ใช้ข้อมูลจริงของสินค้าหนึ่งข้อ แล้วชวนดูรายละเอียด",
+      "albumScenes": [
+        "Hands show a clear product detail",
+        "Woman demonstrates it in the same room",
+        "Wide cozy holiday scene with woman and product"
+      ],
+      "photoFormat": "album"
+    }
+  },
+  "manualOverrides": []
+}

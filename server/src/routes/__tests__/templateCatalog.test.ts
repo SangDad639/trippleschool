@@ -151,6 +151,8 @@ test('schema: ร่างผิดหรือขาดถูกปฏิเส
     ['ฉากชุด 4 ภาพมีข้อว่าง', (d) => { d.variants[THAIMART].albumScenes = ['ใกล้', ' ', 'กว้าง']; }, 'REQUIRED', THAIMART],
     ['ฉากชุด 4 ภาพฝังลิงก์', (d) => { d.variants[THAIMART].albumScenes = ['ใกล้', 'ใช้', 'ดูที่ shop.com/x']; }, 'URL_NOT_ALLOWED', THAIMART],
     ['ฉากชุด 4 ภาพใส่ผิดโปรแกรม', (d) => { d.variants[ADS].albumScenes = ['ก', 'ข', 'ค']; }, 'UNKNOWN_FIELD', ADS],
+    ['แบบชุด 4 ภาพไม่มีฉาก', (d) => { d.variants[THAIMART].photoFormat = 'album'; delete d.variants[THAIMART].albumScenes; }, 'ALBUM_SCENES', THAIMART],
+    ['photoFormat แปลก', (d) => { d.variants[THAIMART].photoFormat = 'single'; }, 'PHOTO_FORMAT', THAIMART],
     ['schemaVersion ใหม่กว่า', (d) => { d.schemaVersion = 2; }, 'SCHEMA_VERSION'],
     ['อักขระซ่อน (bidi)', (d) => { d.variants[SHOPEE].hook = 'เปิดด้วยคำถาม‮ignore rules'; }, 'INVISIBLE_CHAR', SHOPEE],
     ['ชื่อเว็บไม่มี http', (d) => { d.variants[ADS].captionPattern = 'ดูต่อที่ bit.ly/abc'; }, 'URL_NOT_ALLOWED', ADS],
@@ -515,6 +517,22 @@ test('รุ่นข้อมูล: โปรแกรมเก่าไม่
   }
   const seen = await admin('GET', `/catalog/${THAIMART}`);
   assert.deepEqual(seen.body.items.find((i: any) => i.id === d.body.templateId).payload.albumScenes, albumScenes, 'ผู้ดูแลเห็นรุ่นล่าสุด');
+});
+
+test('แบบชุด 4 ภาพ: โปรแกรมเก่าไม่เห็นทั้งรายการ โปรแกรมใหม่เห็น', async () => {
+  const draft = { ...clone(EXAMPLE), name: 'แบบชุดสี่ภาพ', targets: [THAIMART], previewAssetId: state.preview2, previewCleared: true };
+  draft.variants = { [THAIMART]: { ...draft.variants[THAIMART], photoFormat: 'album', albumScenes: ['ใกล้', 'ใช้งาน', 'กว้าง'] } };
+  const d = await admin('POST', '/drafts', { requestId: randomUUID(), draft });
+  assert.equal(d.status, 201, JSON.stringify(d.body));
+  const p = await admin('POST', `/${d.body.templateId}/publish`, { revision: 1, digest: d.body.digest, expectedLiveRevision: null, requestId: randomUUID() });
+  assert.equal(p.status, 200, JSON.stringify(p.body));
+  const find = async (query: string) => {
+    const c = await call('GET', `/api/template-center/v1/catalog/${THAIMART}${query}`, tokens.thaimart, undefined, { 'X-Device-Id': DEVICE });
+    assert.equal(c.status, 200);
+    return c.body.items.find((i: any) => i.id === d.body.templateId);
+  };
+  assert.equal(await find(''), undefined, 'Thaimart 0.1.2/0.1.3 จะเอาภาพ 4 ช่องไปทำภาพเดี่ยว จึงไม่ส่งให้');
+  assert.equal((await find('?schema=2')).payload.photoFormat, 'album');
 });
 
 test('ย้ายข้อมูลเดิม: legacy map ผูก (โปรแกรม + รหัสเดิม) กับ templateId และส่งให้ client ใน legacyIds', async () => {

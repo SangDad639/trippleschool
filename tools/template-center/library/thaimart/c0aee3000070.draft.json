@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "name": "ช้อปโปรโกดังเทศกาล",
+  "category": "โปรช่วงเทศกาล",
+  "sortOrder": 170,
+  "sourceAssetId": null,
+  "previewAssetId": null,
+  "previewKind": "generated",
+  "previewCleared": true,
+  "brief": "มุมมองคนเลือกของในโกดังสินค้าเทศกาล",
+  "targets": [
+    "affiliate-link-post"
+  ],
+  "variants": {
+    "affiliate-link-post": {
+      "imagePrompt": "Candid high-quality Thai social-commerce photography. The scene must unmistakably show Christmas and New Year with a large decorated green Christmas tree, rich red ribbons, Santa decorations, gold baubles and warm fairy lights. These are real physical decorations in the room, not computer generated floating overlays. No fake showroom signs. Product large and clear. Natural warm skin, realistic hands, editorial lens, authentic everyday setting. Where a woman is shown, she is a fictional attractive adult Thai woman aged 25-30, fully clothed, warm genuine smile, natural beauty. Do not reproduce a reference person's face. First-person hands inspecting the product in a tidy festive warehouse store. Tall racks of actual Christmas wreaths, wrapped gifts, red bows and Santa inflatables behind. Natural documentary photography. No price tags, no signage.",
+      "captionGuide": "เปิดเหมือนชวนกันเดินเลือกของช่วงเทศกาล บอกจุดเด่นจริงหนึ่งข้อ แล้วชวนดูรายละเอียด",
+      "albumScenes": [
+        "Close-up product edge and texture",
+        "Hands demonstrate product at the counter",
+        "Product on a stack of holiday gift boxes"
+      ]
+    }
+  },
+  "manualOverrides": []
+}

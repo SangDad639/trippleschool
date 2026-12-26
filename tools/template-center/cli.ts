@@ -209,7 +209,7 @@ function variantLine(p: Program, v: Record<string, any>): string {
   const lines = (title: string, rows: [string, unknown][]) => [title, ...rows.map(([k, val]) => `  ${k}: ${val}`)].join('\n');
   if (p === 'affiliate-link-post') {
     const scenes = Array.isArray(v.albumScenes) ? v.albumScenes : [];
-    return lines('**Thaimart**', [['ภาพ', v.imagePrompt], ['แนวแคปชัน', v.captionGuide],
+    return lines('**Thaimart**', [['รูปแบบ', v.photoFormat === 'album' ? 'ชุด 4 ภาพ (โพสต์ 4 ภาพเสมอ)' : 'ภาพเดี่ยว (โพสต์ 4 ภาพได้ตามที่ลูกค้าตั้ง)'], ['ภาพ', v.imagePrompt], ['แนวแคปชัน', v.captionGuide],
       ...(scenes.length ? scenes.map((s, i) => [`ชุด 4 ภาพ ภาพที่ ${i + 2}`, s] as [string, unknown])
         : [['ชุด 4 ภาพ', 'ใช้ฉากมาตรฐาน'] as [string, unknown]])]);
   }
