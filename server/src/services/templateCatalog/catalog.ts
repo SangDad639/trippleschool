@@ -9,7 +9,7 @@
  * สิทธิ์: token ต้องออกให้โปรแกรมที่อ่าน (claim app) + เครื่องที่ถือเซสชัน + สิทธิ์ใช้โปรแกรม
  *   แยกจากสถานะเปิดขาย (desktopPrograms.sale) — ดู CATALOG_ACCESS ด้านล่าง
  */
-import { type Program, PROGRAMS, canonicalJson, sha256Hex, programPayload, previewAssetFor } from './schema.js';
+import { type Program, PROGRAMS, canonicalJson, sha256Hex, programPayload, previewAssetFor, servedTo } from './schema.js';
 import { contentOf, loadRevision, type Db, CatalogError } from './service.js';
 
 export const CATALOG_API_PREFIX = '/api/template-center/v1/catalog';
@@ -114,6 +114,7 @@ export async function buildCatalog(db: Db, deps: Pick<CatalogDeps, 'offPrograms'
 
     for (const row of live.rows as LiveRow[]) {
       const content = contentOf((await loadRevision(db, row.id, row.live_revision))!);
+      if (!servedTo(content, program, catalogSchema)) continue;
       const payload = programPayload(content, program, catalogSchema)!;
       const previewId = content.previewCleared ? previewAssetFor(content, program) : null;
       let preview: Record<string, unknown> | null = null;

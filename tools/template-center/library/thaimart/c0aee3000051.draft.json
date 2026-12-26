@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "name": "ปาร์ตี้เคานต์ดาวน์ (ชุด 4 ภาพ)",
+  "category": "ปีใหม่",
+  "sortOrder": 350,
+  "sourceAssetId": null,
+  "previewAssetId": null,
+  "previewKind": "generated",
+  "previewCleared": true,
+  "brief": "เจ้าภาพปาร์ตี้ปีใหม่แนะนำสินค้าท่ามกลางไฟและดาวสีทอง · โพสต์เป็นชุด 4 ภาพ",
+  "targets": [
+    "affiliate-link-post"
+  ],
+  "variants": {
+    "affiliate-link-post": {
+      "imagePrompt": "Candid high-quality Thai social-commerce photography. The scene must unmistakably show Christmas and New Year with a large decorated green Christmas tree, rich red ribbons, Santa decorations, gold baubles and warm fairy lights. These are real physical decorations in the room, not computer generated floating overlays. No fake showroom signs. Product large and clear. Natural warm skin, realistic hands, editorial lens, authentic everyday setting. Where a woman is shown, she is a fictional attractive adult Thai woman aged 25-30, fully clothed, warm genuine smile, natural beauty. Do not reproduce a reference person's face. A beautiful adult Thai female party host in a fully clothed red sequin dress with a tasteful neckline presents the product at an indoor New Year celebration. Physical gold star garlands, red ribbons, evergreen tree and warm lights. Tiny fireworks through window. Scene of this photo: Party host presents product.",
+      "captionGuide": "เปิดด้วยบรรยากาศนับถอยหลังปีใหม่ บอกจุดเด่นจริงหนึ่งข้อ แล้วชวนดูรายละเอียด",
+      "albumScenes": [
+        "Product detail with gold garland bokeh",
+        "Same woman demonstrates product",
+        "Wide countdown gathering with product and same woman"
+      ],
+      "photoFormat": "album"
+    }
+  },
+  "manualOverrides": []
+}

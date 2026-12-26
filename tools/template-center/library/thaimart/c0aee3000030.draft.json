@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "name": "ชี้เป้าร้านของขวัญ",
+  "category": "ของขวัญคริสต์มาส",
+  "sortOrder": 130,
+  "sourceAssetId": null,
+  "previewAssetId": null,
+  "previewKind": "generated",
+  "previewCleared": true,
+  "brief": "มุมมองคนเดินร้านของขวัญ หยิบสินค้าขึ้นมาดูใกล้กล้อง",
+  "targets": [
+    "affiliate-link-post"
+  ],
+  "variants": {
+    "affiliate-link-post": {
+      "imagePrompt": "Candid high-quality Thai social-commerce photography. The scene must unmistakably show Christmas and New Year with a large decorated green Christmas tree, rich red ribbons, Santa decorations, gold baubles and warm fairy lights. These are real physical decorations in the room, not computer generated floating overlays. No fake showroom signs. Product large and clear. Natural warm skin, realistic hands, editorial lens, authentic everyday setting. Where a woman is shown, she is a fictional attractive adult Thai woman aged 25-30, fully clothed, warm genuine smile, natural beauty. Do not reproduce a reference person's face. First-person shopper's hands holding the exact product close to camera in a real boutique filled with Christmas garlands, red bows, miniature trees and gift boxes. Slight handheld perspective. No price tags or fake labels.",
+      "captionGuide": "เปิดเหมือนเดินเจอของน่าสนใจในร้านของขวัญ บอกว่าเหมาะกับใคร แล้วชวนดูรายละเอียด",
+      "albumScenes": [
+        "Closeup authentic product detail",
+        "Hands demonstrate it on the shop counter",
+        "Product gift-wrapped beside miniature trees"
+      ]
+    }
+  },
+  "manualOverrides": []
+}

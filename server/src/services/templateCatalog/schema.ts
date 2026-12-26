@@ -65,7 +65,7 @@ const TEXT_FIELDS: Record<Program, { required: Record<string, number>; optional:
 };
 /** ฟิลด์ที่ไม่ใช่ข้อความของแต่ละโปรแกรม (ตรวจแยกในฟังก์ชันของโปรแกรมนั้น) */
 const EXTRA_FIELDS: Record<Program, string[]> = {
-  'affiliate-link-post': ['previewAssetId', 'albumScenes'],
+  'affiliate-link-post': ['previewAssetId', 'albumScenes', 'photoFormat'],
   'shopee-affiliate-auto': ['previewAssetId'],
   'shopee-to-facebook-ads-affiliate': ['previewAssetId', 'palette', 'angle', 'formats', 'directions'],
 };
@@ -75,7 +75,7 @@ const EXTRA_FIELDS: Record<Program, string[]> = {
  * (ตัวตรวจของโปรแกรมรุ่นเก่าเจอฟิลด์ที่ไม่รู้จักแล้วทิ้งทั้งชุด) · เพิ่มฟิลด์ใหม่ทุกครั้งต้องลงตารางนี้
  */
 const FIELD_SINCE: Record<Program, Record<string, number>> = {
-  'affiliate-link-post': { albumScenes: 2 },
+  'affiliate-link-post': { albumScenes: 2, photoFormat: 2 },
   'shopee-affiliate-auto': {},
   'shopee-to-facebook-ads-affiliate': {},
 };
@@ -240,7 +240,15 @@ function checkAds(issues: Issue[], v: Record<string, unknown>, base: string) {
 function checkThaimart(issues: Issue[], v: Record<string, unknown>, base: string) {
   const program: Program = 'affiliate-link-post';
   const scenes = v.albumScenes;
-  if (scenes === undefined || scenes === null) return;   // ไม่ใส่ = โปรแกรมใช้ฉากมาตรฐาน
+  const noScenes = scenes === undefined || scenes === null;
+  if (v.photoFormat !== undefined && v.photoFormat !== null) {
+    if (v.photoFormat !== 'album') {
+      issues.push({ path: `${base}/photoFormat`, program, code: 'PHOTO_FORMAT', message: 'photoFormat ใส่ได้ค่าเดียวคือ album (ชุด 4 ภาพ) ถ้าเป็นภาพเดี่ยวไม่ต้องใส่' });
+    } else if (noScenes) {
+      issues.push({ path: `${base}/albumScenes`, program, code: 'ALBUM_SCENES', message: `แบบชุด 4 ภาพต้องมีฉากของภาพที่ 2, 3 และ 4 ครบ ${ALBUM_SCENE_COUNT} ข้อ` });
+    }
+  }
+  if (noScenes) return;   // ไม่ใส่ = โปรแกรมใช้ฉากมาตรฐาน
   if (!Array.isArray(scenes) || scenes.length !== ALBUM_SCENE_COUNT) {
     issues.push({ path: `${base}/albumScenes`, program, code: 'ALBUM_SCENES', message: `ต้องมีฉากของภาพที่ 2, 3 และ 4 ครบ ${ALBUM_SCENE_COUNT} ข้อ` });
     return;
@@ -472,6 +480,11 @@ export function programPayload(content: RevisionContent, program: Program, catal
   const since = FIELD_SINCE[program];
   return Object.fromEntries(Object.entries(content.variants[program] ?? {})
     .filter(([key, value]) => key !== 'previewAssetId' && value !== null && (since[key] ?? 1) <= catalogSchema));
+}
+
+/** แบบชุด 4 ภาพส่งให้เฉพาะโปรแกรมที่โพสต์ 4 ภาพได้ — รุ่นเก่าจะเอาภาพตัวอย่าง 4 ช่องไปทำเป็นภาพเดี่ยว */
+export function servedTo(content: RevisionContent, program: Program, catalogSchema: number): boolean {
+  return content.variants[program]?.photoFormat !== 'album' || catalogSchema >= FIELD_SINCE['affiliate-link-post'].photoFormat;
 }
 
 /** ?schema=N จากโปรแกรม → รุ่นข้อมูลที่จะส่ง · ค่าแปลก/ไม่ส่ง = 1 · ใหม่กว่าที่ Server รู้จัก = รุ่นล่าสุดของ Server */

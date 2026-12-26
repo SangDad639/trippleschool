@@ -267,6 +267,18 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(len(self.cat.items()), 1, "cache รุ่น 1 ใช้ต่อได้ตอนออฟไลน์หลังอัปเดตโปรแกรม")
         self.assertNotIn("albumScenes", adapters.thaimart_template(self.cat.items()[0], None, lambda i: ""))
 
+    def test_album_only_template_is_marked_and_checked(self):
+        good = self.album()
+        entry = good["items"][0]
+        entry["payload"]["photoFormat"] = "album"
+        entry["checksum"] = validate.checksum(entry["payload"])
+        validate.manifest(good, PROGRAM)
+        self.assertEqual(adapters.thaimart_template(entry, None, lambda i: "")["photoFormat"], "album")
+        for broken in (dict(entry["payload"], photoFormat="single"), {k: v for k, v in entry["payload"].items() if k != "albumScenes"}):
+            bad = dict(good, items=[dict(entry, payload=broken, checksum=validate.checksum(broken))])
+            with self.assertRaises(validate.InvalidCatalog):
+                validate.manifest(bad, PROGRAM)
+
     def test_scenes_must_be_three_texts_and_only_in_schema_2(self):
         for bad in (self.album(("หนึ่ง", "สอง")), self.album(("ก", "ข", " ")), self.album(("ก", "ข", "ค" * 601)), self.album(version=1)):
             with self.assertRaises(validate.InvalidCatalog):
@@ -343,6 +355,12 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(merged[0]["centralId"], "tpl_bbbbbbbbbbbb")
         self.assertEqual(merged[0]["prompt"], "จัดสินค้าบนเคาน์เตอร์ไม้")
         self.assertEqual(merged[1], base[1])
+
+    def test_legacy_id_survives_when_the_program_ships_no_templates(self):
+        items = [item(tid="tpl_bbbbbbbbbbbb", legacy=["c0aee1000004"]), item(tid="tpl_cccccccccccc", legacy=["c0aee1000004"]), item(tid="tpl_dddddddddddd")]
+        merged = adapters.merge([], items, lambda it, lid: adapters.thaimart_template(it, lid, lambda x: "/p.jpg"))
+        self.assertEqual([m["id"] for m in merged], ["c0aee1000004", "tpl_cccccccccccc", "tpl_dddddddddddd"],
+                         "Flow ที่เลือกรหัสเดิมไว้ต้องไม่หลุด และรหัสไม่ซ้ำ")
 
 
 if __name__ == "__main__":
