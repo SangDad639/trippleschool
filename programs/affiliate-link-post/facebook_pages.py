@@ -122,9 +122,12 @@ def switch_page(page, pages, page_id, is_target, check):
 
     dialog = '[role=dialog]'
     popover = '[role=menu],[role=dialog],[role=listbox]'
-    direct = re.compile(r"^(Switch now|สลับเลย|สลับตอนนี้)$", re.I)
+    direct = re.compile(r"^(Switch now|Switch|สลับเลย|สลับตอนนี้|สลับ)$", re.I)
     confirm = re.compile(r"^(Switch|สลับ|เปลี่ยนไปใช้)$", re.I)
-    if not click('main,[role=main],[role=dialog]', direct, 4000):
+    # Managed Pages can put a plain "Switch" button in their left sidebar.
+    # It is still subject to the same session identity check after clicking.
+    switch_surface = 'main,[role=main],nav,[role=navigation],aside,[role=complementary],[role=dialog]'
+    if not click(switch_surface, direct, 4000):
         check(page)
         if is_target():
             return
@@ -133,7 +136,7 @@ def switch_page(page, pages, page_id, is_target, check):
         name = next((p["name"] for p in known if p["id"] == page_id), "")
         if not name or sum(p["name"].casefold() == name.casefold() for p in known) != 1:
             raise RuntimeError("ยังสลับเพจไม่ได้ เพราะไม่พบชื่อเพจที่ระบุได้เพียงเพจเดียว")
-        account = re.compile(r"^(Your profile|Account|โปรไฟล์ของคุณ|บัญชี)$", re.I)
+        account = re.compile(r"^(Your profile|Your account|Account|โปรไฟล์ของคุณ|บัญชีของคุณ|บัญชี)$", re.I)
         if not click('header,[role=banner],[role=navigation]', account, 3000):
             raise RuntimeError("ยังสลับเพจไม่ได้ เพราะไม่พบเมนูบัญชี Facebook")
         shortcut = re.compile(r"^(Switch to|สลับไปใช้|เปลี่ยนไปใช้)\s+" + re.escape(name) + "$", re.I)

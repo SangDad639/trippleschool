@@ -190,6 +190,42 @@ class ProviderTests(unittest.TestCase):
         self.provider.resolve_incident(task)
         self.assertIn("resolvedAt",read(folder/"repair.json"))
 
+    def test_page_switch_failure_records_diagnostic_without_sending_or_changing_receipts(self):
+        task = dict(id="d"*32, stage="publish", affiliate="https://app.thaimart.com/p/zRJXGW8r",
+                    config=dict(page="1234567890123", linkPlacement="comment"))
+        folder = self.provider.root/"tasks"/task["id"]
+        originals = {name: dict(at=123) for name in (
+            "publish-attempt.json", "publication-receipt.json", "comment-attempt.json", "comment-receipt.json")}
+        for name, value in originals.items():
+            write(folder/name, value)
+        original_bytes = {name: (folder/name).read_bytes() for name in originals}
+        context, page = MagicMock(), MagicMock()
+        context.cookies.return_value = [{"name": "c_user", "value": "owner"}]
+        browser = MagicMock()
+        browser.__enter__.return_value = context, page
+        failure = RuntimeError("ยังสลับเพจไม่ได้ เพราะไม่พบเมนูบัญชี Facebook")
+        with patch.object(self.provider, "browser", return_value=browser), patch("providers.check"), \
+             patch("providers.switch_page", side_effect=failure), \
+             patch("facebook_receipts.record_scan") as diagnostic, \
+             patch("facebook_receipts.find_existing_post") as reconcile, \
+             patch("providers.facebook_composer_dialog") as composer, \
+             patch("providers.facebook_publish_button") as publish:
+            with self.assertRaises(RuntimeError) as caught:
+                self.provider.facebook(task, dict(owner="owner"), folder)
+            self.assertIs(caught.exception, failure)
+            self.assertEqual(diagnostic.call_args.args[4], "final")
+            self.assertEqual(diagnostic.call_args.kwargs["reason"], "ยังสลับตัวตนเป็นเพจที่เลือกไม่ได้")
+            diagnostic.assert_called_once()
+            reconcile.assert_not_called()
+            composer.assert_not_called()
+            publish.assert_not_called()
+        page.get_by_text.assert_not_called()
+        page.get_by_role.assert_not_called()
+        page.locator.assert_not_called()
+        self.assertEqual({path.name for path in folder.iterdir()}, set(originals))
+        for name, content in original_bytes.items():
+            self.assertEqual((folder/name).read_bytes(), content)
+
     def test_comment_retry_reconciles_existing_tracked_link_without_resubmitting(self):
         self.check_comment_retry("https://app.thaimart.com/p/zRJXGW8r?fbclid=facebook-click-id", True)
 

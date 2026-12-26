@@ -35,7 +35,7 @@ const { chromium } = require('playwright');
       });
       await page.goto(base+'/programs/affiliate-link-post#pricing');
       const area=page.locator('#pricing');
-      await page.getByText('Windows · v0.1.2',{exact:true}).waitFor();
+      await page.getByText('Windows · v0.1.3',{exact:true}).waitFor();
       assert.doesNotMatch(await page.locator('main').innerText(),/coming soon|เตรียมเปิดตัว/i);
       if(mode==='missing'){
         await area.getByText(/ยังไม่เปิดรับชำระเงิน/).waitFor();
