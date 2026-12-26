@@ -494,7 +494,12 @@ class Provider:
                 check(page)
             open_profile()
             if not is_target():
-                switch_page(page,a.get("pages",[]),page_id,is_target,check)
+                try:
+                    switch_page(page,a.get("pages",[]),page_id,is_target,check)
+                except RuntimeError:
+                    record_scan(page,folder,t["id"],"#ref"+hashlib.sha256(t["id"].encode()).hexdigest()[:8],
+                                "final",reason="ยังสลับตัวตนเป็นเพจที่เลือกไม่ได้")
+                    raise
                 # The account menu may land on Home. Re-open the selected profile
                 # before binding aliases and reconciling the task's marker.
                 open_profile()

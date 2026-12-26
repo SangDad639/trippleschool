@@ -325,6 +325,38 @@ class FacebookReceiptDomTests(unittest.TestCase):
             </section>""")
         self.assertFalse(self.page.evaluate("!!window.wrong"))
 
+    def test_managed_page_sidebar_uses_plain_thai_switch_button(self):
+        self.switch_fixture("""
+            <header><button aria-label="บัญชีของคุณ" onclick="window.wrong=true">Me</button></header>
+            <nav aria-label="จัดการเพจ">
+              <p>สลับไปใช้เพจ Example (1)? เพื่อดำเนินการเพิ่มเติม</p>
+              <button onclick="document.querySelector('dialog').showModal()">สลับ</button>
+            </nav>
+            <main><article><button onclick="window.wrong=true">สลับ</button></article></main>
+            <dialog role="dialog"><button onclick="window.active=true">สลับ</button></dialog>
+        """)
+        self.assertFalse(self.page.evaluate("!!window.wrong"))
+
+    def test_account_menu_recognizes_thai_your_account_label(self):
+        self.switch_fixture("""
+            <header><button aria-label="บัญชีของคุณ"
+                onclick="document.querySelector('[role=menu]').hidden=false">Me</button></header>
+            <section hidden role="menu"><button onclick="window.active=true">สลับไปใช้ Example (1)?</button></section>
+        """)
+
+    def test_sidebar_switch_does_not_repeat_or_succeed_without_identity(self):
+        with self.assertRaisesRegex(RuntimeError, "ยืนยันรหัสเพจ"):
+            self.switch_fixture('''<aside><button
+                onclick="window.clicks=(window.clicks||0)+1">Switch</button></aside>''')
+        self.assertEqual(self.page.evaluate("window.clicks"), 1)
+
+    def test_ambiguous_sidebar_switch_buttons_are_not_clicked(self):
+        with self.assertRaisesRegex(RuntimeError, "ตัวเลือกสลับเพจซ้ำ"):
+            self.switch_fixture('''<nav>
+                <button onclick="window.wrong=true">สลับ</button>
+                <button onclick="window.wrong=true">สลับ</button></nav>''')
+        self.assertFalse(self.page.evaluate("!!window.wrong"))
+
     def test_ambiguous_managed_page_names_stop_before_menu(self):
         with self.assertRaisesRegex(RuntimeError,"ชื่อเพจ"):
             self.switch_fixture('<header><button onclick="window.wrong=true">Account</button></header>',
