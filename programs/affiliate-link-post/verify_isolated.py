@@ -40,7 +40,7 @@ def main():
             chat.remote = lambda method, *_: {"id": 123} if method == "POST" else [{"id": 123, "status": "approved"}]
             threading.Thread(target=server.serve_forever, daemon=True).start()
             try:
-                for test in ("verify_account.cjs", "verify_ui.cjs", "verify_feedback.cjs", "verify_start.cjs"):
+                for test in ("verify_account.cjs", "verify_ui.cjs", "verify_album.cjs", "verify_feedback.cjs", "verify_start.cjs"):
                     subprocess.run(["node", str(APP / test)], cwd=output, env=env, check=True)
             finally:
                 server.shutdown()

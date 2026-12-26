@@ -281,3 +281,23 @@
 @container(max-width:420px){#aff9 .connection-footer{gap:14px;align-items:stretch}#aff9 .connection-footer>.line{justify-content:space-between}#aff9 .connection-footer>.hot{width:100%}}
 @media(max-width:850px){#aff9 .metrics{grid-template-columns:repeat(3,minmax(0,1fr));gap:18px}#aff9 .split{grid-template-columns:1fr}#aff9 .home-pages{grid-template-columns:1fr}}
 @media(max-width:600px){#aff9 .home-empty{align-items:flex-start;flex-wrap:wrap}#aff9 .home-empty>div{min-width:180px}#aff9 .home-intro .hero-steps{grid-template-columns:repeat(4,minmax(0,1fr))}#aff9 .templates,#aff9 .styles{grid-template-columns:repeat(2,minmax(0,1fr))}#aff9 .fields{grid-template-columns:1fr}#aff9 .rail button{padding:12px 3px;font-size:12px}}
+/* โพสต์ชุด 4 ภาพ */
+#aff9 .format-check{margin-left:auto;width:20px;height:20px;border:1px solid var(--edge);border-radius:6px;display:grid;place-items:center;flex:none}
+#aff9 .format-check svg{width:13px;height:13px;opacity:0}
+#aff9 .format-placement[aria-pressed="true"]:hover{background:#3a2c1c}
+#aff9 .format-kind[aria-pressed="true"] .format-check{background:var(--gold);border-color:var(--gold);color:#201509}
+#aff9 .format-kind[aria-pressed="true"] .format-check svg{opacity:1}
+#aff9 #formatNote{display:block;min-height:1.6em;margin-top:8px;color:var(--soft)}
+#aff9 .format-album,#aff9 .album-grid{display:grid;grid-template-columns:1fr 1fr;gap:3px;border-radius:8px;overflow:hidden}
+#aff9 .format-album[hidden],#aff9 .format-photo[hidden]{display:none}
+#aff9 .format-album>*,#aff9 .album-grid img{width:100%;aspect-ratio:1;object-fit:cover;display:block}
+#aff9 .format-album>span{display:grid;place-content:center;text-align:center;background:#181c20;color:var(--soft);font-size:13px}
+#aff9 .album-grid{gap:8px;padding:0 0 10px;border-radius:0}
+#aff9 .album-grid figure{margin:0}
+#aff9 .album-grid figcaption{font-size:12px;color:var(--soft);padding:4px 2px 0}
+#aff9 .result-thumb{position:relative;flex:none;display:block}
+#aff9 .result-thumb b{position:absolute;right:3px;bottom:3px;min-width:18px;padding:0 5px;border-radius:5px;background:#101113d9;color:#fff;font-size:11px;line-height:18px;text-align:center}
+#aff9 .tile .tile-badge{color:var(--gold)}
+#aff9 .picker-auto{display:flex;align-items:flex-start;gap:10px;margin-top:14px;padding:12px;border:1px solid var(--edge);border-radius:8px}
+#aff9 .picker-auto input{width:18px;height:18px;margin:3px 0 0;flex:none}
+#aff9 .picker-auto small{display:block;color:var(--soft)}
