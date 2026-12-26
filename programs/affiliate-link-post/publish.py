@@ -82,6 +82,7 @@ def request_release(version):
 
 
 def main():
+    sys.stdout.reconfigure(encoding="utf-8")  # ✓ and Thai on a cp874 console
     load_env_file()
     go = "--go" in sys.argv
     version, uploads = plan()
