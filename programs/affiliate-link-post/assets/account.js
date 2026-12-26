@@ -1,6 +1,7 @@
 'use strict';
 (async () => {
   const byId = id => document.getElementById(id);
+  const version = new URL(document.currentScript.src).search; // ?v= ที่ index.html ใช้เรียกไฟล์นี้
   const school = byId('school');
   const studio = byId('aff9');
   let token, account, busy = false, loaded = false, showing = false, pending = 0;
@@ -36,7 +37,7 @@
     if (data.allowed && !loaded) {
       loaded = true;
       const script = document.createElement('script');
-      script.src = '/app.js?v=0.1.2';
+      script.src = '/app.js' + version;
       document.body.append(script);
     }
   }

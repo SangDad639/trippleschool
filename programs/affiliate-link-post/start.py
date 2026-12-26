@@ -24,6 +24,7 @@ from desktop_auth import DesktopAccount, CHECK_SECONDS
 class Server(ThreadingHTTPServer):
     daemon_threads=True
     allow_reuse_address=False  # on Windows the default lets a second copy share the port
+    request_queue_size=64  # default 5: Windows refuses the rest while busy, and the page never finishes loading
     def __init__(self,*args,**kwargs):
         super().__init__(*args,**kwargs)
         self.login_status={}
@@ -54,12 +55,14 @@ class Server(ThreadingHTTPServer):
                         self.engine.busy.difference_update({key,profile})
         threading.Thread(target=inspect_accounts,daemon=True).start()
 class Handler(SimpleHTTPRequestHandler):
+    page_file=False
     def __init__(self,*args,**kwargs):
         super().__init__(*args,directory=str(APP),**kwargs)
     def log_message(self,*args):
         pass
     def end_headers(self):
         self.send_header("X-Frame-Options","DENY")  # no other site may frame the buttons
+        if self.page_file:self.send_header("Cache-Control","no-store")  # an update must not run with the previous page files
         super().end_headers()
     def reply(self,value,status=200):
         raw=json.dumps(value,ensure_ascii=False).encode()
@@ -162,6 +165,7 @@ class Handler(SimpleHTTPRequestHandler):
             return
         if path not in {"/","/index.html","/app.js","/style.css"} and not re.fullmatch(r"/assets/[A-Za-z0-9_.-]+",path):
             return self.reply({"error":"Not found"},404)
+        self.page_file=True
         return super().do_GET()
     def do_POST(self):
         if not self.valid_host() or self.headers.get("X-App-Token")!=self.server.token:
@@ -234,6 +238,10 @@ class Handler(SimpleHTTPRequestHandler):
         except (ValueError,KeyError,TypeError,StopIteration) as exc:
             return self.reply({"error":str(exc)},400)
 
+def page_url(port):
+    """The version makes a new address after each update, so the browser cannot reuse the old page."""
+    return f"http://127.0.0.1:{port}/?v="+(APP/"VERSION").read_text(encoding="utf-8").strip()
+
 def show_running(port,open_browser):
     """A second double-click: bring up the copy that is already running."""
     url=f"http://127.0.0.1:{port}/"
@@ -241,7 +249,7 @@ def show_running(port,open_browser):
     except OSError:  # that copy is still finishing a step after closing, or uses another port
         raise SystemExit(f"มีโปรแกรมใช้ข้อมูลชุดนี้อยู่ แต่ไม่ได้เปิดหน้าที่ {url} "
                          "อาจกำลังจบขั้นตอนที่ค้าง รอสักครู่แล้วเปิดใหม่")
-    if open_browser:webbrowser.open(url)
+    if open_browser:webbrowser.open(page_url(port))
     # stderr: Thai text there cannot crash on a redirected non-Thai code page.
     print(f"Thaimart Affiliate Auto เปิดอยู่แล้ว {url}",file=sys.stderr,flush=True)
 
@@ -290,7 +298,7 @@ def main():
             account.changed.wait(30)
     threading.Thread(target=refresh_account,daemon=True).start()
     if not args.ui_only:threading.Thread(target=services,daemon=True).start()
-    if not args.no_browser:webbrowser.open(f"http://127.0.0.1:{args.port}/")
+    if not args.no_browser:webbrowser.open(page_url(args.port))
     print(f"Thaimart Affiliate Auto http://127.0.0.1:{args.port}/",flush=True)
     try:server.serve_forever()
     except KeyboardInterrupt:pass

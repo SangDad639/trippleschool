@@ -146,7 +146,8 @@ class StartTests(SingleCopyCase):
             port = running.getsockname()[1]
             with patch("webbrowser.open") as opened, redirect_stderr(StringIO()) as printed:
                 self.run_main(port)
-        opened.assert_called_once_with(f"http://127.0.0.1:{port}/")
+        version = (start.APP / "VERSION").read_text(encoding="utf-8").strip()
+        opened.assert_called_once_with(f"http://127.0.0.1:{port}/?v={version}")
         self.assertIn("เปิดอยู่แล้ว", printed.getvalue())
 
     def test_no_dead_page_is_opened_when_the_holder_is_not_serving_that_port(self):

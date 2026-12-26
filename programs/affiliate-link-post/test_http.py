@@ -48,6 +48,28 @@ class HttpTests(unittest.TestCase):
         self.server.account.action.assert_not_called()
         self.assertEqual(self.engine.snapshot()["rows"],[])
 
+    def test_page_load_burst_is_queued_instead_of_refused(self):
+        import socket
+        busy=Server(("127.0.0.1",0),Handler)   # ยังไม่เริ่มรับงาน = เครื่องกำลังยุ่ง
+        calls=[]
+        try:
+            for _ in range(24):calls.append(socket.create_connection(("127.0.0.1",busy.server_port),timeout=5))
+        finally:
+            for call in calls:call.close()
+            busy.server_close()
+        self.assertEqual(len(calls),24)
+
+    def test_page_files_are_never_reused_after_an_update(self):
+        for path in ("/","/app.js","/assets/account.js","/assets/affiliate-layout.css"):
+            with urlopen(self.base+path) as res:self.assertEqual(res.headers["Cache-Control"],"no-store",path)
+
+    def test_page_files_carry_the_release_version(self):
+        """An updated customer must not get the previous script from the browser cache."""
+        version=(Path(__file__).parent/"VERSION").read_text(encoding="utf-8").strip()
+        with urlopen(self.base+"/") as res:page=res.read().decode()
+        for name in ("account.js","affiliate-layout.css"):self.assertIn(f'assets/{name}?v={version}"',page)
+        with urlopen(self.base+"/assets/account.js") as res:self.assertNotIn(b"app.js?v=",res.read())
+
     def test_requires_token_and_protects_private_files(self):
         with urlopen(self.base+"/api/state") as res:data=json.load(res)
         self.assertIn("token",data)
