@@ -1,6 +1,6 @@
 """Phase 6: the clip from Meta AI (render_plan.py, meta_render.py). Contract in providers.py.
 
-Runs in the Meta AI account's own Chrome profile, taken with account_checks.ready_profile(…, "make"):
+Runs in the Meta AI account's Chrome profile, taken with account_checks.ready_profile(…, "make"):
 that holds the profile for this step alone (so the queue and the clip page never drive one account at
 the same time), checks a stale sign-in again first, and refuses an account that cannot make clips.
 
@@ -10,6 +10,7 @@ the environment the real Meta AI page is never opened.
 import os
 
 import account_checks
+import clip_store
 from errors import ServiceError
 import meta_render
 
@@ -32,7 +33,6 @@ def _kept(provider, task, folder, result):
         from features import media
         try:
             media.adopt(provider.engine.root, task["id"], clip)
-            result.setdefault("video", "clip.mp4")
         except ValueError:      # kept as evidence; the render checks already judged it
             pass
     return result
@@ -44,11 +44,13 @@ def perform(provider, task, state, step):
     account_id = (task.get("config") or {}).get("ai")
     if not account_id or not any(a["id"] == account_id and a["service"] == "ai" for a in state["accounts"]):
         raise ServiceError("technical", "ชุดนี้ยังไม่ได้เลือกบัญชี Meta AI", nothing_sent=True)
+    clip_store.require_room(provider.engine.root)
     pages = pages_for(provider)       # before any Chrome is touched, also the sign-in check
     folder = provider.engine.root / "tasks" / task["id"]
     join = getattr(provider, "join_parts", None) or meta_render.plan_mod.join_parts
     try:
-        with account_checks.ready_profile(provider, account_id, "make") as (account, profile):
+        with account_checks.ready_profile(provider, account_id, "make",
+                                          reserved=account_checks.queue_keys(task, state, step)) as (account, profile):
             result = meta_render.render(task, folder, pages(profile), join=join,
                                         fetch=getattr(provider, "fetch_reference", None))
         return _kept(provider, task, folder, result)

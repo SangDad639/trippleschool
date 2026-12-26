@@ -178,10 +178,12 @@ class RefusalTests(Case):
         self.assertFalse(self.live(account)["connected"])
         self.assertTrue(self.live(account)["error"])
 
-    def test_another_programs_profile_is_for_development_only(self):
+    def test_another_programs_profile_follows_the_same_rule_as_an_own_one(self):
         shared = dict(id="d" * 32, service="fb", name="แชร์", sharedProfile=str(self.engine.root / "x"))
-        self.assertEqual(Provider(self.engine).connect_refusal(shared), account_checks.SHARED_ONLY_IN_DEV)
-        self.assertEqual(dev.DevProvider(self.engine).connect_refusal(shared), "")
+        own = dict(id="e" * 32, service="fb", name="ของโปรแกรม")
+        for provider in (Provider(self.engine), dev.DevProvider(self.engine)):
+            self.assertEqual(account_checks.refusal(provider, shared), account_checks.refusal(provider, own))
+        self.assertEqual(account_checks.refusal(dev.DevProvider(self.engine), shared), "")
         self.assertEqual(account_checks.refusal(self.provider, dict(service="ph")), capabilities.PHONE_CONNECT)
 
 
@@ -277,7 +279,7 @@ class ReadyForWorkTests(Case):
         self.use(account, "post", P1["id"])
         with self.assertRaises(ServiceError) as caught:
             self.use(account, "post", P2["id"])
-        self.assertEqual(caught.exception.kind, "technical", "not a sign-in hold: the account's other Pages still post")
+        self.assertEqual(caught.exception.kind, "target", "not a sign-in hold: the account's other Pages still post")
         self.assertIn(P2["name"], str(caught.exception))
         self.assertEqual(self.engine.snapshot()["holds"], {})
 
@@ -414,6 +416,8 @@ class ServicePageTests(unittest.TestCase):
         partial = facebook_account.merge(account, fb_found(pages=(P1,), complete=False))
         self.assertEqual({p["id"] for p in partial["pages"]}, {P1["id"], P2["id"]})
         self.assertNotIn("pagesGone", partial)
+        unread = facebook_account.merge(account, dict(fb_found(pages=(P1,)), pagesUnresolved=1))
+        self.assertNotIn("pagesGone", unread, "the Page whose id could not be read may be the missing one")
         back = facebook_account.merge(dict(pages=[P1], pagesGone=[P2]), fb_found(pages=(P1, P2)))
         self.assertEqual(back["pagesGone"], [], "a Page that came back is no longer gone")
 
@@ -434,6 +438,15 @@ class ServicePageTests(unittest.TestCase):
         self.assertEqual([c["id"] for c in found["channels"]], [CH1["id"], CH2["id"]])
         self.assertEqual((found["name"], found["owner"], found["studio"]), (CH1["name"], "me@gmail.com", ""))
         self.assertIn(youtube_account.STUDIO_URL, page.visits)
+
+    def test_a_youtube_channel_is_known_by_its_id_even_when_the_menu_hides_it(self):
+        seen_twice = [dict(CH1, id="", selected=False), dict(CH1, selected=True), dict(CH2, selected=False)]
+        found = youtube_account.channels_from(dict(channels=seen_twice))
+        self.assertEqual([(c["id"], c["selected"]) for c in found], [(CH1["id"], True), (CH2["id"], False)])
+        page = FakePage("https://www.youtube.com/", [], {youtube_account.CHANNELS_JS: dict(
+            loggedIn=True, channels=[dict(CH1, id="", selected=True)])},
+            redirects={youtube_account.STUDIO_URL: "https://studio.youtube.com/channel/" + CH1["id"]})
+        self.assertEqual(youtube_account.inspect(page, lambda status: None)["channels"][0]["id"], CH1["id"])
 
     def test_youtube_studio_that_will_not_open_holds_posting(self):
         self.assertEqual(youtube_account.studio_reason("https://www.youtube.com/create_channel"), youtube_account.NO_CHANNEL)
@@ -465,12 +478,12 @@ class SharedProfileTests(unittest.TestCase):
             tab.return_value.__enter__ = Mock(return_value=page)
             tab.return_value.__exit__ = Mock(return_value=False)
             with patch.object(shared_logins, "discover", return_value=[account]), \
-                    patch.object(shared_logins, "_tab", tab):
+                    patch.object(account_checks.chrome_session, "tab", tab):
                 found = shared_logins.check(account, lambda status: None)
             self.assertEqual(found["checks"]["make"]["ok"], True)
             page.cookies = []
             with patch.object(shared_logins, "discover", return_value=[account]), \
-                    patch.object(shared_logins, "_tab", tab), self.assertRaises(ServiceError):
+                    patch.object(account_checks.chrome_session, "tab", tab), self.assertRaises(ServiceError):
                 shared_logins.check(account, lambda status: None)
 
 

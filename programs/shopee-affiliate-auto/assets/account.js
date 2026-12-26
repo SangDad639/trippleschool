@@ -1,5 +1,6 @@
 'use strict';
 (async () => {
+  const version = new URL(document.currentScript.src).search; // ?v= ที่ index.html ใช้เรียกไฟล์นี้
   const byId = id => document.getElementById(id);
   const school = byId('school');
   const studio = byId('aff9');
@@ -10,7 +11,7 @@
       body: JSON.stringify(body)
     } : { cache: 'no-store' });
     const data = await response.json();
-    if (!response.ok) throw Error(data.error || 'ติดต่อ Triple School ไม่สำเร็จ');
+    if (!response.ok) throw Object.assign(Error(data.error || 'ติดต่อ Triple School ไม่สำเร็จ'), {code: data.code});
     if (data.token) token = data.token;
     return data;
   }
@@ -36,7 +37,7 @@
     if (data.allowed && !loaded) {
       loaded = true;
       const script = document.createElement('script');
-      script.src = '/app.js';
+      script.src = '/app.js' + version;
       document.body.append(script);
     }
   }
@@ -79,6 +80,8 @@
     byId('backToStudio').onclick = () => { showing = false; render(account); };
     render(await request());
     async function poll() {
+      // update.js showUpdating(): the program closes and reopens on purpose; that page reloads itself.
+      if (window.shopeeUpdating) return;
       if (!busy) {
         try {
           const data = await request();
@@ -99,7 +102,8 @@
       setTimeout(poll, pending ? 1200 : 4000);
     }
     setTimeout(poll, 2000);
-  } catch {
-    school.textContent = 'เปิดหน้าบัญชีไม่สำเร็จ กรุณาเปิด Shopee Affiliate Auto ใหม่';
+  } catch (e) {
+    // PAGE_KEY: the address was typed, or opened in another browser than the one the program opened.
+    school.textContent = e.code === 'PAGE_KEY' ? e.message : 'เปิดหน้าบัญชีไม่สำเร็จ กรุณาเปิด Shopee Affiliate Auto ใหม่';
   }
 })();

@@ -3,7 +3,7 @@ import unittest
 
 import facebook_publish as flow
 import youtube_publish as yt
-from test_facebook_publish import CHANNEL, LINK, TASK, YT, PostCase
+from test_facebook_publish import CHANNEL, LINK, TASK, YT, PostCase, fresh_leg
 
 
 class YouTubePostTests(PostCase):
@@ -54,8 +54,8 @@ class YouTubePostTests(PostCase):
         self.assertIn("ยังไม่เผยแพร่", str(error))
         self.assertEqual(self.site.count("upload"), 1)
         self.leg.update(checkOnly=True)
-        self.assertEqual(self.attempt(), dict(state="absent"))
-        self.assertEqual(self.leg["state"], "missed")
+        self.assertEqual(self.attempt(), dict(state="absent", pressed=True))
+        self.assertEqual(self.leg["state"], "check", "the button was pressed: a person decides, it is not passed over")
 
     def test_the_only_channel_is_used_when_none_is_chosen(self):
         self.assertEqual(self.attempt()["state"], "comment")
@@ -67,7 +67,7 @@ class YouTubePostTests(PostCase):
             if len(items) == 1:
                 self.task["config"]["dest"]["yt"]["channel"] = CHANNEL
             error = self.attempt()
-            self.assertEqual((error.kind, error.nothing_sent), ("login", True), items)
+            self.assertEqual((error.kind, error.nothing_sent), ("target", True), items)
             self.assertIn("ช่อง", str(error))
         self.assertEqual(self.opened, [])
 
@@ -87,6 +87,21 @@ class YouTubePostTests(PostCase):
         self.leg.update(submitted=True, checkOnly=True)
         self.assertEqual(self.attempt(), dict(state="absent"))
         self.assertNotIn("upload", self.site.calls)
+
+    def test_check_only_tells_a_pressed_publish_from_a_file_only_handed_over(self):
+        self.site.hidden, self.site.fail = True, "upload-after-send"
+        self.attempt()
+        self.assertTrue((self.folder / "yt-post-intent.json").is_file())
+        self.leg.update(checkOnly=True)
+        self.assertEqual(self.attempt(), dict(state="absent"), "at most a draft: Publish was never reached")
+        (self.folder / "yt-post-intent.json").unlink()
+        self.task["legs"]["yt"] = fresh_leg()
+        self.site.fail, self.site.crash = None, "after-upload"
+        self.attempt()
+        self.site.crash = None
+        self.leg.update(checkOnly=True)
+        self.assertEqual(self.attempt(), dict(state="absent", pressed=True))
+        self.assertEqual(len(self.site.posts), 1)
 
     def test_title_falls_back_to_the_first_line_and_is_cut_to_the_limit(self):
         self.task["creative"]["captions"]["yt"] = "ก" * 150 + "\nบรรทัดสอง"

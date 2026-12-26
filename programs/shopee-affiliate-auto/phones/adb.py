@@ -30,7 +30,7 @@ DEVICES_TIMEOUT = 15.0
 SHELL_TIMEOUT = 12.0
 
 MISSING = "ไม่พบเครื่องมือ ADB ของโปรแกรม จึงยังตรวจมือถือไม่ได้"
-MISSING_FIX = "ติดตั้งเครื่องมือ ADB ด้วยคำสั่ง  .venv\\Scripts\\python.exe tools\\adb_bundle.py  แล้วกดค้นหาเครื่องใหม่"
+MISSING_FIX = "ปิดโปรแกรม แล้วเปิดไฟล์ติดตั้งอีกครั้งเพื่อติดตั้งทับ ข้อมูลเดิมอยู่ครบ"
 WRONG_BUILD = "ไฟล์ ADB ในโฟลเดอร์ bin\\adb ไม่ตรงรุ่นที่รับรอง จึงไม่ใช้ เพื่อไม่ให้ไปรบกวนโปรแกรมอื่นที่ใช้มือถืออยู่"
 
 
@@ -103,6 +103,11 @@ def pick_name(props, fallback=""):
     if brand and model and not model.lower().startswith(brand.lower()):
         return f"{brand.title()} {model}"[:60]
     return model[:60]
+
+
+def without_serial(text, serial):
+    """adb's own words may end up on the page, which is only ever shown the last four characters. Pure."""
+    return text.replace(f"'{serial}'", f"'…{serial[-4:]}'") if serial else text
 
 
 def first_line(out):
@@ -194,10 +199,12 @@ class Adb:
         out, err = done.stdout or b"", done.stderr or b""
         if text:
             out, err = out.decode("utf-8", "replace"), err.decode("utf-8", "replace")
+            err = without_serial(err, serial)
         return done.returncode or 0, out, err
 
     def start_server(self):
         """Idempotent: an adb server already on this port (ours or Triple Bot's) is left as it is."""
+        self.binary()           # nothing is claimed for an adb that is not there
         self._claim()
         rc, _, err = self.run("start-server", timeout=30.0)
         if rc != 0:
@@ -216,14 +223,15 @@ class Adb:
     def screencap(self, serial, timeout=10.0):
         rc, out, err = self.run("exec-out", "screencap", "-p", serial=serial, timeout=timeout, text=False)
         if rc != 0 or not out.startswith(b"\x89PNG\r\n\x1a\n"):
-            reason = first_line(err.decode("utf-8", "replace")) or first_line(out[:200].decode("utf-8", "replace"))
+            said = [without_serial(part[:400].decode("utf-8", "replace"), serial) for part in (err, out)]
+            reason = first_line(said[0]) or first_line(said[1])
             raise AdbError("ดึงภาพหน้าจอไม่สำเร็จ" + (" · " + reason if reason else ""))
         return out
 
     # Triple Bot reaps the shared server when the last of ITS processes leaves, counting PID files in
     # this folder. Leaving ours there keeps it from killing the server while this program uses it.
     def _claim(self):
-        if self.slot:
+        if self.slot or self.runner is not subprocess.run:       # no adb is really run: no server to keep
             return
         try:
             folder = Path(tempfile.gettempdir()) / f"triplebot-adb-{self.port}"

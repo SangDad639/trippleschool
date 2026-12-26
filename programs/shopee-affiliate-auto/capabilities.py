@@ -4,9 +4,16 @@ The screen draws its buttons from this, the server refuses commands with it, and
 again right before a step touches a service. A button that is merely hidden is not enough: old data,
 a resumed task or a hand-made request would still reach a service this build never finished.
 """
+from datetime import datetime
+from pathlib import Path
+
 import legs
 from rows import DESTS
+from storage import read
 
+APP = Path(__file__).resolve().parent
+BUILD = "build.json"                    # written by tools/package.py: "channel" is "rc" or "final"
+EVIDENCE = "release-evidence.json"      # {capability: {"at", "version", "what"}}: seen working on the real service
 MODES = ("simulation", "development", "production")
 _STAGES = ("search", "creative", "render")
 
@@ -43,17 +50,56 @@ def _declare(on, notes=None):
 # Built and tested offline, never yet against the real service. The sold build keeps them off until a
 # person has seen each one work for real; development turns them on so they can be tried.
 UNPROVEN = ("connectAi", "connectFb", "connectYt", "creative", "render", "phoneDraft", "publishPh", "publishFb",
-            "publishYt", "schedule")
+            "publishYt", "schedule", "syncCatalog")
 UNPROVEN_NOTE = "ยังไม่เคยทดสอบกับของจริง · ใช้บัญชี โควตา และโพสต์จริงเมื่อคุณกด"
-_PROVEN = {"phoneScan", "phoneView", "search", "makeLink", "connectSp"}
+RC_NOTE = "รุ่นทดสอบ · ขั้นนี้ยังไม่เคยยืนยันกับบริการจริง ตรวจผลทุกครั้ง"
+# On in every build: these look at things or make a link, and publish nothing. Nobody has written down having seen
+# them work for real either, so a build for sale needs a record of each of them too (``unproven_for_release``).
+OPEN = {"phoneScan", "phoneView", "search", "makeLink", "connectSp"}
 
 
-def production():
-    return _declare(_PROVEN)
+def _saved(app, name):
+    try:
+        found = read(Path(app) / name)
+    except (OSError, ValueError):
+        return {}
+    return found if isinstance(found, dict) else {}
+
+
+def channel(app=APP):
+    """"rc" for a build made to be tried by people who know it is one, "final" for the one that is sold."""
+    return "rc" if _saved(app, BUILD).get("channel") == "rc" else "final"
+
+
+def _is_evidence(entry):
+    try:
+        datetime.fromisoformat(entry["at"])
+        return bool(entry["version"].strip()) and len(entry["what"].strip()) >= 10
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return False
+
+
+def proven(app=APP):
+    """What a person has seen work for real, with a written record of it."""
+    record = _saved(app, EVIDENCE)
+    return {k for k in KEYS if _is_evidence(record.get(k))}
+
+
+def unproven_for_release(app=APP):
+    """What still keeps this program from being sold. tools/package.py asks before it makes a final build."""
+    known = proven(app)
+    return [k for k in KEYS if k not in known]
+
+
+def production(app=APP):
+    known = proven(app)
+    if channel(app) == "rc":
+        return _declare(set(KEYS), {k: RC_NOTE for k in KEYS if k not in known})
+    return _declare(OPEN | known)
 
 
 def development():
-    return _declare(_PROVEN | set(UNPROVEN), {k: UNPROVEN_NOTE for k in UNPROVEN})
+    return _declare(OPEN | set(UNPROVEN), {k: UNPROVEN_NOTE for k in UNPROVEN})
 
 
 def simulation():
@@ -78,16 +124,16 @@ def needs(task):
     """The capabilities the rest of this task needs. A look-only test ends wherever the build ends;
     a kept clip ("hold") needs nothing to send until a person chooses how."""
     intent = legs.intent_of(task)
-    if intent == "preview":
+    if intent == "preview" and not task.get("clipTest"):
         return ["search", "makeLink"] if task["stage"] == "search" else []
     keys = []
     if task["stage"] in _STAGES:
         keys = [STEP[s] for s in _STAGES[_STAGES.index(task["stage"]):]]
         if task["stage"] == "search":
             keys.append("makeLink")
-    if intent == "hold":
+    if intent in ("hold", "preview"):
         return keys
-    return keys + [send_key(intent, k) for k, leg in task["legs"].items() if leg["state"] not in legs.LEG_DONE]
+    return keys + [send_key(intent, k) for k, leg in task["legs"].items() if leg["state"] not in legs.SETTLED]
 
 
 def first_missing(caps, keys):
@@ -106,10 +152,14 @@ def refusal(caps, payload, state, account_refusal=None):
             row = next((r for r in state["rows"] if r["id"] == payload.get("id")), None)
             dests = [k for k in DESTS if row and row["dest"][k]["on"]]
             return first_missing(caps, ["search", "makeLink", "creative", "render"] + [_PUBLISH[k] for k in dests])
-        return first_missing(caps, ["search", "makeLink"])
+        clip = ["creative", "render"] if payload.get("clip") is True else []
+        return first_missing(caps, ["search", "makeLink"] + clip)
     if name == "resume":
         open_tasks = [t for t in state["tasks"] if t["row"] == payload.get("id") and t["stage"] not in legs.TERMINAL]
         return next(filter(None, (first_missing(caps, needs(t)) for t in open_tasks)), "")
+    if name == "retryTask":
+        task = next((t for t in state["tasks"] if t["id"] == payload.get("taskId")), None)
+        return first_missing(caps, needs(dict(task, stage=task["stopped"]["stage"]))) if task and task.get("stopped") else ""
     if name in ("retryLeg", "legNoPost"):
         task = next((t for t in state["tasks"] if t["id"] == payload.get("taskId")), None)
         dest = payload.get("dest") if payload.get("dest") in _PUBLISH else "fb"

@@ -1,0 +1,19 @@
+{
+  "source": "desktop-feedback",
+  "derivedFrom": "MV Studio ui/index.html",
+  "files": {
+    "feedback_service.py": "e1c7e0798153cd454ffa36ef1dd7c73f931c9a9325d58888d6f30f20ea5d19c3",
+    "ORIGINAL.json": "2fe2b1a6f8bc33345e446d8aa49324a1e8339c5b9ac15d966a9f26782f8fc9eb",
+    "assets/feedback-adapter.js": "58e4bb34fe9a0e2a08d9899e714a1b7bc0e5565341b681a30757b30f4eb7cbe3",
+    "assets/feedback-host.css": "bf0cb3cd7b03b4290b585cdc6844a30e343b07d5344e2075acf4273e31f9e4a3",
+    "assets/feedback-loader.js": "9ff7409874f95c00f1bd233c9a13ebb918b1c30dd88172d8a31b795ecb937dd2",
+    "assets/feedback-original.js": "efbdba211cd0b4ab2db05c8656820084d29496f916437ad6b804958aa79534aa",
+    "assets/feedback.css": "44a7e94a9d5ad61450b1ae467d1bf32703277987665a51c72da2e0ec7152e8df",
+    "assets/feedback.html": "9785125bdd22935f367107f10007e7466f76c5e02d060ea854b45cbe77c6a1f6",
+    "assets/feedback.js": "5c3901122c325aa42cc4649caf6c10d3181c4205a64c79ae96bba9695ea9fc81",
+    "feedback_original/feedback.py": "38935cf75c962e17355d1479fcc2ab5bc6e04bdb2dd48caea65396c50b0e174d",
+    "feedback_original/statusio.py": "c0e92735563e2af4e563bde28f9a0780f96269146d8d3a7afe4771a054cde6ce",
+    "feedback_original/watch.py": "50faf53ebf6b887631d082f3561b877024a025aae40802b32be3aafd5e8bc174",
+    "feedback_original/listener.py": "bdbd704259a7baad13d7aadb3736e5eb810a9f07bb781e2644417cdaea408909"
+  }
+}

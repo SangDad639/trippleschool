@@ -9,6 +9,8 @@
   queueIntent {taskId, intent, at?}   what a person wants now. Never resends a destination that succeeded.
   queuePause / queueResume / queueCancel {taskId}
   queueEdit   {taskId, captions?}   captions of destinations not sent yet
+  queueMove   {taskId, at}   another time, for work not sent anywhere yet
+  queueNow    {taskId}   post as soon as it is ready, ahead of its time and of the room between posts
 
 Each task keeps its clip in its own folder ``tasks/<id>/clip.mp4`` (the upload folder itself, or a hard link /
 copy of a finished clip), because the posting steps only open files inside the task's folder.
@@ -25,9 +27,12 @@ import uuid
 import actions
 import capabilities
 import legs
+import render_plan
+from errors import ServiceError
 from features import media
-from rows import DESTS
+from rows import DESTS, needs_channel
 from scheduler import BKK
+import video_artifact
 
 PH_CAPTION_MAX = 150          # phones/publish.py MAX_CAPTION: one line in Shopee Video
 CAPTION_MAX = 2200
@@ -54,14 +59,12 @@ def _finished_clip(root, state, clip_id):
     if found:
         return media.folder(root, clip_id) / media.CLIP, found
     task = next((t for t in state["tasks"] if t["id"] == clip_id), None)
-    video = task and task.get("video")
-    name = video.get("file") if isinstance(video, dict) else video
-    if not isinstance(name, str) or not name:
+    if not task or not video_artifact.name_of(task):
         raise ValueError("ไม่พบคลิปนี้ เลือกไฟล์ MP4 ใหม่")
-    base = media.folder(root, clip_id).resolve()
-    path = (base / name.rsplit("/", 1)[-1]).resolve()
-    if base not in path.parents or path.suffix.lower() != ".mp4" or not path.is_file():
-        raise ValueError("ไม่พบไฟล์คลิปของงานนี้")
+    try:
+        path = video_artifact.resolve(root, task)
+    except ServiceError as exc:
+        raise ValueError(str(exc)) from exc
     return path, dict(id=clip_id, seconds=media.probe(path)["seconds"], source="task")
 
 
@@ -98,6 +101,8 @@ def _dest(state, value):
             item["link"] = "caption"        # the link goes in the caption: no comment step for a hand-queued clip
         if key == "fb":
             item["page"] = str(given.get("page") or "")
+        if key == "yt":
+            item["channel"] = str(given.get("channel") or "")
         if item["on"]:
             account = _account(state, item["account"], key)
             if not account or not account.get("connected"):
@@ -107,6 +112,11 @@ def _dest(state, value):
                 raise ValueError("เลือกมือถือที่ผูกกับเครื่องจริงแล้ว ที่หน้าเชื่อมต่อมือถือ")
             if key == "fb" and not any(p["id"] == item["page"] for p in account.get("pages", [])):
                 raise ValueError("เลือกเพจ Facebook")
+            if key == "yt" and needs_channel(account, item):
+                raise ValueError("บัญชี YouTube นี้มีหลายช่อง เลือกช่องที่จะโพสต์ก่อน")
+            if key == "yt" and item["channel"] and not any(
+                    c.get("id") == item["channel"] for c in account.get("channels") or []):
+                raise ValueError("ช่องไม่อยู่ในบัญชี YouTube ที่เลือก")
         dest[key] = item
     if not any(d["on"] for d in dest.values()):
         raise ValueError("เปิดอย่างน้อย 1 ช่องทาง")
@@ -157,26 +167,38 @@ def _place_clip(root, state, task_id, source):
     base = media.folder(root, task_id)
     base.mkdir(parents=True, exist_ok=True)
     target = base / media.CLIP
-    if Path(source).resolve() == target.resolve():
-        return
-    try:
-        os.link(source, target)
-    except OSError:
-        shutil.copyfile(source, target)
-    found = media.info(root, task_id) or {}
-    if not found:     # so /api/clip plays it by the task's id; not listed again as a clip to choose
-        media.save_info(base, dict(id=task_id, name=media.CLIP, size=target.stat().st_size,
-                                   seconds=media.probe(target)["seconds"], source="queue", at=""))
+    if Path(source).resolve() != target.resolve():
+        try:
+            os.link(source, target)
+        except OSError:
+            shutil.copyfile(source, target)
+        if not media.info(root, task_id):     # so /api/clip plays it by the task's id; not listed again as a clip to choose
+            media.save_info(base, dict(id=task_id, name=media.CLIP, size=target.stat().st_size,
+                                       seconds=media.probe(target)["seconds"], source="queue", at=""))
+    info = render_plan.probe(target)
+    if video_artifact.compatible(info):
+        try:
+            render_plan.make_playable(target)
+        except RuntimeError as exc:
+            raise ValueError(f"{video_artifact.compatible(info)} · {exc}") from exc
+        info = render_plan.probe(target)
+    return video_artifact.build(task_id, target, source="queue", info=info, url=f"/api/clip?id={task_id}")
 
 
 def _task_id(engine, state, clip_id):
     """An upload no task uses yet becomes the task's own folder; otherwise the task gets a new one."""
-    used = {t["id"] for t in state["tasks"]}
     found = media.info(engine.root, clip_id) or {}
-    return clip_id if found.get("source") == "upload" and clip_id not in used else uuid.uuid4().hex
+    if found.get("source") != "upload" or any(t["id"] == clip_id for t in state["tasks"]):
+        return uuid.uuid4().hex
+    with engine.lock:
+        before = engine.history.full(clip_id)
+    folder = engine.root / "tasks" / clip_id
+    sent = (folder / "phone").exists() or any(folder.glob("*-post*.json"))
+    # Queued before, maybe long ago: its receipts belong to that post and must not answer for a new one.
+    return uuid.uuid4().hex if before or sent else clip_id
 
 
-def _new_task(engine, task_id, p, product, link, sp, dest, captions, intent, at, clip_id, seconds):
+def _new_task(engine, task_id, p, product, link, sp, dest, captions, intent, at, clip_id, seconds, video):
     deadline = (at + legs.LATE_MAX).timestamp()
     config = dict(id="", name="", sp=sp, ai="", dest=dest, schedule=dict(times=[], lead=0, jitter=0), length="auto",
                   designs=[], styles=[], custom="", productRules=None, active=False)
@@ -186,7 +208,7 @@ def _new_task(engine, task_id, p, product, link, sp, dest, captions, intent, at,
                 test=False, publish=intent == "publish", intent=intent,
                 config=config, legs=legs.new_legs(config, deadline), attempts=0, retryAt=0, running=False,
                 design=None, style=None, product=product, affiliate=link, creative=dict(captions=captions),
-                video=media.CLIP, clip=clip_id, seconds=seconds, events=[])
+                video=video, clip=clip_id, seconds=seconds, events=[])
     return task
 
 
@@ -206,7 +228,7 @@ def add(server, payload):
     intent = _intent(payload.get("intent"), dest)
     at = _when(engine, payload.get("at"))
     task_id = _task_id(engine, state, payload["clip"])
-    _place_clip(engine.root, state, task_id, source)     # file work stays outside engine.lock
+    video = _place_clip(engine.root, state, task_id, source)     # file work stays outside engine.lock
     with engine.lock:
         state = engine.get("state")
         known = next((r for r in state.get("queueRequests") or [] if r["requestId"] == request_id.lower()), None)
@@ -215,7 +237,7 @@ def add(server, payload):
         if any(t["id"] == task_id for t in state["tasks"]):
             raise ValueError("คลิปนี้เพิ่งถูกใช้ในงานอื่น กรุณากดเพิ่มเข้าคิวอีกครั้ง")
         task = _new_task(engine, task_id, payload, product, link, sp, dest, captions, intent, at,
-                         payload["clip"], found["seconds"])
+                         payload["clip"], found["seconds"], video)
         engine.event(task, "เพิ่มเข้าคิวโพสต์ · " + INTENT_NAMES[intent])
         state["tasks"].append(task)
         state["queueRequests"] = ((state.get("queueRequests") or [])
@@ -233,8 +255,11 @@ def _change(server, payload, change):
         task = _task(state, payload.get("taskId"))
         if task["stage"] == "cancelled":
             raise ValueError("งานนี้หยุดแล้ว")
-        answer = change(engine, state, task, payload) or {}
+        with engine.nothing_half_done():
+            answer = change(engine, state, task, payload) or {}
         engine.commit(state)
+        if change in (_resume, _now) or (change is _set_intent and payload.get("intent") in legs.SENDING):
+            engine.start_waiting(task_id=task["id"])     # opened with --wait-for-run: the person asked for this one
         engine.wake.set()
     return {"ok": True, **answer}
 
@@ -245,8 +270,13 @@ def _set_intent(engine, state, task, p):
         raise ValueError("เลือกเก็บไว้รอโพสต์ บันทึกแบบร่าง หรือโพสต์")
     if legs.intent_of(task) == "preview":
         raise ValueError("งานทดสอบนี้ดูอย่างเดียว เริ่มงานใหม่เพื่อโพสต์")
+    if task.get("slim"):
+        raise ValueError("งานนี้เก่าเกิน 30 วันแล้ว เลือกคลิปเดิมแล้วเพิ่มเข้าคิวใหม่")
+    if task["stage"] == "check":
+        raise ValueError("ตรวจก่อนว่าโพสต์เดิมขึ้นหรือยัง แล้วกดพบหรือไม่พบโพสต์")
     if task.get("running") and any(l.get("running") for l in task["legs"].values()):
         raise ValueError("กำลังส่งอยู่ รอให้ขั้นตอนนี้จบก่อน")
+    _check_new_intent(state, task, intent)
     if intent == "draft":
         _intent(intent, task["config"]["dest"])
     now = engine.clock()
@@ -265,11 +295,21 @@ def _set_intent(engine, state, task, p):
         if task["stage"] == "publish":
             task["at"] = max(at, now).isoformat()
         for leg in task["legs"].values():
-            if leg["state"] not in legs.LEG_DONE:
+            if leg["state"] not in legs.SETTLED:
                 leg["deadline"] = (max(at, now) + legs.LATE_MAX).timestamp()
                 if not leg.get("retired"):
                     leg.pop("checkOnly", None)
     engine.event(_event_target(state, task), "เปลี่ยนเป็น " + INTENT_NAMES[intent])
+
+
+def _check_new_intent(state, task, intent):
+    """Not while an earlier send is unclear: it would be forgotten. And never to a destination the set left behind."""
+    open_legs = {k: leg for k, leg in task["legs"].items() if leg["state"] not in legs.SETTLED or leg["state"] == "draft"}
+    if any(leg.get("submitted") and not leg.get("receipt") for leg in open_legs.values()):
+        raise ValueError("ช่องทางหนึ่งอาจโพสต์ไปแล้ว กดทำต่อเพื่อให้โปรแกรมตรวจก่อน แล้วจึงเปลี่ยน")
+    moved = next(filter(None, (actions._moved(state, task, k) for k in open_legs)), "") if intent in legs.SENDING else ""
+    if moved:
+        raise ValueError(moved + actions.SEND_ELSEWHERE)
 
 
 def _event_target(state, task):
@@ -289,9 +329,16 @@ def _resume(engine, state, task, p):
     task.update(retryAt=0)
     task.pop("paused", None)
     task.pop("parked", None)
-    if task.get("kind") == "manual" and (datetime.fromisoformat(task["at"]) <= engine.clock()
-                                         or legs.intent_of(task) != "publish"):
-        task["go"] = True
+    now = engine.clock()
+    if task["test"]:
+        legs.grant(task, now)
+    elif datetime.fromisoformat(task["at"]) <= now or legs.intent_of(task) != "publish":
+        if task.get("kind") == "manual":
+            task["go"] = True
+        else:
+            legs.grant(task, now)
+    elif task.get("kind") != "manual" and not actions.row_for(state, task)["active"]:
+        raise ValueError("ชุดของงานนี้พักอยู่ กดเริ่มที่หน้า Flow เพื่อโพสต์ตามเวลา หรือเลือกโพสต์ตอนนี้")
     for leg in task["legs"].values():
         leg["retryAt"] = 0
     engine.event(_event_target(state, task), "ทำงานนี้ต่อ")
@@ -301,7 +348,43 @@ def _cancel(engine, state, task, p):
     if task["stage"] in legs.TERMINAL:
         raise ValueError("งานนี้จบแล้ว")
     task.update(cancelledFrom=task["stage"], cancelledAt=engine.clock().isoformat(), stage="cancelled", go=False)
+    legs.close(task, engine.clock())
     engine.event(_event_target(state, task), "หยุดงานนี้แล้ว เก็บประวัติและหลักฐานเดิมไว้")
+
+
+def _unsent(task):
+    if task["stage"] in legs.TERMINAL or legs.sent(task):
+        raise ValueError("งานนี้จบแล้วหรือส่งไปแล้วบางช่องทาง เปลี่ยนเวลาไม่ได้")
+
+
+def _move(engine, state, task, p):
+    """Another time for work that has not been sent anywhere. Its place in the schedule stays taken."""
+    _unsent(task)
+    if legs.intent_of(task) == "preview" or not p.get("at"):
+        raise ValueError("เลือกวันและเวลาใหม่")
+    at = _when(engine, p["at"])
+    lead = datetime.fromisoformat(task["at"]) - datetime.fromisoformat(task["start"])
+    task.update(at=at.isoformat(), start=(at - max(lead, timedelta())).isoformat(), go=False)
+    for leg in task["legs"].values():
+        leg["deadline"] = (at + legs.LATE_MAX).timestamp()
+        leg.pop("forced", None)
+        if leg.pop("spaced", None):
+            leg.update(retryAt=0, note="")
+    engine.event(_event_target(state, task), f"เลื่อนเวลาโพสต์เป็น {at:%d/%m %H:%M} น.")
+
+
+def _now(engine, state, task, p):
+    """Post as soon as it is ready, without waiting for its time or for room after the last post."""
+    if task["stage"] in legs.TERMINAL or legs.intent_of(task) == "preview":
+        raise ValueError("งานนี้จบแล้ว หรือเป็นงานทดสอบที่ไม่โพสต์")
+    if legs.intent_of(task) != "publish":
+        raise ValueError("เลือกโพสต์จริงก่อน แล้วจึงกดโพสต์ตอนนี้")
+    task.pop("paused", None)
+    legs.grant(task, engine.clock())
+    for leg in task["legs"].values():
+        if leg["state"] in ("wait", "retry"):
+            leg.update(forced=True, retryAt=0)
+    engine.event(_event_target(state, task), "สั่งโพสต์ตอนนี้")
 
 
 def _edit(engine, state, task, p):
@@ -340,7 +423,7 @@ def public(server, state):
     clips = [dict(c, kind="upload") for c in media.listing(root, 40)]
     shown = {c["id"] for c in clips}
     for task in reversed(state["tasks"]):
-        if task.get("video") and task["id"] not in shown and task.get("kind") != "manual" and _ID.fullmatch(task["id"]):
+        if video_artifact.usable(task) and task["id"] not in shown and task.get("kind") != "manual" and _ID.fullmatch(task["id"]):
             clips.append(dict(id=task["id"], name=(task.get("product") or {}).get("name") or task["name"],
                               kind="task", at=task["at"]))
             shown.add(task["id"])
@@ -361,7 +444,9 @@ ACTIONS = {"queueAdd": add,
            "queuePause": lambda server, p: _change(server, p, _pause),
            "queueResume": lambda server, p: _change(server, p, _resume),
            "queueCancel": lambda server, p: _change(server, p, _cancel),
-           "queueEdit": lambda server, p: _change(server, p, _edit)}
+           "queueEdit": lambda server, p: _change(server, p, _edit),
+           "queueMove": lambda server, p: _change(server, p, _move),
+           "queueNow": lambda server, p: _change(server, p, _now)}
 GETS = {}
 STREAMS = {}
-REFUSALS = {"queueAdd": _refuse_intent, "queueIntent": _refuse_intent, "queueResume": _refuse_resume}
+REFUSALS = {"queueAdd": _refuse_intent, "queueIntent": _refuse_intent, "queueResume": _refuse_resume, "queueNow": _refuse_resume}

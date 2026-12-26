@@ -9,7 +9,9 @@ then make the link for one chosen product, as two separate steps. See features/_
   selectProduct  {resultId}         hand one product to the clip page (``state.selectedProduct``,
                                     read from Python with ``selected(server)``).
   clearProduct   {}                 forget the hand-over.
-  GET /api/products?key=…|account=… one saved result set, with its links and paused products.
+  GET /api/products?key=…|account=… one saved result set, with its links, paused products, the blacklist as it is
+                                    now and where each product was last used (``kind=links``: pasted addresses).
+  importProducts, blockProducts, unblockProduct and their GETs: features/product_links.py and product_tools.py.
 
 Slow work runs in a thread that reserves the account in ``engine.busy`` (so the queue does not search
 with it at the same time) and never holds ``engine.lock`` while Chrome or Codex works.
@@ -20,7 +22,12 @@ import threading
 import time
 
 import capabilities
+from features import product_links, product_tools
+import product_history
+from product_judge import BLOCKED, LABELS, removed
+from product_lists import Blacklist
 import shopee_api as api
+import shopee_portal
 import shopee_search as search
 from errors import ServiceError
 from product_rules import split_terms, validate_product_rules
@@ -35,6 +42,7 @@ CAPTCHA = ("Shopee ขอให้ยืนยันตัวตน พักง
 LOGIN = "กรุณาเข้าสู่ระบบ Shopee Affiliate อีกครั้งที่หน้าเชื่อมต่อบัญชี พักงานของบัญชีนี้ไว้แล้ว"
 GAVE_UP = ("ค้นหาไม่สำเร็จ 5 ครั้งติดกัน หยุดค้นหาด้วยบัญชีนี้ไว้ก่อน "
            "กดเข้าสู่ระบบ Shopee ที่หน้าเชื่อมต่อบัญชีใหม่ แล้วลองอีกครั้ง")
+RECHECK = "เอาออกจากบัญชีดำแล้ว กดค้นหาใหม่เพื่อตรวจกฎที่เหลือ"
 SIM_SHOP = "1000"
 
 
@@ -95,6 +103,7 @@ class _SimPortal:
             rows.append({"item_id": item, "default_commission_rate": f"{4 + n}%", "batch_item_for_item_card_full": {
                 "itemid": item, "shopid": SIM_SHOP, "name": f"สินค้าจำลอง {n}", "price": low, "price_min": low,
                 "price_max": low, "historical_sold": 30 * n, "stock": 0 if n == 8 else 10,
+                "catid": 100636 if n % 2 else 100630, "item_rating": {"rating_star": 3.9 + n / 10},
                 "image": "sim-" + item, "shop_name": "ร้านจำลอง"}})
         return rows
 
@@ -102,7 +111,8 @@ class _SimPortal:
         return "https://s.shopee.co.th/sim" + item_id
 
     def resolve(self, link):
-        return SIM_SHOP, link.rsplit("sim", 1)[-1]
+        item = link.rsplit("sim", 1)[-1]
+        return (SIM_SHOP, item) if item.isdigit() else None
 
 
 def _sim_classify(products, terms):
@@ -116,6 +126,13 @@ def _tools(server, account, folder):
     if _simulated(server):
         return nullcontext(_SimPortal()), _sim_classify
     return provider.open_portal(account), provider.classify(folder)
+
+
+def follow_short(server, link):
+    """``(shopId, itemId)`` a short link opens, or None. No account, no cookies; pretend in simulation."""
+    if _simulated(server):
+        return _SimPortal().resolve(link)
+    return shopee_portal.resolve_short_link(link)
 
 
 def _hold(engine, sp, kind):
@@ -177,34 +194,47 @@ def preview(server, payload):
     return {"ok": True, "key": key}
 
 
-def _search(server, account, rules, key):
-    engine, provider = server.engine, server.engine.provider
-    sp, owner = account["id"], account.get("email")
-    store = search.Previews(_root(server))
-    simulated = _simulated(server)
-    portal, classify = _tools(server, account, _root(server) / "product-previews" / key)
+def _ask(server, account, folder, work):
+    """``work(portal, classify, pace)`` with this account's Shopee; its answer, or ``{"outcome"}`` for the page when
+    Shopee or the AI refused. ``{"wait"}`` in the answer becomes an outcome too."""
+    provider, sp = server.engine.provider, account["id"]
+    store, simulated = search.Previews(_root(server)), _simulated(server)
+    portal, classify = _tools(server, account, folder)
     try:
         with provider.account_lock(sp), portal as opened:
-            found = search.find(sp, owner, rules, opened, classify, provider.cache, refused=provider.refused,
-                                pace=None if simulated else provider.pace)
+            found = work(opened, classify, None if simulated else provider.pace)
     except api.ShopeeBusy as busy:
         provider.cooldown.wall(sp, busy.seconds)
-        return dict(status="wait", message="Shopee จำกัดการใช้งานชั่วคราว พักบัญชีนี้ "
-                                           f"{_minutes(provider.cooldown.remaining(sp))} นาที แล้วค่อยลองใหม่")
+        return dict(outcome=dict(status="wait", message="Shopee จำกัดการใช้งานชั่วคราว พักบัญชีนี้ "
+                                 f"{_minutes(provider.cooldown.remaining(sp))} นาที แล้วค่อยลองใหม่"))
     except ServiceError as exc:
         if exc.account == "codex":
-            return dict(status="error", message=str(exc))
+            return dict(outcome=dict(status="error", message=str(exc)))
         if exc.kind in ("captcha", "login"):
-            return _human(server, sp, exc)
-        return _failed(store, sp, account, exc)
+            return dict(outcome=_human(server, sp, exc))
+        return dict(outcome=_failed(store, sp, account, exc))
     except Exception as exc:
-        return _failed(store, sp, account, exc)
+        return dict(outcome=_failed(store, sp, account, exc))
     if "wait" in found:
-        return dict(status="wait", message=f"เพิ่งค้นหาด้วยบัญชีนี้ไป รออีก {found['wait']} วินาที แล้วกดค้นหาอีกครั้ง",
-                    retryAt=time.time() + found["wait"])
+        return dict(outcome=dict(status="wait", retryAt=time.time() + found["wait"], message=(
+            f"เพิ่งค้นหาด้วยบัญชีนี้ไป รออีก {found['wait']} วินาที แล้วกดอีกครั้ง")))
     store.succeeded(sp)
     provider.cooldown.calm(sp)
-    done = store.put(sp, owner, rules, found, at=engine.clock().isoformat(), simulated=simulated)
+    return found
+
+
+def _search(server, account, rules, key):
+    provider, sp, owner = server.engine.provider, account["id"], account.get("email")
+
+    def work(portal, classify, pace):
+        return search.find(sp, owner, rules, portal, classify, provider.cache, refused=provider.refused, pace=pace,
+                           blocked=Blacklist(_root(server)).checker())
+    found = _ask(server, account, _root(server) / "product-previews" / key, work)
+    if "outcome" in found:
+        return found["outcome"]
+    simulated = _simulated(server)
+    done = search.Previews(_root(server)).put(sp, owner, rules, found, at=server.engine.clock().isoformat(),
+                                              simulated=simulated)
     message = (f"พบ {done['total']} รายการ ผ่านกฎ {done['passed']} รายการ" if done["total"]
                else "ไม่พบสินค้าจากคำค้นนี้ ลองเปลี่ยนคำค้นหรือกฎ")
     return dict(status="done", message=("จำลอง · " if simulated else "") + message)
@@ -229,9 +259,19 @@ def _result(server, state, result_id):
     account = _shopee_account(state, found["account"])
     if account.get("email") != found["owner"]:
         raise ValueError("ผู้ใช้ Shopee ของบัญชีนี้เปลี่ยนไปแล้ว ค้นหาใหม่ก่อนสร้างลิงก์")
+    item = _current(item, Blacklist(_root(server)).checker())
     if item["reason"]:
         raise ValueError("สินค้านี้ไม่ผ่านกฎ · " + item["reason"])
     return found, account, item
+
+
+def _current(item, blocked):
+    """A saved result as the blacklist stands now, which may have changed since the search."""
+    hit = blocked(item)
+    if hit:
+        return dict(item, rule=hit[0], reason=hit[1])
+    # Blocked then, not now: the other rules and the AI never looked at it.
+    return dict(item, rule="recheck", reason=RECHECK) if item.get("rule") in BLOCKED else item
 
 
 def create_link(server, payload):
@@ -288,7 +328,8 @@ def select(server, payload):
     state = server.engine.snapshot()
     found, account, item = _result(server, state, payload.get("resultId"))
     chosen = dict({k: item.get(k) for k in _CARRIED}, resultId=item["id"], previewKey=found["key"],
-                  account=account["id"], owner=found["owner"], productUrl=api.product_url(item["shopId"], item["itemId"]),
+                  account=account["id"], owner=found["owner"],
+                  productUrl=api.product_url(item["shopId"], item["itemId"]),
                   simulated=bool(found.get("simulated")), selectedAt=server.engine.clock().isoformat())
     write(_root(server) / SELECTED, chosen)
     return {"ok": True, "selectedProduct": selected(server, state)}
@@ -301,7 +342,8 @@ def clear(server, payload):
 
 def selected(server, state=None):
     """The product chosen for the clip page, or None. ``affiliate`` is the link made for it ("" until
-    then); ``ready`` is True only with a link from the same Shopee user that is still connected."""
+    then); ``ready`` is True only with a link that was followed to this very product, from the same Shopee user that
+    is still connected, and while neither the product nor its shop is on the blacklist."""
     try:
         chosen = read(_root(server) / SELECTED)
     except (OSError, ValueError):
@@ -314,45 +356,69 @@ def selected(server, state=None):
     note = ""
     if not account or not account.get("connected") or account.get("email") != chosen["owner"]:
         note = "บัญชี Shopee ที่ค้นสินค้านี้ไม่ได้เชื่อมอยู่แล้ว ค้นหาและเลือกใหม่"
+    elif why := _why_blocked(server, chosen):
+        note = why + " เลือกสินค้าอื่น หรือเอาออกจากบัญชีดำก่อน"
     elif not made:
         note = "ยังไม่มีลิงก์ Affiliate กดสร้างลิงก์ที่หน้าสินค้า Shopee"
+    elif made["checked"] != "same":
+        note = "ลิงก์นี้ยังไม่ได้ตรวจว่าเปิดไปสินค้านี้ กดตรวจลิงก์อีกครั้งที่หน้าสินค้า Shopee"
     return dict(chosen, affiliate=made["link"] if made else "", linkCheck=made["checked"] if made else "",
                 ready=not note, note=note)
 
 
 # ----- reading back -------------------------------------------------------------------------------
 
+def _why_blocked(server, item):
+    try:
+        return (Blacklist(_root(server)).checker()(item) or ("", ""))[1]
+    except ServiceError as exc:
+        return str(exc)
+
+
 def _shown(server, found):
     provider, memory = server.engine.provider, search.LinkMemory(_root(server))
+    blocked = Blacklist(_root(server)).checker()
+    used = product_history.latest(server.engine.snapshot(), {item["url"] for item in found["items"]})
     items = []
     for item in found["items"]:
         made = memory.get(found["account"], found["owner"], item)
         paused = provider.refused.remaining(found["account"] + ":" + item["itemId"])
-        items.append(dict(item, link=made and dict(link=made["link"], checked=made["checked"]), pausedFor=paused))
-    return dict(found, items=items)
+        items.append(dict(_current(item, blocked), link=made and dict(link=made["link"], checked=made["checked"]),
+                          pausedFor=paused, categoryName=api.category_name(item.get("categoryId")),
+                          lastUse=used.get(item["url"])))
+    return dict(found, items=items, passed=sum(not i["reason"] for i in items), removed=removed(items))
 
 
 def read_results(handler, query):
     store = search.Previews(_root(handler.server))
     key = (query.get("key") or [""])[0]
     account = (query.get("account") or [""])[0]
+    kind = search.LINKS if query.get("kind") == [search.LINKS] else search.SEARCH
     if key and not _KEY.fullmatch(key):
         return handler.reply({"error": "ไม่พบผลค้นหานี้"}, 404)
     if not key:
-        key = next((p["key"] for p in store.summaries() if p["account"] == account), "")
+        key = next((p["key"] for p in store.summaries() if p["account"] == account
+                    and p.get("kind", search.SEARCH) == kind), "")
     found = store.get(key) if key else None
-    return handler.reply({"preview": _shown(handler.server, found) if found else None})
+    try:
+        return handler.reply({"preview": _shown(handler.server, found) if found else None})
+    except ServiceError as exc:         # the blacklist cannot be read: nothing is shown as usable
+        return handler.reply({"error": str(exc)}, 500)
 
 
 def public(server, state):
     with server.engine.lock:
         jobs = {k: dict(v) for k, v in _jobs(server).items()}
-    return {"productPage": {"jobs": jobs, "previews": search.Previews(_root(server)).summaries()},
+    return {"productPage": {"jobs": jobs, "previews": search.Previews(_root(server)).summaries(),
+                            "categoryNames": api.CATEGORY_NAMES, "ruleLabels": LABELS,
+                            "blacklist": product_tools.counts(server)},
             "selectedProduct": selected(server, state)}
 
 
-ACTIONS = {"productPreview": preview, "createLink": create_link, "selectProduct": select, "clearProduct": clear}
-GETS = {"/api/products": read_results}
+ACTIONS = {"productPreview": preview, "createLink": create_link, "selectProduct": select, "clearProduct": clear,
+           "importProducts": product_links.start, **product_tools.ACTIONS}
+GETS = {"/api/products": read_results, **product_tools.GETS}
 STREAMS = {}
 REFUSALS = {"productPreview": lambda caps, payload, state: capabilities.reason(caps, "search"),
+            "importProducts": lambda caps, payload, state: capabilities.reason(caps, "search"),
             "createLink": lambda caps, payload, state: capabilities.reason(caps, "makeLink")}

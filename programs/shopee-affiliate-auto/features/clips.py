@@ -219,6 +219,8 @@ def queue(server, payload):
             raise ValueError("งานนี้กำลังทำอยู่ รอให้เสร็จก่อน")
         _find(server.engine.snapshot(), task_id)
         _save(server, task_id, change)
+        if intent == "publish":
+            server.engine.start_waiting(task_id=task_id)
         server.engine.wake.set()
     return {"ok": True}
 
@@ -252,8 +254,8 @@ def from_product(server, payload):
         row = next((r for r in state["rows"] if r["id"] == payload.get("rowId")), None)
         if not row:
             raise ValueError("เลือกชุดใน Flow ที่จะใช้แนวคลิปและบัญชี Meta AI")
-        if not [d for d in row["designs"] if d in creative_plan.CLIP_STYLES]:
-            raise ValueError("ชุดนี้ยังไม่ได้เปิดแนวคลิป เปิดที่หน้า Flow ก่อน")
+        if not creative_plan.freeze_styles(row["designs"], engine.provider.catalog()):
+            raise ValueError("ชุดนี้ยังไม่ได้เปิดแนวคลิปที่ใช้ได้ เปิดที่หน้า Flow ก่อน")
         task = scheduler.new_task(row, engine.clock(), test=True)
         product = {k: chosen.get(k) for k in _PRODUCT_KEYS}
         product["url"] = chosen.get("productUrl") or ""

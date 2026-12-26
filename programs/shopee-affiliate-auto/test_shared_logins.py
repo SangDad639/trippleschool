@@ -5,6 +5,8 @@ import threading
 import unittest
 from unittest.mock import patch
 
+import account_checks
+import chrome_session
 import dev
 import shared_logins
 from engine import Engine
@@ -22,6 +24,7 @@ class SharedLoginTests(unittest.TestCase):
         (self.program / "data-root.local.txt").write_text(str(self.data), "utf-8")
         (self.data / "profiles/persist-meta_ai-studio/Default").mkdir(parents=True)
         self.engine = Engine(self.root / "data")
+        self.engine.provider = dev.DevProvider(self.engine)
         self.addCleanup(self.engine.close)
         self.found = shared_logins.discover(self.program)
 
@@ -30,7 +33,7 @@ class SharedLoginTests(unittest.TestCase):
 
     def connect(self, service, **check):
         with patch.object(shared_logins, "check", **check):
-            shared_logins.connect(self.engine, self.account(service), lambda status: None)
+            account_checks.connect(self.engine.provider, self.account(service), lambda status: None)
         return self.account(service)
 
     def test_both_services_come_from_the_moved_data_folder(self):
@@ -54,7 +57,7 @@ class SharedLoginTests(unittest.TestCase):
 
     def test_connecting_keeps_the_pages_that_were_found(self):
         shared_logins.add_to(self.engine, self.found)
-        account = self.connect("fb", return_value=dict(pages=[dict(id="1", name="Page")]))
+        account = self.connect("fb", return_value=dict(pages=[dict(id="1", name="Page")], pagesScanComplete=True))
         self.assertTrue(account["connected"])
         self.assertEqual(account["pages"], [dict(id="1", name="Page")])
 
@@ -74,17 +77,17 @@ class SharedLoginTests(unittest.TestCase):
     def test_a_leftover_port_file_never_leads_to_another_chrome(self):
         folder = Path(self.found[0]["sharedProfile"])
         (folder / "DevToolsActivePort").write_text("9333\n/devtools/browser/mine\n", "utf-8")
-        with patch.object(shared_logins.shopee_chrome, "_probe", return_value=None) as probe:
-            self.assertIsNone(shared_logins._open_address(folder))
+        with patch.object(chrome_session.shopee_chrome, "_probe", return_value=None) as probe:
+            self.assertIsNone(chrome_session.endpoint(folder))
         probe.assert_called_once_with(9333, "ws://127.0.0.1:9333/devtools/browser/mine")
 
     def test_a_chrome_we_open_is_recorded_for_the_other_program(self):
         folder = Path(self.found[0]["sharedProfile"])
         saved = dict(port=9333, browser="ws://x", hidden=False)
-        with patch.object(shared_logins.shopee_chrome, "launch", return_value="address") as launch, \
-                patch.object(shared_logins.shopee_chrome, "_saved", return_value=saved):
-            self.assertEqual(shared_logins._open_chrome(folder), "address")
-        self.assertFalse(launch.call_args.kwargs["hidden"])
+        with patch.object(chrome_session.shopee_chrome, "launch", return_value="address") as launch, \
+                patch.object(chrome_session.shopee_chrome, "_saved", return_value=saved):
+            self.assertEqual(chrome_session._start(folder), "address")
+        self.assertTrue(launch.call_args.kwargs["hidden"], "unattended work never opens a window over the person's")
         self.assertEqual(read(folder / "studio-browser.json"), dict(port=9333, browser="ws://x"))
 
     def test_a_cancelled_check_changes_nothing(self):
@@ -92,11 +95,11 @@ class SharedLoginTests(unittest.TestCase):
         cancel = threading.Event()
         cancel.set()
         with patch.object(shared_logins, "check", return_value={}):
-            shared_logins.connect(self.engine, self.account("ai"), lambda status: None, cancel)
+            account_checks.connect(self.engine.provider, self.account("ai"), lambda status: None, cancel)
         self.assertFalse(self.account("ai")["connected"])
 
     def test_a_folder_outside_the_known_profiles_is_never_opened(self):
-        with patch.object(shared_logins, "_tab") as tab, self.assertRaises(ServiceError):
+        with patch.object(chrome_session, "tab") as tab, self.assertRaises(ServiceError):
             shared_logins.check(dict(id="a" * 32, service="fb", sharedProfile=str(self.root)), lambda status: None)
         tab.assert_not_called()
 

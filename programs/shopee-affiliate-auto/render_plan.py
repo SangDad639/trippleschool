@@ -14,11 +14,12 @@ import json
 from pathlib import Path
 import shutil
 import struct
-import subprocess
 import time
 import uuid
 
+import media_tools
 from storage import write
+import video_artifact
 
 LEDGER = "render-ledger.json"
 RECEIPT = "render-receipt.json"
@@ -181,11 +182,11 @@ def tries(ledger, kind, index):
 # ----- checking a clip ----------------------------------------------------------------------------
 
 def _ffprobe_path():
-    return shutil.which("ffprobe")
+    return media_tools.ffprobe()
 
 
 def _ffmpeg_path():
-    return shutil.which("ffmpeg")
+    return media_tools.ffmpeg()
 
 
 def probe(path):
@@ -196,9 +197,14 @@ def probe(path):
 
 
 def _ffprobe(tool, path):
-    out = subprocess.run([tool, "-v", "error", "-show_entries",
-                          "format=duration:stream=codec_type,width,height,duration", "-of", "json", str(path)],
-                         capture_output=True, timeout=60, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    try:
+        out = media_tools.run(tool, "-v", "error", "-show_entries",
+                              "format=duration:stream=codec_type,codec_name,width,height,duration", "-of", "json",
+                              path, timeout=60)
+    except RuntimeError as exc:
+        raise ValueError(f"ตรวจไฟล์คลิปไม่ได้ · {exc}") from exc
+    if out.returncode and not out.stderr.strip():       # it never got to look (a busy computer): read the file ourselves
+        return read_boxes(Path(path).read_bytes())
     if out.returncode:
         raise ValueError("เปิดไฟล์คลิปไม่ได้ ไฟล์อาจเสีย")
     info = json.loads(out.stdout or b"{}")
@@ -208,7 +214,8 @@ def _ffprobe(tool, path):
     duration = float((info.get("format") or {}).get("duration") or 0)
     return dict(duration=round(duration, 3), width=int((video or {}).get("width") or 0),
                 height=int((video or {}).get("height") or 0), video=video is not None, audio=audio is not None,
-                audioDuration=round(float((audio or {}).get("duration") or (duration if audio else 0)), 3))
+                audioDuration=round(float((audio or {}).get("duration") or (duration if audio else 0)), 3),
+                videoCodec=(video or {}).get("codec_name") or "", audioCodec=(audio or {}).get("codec_name") or "")
 
 
 def _boxes(data, start, end):
@@ -241,12 +248,25 @@ def _times(data, start):
     return struct.unpack(">II", data[start + 12:start + 20])
 
 
+def _codec(data, mdia):
+    """The codec written in the track's sample description ("" when the file does not say)."""
+    at = mdia
+    for kind in ("minf", "stbl", "stsd"):
+        at = _child(data, *at, kind)
+        if not at:
+            return ""
+    if at[1] - at[0] < 16:
+        return ""
+    return video_artifact.codec_name(data[at[0] + 12:at[0] + 16].decode("latin1"))
+
+
 def read_boxes(data):
     """The same answer as ffprobe, from the moov box alone. Pure Python, for computers without ffprobe."""
     moov = _child(data, 0, len(data), "moov")
     if not moov:
         raise ValueError("ไฟล์นี้ไม่ใช่คลิป MP4 ที่เล่นได้")
-    found = dict(duration=0.0, width=0, height=0, video=False, audio=False, audioDuration=0.0)
+    found = dict(duration=0.0, width=0, height=0, video=False, audio=False, audioDuration=0.0,
+                 videoCodec="", audioCodec="")
     mvhd = _child(data, *moov, "mvhd")
     if mvhd:
         scale, length = _times(data, mvhd[0])
@@ -268,9 +288,9 @@ def read_boxes(data):
                 tail = data[tkhd[1] - 8:tkhd[1]]
                 width, height = struct.unpack(">II", tail)
                 found.update(width=width >> 16, height=height >> 16)
-            found["video"] = True
+            found.update(video=True, videoCodec=_codec(data, mdia))
         elif handler == b"soun":
-            found.update(audio=True, audioDuration=seconds)
+            found.update(audio=True, audioDuration=seconds, audioCodec=_codec(data, mdia))
     return found
 
 
@@ -302,7 +322,7 @@ def accept_part(folder, ledger, request, data, index):
     try:
         info = probe(temp)
         why = problems(info, SEGMENT_SECONDS)
-    except (ValueError, OSError, struct.error, subprocess.SubprocessError) as exc:
+    except (ValueError, OSError, struct.error) as exc:
         info, why = {}, str(exc)[:200] or "เปิดไฟล์คลิปไม่ได้"
     if why:
         mark(folder, ledger, request, state="rejected", note=why, file=temp.name, probe=info)
@@ -324,17 +344,35 @@ def join_parts(files, out):
         return
     tool = _ffmpeg_path()
     if not tool:
-        raise RuntimeError("ต้องมี ffmpeg ในเครื่องเพื่อต่อคลิปหลายช่วง")
+        raise RuntimeError(media_tools.MISSING)
     listing = Path(out).with_suffix(".txt")
     listing.write_text("".join(f"file '{f.resolve().as_posix()}'\n" for f in files), "utf8")
     try:
-        done = subprocess.run([tool, "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(listing),
-                               "-c", "copy", "-movflags", "+faststart", str(out)],
-                              capture_output=True, timeout=300, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        done = media_tools.run(tool, "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", listing,
+                               "-c", "copy", "-movflags", "+faststart", out)
     finally:
         listing.unlink(missing_ok=True)
     if done.returncode:
         raise RuntimeError("ต่อคลิปไม่สำเร็จ · " + done.stderr.decode("utf8", "replace")[-200:])
+
+
+def make_playable(path):
+    """Re-encode a clip some destination could not play (AV1, VP9, Opus) as H.264 and AAC, in place."""
+    tool = _ffmpeg_path()
+    if not tool:
+        raise RuntimeError(media_tools.MISSING)
+    path = Path(path)
+    out, said = path.with_name(path.stem + ".h264.mp4"), ""
+    # libx264 where the build has it, else Windows' own encoder (an LGPL ffmpeg has only that one)
+    for video in (("libx264", "-preset", "medium", "-crf", "19"), ("h264_mf", "-b:v", "8M")):
+        done = media_tools.run(tool, "-y", "-v", "error", "-i", path, "-c:v", *video, "-pix_fmt", "yuv420p",
+                               "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", out, timeout=600)
+        if not done.returncode and out.is_file():
+            out.replace(path)
+            return
+        said = done.stderr.decode("utf8", "replace")[-200:]
+    out.unlink(missing_ok=True)
+    raise RuntimeError("แปลงคลิปให้ทุกช่องทางเปิดได้ไม่สำเร็จ · " + said)
 
 
 def finish(folder, ledger, plan, join=join_parts):
@@ -351,7 +389,10 @@ def finish(folder, ledger, plan, join=join_parts):
     temp = folder / "clip.joining.mp4"
     join(files, temp)
     info = probe(temp)
-    why = problems(info, plan["seconds"])
+    if video_artifact.compatible(info):
+        make_playable(temp)
+        info = probe(temp)
+    why = problems(info, plan["seconds"]) or video_artifact.compatible(info)
     if why:
         temp.unlink(missing_ok=True)
         raise ValueError("คลิปที่ต่อแล้วไม่ผ่าน · " + why)

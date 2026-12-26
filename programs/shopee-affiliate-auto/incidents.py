@@ -5,7 +5,7 @@ chat of this workspace, as Thaimart does, so the developer's Codex can fix the c
 
 Sold build (tools/package.py drops dev.py and writes build.json): Codex is never asked and no file on the
 customer's computer is changed. The problem becomes a privacy-scrubbed draft (issue_report.py) that the
-person reads before anything is sent.
+person reads in the feedback chat before it goes anywhere.
 """
 import hashlib
 import os

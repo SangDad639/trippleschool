@@ -1,128 +1,134 @@
-"""Reuse the Facebook and Meta AI sign-ins that "Shopee to Facebook Ads" already holds.
+"""Reuse the Facebook and Meta AI sign-ins that other Triple School programs hold on this computer.
 
-Development only (dev.py): the sold program refuses these accounts (Provider.connect_refusal), and
-each account there signs in in its own profile (account_checks.py). The profile folder is used where it
-is, never copied, and only looked at with the same checks as an own profile (meta_account.py,
-facebook_account.py). Nothing is posted or generated.
+Finds what Thaimart Affiliate Auto 0.1.5 finds (programs/affiliate-link-post/shared_accounts.py):
+  Shopee to Facebook Ads  the program folder next to this one, or where its data-root.local.txt points, with
+                          the names, Pages and "disabled" it notes in profiles/connections-state.json
+  Auto Motion Post        VDO_ENG_DATA_DIR, or its folder in LOCALAPPDATA: one Chrome profile per account
+
+The profile folder is used where it is, never copied (chrome_session.py), and checked with the same checks as
+an own profile. What the source program noted fills the card until the first check here; it never makes an
+account read as connected, and never replaces what a check here found. Nothing is posted or generated.
 """
-from contextlib import contextmanager
 import hashlib
-import importlib.util
+import json
 import os
 from pathlib import Path
-import threading
+import re
 
 import account_checks
-import shopee_chrome
 from errors import ServiceError
-from storage import write
+from facebook_account import normalize_pages
 
 PROGRAMS = Path(__file__).resolve().parent.parent
-SOURCE = "Shopee to Facebook Ads"
+ADS, MOTION = "Shopee to Facebook Ads", "Auto Motion Post"
 NAMES = dict(fb="Facebook", ai="Meta AI")
-_SETTLE_MS = 2500
-_one_at_a_time = threading.Lock()       # both services can live in the same Chrome profile
+_ACCOUNT_ID = re.compile("[a-f0-9]{32}")
+_NOTED = ("name", "pages", "owner")     # from the source, only until this program has looked itself
 
 
-def _thaimart(name):
-    """A helper from Thaimart Affiliate Auto, loaded by path because the two share module names."""
-    spec = importlib.util.spec_from_file_location(
-        "_thaimart_" + name, PROGRAMS / "affiliate-link-post" / (name + ".py"))
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+def _read(path):
+    """A source program's file as a dict; {} when it is missing or half written."""
+    try:
+        value = json.loads(Path(path).read_text("utf-8-sig"))
+    except (OSError, ValueError):
+        return {}
+    return value if isinstance(value, dict) else {}
 
 
-def _ads_root(program):
-    pointer = program / "data-root.local.txt"
-    if pointer.is_file():
-        configured = Path(pointer.read_text("utf-8-sig").strip())
-        if configured.is_absolute():
-            return configured
-    return program
+def _dict(value):
+    return value if isinstance(value, dict) else {}
 
 
-def discover(program=PROGRAMS / "shopee-to-facebook-ads-affiliate"):
-    """Accounts whose Chrome profile exists. Whether they are still signed in is checked on connect."""
-    profiles = _ads_root(Path(program)) / "profiles"
-    meta = profiles / "persist-meta_ai-studio"
-    ads = profiles / "ads"
-    folders = dict(ai=meta, fb=ads if (ads / "Default").is_dir() else meta)
-    found = []
-    for service, folder in folders.items():
+def _ads_profiles(program):
+    try:
+        configured = Path((program / "data-root.local.txt").read_text("utf-8-sig").strip())
+    except (OSError, ValueError):
+        configured = program
+    return (configured if configured.is_absolute() else program) / "profiles"
+
+
+def _motion_root():
+    given = os.environ.get("VDO_ENG_DATA_DIR")
+    local = os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local"
+    return Path(given) if given else Path(local) / "TripleSchool" / "VdoEngPost"
+
+
+class _Found:
+    """One entry per service and profile folder, however many programs know it."""
+
+    def __init__(self):
+        self.accounts = {}
+
+    def add(self, service, folder, noted, source, connected):
+        folder = Path(folder).resolve()
         if not (folder / "Default").is_dir():
-            continue
-        folder = folder.resolve()
+            return
+        # The id of an account must never change: saved Rows point at it.
         key = hashlib.sha256((service + ":" + os.path.normcase(str(folder))).encode()).hexdigest()[:32]
-        found.append(dict(id=key, service=service, name=f"{NAMES[service]} จาก {SOURCE}", source=SOURCE,
-                          sharedProfile=str(folder), connected=False, pages=[], error=""))
-    return found
+        before = self.accounts.get(key) or dict(pages=[], owner="", source=source, sourceConnected=False)
+        owner = str(noted.get("owner") or before["owner"])
+        listed = noted.get("pages") if isinstance(noted.get("pages"), list) else []
+        pages = {p["id"]: p for p in before["pages"] + normalize_pages(map(_dict, listed), owner)}
+        name = str(noted.get("person") or before.get("name") or f"{NAMES[service]} จาก {source}")[:120]
+        self.accounts[key] = dict(
+            id=key, service=service, name=name, source=before["source"], sharedProfile=str(folder), connected=False,
+            sourceConnected=connected or before["sourceConnected"], pages=list(pages.values()), owner=owner, error="")
+
+
+def discover(program=PROGRAMS / "shopee-to-facebook-ads-affiliate", motion=None):
+    """The accounts whose Chrome profile exists and whose own program has not disconnected them.
+    Whether they are still signed in is only known after a check."""
+    profiles, motion = _ads_profiles(Path(program)), Path(motion or _motion_root())
+    meta, ads = profiles / "persist-meta_ai-studio", profiles / "ads"
+    facebook = ads if (ads / "Default").is_dir() else meta
+    state, found = _read(profiles / "connections-state.json"), _Found()
+    noted = {service: _dict(state.get(key)) for service, key in (("fb", "ads"), ("ai", "meta"))}
+    for service, folder in (("fb", facebook), ("ai", meta)):
+        if not noted[service].get("disabled"):
+            found.add(service, folder, noted[service], ADS, noted[service].get("connected") is True)
+    cached = _read(motion / "facebook-pages-cache.json")        # the same profile, seen by Auto Motion Post
+    if isinstance(cached.get("profile"), str) and not noted["fb"].get("disabled") \
+            and Path(cached["profile"]).resolve() == facebook.resolve():
+        found.add("fb", facebook, _dict(cached.get("account")), MOTION, True)
+    for path in sorted([*motion.glob("facebook-accounts/*/account.json"), *motion.glob("*/account.json")]):
+        if _ACCOUNT_ID.fullmatch(path.parent.name):
+            found.add("fb", path.parent / "facebook-chrome", _read(path), MOTION, True)
+    return list(found.accounts.values())
 
 
 def add_to(engine, accounts):
-    """Add the ones not there yet. An account the person removed stays removed."""
+    """Add the ones not there yet and refresh what the sources note about the rest. An account the person
+    removed stays removed, and what a check here found is kept. -> the ones added."""
     with engine.lock:
         state = engine.get("state")
-        known = {a["id"] for a in state["accounts"] + state["removedAccounts"]}
+        known = {a["id"]: a for a in state["removedAccounts"] + state["accounts"]}
+        removed = {a["id"] for a in state["removedAccounts"]}
         new = [a for a in accounts if a["id"] not in known]
-        if new:
+        changed = bool(new)
+        for account in accounts:
+            saved = known.get(account["id"])
+            if saved is None or account["id"] in removed:
+                continue
+            looked = saved.get("checkedAt") or saved.get("failedAt")
+            keys = ("source", "sourceConnected") + (() if looked else _NOTED)
+            fresh = {k: account[k] for k in keys if saved.get(k) != account[k]}
+            saved.update(fresh)
+            changed = changed or bool(fresh)
+        if changed:
             state["accounts"].extend(new)
             engine.commit(state)
     return new
 
 
-def _open_address(folder):
-    """The debugging address of the Chrome already open on this profile, if any."""
-    live = _thaimart("chrome_session").endpoint(folder)
-    if live:
-        return live
-    try:
-        port, browser = (Path(folder) / "DevToolsActivePort").read_text("utf-8").split()[:2]
-        # The browser id guards against a leftover file whose port another Chrome has taken since.
-        probed = shopee_chrome._probe(int(port), f"ws://127.0.0.1:{int(port)}{browser}")
-    except (OSError, ValueError):
-        return None
-    return probed[0] if probed else None
-
-
-def _open_chrome(folder):
-    """Open the profile the way the other program does: a normal window, recorded where that program
-    looks, so it can join in at any time. A profile open without a debugging port raises."""
-    address = shopee_chrome.launch(folder, "about:blank", hidden=False)
-    saved = shopee_chrome._saved(folder)
-    write(Path(folder) / "studio-browser.json", dict(port=saved["port"], browser=saved["browser"]))
-    return address
-
-
-@contextmanager
-def _tab(folder):
-    """One extra tab, closed afterwards. Chrome itself stays open: the other program may be using it."""
-    from playwright.sync_api import sync_playwright
-    address = _open_address(folder) or _open_chrome(folder)
-    with sync_playwright() as pw:
-        page = pw.chromium.connect_over_cdp(address).contexts[0].new_page()
-        try:
-            yield page
-        finally:
-            if not page.is_closed():
-                page.close()
-
-
 def check(account, progress, cancel=None):
     """What the live page says about this account. Raises ServiceError when it is signed out."""
-    folder = Path(account["sharedProfile"])
-    if not any(a["id"] == account["id"] and a["sharedProfile"] == str(folder) for a in discover()):
-        raise ServiceError("technical", f"ไม่พบโปรไฟล์ Chrome ของ {SOURCE}")
-    module = account_checks.MODULES[account["service"]]
-    progress("checking")
-    with _one_at_a_time, _tab(folder) as page:
-        page.goto(module.URL, wait_until="domcontentloaded", timeout=60000)
-        page.wait_for_timeout(_SETTLE_MS)
-        if not module.signed_in(page):
-            raise ServiceError("login", f"{NAMES[account['service']]} หลุดจากระบบ เข้าสู่ระบบใหม่ที่ {SOURCE}")
-        return module.inspect(page, progress, cancel)
-
-
-def connect(engine, account, progress, cancel=None):
-    """Check and save, the same way as an account in this program's own profile."""
-    account_checks.run_check(engine, account, lambda: check(account, progress, cancel), cancel)
+    source, name = account.get("source") or ADS, NAMES[account["service"]]
+    if not any((a["id"], a["sharedProfile"]) == (account["id"], account["sharedProfile"]) for a in discover()):
+        raise ServiceError("login", f"{source} ไม่ได้เชื่อมบัญชี {name} นี้แล้ว เชื่อมใหม่ที่ {source} แล้วกดตรวจอีกครั้ง")
+    try:
+        return account_checks.look(Path(account["sharedProfile"]), account_checks.MODULES[account["service"]],
+                                   progress, cancel)
+    except ServiceError as exc:
+        if exc.kind != "login":
+            raise
+        raise ServiceError("login", f"{name} หลุดจากระบบ เข้าสู่ระบบใหม่ที่ {source} แล้วกดตรวจอีกครั้ง") from exc

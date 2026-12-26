@@ -147,6 +147,29 @@ class Taking(unittest.TestCase):
         self.assertEqual(names, sorted([locks.RUN_FILE, locks.lane_name(SERIAL)]))
         self.assertFalse((self.tb / "phone_jobs.json").exists())
 
+    def test_looking_takes_nothing_and_creates_nothing(self):
+        self.assertFalse(self.locks.in_use(SERIAL) or self.locks.gate_held())
+        self.assertEqual(list(self.tb.iterdir()), [])
+        self.assertFalse(self.own.exists())
+        (self.tb / locks.RUN_FILE).write_bytes(b"")
+        self.assertFalse(self.locks.gate_held(), "a file left behind is not a lock")
+
+    def test_looking_sees_a_phone_in_use_and_does_not_disturb_its_owner(self):
+        fd = self.hold(locks.lane_name(SERIAL))
+        self.assertTrue(self.locks.in_use(SERIAL))
+        self.assertFalse(self.locks.in_use("c41d0b66") or self.locks.gate_held())
+        self.assertIsNone(locks.try_lock(self.tb / locks.lane_name(SERIAL)), "still held after the look")
+        locks.unlock(fd)
+        self.assertFalse(self.locks.in_use(SERIAL))
+        with self.locks.take(SERIAL):
+            self.assertTrue(self.locks.in_use(SERIAL), "our own post counts too")
+
+    def test_looking_sees_the_gate(self):
+        fd = self.hold(locks.RUN_FILE)
+        self.assertTrue(self.locks.gate_held())
+        locks.unlock(fd)
+        self.assertFalse(self.locks.gate_held())
+
     def test_a_serial_is_checked(self):
         with self.assertRaises(ValueError):
             self.locks.take("bad;rm -rf", wait=0)

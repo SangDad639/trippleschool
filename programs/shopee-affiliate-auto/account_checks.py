@@ -1,6 +1,7 @@
-"""Connect and check Shopee, Meta AI, Facebook and YouTube accounts, each in this program's own Chrome
-profile at ``<data>/profiles/<account id>``. The person signs in by hand in a normal Chrome window;
-nothing here types a password, posts, comments or generates.
+"""Connect and check Shopee, Meta AI, Facebook and YouTube accounts, each in its Chrome profile: this
+program's own at ``<data>/profiles/<account id>``, or for a shared account the one another Triple School
+program signed in (``sharedProfile``, shared_logins.py). The person signs in by hand in a normal Chrome
+window; nothing here types a password, posts, comments or generates.
 
 What a check saves on the account, each part on its own:
   connected        signed in, from a real check only (engine.set_account stamps checkedAt, checkedBoot)
@@ -10,8 +11,10 @@ What a check saves on the account, each part on its own:
 
 One account is one profile. ``holding`` keeps two jobs from driving one profile at once: it takes
 Provider.account_lock for the account and for the folder, and marks the folder's ``profile:`` key in
-engine.busy the way scheduler.busy_keys does. Work that drives Chrome for an account goes through
-``ready_profile``, which never trusts a result from an earlier launch or one older than FRESH_SECONDS.
+engine.busy the way scheduler.busy_keys does. For a shared account the queue has already reserved that key
+for the step it starts, so the step says which keys are its own (``queue_keys``). Work that drives Chrome for
+an account goes through ``ready_profile``, which never trusts a result from an earlier launch or one older
+than FRESH_SECONDS. ``check_at_launch`` looks again at every account once when the program starts.
 
 The sign-in wait is ported from TB cdp_login.py; Google's sign-in page is not watched (see AWAY_HOSTS).
 """
@@ -19,18 +22,23 @@ from contextlib import contextmanager
 from datetime import datetime
 import json
 from pathlib import Path
+import threading
 import time
 from urllib.parse import urlsplit
 from urllib.request import ProxyHandler, build_opener
 
 import capabilities
+import chrome_session
 import facebook_account
 import meta_account
 import shopee_api as api
 import shopee_chrome as chrome
 import shopee_portal
 import youtube_account
+from chrome_session import ProfileBusy
 from errors import ServiceError
+from rows import DESTS
+from scheduler import busy_keys
 
 MODULES = dict(ai=meta_account, fb=facebook_account, yt=youtube_account)
 SERVICES = ("sp", "ai", "fb", "yt")
@@ -43,7 +51,6 @@ BUSY = "โปรไฟล์ Chrome ของบัญชีนี้กำล�
 MISSING = "ไม่พบบัญชีนี้แล้ว เลือกบัญชีใหม่ในหน้า Flow"
 NOT_CONNECTED = "ยังไม่ได้เชื่อมบัญชีนี้ กดเข้าสู่ระบบที่หน้าเชื่อมต่อบัญชี"
 STALE = "ผลตรวจบัญชีเก่าเกินไป กดเข้าสู่ระบบอีกครั้งที่หน้าเชื่อมต่อบัญชี"
-SHARED_ONLY_IN_DEV = "บัญชีนี้ใช้โปรไฟล์ของโปรแกรมอื่น ใช้ได้เฉพาะโหมดพัฒนา เพิ่มบัญชีใหม่แล้วเข้าสู่ระบบในโปรแกรมนี้"
 IDENTITY = "หน้าต่างนี้เข้าสู่ระบบเป็นบัญชีอื่น ({now}) ไม่ใช่ {before} เข้าสู่ระบบบัญชีเดิม หรือเพิ่มเป็นบัญชีใหม่"
 UNCHECKED = dict(links="ยังไม่ได้ตรวจว่าสร้างลิงก์ได้", make="ยังไม่ได้ตรวจว่าสร้างคลิปได้", post="ยังไม่ได้ตรวจว่าโพสต์ได้")
 _OK = dict(ok=True, reason="")
@@ -57,9 +64,7 @@ def refusal(provider, account):
     if service not in SERVICES:
         return "บริการนี้เชื่อมต่อไม่ได้"
     declare = getattr(provider, "capabilities", None)
-    reason = capabilities.reason(declare() if declare else None, capabilities.CONNECT[service])
-    own = getattr(provider, "connect_refusal", None)
-    return reason or (own(account) if own else "")
+    return capabilities.reason(declare() if declare else None, capabilities.CONNECT[service])
 
 
 # ----- one profile, one job at a time ------------------------------------------------------------
@@ -74,27 +79,37 @@ def profile_key(folder):
     return "profile:" + str(Path(folder).resolve()).lower()
 
 
+def queue_keys(task, state, step):
+    """The keys the queue reserved in engine.busy for this very step and gives back itself when it ends.
+    Empty outside the queue (the clip page): only the queue marks what it starts as ``running``."""
+    started = task["legs"][step] if step in DESTS else task
+    return busy_keys(state, task, step) if started.get("running") else frozenset()
+
+
 @contextmanager
-def holding(provider, account, wait=LOCK_SECONDS):
-    """This account's profile for this job alone. Raises ServiceError when another job has it."""
+def holding(provider, account, wait=LOCK_SECONDS, *, reserved=frozenset()):
+    """This account's profile for this job alone. Raises ProfileBusy when another job has it. ``reserved``:
+    keys already taken in engine.busy for this same job. The locks still keep out anyone else."""
     folder = profile_folder(provider, account)
     key, engine = profile_key(folder), provider.engine
     with engine.lock:
-        if key in engine.busy:
-            raise ServiceError("technical", BUSY, nothing_sent=True)
+        take = key not in engine.busy
+        if not take and key not in reserved:
+            raise ProfileBusy(BUSY)
         engine.busy.add(key)
     taken = []
     try:
         for lock in (provider.account_lock(account["id"]), provider.account_lock(key)):
             if not lock.acquire(timeout=wait):
-                raise ServiceError("technical", BUSY, nothing_sent=True)
+                raise ProfileBusy(BUSY)
             taken.append(lock)
         yield folder
     finally:
         for lock in reversed(taken):
             lock.release()
-        with engine.lock:
-            engine.busy.discard(key)
+        if take:
+            with engine.lock:
+                engine.busy.discard(key)
 
 
 # ----- Chrome: a window for the person, or a look in the background ------------------------------
@@ -191,7 +206,7 @@ def sign_in(folder, module, progress, cancel=None, *, seconds=LOGIN_SECONDS):
 def look(folder, module, progress, cancel=None):
     """Check in the background, without waiting for anyone. Raises ServiceError when signed out."""
     progress("checking")
-    with chrome.background_tab(folder) as page:
+    with chrome_session.tab(folder) as page:
         page.goto(module.URL, wait_until="domcontentloaded", timeout=60000)
         page.wait_for_timeout(module.SETTLE_MS)
         if not module.signed_in(page):
@@ -231,7 +246,7 @@ def _shopee(provider, account, folder, progress, cancel, recheck):
 def _check(provider, account, folder, progress, cancel, recheck):
     """-> the verdict of one live check. The slow part: never called under engine.lock."""
     if account.get("sharedProfile"):
-        import shared_logins        # development only; it imports this module too
+        import shared_logins        # it imports this module too
         return shared_logins.check(account, progress, cancel)
     if account["service"] == "sp":
         return _shopee(provider, account, folder, progress, cancel, recheck)
@@ -266,7 +281,8 @@ def record(engine, account, found):
         live = _live(engine, key)
         if live is None:
             return False
-        before = live.get("owner") or (live.get("email") if live["service"] == "sp" else "") or ""
+        # What a source program noted before the first check here (shared_logins.py) is not this program's evidence.
+        before = live.get("checkedAt") and (live.get("owner") or (live["service"] == "sp" and live.get("email"))) or ""
         owner = str(found.get("owner") or "")
         if owner and before and owner != before:
             reason = IDENTITY.format(now=found.get("name") or owner, before=live.get("accountName") or before)
@@ -292,7 +308,7 @@ def record_failure(engine, account, error):
     """A signed-out answer holds the account; any other failure only says why, so a working
     account is not dropped because Chrome or the network failed once."""
     now = engine.clock().isoformat()
-    if isinstance(error, ServiceError) and error.kind == "login":
+    if isinstance(error, ServiceError) and error.kind == "login" and not engine.cut_off():
         text = str(error)[:300]
         _hold(engine, account["id"], dict(connected=False, error=text, failedAt=now,
                                           checks=dict(signedIn=dict(ok=False, reason=text, at=now))))
@@ -307,6 +323,8 @@ def run_check(engine, account, work, cancel=None):
         found = work()
     except InterruptedError:
         return False
+    except ProfileBusy:
+        raise                       # nothing was looked at, so nothing was learned about the account
     except Exception as exc:        # noqa: BLE001 - every failure is saved on the account card
         if not (cancel and cancel.is_set()):
             record_failure(engine, account, exc)
@@ -340,7 +358,8 @@ def stale(account, boot, now):
 
 def readiness(account, need, target=None):
     """``(reason, kind)`` why ``account`` cannot do ``need`` ("signedIn", "links", "make" or "post")
-    now, or ``("", "")``. ``target`` is the Facebook Page a Row posts to."""
+    now, or ``("", "")``. ``target`` is the Facebook Page or YouTube channel a Row posts to; one that is gone
+    answers kind "target", for the person to choose again."""
     if not account:
         return MISSING, "technical"
     if account.get("standIn"):
@@ -352,31 +371,96 @@ def readiness(account, need, target=None):
     check = (account.get("checks") or {}).get(need)
     if not check:
         return UNCHECKED.get(need, STALE), "technical"
+    if need == "post" and (target or account["service"] == "fb"):
+        return MODULES[account["service"]].post_problem(account, target)
     if not check.get("ok"):
         return check.get("reason") or UNCHECKED.get(need, STALE), check.get("kind", "technical")
-    if need == "post" and account["service"] == "fb":
-        reason = facebook_account.page_reason(account, target)
-        if reason:
-            return reason, "technical"
     return "", ""
 
 
 @contextmanager
-def ready_profile(provider, account_id, need, target=None):
+def ready_profile(provider, account_id, need, target=None, *, reserved=frozenset()):
     """For a queue step about to drive Chrome: ``(account, profile folder)`` held for this step
     alone, checked again first unless the last check is fresh. Raises ServiceError with
-    ``nothing_sent=True`` when the account cannot do ``need``; only that part waits."""
+    ``nothing_sent=True`` when the account cannot do ``need``; only that part waits.
+    A step the queue started passes ``reserved=queue_keys(task, state, step)``."""
     engine = provider.engine
     account = _live(engine, account_id)
     if account is None:
         raise ServiceError("technical", MISSING, nothing_sent=True)
-    with holding(provider, account) as folder:
+    with holding(provider, account, reserved=reserved) as folder:
         if stale(account, engine.boot, engine.clock()):
             run_check(engine, account, lambda: _check(provider, account, folder, lambda s: None, None, True))
             account = _live(engine, account_id)
         reason, kind = readiness(account, need, target)
         if not reason and stale(account, engine.boot, engine.clock()):
-            reason, kind = STALE, "technical"
+            reason, kind = account.get("error") or STALE, "technical"
         if reason:
             raise ServiceError(kind, reason, nothing_sent=True)
         yield account, folder
+
+
+# ----- once, when the program starts --------------------------------------------------------------
+
+def _look_at_launch(provider, account):
+    """Connected before, or a shared sign-in its own program says is connected. Never a service this
+    build cannot connect, and never Shopee while it asked for a pause."""
+    if not (account.get("connected") or (account.get("sharedProfile") and account.get("sourceConnected"))):
+        return False
+    if account["service"] not in SERVICES or account.get("standIn") or refusal(provider, account):
+        return False
+    return not (account["service"] == "sp" and provider.cooldown.remaining(account["id"]))
+
+
+def _recheck(server, account):
+    """One background look, with the bookkeeping of start.Handler.connect, so the card shows it and removing
+    the account stops it. An account or profile at work is left alone: its own step checks it."""
+    engine, key, cancellation = server.engine, account["id"], threading.Event()
+    folder = profile_key(profile_folder(engine.provider, account))
+    with engine.lock:
+        live = _live(engine, key)
+        if live is None or not stale(live, engine.boot, engine.clock()) or {key, folder} & engine.busy:
+            return
+        server.login_cancel[key], server.login_status[key] = cancellation, "checking"
+        engine.busy.add(key)
+
+    def progress(status):
+        with engine.lock:
+            if not cancellation.is_set():
+                server.login_status[key] = status
+
+    try:
+        engine.provider.connect(account, progress, cancellation, recheck=True)
+    finally:
+        with engine.lock:
+            server.login_status.pop(key, None)
+            server.login_cancel.pop(key, None)
+            engine.busy.discard(key)
+
+
+def _launch_round(server):
+    import shared_logins
+    engine = server.engine
+
+    def stopped():
+        return engine.closed.is_set() or engine.paused or not server.account.allowed()
+    if stopped():
+        return
+    shared_logins.add_to(engine, shared_logins.discover())
+    for account in engine.snapshot()["accounts"]:
+        if stopped():
+            return
+        if _look_at_launch(engine.provider, account):
+            _recheck(server, account)
+
+
+def check_at_launch(server):
+    """Take over the sign-ins other programs hold, then look again at each account that was connected before,
+    one at a time in the background. Never waits for a sign-in and never shows a window. Call it once, when the
+    Triple School account is allowed: it stops when that ends or the program closes. -> the thread, or None in
+    simulation, where nothing is real."""
+    if getattr(server.engine.provider, "MODE", "production") == "simulation":
+        return None
+    thread = threading.Thread(target=_launch_round, args=(server,), daemon=True)
+    thread.start()
+    return thread

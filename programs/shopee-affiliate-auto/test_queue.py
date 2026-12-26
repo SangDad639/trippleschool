@@ -336,7 +336,9 @@ class QueueEditTests(Case):
     def test_the_task_owns_its_clip_and_the_product_comes_from_this_side(self):
         task = self.find(self.add()["taskId"])
         self.assertTrue((Path(self.root) / "tasks" / task["id"] / "clip.mp4").is_file())
-        self.assertEqual((task["video"], task["product"]["name"]), ("clip.mp4", "แก้วน้ำ"))
+        self.assertEqual((task["video"]["file"], task["product"]["name"]), ("clip.mp4", "แก้วน้ำ"))
+        self.assertEqual((task["video"]["jobId"], task["video"]["status"]), (task["id"], "ready"))
+        self.assertEqual(len(task["video"]["hash"]), 64)
         with self.assertRaises(ValueError):
             self.add(clip="0" * 32)
 

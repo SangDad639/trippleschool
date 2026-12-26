@@ -149,6 +149,55 @@ class CableTests(PhoneCase):
         self.assertEqual(self.row(id=account)["state"], "unknown")
 
 
+class SameModelTests(PhoneCase):
+    def test_two_of_one_model_on_the_cable_are_marked_and_told_apart_by_the_tail(self):
+        first = self.name_it("AAA1", "ซ้าย")
+        self.assertFalse(self.row(id=first)["twin"])
+        second = self.name_it("BBB2", "ขวา")
+        self.assertEqual({r["tail"]: r["twin"] for r in self.rows()}, {"AAA1": True, "BBB2": True})
+        self.unplug("BBB2")
+        self.assertFalse(self.row(id=first)["twin"] or self.row(id=second)["twin"])
+
+    def test_a_phone_with_a_new_serial_is_offered_and_takes_the_old_place_only_when_a_person_says_so(self):
+        account = self.name_it("AAA1", "เครื่องโปรโมท")
+        self.unplug("AAA1")
+        self.plug("NEW9")
+        self.assertEqual(self.found()["couldBe"], [dict(id=account, name="เครื่องโปรโมท")])
+        self.assertEqual(self.row(id=account)["state"], "unplugged", "not moved by itself")
+        self.assertEqual(self.service.bind(self.found()["id"], "เครื่องโปรโมท", account)["id"], account)
+        self.assertEqual([(r["id"], r["tail"], r["state"]) for r in self.rows()], [(account, "NEW9", "ready")])
+
+    def test_a_phone_that_is_still_here_or_another_model_is_never_replaced(self):
+        account = self.name_it("AAA1", "เครื่อง 1")
+        self.plug("NEW9")
+        self.assertEqual(self.found()["couldBe"], [])
+        with self.assertRaisesRegex(PhoneError, "ยังเสียบอยู่"):
+            self.service.bind(self.found()["id"], "x", account)
+        self.unplug("AAA1")
+        del self.cli.phones["NEW9"]
+        self.plug("OTHER", model="Galaxy A53")
+        self.assertEqual(self.found()["couldBe"], [])
+        with self.assertRaisesRegex(PhoneError, "คนละรุ่น"):
+            self.service.bind(self.found()["id"], "x", account)
+        saved = next(a for a in self.engine.snapshot()["accounts"] if a["id"] == account)
+        self.assertEqual(saved["serial"], "AAA1")
+
+    def test_a_phone_not_looked_at_yet_is_not_replaced(self):
+        account = self.name_it("AAA1", "เครื่อง 1")
+        self.plug("NEW9")
+        found = self.found()["id"]
+        self.cli.devices_timeout = True
+        self.service.scan_now()
+        with self.assertRaises(PhoneError):
+            self.service.bind(found, "x", account)
+
+    def test_two_phones_with_one_serial_cannot_be_named(self):
+        self.service.scanner.adb.devices = lambda: [("X1", "device", "A"), ("X1", "device", "A")]
+        self.service.scan_now()
+        with self.assertRaises(PhoneError):
+            self.service.bind(self.found()["id"], "เครื่อง 1")
+
+
 class OldDataTests(PhoneCase):
     def test_a_phone_saved_by_name_only_takes_a_real_device_and_keeps_its_id(self):
         with self.engine.lock:

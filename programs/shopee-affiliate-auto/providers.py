@@ -8,6 +8,7 @@ Answer ``{"state": "comment" or "done", "receipt": proof, "url": link}``. Raise 
 ``nothing_sent=True`` only when certain that nothing reached the service.
 """
 import importlib
+import os
 from pathlib import Path
 import re
 import threading
@@ -25,7 +26,6 @@ from storage import read
 APP = Path(__file__).resolve().parent
 NOT_READY = "ยังไม่เปิดใช้ในช่วงพัฒนานี้"
 SEARCH_ATTEMPTS = 5     # technical failures before a search gives up
-STOP_HERE = "เลือกสินค้าและสร้างลิงก์สั้นแล้ว · รุ่นนี้ยังไม่สร้างคลิป"
 # step -> module with perform(provider, task, state, step), same contract as Provider.perform.
 STEP_MODULES = dict(creative="steps.creative", render="steps.render", fb="steps.facebook",
                     yt="steps.youtube", ph="steps.phone")
@@ -47,17 +47,41 @@ class Provider:
     def capabilities(self):
         return capabilities.production()
 
-    def connect_refusal(self, account):
-        """Why this one account cannot be connected here, beyond what the capabilities say. Another
-        program's Chrome profile is a development-only shortcut, never part of the sold program."""
-        import account_checks
-        return account_checks.SHARED_ONLY_IN_DEV if account.get("sharedProfile") else ""
+    @property
+    def center(self):
+        """คลัง Template กลาง (template_center.py) — start.py ใส่ credentials ของบัญชีที่ล็อกอิน"""
+        if self.__dict__.get("_center") is None:
+            import template_center
+            self.__dict__["_center"] = template_center.make(self.engine.root)
+        return self.__dict__["_center"]
 
     def catalog(self):
-        return read(APP / "catalog.json")
+        import creative_plan
+        import personal_templates
+        import template_center
+        base, own = read(APP / "catalog.json"), personal_templates.offered(self.engine.root)
+        if os.environ.get("TRIPLE_TEMPLATE_CENTER", "").lower() == "off":
+            return template_center.with_own(base, own)
+        names = {s: creative_plan._style_name(s) for s in creative_plan.CLIP_STYLES}
+        return template_center.with_own(
+            template_center.merged(base, self.center, creative_plan.CLIP_STYLES, names), own)
+
+    def template_state(self):
+        """The clip styles that can be used now. ``synced`` False: the server catalog could not be read yet,
+        so a missing style is not a withdrawn one. ``ownRead`` False: the same for the customer's own templates."""
+        from template_catalog.validate import SCHEMA_VERSION
+        import creative_plan
+        catalog = self.catalog()
+        found = self.center.snapshot() if "center" in catalog else None
+        templates = catalog["templates"]
+        return dict(ids=[t["id"] for t in templates if creative_plan.freeze_styles([t["id"]], catalog)],
+                    templates=templates, synced=bool(found and found["schemaVersion"] == SCHEMA_VERSION),
+                    ownRead=not catalog["mine"]["error"])
 
     def sync_catalog(self):
-        raise ValueError("การโหลดคลังจาก Server " + NOT_READY)
+        """ปุ่ม "อัปเดตคลัง Template" — ซิงก์ทันทีโดยไม่รอรอบเบื้องหลัง"""
+        import template_center
+        return template_center.sync(self.center)
 
     def account_lock(self, account_id):
         with self.guard:
@@ -93,19 +117,26 @@ class Provider:
         return importlib.import_module(STEP_MODULES[step]).perform(self, task, state, step)
 
     def _search(self, task, state):
+        from product_history import Claims, with_older
+        from product_lists import Blacklist
+        from product_rules import repeat_days, validate_product_rules
         account = next((a for a in state["accounts"] if a["id"] == task["config"]["sp"]), None)
         if not account:
             raise ServiceError("technical", "ไม่พบบัญชี Shopee ของชุดนี้")
         paused = self.cooldown.remaining(account["id"])
         if paused:
             return dict(wait=paused, note="Shopee พักการค้นหาชั่วคราว จะลองใหม่เอง")
-        folder = self.engine.root / "tasks" / task["id"]
+        folder, now = self.engine.root / "tasks" / task["id"], self.engine.clock()
         try:
+            days = max(repeat_days(validate_product_rules(task["config"]["productRules"])))
+            state = with_older(self.engine, state, now, days)
+            blocked = Blacklist(self.engine.root).checker()
             with self.account_lock(account["id"]), self.open_portal(account) as portal:
                 # Links made on the "สินค้า Shopee" page for the same Shopee user are used again.
                 result = search.run(task, state, folder, portal, self.classify(folder), self.cache,
-                                    now=self.engine.clock(), refused=self.refused, pace=self.pace,
-                                    links=search.LinkMemory(self.engine.root))
+                                    now=now, refused=self.refused, pace=self.pace,
+                                    links=search.LinkMemory(self.engine.root), blocked=blocked,
+                                    claims=Claims(self.engine.root))
         except api.ShopeeBusy as busy:
             self.cooldown.wall(account["id"], busy.seconds)
             return dict(wait=self.cooldown.remaining(account["id"]),

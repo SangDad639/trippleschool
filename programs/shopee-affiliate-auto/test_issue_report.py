@@ -64,12 +64,6 @@ class DraftTests(unittest.TestCase):
         self.assertNotIn("secret?a=1", first["text"])
         self.assertNotEqual(ir.draft(self.root, TASK, "TimeoutError")["id"], first["id"])
 
-    def test_nothing_is_sent_until_a_channel_exists(self):
-        item = ir.draft(self.root, TASK, "RuntimeError")
-        with self.assertRaisesRegex(ValueError, "ยังไม่เปิดรับรายงาน"):
-            ir.send(self.root, item["id"], ir.digest(item["text"]))
-        self.assertEqual(ir.drafts(self.root)[0]["status"], "draft")
-
     def test_only_the_text_the_person_read_is_sent(self):
         item = ir.draft(self.root, TASK, "RuntimeError")
         transport = Mock()
@@ -77,26 +71,38 @@ class DraftTests(unittest.TestCase):
             ir.send(self.root, item["id"], "0" * 64, transport)
         transport.assert_not_called()
         ir.send(self.root, item["id"], ir.digest(item["text"]), transport)
-        self.assertEqual(transport.call_args.args[0]["text"], item["text"])
+        transport.assert_called_once_with(item["text"])
         self.assertEqual(ir.drafts(self.root), [])
-        with self.assertRaisesRegex(ValueError, "ส่งหรือลบไปแล้ว"):
+        with self.assertRaisesRegex(ValueError, "ในแชทหรือลบไปแล้ว"):
             ir.send(self.root, item["id"], ir.digest(item["text"]), transport)
 
     def test_a_failed_send_keeps_the_draft(self):
         item = ir.draft(self.root, TASK, "RuntimeError")
-        with self.assertRaisesRegex(ValueError, "ส่งรายงานไม่สำเร็จ"):
-            ir.send(self.root, item["id"], ir.digest(item["text"]), Mock(side_effect=OSError("offline")))
+        with self.assertRaisesRegex(ValueError, "ใส่ในแชทไม่สำเร็จ"):
+            ir.send(self.root, item["id"], ir.digest(item["text"]), Mock(side_effect=OSError("disk")))
+        with self.assertRaisesRegex(ValueError, "บัญชีเปลี่ยนไป"):      # a reason the person can act on is kept
+            ir.send(self.root, item["id"], ir.digest(item["text"]), Mock(side_effect=ValueError("บัญชีเปลี่ยนไป")))
         self.assertEqual(len(ir.drafts(self.root)), 1)
 
     def test_an_edit_is_scrubbed_again_and_a_discard_empties_the_text(self):
         item = ir.draft(self.root, TASK, "RuntimeError")
         edited = ir.edit(self.root, item["id"], "กดแล้วค้าง ติดต่อ me@hotmail.com")
         self.assertNotIn("me@hotmail.com", edited["text"])
+        self.assertEqual(edited["reviewed"], ir.digest(edited["text"]))
         ir.discard(self.root, item["id"])
         saved = json.loads((self.root / "issues" / (item["id"] + ".json")).read_text(encoding="utf-8"))
         self.assertEqual((saved["status"], saved["text"]), ("discarded", ""))
         with self.assertRaisesRegex(ValueError, "ไม่พบรายงาน"):
             ir.edit(self.root, "../../start", "x")
+
+    def test_a_job_that_recovered_takes_its_untouched_reports_back(self):
+        other = dict(TASK, id="b" * 32)
+        ir.draft(self.root, TASK, "RuntimeError")
+        kept = ir.draft(self.root, TASK, "TimeoutError")
+        ir.edit(self.root, kept["id"], "อยากให้ทีมงานดูเรื่องนี้")
+        elsewhere = ir.draft(self.root, other, "RuntimeError")
+        ir.solved(self.root, TASK["id"])
+        self.assertEqual({i["id"] for i in ir.drafts(self.root)}, {kept["id"], elsewhere["id"]})
 
     def test_screen_contract(self):
         server = Mock()
@@ -106,8 +112,6 @@ class DraftTests(unittest.TestCase):
         self.assertEqual([i["id"] for i in shown], [item["id"]])
         self.assertEqual(shown[0]["reviewed"], ir.digest(item["text"]))
         self.assertEqual(set(ir.ACTIONS), {"issueEdit", "issueSend", "issueDiscard"})
-        with self.assertRaisesRegex(ValueError, "ยังไม่เปิดรับรายงาน"):
-            ir.ACTIONS["issueSend"](server, {"id": item["id"], "reviewed": shown[0]["reviewed"]})
 
 
 class SoldBuildIncidentTests(unittest.TestCase):

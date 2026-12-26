@@ -1,4 +1,4 @@
-"""Facebook in this program's own Chrome profile: the real account name and the Pages it manages.
+"""Facebook in an account's Chrome profile: the real account name and the Pages it manages.
 Only reads pages; nothing is posted, liked or switched.
 
 Ported from TB cdp_login.py (``PROVIDERS["facebook"]``: the ``c_user`` cookie, ``_FACEBOOK_ACCOUNT_JS``),
@@ -20,7 +20,8 @@ SETTLE_MS = 2500
 SIGNED_OUT = "Facebook ยังไม่ได้เข้าสู่ระบบ กดเข้าสู่ระบบที่การ์ด Facebook แล้วล็อกอินในหน้าต่าง Chrome"
 NO_PAGES = "บัญชีนี้ยังไม่มีเพจที่ดูแล สร้างหรือขอสิทธิ์เพจก่อน แล้วกดอัปเดตเพจ"
 UNREAD = "ยังอ่านรายชื่อเพจไม่ได้ กดอัปเดตเพจอีกครั้ง"
-MORE_ROUNDS, MAX_ROUNDS = 12, 90
+MORE_ROUNDS, STALLED_ROUNDS, MAX_ROUNDS = 12, 30, 600       # of 0.9 s; a list still growing is never cut short
+LIST_MAX = 5000             # Pages read at once: only stops a page that never ends
 _LOGIN_URL = re.compile(r"/(?:login|checkpoint|signin)(?:[/?.]|$)")
 _FB_HOSTS = {"www.facebook.com", "facebook.com", "web.facebook.com", "m.facebook.com"}
 
@@ -125,14 +126,13 @@ _DISCOVER_JS = r"""(function(){
   var slugKey = function(s){ return s.toLowerCase().replace(/[^0-9a-z]/g, ''); };  // = vanity_key
   var pending = null;  // {slug, key, name}: a username link waiting for its row's asset_id link
   var links = document.querySelectorAll('a[href]');
-  for(var i=0;i<links.length && out.length<200;i++){
+  for(var i=0;i<links.length;i++){
+    if(out.length>=__MAX__){ out.push({kind:'limit'}); break; }        // the reader must know that this is not all
     var a = links[i];
     var href = a.getAttribute('href') || '';
     var label = nameOf(a);
     var m;
-    if((m = href.match(/\/groups\/(\d{6,})/))) {
-      add('group', m[1], label, picOf(a)); lastPageKey=''; pending=null; continue;
-    }
+    if(/\/groups\/\d{6,}/.test(href)) { lastPageKey=''; pending=null; continue; }      // not a Page, and not counted
     if((m = href.match(/profile\.php\?id=(\d{6,})/))
        || (m = href.match(/\/pages\/[^\/]+\/(\d{6,})/))
        || (m = href.match(/^(?:https?:\/\/(?:www\.|web\.|m\.)?facebook\.com)?\/p\/[^\/?#]*-(\d{6,})\/?(?:[?#]|$)/i))) {
@@ -190,7 +190,8 @@ _RESERVED_ROUTES = (
     "privacy", "profile", "recover", "reel", "reels", "saved", "search", "settings", "share",
     "sharer", "stories", "story", "terms", "video", "videos", "watch",
 )
-DISCOVER_JS = _DISCOVER_JS.replace("__RESERVED__", json.dumps(list(_RESERVED_ROUTES)))
+DISCOVER_JS = (_DISCOVER_JS.replace("__RESERVED__", json.dumps(list(_RESERVED_ROUTES)))
+               .replace("__MAX__", str(LIST_MAX)))
 
 PAGE_IDENTITY_JS = r"""() => {
   const out = {href: String(location.href || ''), canonical: '', meta: [], route: []};
@@ -279,9 +280,14 @@ def normalize_pages(rows, owner=""):
     return list(found.values())
 
 
-def owner_of(page):
+def owner_of(page, cookie="c_user"):
     """The signed-in person's user id, from the ``c_user`` cookie ("" when signed out)."""
-    return next((c["value"] for c in page.context.cookies([URL]) if c["name"] == "c_user"), "")
+    return next((c["value"] for c in page.context.cookies([URL]) if c["name"] == cookie), "")
+
+
+def acting_page(page):
+    """The Page this profile is switched to ("" when it acts as the person). Posting leaves it switched."""
+    return owner_of(page, "i_user")
 
 
 def _on_facebook(url):
@@ -314,49 +320,63 @@ def _resolve(page, slug, owner):
             tab.close()
 
 
-def read_pages(page, owner, resolved):
+def read_pages(page, owner, named):
+    """The Pages on screen now, and whether the script stopped at its own bound. A Page shown by its username only
+    is kept in ``named``: its id is looked up after the list, and Facebook may have taken the row away by then."""
     pictures = page.evaluate(PICTURES_JS) or {}
-    found = []
+    found, cut = [], False
     for row in json.loads(page.evaluate(DISCOVER_JS)):
+        cut = cut or row.get("kind") == "limit"
         if row.get("kind") != "page":
             continue
-        identifier, slug = row.get("id"), row.get("vanity")
-        if not identifier and slug:
-            identifier = resolved.setdefault(slug, "")     # looked up after the list, not while scrolling
-        found.append(dict(id=str(identifier or ""), name=row.get("name", ""),
-                          picture=row.get("picture") or pictures.get(str(identifier)) or pictures.get(slug, "")))
-    return normalize_pages(found, owner)
+        identifier, slug = str(row.get("id") or ""), row.get("vanity")
+        item = dict(id=identifier, name=row.get("name", ""),
+                    picture=row.get("picture") or pictures.get(identifier or slug, ""))
+        if identifier:
+            found.append(item)
+        elif slug:
+            named[slug] = {**item, **{k: v for k, v in named.get(slug, {}).items() if v}}
+    return normalize_pages(found, owner), cut
+
+
+def _scroll_through(page, owner, named, progress, cancel):
+    """-> the Pages with an id, whether the list was read to its end. Any bound that stops it means it was not."""
+    found, stable, cut = {}, 0, False
+    for _ in range(MAX_ROUNDS):
+        if cancel and cancel.is_set():
+            raise InterruptedError()
+        before = len(found) + len(named)
+        items, stopped = read_pages(page, owner, named)
+        cut = cut or stopped
+        for item in items:
+            found.setdefault(item["id"], {}).update(item)
+        progress("pages:" + str(len(found)))
+        scroll = page.evaluate(SCROLL_JS)
+        stable = stable + 1 if len(found) + len(named) == before else 0
+        if stable >= 5 and not scroll["moved"] and not scroll["loading"]:
+            if not scroll.get("more"):
+                return found, not cut
+            if stable >= MORE_ROUNDS:
+                break           # the button stays but brings nothing: not proven complete
+        if stable >= STALLED_ROUNDS:
+            break               # it keeps moving or loading but nothing new comes
+        page.wait_for_timeout(900)
+    return found, False
 
 
 def collect_pages(page, owner, progress=lambda status: None, cancel=None, *, resolve=_resolve):
     """Scroll the "your Pages" list until it stops growing. -> pages, whether the list ended, how many
     usernames could not be turned into an id. An empty result is returned, never raised."""
-    found, resolved, stable, ended = {}, {}, 0, False
-    for _ in range(MAX_ROUNDS):
+    named = {}
+    found, ended = _scroll_through(page, owner, named, progress, cancel)
+    for slug, item in named.items():
         if cancel and cancel.is_set():
             raise InterruptedError()
-        before = len(found)
-        for item in read_pages(page, owner, resolved):
-            found.setdefault(item["id"], {}).update(item)
-        progress("pages:" + str(len(found)))
-        scroll = page.evaluate(SCROLL_JS)
-        stable = stable + 1 if len(found) == before else 0
-        if stable >= 5 and not scroll["moved"] and not scroll["loading"]:
-            if not scroll.get("more"):
-                ended = True
-                break
-            if stable >= MORE_ROUNDS:
-                break       # the button stays but brings nothing: not proven complete
-        page.wait_for_timeout(900)
-    for slug in list(resolved):
-        if cancel and cancel.is_set():
-            raise InterruptedError()
-        resolved[slug] = resolve(page, slug, owner)
-    if any(resolved.values()):
-        for item in read_pages(page, owner, resolved):
-            found.setdefault(item["id"], {}).update(item)
+        item["id"] = resolve(page, slug, owner)
+    for item in normalize_pages(named.values(), owner):
+        found.setdefault(item["id"], {}).update(item)
     return dict(pages=list(found.values()), pagesScanComplete=ended,
-                pagesUnresolved=sum(not v for v in resolved.values()))
+                pagesUnresolved=sum(not item["id"] or not clean_name(item["name"]) for item in named.values()))
 
 
 def inspect(page, progress, cancel=None):
@@ -366,12 +386,15 @@ def inspect(page, progress, cancel=None):
     if not _on_facebook(page.url) or urlsplit(page.url).path not in ("", "/"):
         page.goto(URL, wait_until="domcontentloaded", timeout=60000)
         page.wait_for_timeout(SETTLE_MS)
-    name = clean_name(page.evaluate(ACCOUNT_JS))[:80]
+    switched = acting_page(page)
+    name = "" if switched else clean_name(page.evaluate(ACCOUNT_JS))[:80]      # else it reads the Page's name
     page.goto(PAGES_URL, wait_until="domcontentloaded", timeout=60000)
     page.wait_for_timeout(SETTLE_MS)
     if _LOGIN_URL.search(urlsplit(page.url).path):
         raise ServiceError("login", SIGNED_OUT)
     listed = collect_pages(page, owner, progress, cancel)
+    if switched:
+        listed["pagesScanComplete"] = False     # a Page's own list never proves that another Page is gone
     return dict(name=name, owner=owner, checks=dict(signedIn=dict(ok=True, reason="")), **listed)
 
 
@@ -387,7 +410,7 @@ def merge(account, found):
         values["checks"] = dict(values.get("checks") or {}, post=dict(ok=False, reason=UNREAD if before else NO_PAGES))
         return values
     listed = {p["id"] for p in pages}
-    if found.get("pagesScanComplete") is False:    # not proven complete: nothing is called gone
+    if found.get("pagesScanComplete") is False or found.get("pagesUnresolved"):     # not proven: nothing is gone
         values["pages"] = [p for p in before if p["id"] not in listed] + pages
     else:
         values["pages"] = pages
@@ -397,8 +420,20 @@ def merge(account, found):
     return values
 
 
+def post_problem(account, page_id):
+    """``(reason, kind)`` why a Row's Page cannot be posted to now, or ``("", "")``. A list that could not be
+    read this time does not stop a Page known from before: posting proves the Page by its id anyway."""
+    reason = page_reason(account, page_id)
+    if reason:
+        return reason, "target"
+    check = account["checks"]["post"]
+    if check.get("ok") or check.get("reason") == UNREAD:
+        return "", ""
+    return check.get("reason") or UNREAD, check.get("kind", "technical")
+
+
 def page_reason(account, page_id):
-    """Why a Row's Page cannot be posted to right now ("" when it can)."""
+    """Why the Page itself cannot be used ("" when it can)."""
     if not page_id:
         return "ยังไม่ได้เลือกเพจ"
     gone = next((p for p in account.get("pagesGone") or [] if p["id"] == page_id), None)

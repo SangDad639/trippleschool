@@ -10,9 +10,9 @@ exists to end.
 
 THE KEYBOARD ITSELF. Package ``net.triplegen.tbime``, one Java file targeting API 35, written and
 signed in the Triple-Bot repo (source and build script: ``Triple-Bot/app/ime/``; signed APK:
-``Triple-Bot/app/ime/dist/tb-ime.apk`` with its SHA-256 pin beside it). This program ships no copy
-and downloads nothing. To offer the install, a person copies that reviewed file to
-``bin/ime/tb-ime.apk``; ``apk_path`` uses it only when its SHA-256 equals ``APK_SHA256`` below (the
+``Triple-Bot/app/ime/dist/tb-ime.apk`` with its SHA-256 pin beside it). The sold package carries that
+reviewed file as ``bin/ime/tb-ime.apk`` (put there by ``tools/ime_bundle.py``) and downloads nothing;
+``apk_path`` uses it only when its SHA-256 equals ``APK_SHA256`` below (the
 pin Triple Bot publishes in ``dist/manifest.json``). A phone Triple Bot already set up has the same
 package and needs nothing.
 
@@ -81,6 +81,22 @@ def apk_path(path=APK):
     return Path(path) if hashlib.sha256(data).hexdigest() == APK_SHA256 else None
 
 
+_checked = {}
+
+
+def shipped(path=None):
+    """Does this program carry the reviewed APK? Hashed once per version of the file: the page asks often."""
+    path = Path(path or APK)
+    try:
+        stat = path.stat()
+    except OSError:
+        return False
+    mark = (str(path), stat.st_mtime_ns, stat.st_size)
+    if mark not in _checked:
+        _checked[mark] = apk_path(path) is not None
+    return _checked[mark]
+
+
 def installed(device):
     """Is our keyboard on this phone? None when the phone would not say. (``pm path`` exits 1 for a
     package that is not there; PhoneGone goes up to the caller.)"""
@@ -126,26 +142,40 @@ def _ime_command(device, command):
 def _restore_step(device, command):
     try:
         device.shell(command, timeout=15.0)
-        return True
     except Exception:       # one restore step that fails must not stop the next one
-        return False
+        pass
 
 
-def release_stranded(device):
-    """A phone an interrupted run left on our keyboard gets a usable one back. Never raises."""
+def a_persons(component):
+    """Is this a keyboard a phone can be given back: a component name, and not ours? Pure."""
+    return isinstance(component, str) and bool(_COMPONENT.fullmatch(component)) and not _is_ours(component)
+
+
+def _give_back(device, previous):
+    if a_persons(previous):
+        _restore_step(device, "ime set " + shlex.quote(previous))
+    _restore_step(device, f"ime disable {IME_ID}")
+
+
+def release_stranded(device, previous=""):
+    """A phone an interrupted run left on our keyboard gets the person's own back (``previous``, from the phone's
+    book), or whatever else it has. A keyboard they chose since is left alone. True only when the phone itself
+    says ours is not the one in use. Never raises."""
     try:
-        if not _is_ours(current(device)):
-            return False
+        if _is_ours(current(device)):
+            _give_back(device, previous)
+            return not _is_ours(current(device))
+        return True
     except Exception:
         return False
-    return _restore_step(device, f"ime disable {IME_ID}")
 
 
 class ImeSession:
-    """``with ImeSession(device):`` — our keyboard inside the block, the operator's after it."""
+    """``with ImeSession(device):`` — our keyboard inside the block, the operator's after it. ``remember`` is
+    told which one that was before anything is switched, for a run that is cut off in between."""
 
-    def __init__(self, device):
-        self.device, self.previous = device, ""
+    def __init__(self, device, remember=lambda previous: None):
+        self.device, self.previous, self.remember = device, "", remember
 
     def __enter__(self):
         try:
@@ -154,6 +184,8 @@ class ImeSession:
             raise ImeError("อ่านคีย์บอร์ดที่มือถือใช้อยู่ไม่ได้ · " + str(exc)) from exc
         if self.previous in ("", "null"):
             self.previous = ""
+        if a_persons(self.previous):
+            self.remember(self.previous)
         try:
             _ime_command(self.device, f"ime enable {IME_ID}")
             said = _ime_command(self.device, f"ime set {IME_ID}")
@@ -169,9 +201,7 @@ class ImeSession:
         self.restore()
 
     def restore(self):
-        if self.previous and not _is_ours(self.previous) and _COMPONENT.fullmatch(self.previous):
-            _restore_step(self.device, "ime set " + shlex.quote(self.previous))
-        _restore_step(self.device, f"ime disable {IME_ID}")
+        _give_back(self.device, self.previous)
 
 
 def _broadcast(device, action, *extras):

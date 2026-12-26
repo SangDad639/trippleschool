@@ -7,9 +7,20 @@ import uuid
 
 import agent_plan
 import legs
-from rows import DESTS, MAX_PER_DAY
+import style_gate
+from rows import DESTS, EVERY_DAY, MAX_PER_DAY
 
 BKK = timezone(timedelta(hours=7))
+
+
+def config_of(row):
+    """The settings a task works with, frozen. The picture and the story of the set stay with the set."""
+    return copy.deepcopy({k: v for k, v in row.items() if k not in ("photo", "events", "hold", "waitingForRun")})
+
+
+def on_day(row, at):
+    """Is this a day of the week the set posts on? Sets saved before there was a choice post every day."""
+    return at.astimezone(BKK).weekday() in row["schedule"].get("days", EVERY_DAY)
 
 
 def new_task(row, at, *, test=False, publish=False, auto=False):
@@ -22,7 +33,7 @@ def new_task(row, at, *, test=False, publish=False, auto=False):
     deadline = (at + legs.LATE_MAX).timestamp()
     task = dict(id=uuid.uuid4().hex, key=key, row=row["id"], name=row["name"], at=at.isoformat(),
                 start=(at - timedelta(minutes=row["schedule"]["lead"])).isoformat(), stage="search",
-                slot=slot, go=test, test=test, publish=publish, config=copy.deepcopy(row),
+                slot=slot, go=test, test=test, publish=publish, config=config_of(row),
                 intent="preview" if test and not publish else "publish",
                 legs=legs.new_legs(row, deadline),
                 attempts=0, retryAt=0, running=False, design=random.choice(row["designs"]),
@@ -45,7 +56,7 @@ def enqueue_due(state, row, now):
         day = (now + timedelta(days=offset)).date()
         for text in row["schedule"]["times"]:
             at = datetime.fromisoformat(f"{day}T{text}").replace(tzinfo=BKK)
-            if at + jitter < now:
+            if at + jitter < now or not on_day(row, at):
                 continue
             task = new_task(row, at)
             if task["key"] not in known and task["slot"] not in used:
@@ -63,7 +74,8 @@ def _manual_times(state, now):
         if row["active"] and not row["schedule"].get("auto"):
             for offset in (0, 1):
                 day = (now + timedelta(days=offset)).date()
-                busy += [datetime.fromisoformat(f"{day}T{t}").replace(tzinfo=BKK) for t in row["schedule"]["times"]]
+                found = [datetime.fromisoformat(f"{day}T{t}").replace(tzinfo=BKK) for t in row["schedule"]["times"]]
+                busy += [at for at in found if on_day(row, at)]
     return busy
 
 
@@ -121,8 +133,9 @@ def enqueue_auto(state, now):
             continue
         agent = agent_plan.mark_done(agent, item["set"], at)
         row = rows.get(item["set"])
-        if not row or at + agent_plan.LATE_MAX < now or _day_count(state, row["id"], at) >= MAX_PER_DAY:
-            continue        # passed over: too late, or the set already has its 30 clips that day
+        if (not row or at + agent_plan.LATE_MAX < now or not on_day(row, at)
+                or _day_count(state, row["id"], at) >= MAX_PER_DAY):
+            continue        # passed over: too late, not a day the set posts on, or it already has its 30 clips that day
         task = new_task(row, at, auto=True)
         if task["key"] not in known:
             state["tasks"].append(task)
@@ -142,6 +155,13 @@ def accounts_for(task, step):
     return {"search": [config["sp"]], "render": [config["ai"]]}.get(step, [])
 
 
+def target_key(config, dest):
+    """What a problem with the chosen Page or channel holds: that one target, never the whole account.
+    An account can hold a hundred Pages, and the other Pages still post."""
+    item = config["dest"][dest]
+    return f"target:{item.get('account') or ''}:{item.get('page') or item.get('channel') or ''}"
+
+
 def busy_keys(state, task, step):
     keys = {f"leg:{task['id']}:{step}"} if step in DESTS else {"row:" + task["row"], "task:" + task["id"]}
     for account in state["accounts"]:
@@ -155,13 +175,57 @@ def busy_keys(state, task, step):
 
 def held(state, task, step):
     holds = state["holds"]
-    if step in ("search", "creative") and "codex" in holds:
+    if step in ("search", "creative") and ("codex" in holds or style_gate.hold_key(task["row"]) in holds):
+        return True
+    if step in DESTS and target_key(task["config"], step) in holds:
         return True
     return any(a in holds for a in accounts_for(task, step))
 
 
+# ----- room between posts -------------------------------------------------------------------------
+
+LIMITS = dict(fb=dict(gap=10, perDay=0), yt=dict(gap=10, perDay=0), ph=dict(gap=10, perDay=0))      # perDay 0: no limit
+GAP_MAX, DAY_MAX = 720, 200
+
+
+def limits_of(state, config, dest):
+    """Minutes between posts and posts per day on one Page, channel or phone: the account's own, else the general."""
+    general = {**LIMITS[dest], **(((state.get("settings") or {}).get("limits") or {}).get(dest) or {})}
+    account = next((a for a in state["accounts"] if a["id"] == config["dest"][dest].get("account")), {})
+    return {**general, **(account.get("limits") or {})}
+
+
+class Spacing:
+    """How long a post must wait so one target never gets a burst, also after the program was closed for hours."""
+
+    def __init__(self, state, now):
+        self.state, self.now, self.last, self.today = state, now, {}, {}
+        for task in state["tasks"]:
+            for dest, leg in task["legs"].items():
+                sent = leg.get("sent") or {}
+                at = leg.get("postedAt") or (sent.get("at") if sent.get("kind") == "publish" and leg.get("submitted") else "")
+                if at:
+                    self.add(target_key(task["config"], dest), datetime.fromisoformat(at))
+
+    def add(self, key, at):
+        self.last[key] = max(at, self.last.get(key, at))
+        if at.astimezone(BKK).date() == self.now.astimezone(BKK).date():
+            self.today[key] = self.today.get(key, 0) + 1
+
+    def wait(self, task, dest):
+        """(when it may go, why) or (None, "")."""
+        key, limit = target_key(task["config"], dest), limits_of(self.state, task["config"], dest)
+        if limit["perDay"] and self.today.get(key, 0) >= limit["perDay"]:
+            midnight = (self.now.astimezone(BKK) + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+            return midnight, f"ครบ {limit['perDay']} โพสต์ของวันนี้แล้ว ตามที่ตั้งไว้"
+        free = self.last[key] + timedelta(minutes=limit["gap"]) if key in self.last else None
+        if free and free > self.now:
+            return free, f"เว้นระยะจากโพสต์ก่อนหน้า {limit['gap']} นาที จะโพสต์ {free.astimezone(BKK):%H:%M} น."
+        return None, ""
+
+
 def _leg_due(task, leg, row, now):
-    if leg.get("running") or leg["state"] in legs.LEG_DONE or leg["state"] == "hold" or leg.get("phoneWait"):
+    if leg.get("running") or leg["state"] in legs.SETTLED or leg["state"] == "hold" or leg.get("phoneWait"):
         return False
     if not legs.sendable(task) and leg["state"] != "comment":
         return False        # kept or look-only: nothing goes out until a person says so
@@ -173,6 +237,9 @@ def _leg_due(task, leg, row, now):
 
 def due_steps(state, task, row, now):
     """The steps of this task that may start now."""
+    if row and task["stage"] == "check":        # only looks for a post that may be there
+        return [k for k, leg in task["legs"].items() if legs.look_due(leg, now)
+                and legs.permitted(task, row, leg) and not held(state, task, k)]
     if task["stage"] in legs.TERMINAL or not row or task.get("parked"):
         return []
     if task["stage"] == "publish":

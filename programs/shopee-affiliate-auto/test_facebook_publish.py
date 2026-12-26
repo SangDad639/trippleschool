@@ -5,10 +5,10 @@ from datetime import datetime, timedelta
 from pathlib import Path
 import tempfile
 import time
-from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+import account_checks
 import capabilities
 import facebook_publish as flow
 import legs
@@ -43,7 +43,7 @@ class FakeSite:
         if not self.signed_in:
             raise ServiceError("login", "หลุดจากระบบ")
 
-    def use_target(self, target):
+    def use_target(self, target, folder=None):
         self.calls.append("use_target")
         if target["id"] not in self.targets:
             raise flow.hold("สลับเป็นเพจที่เลือกไม่ได้")
@@ -63,6 +63,7 @@ class FakeSite:
         before_send()
         if self.fail == "upload-after-send":
             raise RuntimeError("เน็ตหลุด")
+        job.pressing()                  # YouTube: the file is up by now, this is its Publish button
         post = dict(id=str(1000 + len(self.posts)), target=target["id"], text=job.caption, title=job.title,
                     public=not self.private, clip=Path(clip))
         self.posts.append(post)
@@ -102,8 +103,30 @@ def fresh_leg():
 
 
 def accounts():
-    return [dict(id=FB, service="fb", name="Facebook", connected=True, pages=[dict(id="123", name="เพจร้าน")]),
-            dict(id=YT, service="yt", name="YouTube", connected=True, channels=[dict(id=CHANNEL, name="ช่องร้าน")])]
+    ok = dict(ok=True, reason="")
+    return [dict(id=FB, service="fb", name="Facebook", connected=True, pages=[dict(id="123", name="เพจร้าน")],
+                 checks=dict(signedIn=ok, post=ok)),
+            dict(id=YT, service="yt", name="YouTube", connected=True, channels=[dict(id=CHANNEL, name="ช่องร้าน", handle="@shop")],
+                 checks=dict(signedIn=ok, post=ok))]
+
+
+def add_checked(engine, items):
+    """Save accounts the way a live check in this launch leaves them, so no Chrome is needed to look again."""
+    with engine.lock:
+        state = engine.get("state")
+        known = {a["id"] for a in items}
+        state["accounts"] = [a for a in state["accounts"] if a["id"] not in known] + [
+            dict(a, checkedAt=engine.clock().isoformat(), checkedBoot=engine.boot) for a in items]
+        engine.commit(state)
+
+
+def look_again(provider, account, folder, progress, cancel, recheck):
+    """A live check that finds the account as it was saved (account_checks._check opens Chrome)."""
+    checks = dict(signedIn=dict(ok=True, reason=""))
+    if account["service"] == "yt":
+        return dict(name=account["name"], channels=[dict(c, selected=n == 0) for n, c in enumerate(account["channels"])],
+                    studio="", checks=checks)
+    return dict(name=account["name"], pages=account["pages"], pagesScanComplete=True, pagesUnresolved=0, checks=checks)
 
 
 class PostCase(unittest.TestCase):
@@ -115,7 +138,10 @@ class PostCase(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
-        self.provider = Provider(SimpleNamespace(root=self.root, clock=lambda: NOW))
+        self.engine = Engine(self.root, None, clock=lambda: NOW)
+        self.addCleanup(self.engine.close)
+        self.provider = self.engine.provider = Provider(self.engine)
+        self.provider.capabilities = capabilities.simulation
         self.folder = self.root / "tasks" / TASK
         self.folder.mkdir(parents=True)
         (self.folder / "clip.mp4").write_bytes(b"\x00\x00\x00\x18ftypmp42" + b"0" * 64)
@@ -140,6 +166,13 @@ class PostCase(unittest.TestCase):
 
     def attempt(self):
         """One try, recorded the way the engine records it. A crash leaves the leg as a restart finds it."""
+        with self.engine.lock:
+            saved = self.engine.get("state")
+            saved["accounts"] = []
+            saved["rows"] = [dict(id="row", name="ชุด", active=True, events=[], dest=copy.deepcopy(self.task["config"]["dest"]))]
+            saved["tasks"] = [dict(copy.deepcopy(self.task), row="row", stage="publish", intent="publish", go=True)]
+            self.engine.commit(saved)
+        add_checked(self.engine, self.state["accounts"])
         try:
             result = self.provider.perform(copy.deepcopy(self.task), copy.deepcopy(self.state), self.STEP)
         except ServiceError as error:
@@ -259,6 +292,29 @@ class FacebookPostTests(PostCase):
         self.assertEqual(self.leg["state"], "missed")
         self.assertNotIn("upload", self.site.calls)
 
+    def test_check_only_says_when_the_button_had_been_pressed(self):
+        self.site.hidden, self.site.crash = True, "after-upload"
+        self.attempt()
+        self.site.crash = None
+        self.leg.update(checkOnly=True)
+        self.assertEqual(self.attempt(), dict(state="absent", pressed=True), "the Page may list it later")
+        self.assertEqual(self.site.count("upload"), 1)
+        intent = self.folder / "fb-post-intent.json"
+        intent.replace(self.folder / "fb-post-intent.not-sent.json")        # proven never pressed
+        self.assertEqual(self.attempt(), dict(state="absent"))
+
+    def test_a_row_moved_to_another_page_gets_no_comment_on_the_old_post(self):
+        self.site.crash = "after-upload"
+        self.attempt()
+        self.site.crash = None
+        self.leg.update(checkOnly=True, retired=True)       # actions._drop_retargeted
+        self.assertEqual(self.attempt()["state"], "comment")
+        self.assertTrue(self.leg["checkOnly"])
+        result = self.attempt()
+        self.assertEqual((result["state"], result["link"]["state"]), ("done", "skipped"))
+        self.assertEqual(result["note"], flow.LINK_SKIPPED)
+        self.assertEqual((self.site.count("comment"), self.site.comments), (0, {}))
+
     def test_check_only_finds_a_post_that_did_go_out(self):
         self.site.crash = "after-upload"
         self.attempt()
@@ -271,7 +327,7 @@ class FacebookPostTests(PostCase):
     def test_page_missing_from_the_account_holds_without_opening_chrome(self):
         self.task["config"]["dest"]["fb"]["page"] = "999"
         error = self.attempt()
-        self.assertEqual(error.kind, "login")
+        self.assertEqual(error.kind, "target", "the Page has to be chosen again, not signed in again")
         self.assertTrue(error.nothing_sent)
         self.assertIn("เพจ", str(error))
         self.assertEqual(self.leg["state"], "hold")
@@ -399,13 +455,15 @@ class QueueTests(unittest.TestCase):
             started = patch(name + ".open_site", opener(self.site, self.opened))
             started.start()
             self.addCleanup(started.stop)
+        started = patch.object(account_checks, "_check", look_again)
+        started.start()
+        self.addCleanup(started.stop)
         self.engine = self.open_engine()
         self.addCleanup(lambda: self.engine.close())
+        add_checked(self.engine, accounts())
         with self.engine.lock:
             state = self.engine.get("state")
             ids = dict(sp="1" * 32, ai="2" * 32, fb=FB, yt=YT, ph="3" * 32)
-            for item in accounts():
-                state["accounts"].append(item)
             for key in ("sp", "ai", "ph"):
                 state["accounts"].append(dict(id=ids[key], service=key, name=key, connected=True, pages=[]))
             self.engine.commit(state)
@@ -451,10 +509,10 @@ class QueueTests(unittest.TestCase):
         self.assertEqual(self.site.count("upload"), 2, "one Reel and one Short, nothing posted twice")
         self.assertEqual(len(self.site.comments), 1)
 
-    def test_page_missing_holds_only_that_account(self):
+    def test_page_missing_holds_only_that_page(self):
         with self.engine.lock:
             state = self.engine.get("state")
-            state["accounts"][0]["pages"] = []
+            next(a for a in state["accounts"] if a["id"] == FB)["pages"] = []
             self.engine.commit(state)
         self.engine.action({"action": "run", "id": self.row})
         self.drain()
@@ -464,9 +522,20 @@ class QueueTests(unittest.TestCase):
             self.now += timedelta(minutes=2)
         snapshot = self.engine.snapshot()
         self.assertEqual(self.legs(), {"fb": "hold", "yt": "done"})
-        self.assertEqual(snapshot["holds"], {FB: "login"})
+        self.assertEqual(snapshot["holds"], {f"target:{FB}:123": "target"}, "the account's other Pages still post")
+        self.assertEqual(snapshot["rows"][-1]["hold"], "target", "this set shows that it waits for a person")
         self.assertIn("เพจ", snapshot["tasks"][0]["legs"]["fb"]["note"])
         self.assertEqual([p.name for p in self.opened], [YT])
+        with self.engine.lock:
+            state = self.engine.get("state")
+            next(a for a in state["accounts"] if a["id"] == FB)["pages"] = [dict(id="123", name="เพจร้าน")]
+            self.engine.commit(state)
+        self.engine.clear_hold(FB)                      # what a successful check of the account does
+        for _ in range(3):
+            self.drain()
+            self.now += timedelta(minutes=2)
+        self.assertEqual(self.legs(), {"fb": "done", "yt": "done"})
+        self.assertEqual(self.engine.snapshot()["holds"], {})
 
 
 if __name__ == "__main__":

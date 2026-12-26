@@ -14,6 +14,7 @@ What a step answers (``Provider.perform``; see legs.py for the intents and provi
   raise ServiceError(kind, text, nothing_sent=True) only when certain nothing reached the service;
   kind "phone" holds only that phone's destinations until it is fixed or plugged back.
 """
+import contextlib
 import copy
 from concurrent.futures import ThreadPoolExecutor
 import json
@@ -21,13 +22,18 @@ import os
 from pathlib import Path
 import sqlite3
 import threading
+import traceback
 import hashlib
 import uuid
 
 import actions
 import capabilities
+import clip_store
+from history import History
+import issue_report
 import legs
 import scheduler
+import style_gate
 from errors import ServiceError
 from rows import DESTS
 from scheduler import BKK
@@ -35,6 +41,7 @@ from storage import lock_folder
 from datetime import datetime
 
 WORKERS = 4
+STAGE_ATTEMPTS = 5          # technical failures of one search, script or clip before a person looks
 
 NEXT_STAGE = {"search": "creative", "creative": "render"}
 _DONE_TEXT = {"search": "เลือกสินค้าและสร้างลิงก์แล้ว", "creative": "เขียนบทและแคปชันแล้ว",
@@ -44,7 +51,10 @@ _HOLD_TEXT = {"login": "กรุณาเข้าสู่ระบบอี�
               "target": "เลือกเพจหรือช่องใหม่ หรือกดตรวจบัญชีอีกครั้ง"}
 _DEST_NAME = {"fb": "Facebook Reels", "yt": "YouTube Shorts", "ph": "Shopee Video"}
 _LEG_TEXT = {"done": " โพสต์สำเร็จแล้ว", "comment": " โพสต์แล้ว กำลังแปะลิงก์",
-             "missed": " เลยเวลาแล้ว ตรวจไม่พบโพสต์ จึงข้าม", "draft": " บันทึกแบบร่างแล้ว ยังไม่โพสต์"}
+             "missed": " เลยเวลาแล้ว ตรวจไม่พบโพสต์ จึงข้าม", "draft": " บันทึกแบบร่างแล้ว ยังไม่โพสต์",
+             "check": " ยังยืนยันไม่ได้ว่าโพสต์ขึ้นหรือไม่ รอตรวจสอบ ไม่ส่งซ้ำ"}
+OFFLINE = "ต่ออินเทอร์เน็ตไม่ได้ จะทำต่อเองเมื่อเน็ตกลับมา"
+OFFLINE_WAIT = 30       # seconds between looks for the connection
 _PHONE_AWAY = "รอมือถือ {} · เสียบสายและปลดล็อกจอ ช่องทางอื่นทำต่อได้ ไม่ย้ายไปเครื่องอื่น"
 _PHONE_SWAPPED = "ชื่อมือถือนี้ผูกกับเครื่องอื่นแล้ว ไม่ส่งต่อ ตรวจปลายทางแล้วกดลองใหม่"
 _PHONE_UNBOUND = "มือถือนี้ยังไม่ได้ผูกกับเครื่องจริง ผูกเครื่องที่หน้าเชื่อมต่อมือถือ"
@@ -52,6 +62,9 @@ _PHONE_UNBOUND = "มือถือนี้ยังไม่ได้ผู�
 
 def moment():
     return datetime.now(BKK)
+
+
+LOST = ServiceError("technical", "บันทึกผลของขั้นตอนนี้ไม่ได้ จะตรวจก่อนแล้วจึงทำต่อ")
 
 
 class Engine:
@@ -64,12 +77,20 @@ class Engine:
         self.sql = sqlite3.connect(self.root / "state.sqlite", check_same_thread=False)
         self.sql.execute("PRAGMA journal_mode=WAL")
         self.sql.execute("CREATE TABLE IF NOT EXISTS store (key TEXT PRIMARY KEY,value TEXT NOT NULL)")
+        self.history = History(self.sql)
+        self._unsaved = []                # what steps did but could not be written yet: (job, step, result, error)
+        self.fault = None                 # the queue itself failed: shown on every page until a round works again
+        self._compacted = None
         self.pool = ThreadPoolExecutor(max_workers=WORKERS)
         self.busy = set()
         self.jobs = 0
         self.closed = threading.Event()
         self.wake = threading.Event()
         self.boot = uuid.uuid4().hex      # a check from an earlier launch reads as not checked again
+        self.online = None                # asks whether the internet is there (netcheck.online); None: never asked
+        self.offline = None               # {since, next} while it is gone: nothing new starts until it is back
+        self.paused = False               # an update is about to close the program: nothing new starts
+        self._waiting = None              # --wait-for-run: see wait_for_run
         self.phones = None                # PhoneService: ``live`` is what the latest scan saw (None: not looked yet)
         with self.lock:
             if self.get("state") is None:
@@ -82,22 +103,70 @@ class Engine:
         state = self.get("state")
         for task in state["tasks"]:
             legs.settle_intent(task)
-            if task.get("running"):
-                if task["stage"] == "render" and task.get("generation"):
-                    task["renderSubmitted"] = True
-                task.update(running=False, retryAt=0)
-            for leg in task["legs"].values():
-                if leg.pop("running", False):
-                    leg.update(submitted=True, retryAt=0)
+            self._interrupted(task)
+            if task.get("cancelledAt") and not task.get("slim"):
+                legs.close(task, self.clock())      # stopped while a step ran, then cut off: what it sent is still open
         self.put("state", state)
 
-    def get(self, key):
+    @staticmethod
+    def _interrupted(task):
+        """Nobody knows how far the running step got: it may have sent something, so that is looked for first."""
+        if task.get("running"):
+            if task["stage"] == "render" and task.get("generation"):
+                task["renderSubmitted"] = True
+            task.update(running=False, retryAt=0)
+        for leg in task["legs"].values():
+            if leg.pop("running", False):
+                leg.update(submitted=True, retryAt=0)
+
+    @property
+    def wait_for_run(self):
+        return self._waiting is not None
+
+    @wait_for_run.setter
+    def wait_for_run(self, on):
+        """Work saved before this launch stays idle until a person presses Run, Test, Resume or Retry on it.
+        Kept in memory only: nothing saved changes, and work started after the launch runs as usual."""
+        with self.lock:
+            state = self.get("state")
+            self._waiting = dict(
+                rows={r["id"] for r in state["rows"]},
+                tasks={t["id"] for t in state["tasks"] if t["stage"] not in legs.TERMINAL}) if on else None
+
+    def start_waiting(self, row_id=None, task_id=None):
+        """A person asked for this set (all its work) or this one task."""
+        if self._waiting is None:
+            return
+        with self.lock:
+            if row_id:
+                self._waiting["rows"].discard(row_id)
+                mine = {t["id"] for t in self.get("state")["tasks"] if t["row"] == row_id}
+                self._waiting["tasks"] -= mine
+            self._waiting["tasks"].discard(task_id)
+            self.wake.set()
+
+    def _idle_row(self, row_id):
+        return self._waiting is not None and row_id in self._waiting["rows"]
+
+    def _idle_task(self, task_id):
+        return self._waiting is not None and task_id in self._waiting["tasks"]
+
+    def _raw(self, key):
         found = self.sql.execute("SELECT value FROM store WHERE key=?", (key,)).fetchone()
-        return json.loads(found[0]) if found else None
+        return found[0] if found else None
+
+    def get(self, key):
+        found = self._raw(key)
+        return json.loads(found) if found else None
 
     def put(self, key, value):
-        self.sql.execute("INSERT OR REPLACE INTO store VALUES (?,?)", (key, json.dumps(value, ensure_ascii=False)))
-        self.sql.commit()
+        text = json.dumps(value, ensure_ascii=False)
+        try:
+            self.sql.execute("INSERT OR REPLACE INTO store VALUES (?,?)", (key, text))
+            self.sql.commit()
+        except sqlite3.Error:       # a full disk: this connection must not go on reading what was never saved
+            self.sql.rollback()
+            raise
 
     def commit(self, state):
         state["revision"] += 1
@@ -109,8 +178,11 @@ class Engine:
             state = self.get("state")
         for row in state["rows"]:
             targets = [row["dest"][k]["account"] for k in DESTS if row["dest"][k]["on"]]
-            kinds = [state["holds"].get(k) for k in (row["sp"], row["ai"], "codex", *targets)]
-            row["hold"] = next((k for k in kinds if k), None)
+            chosen = [scheduler.target_key(row, k) for k in DESTS if row["dest"][k]["on"]]
+            holders = (row["sp"], row["ai"], "codex", style_gate.hold_key(row["id"]), *targets, *chosen)
+            row["hold"] = next((k for k in map(state["holds"].get, holders) if k), None)
+            row["waitingForRun"] = self._idle_row(row["id"]) and (row["active"] or any(
+                t["row"] == row["id"] and self._idle_task(t["id"]) for t in state["tasks"]))
         for account in state["accounts"]:
             account["fresh"] = bool(account.get("checkedBoot")) and account["checkedBoot"] == self.boot
         return state
@@ -124,13 +196,29 @@ class Engine:
         row.setdefault("events", []).insert(0, dict(at=self.clock().isoformat(), text=text))
         del row["events"][150:]
 
+    @contextlib.contextmanager
+    def nothing_half_done(self):
+        """A command that is refused halfway leaves nothing behind, not even a line in the history."""
+        try:
+            yield
+        except Exception:
+            self.sql.rollback()
+            raise
+
     def action(self, payload):
         with self.lock:
             state = self.get("state")
-            result, changed = actions.perform(self, state, payload)
+            with self.nothing_half_done():
+                result, changed = actions.perform(self, state, payload)
             if changed:
                 self.commit(state)
                 self.wake.set()
+            if payload["action"] in ("run", "resume"):
+                self.start_waiting(row_id=payload.get("id"))
+            elif payload["action"] in ("retryLeg", "legNoPost", "legPosted", "retryTask"):
+                self.start_waiting(task_id=payload.get("taskId"))
+            elif payload["action"] == "test":
+                self.start_waiting(task_id=result.get("taskId"))
             return result
 
     def set_account(self, account_id, **values):
@@ -148,34 +236,108 @@ class Engine:
         """Called after a successful sign-in so waiting work continues by itself."""
         with self.lock:
             state = self.get("state")
-            actions.release(state, {account_id})
+            actions.release(state, actions.holds_of(state, account_id))
             self.commit(state)
             self.wake.set()
 
     def tick(self):
-        if self.allowed and not self.allowed():
+        self._save_waiting()
+        if self.paused or (self.allowed and not self.allowed()):
             return
         now = self.clock()
+        waiting = self._still_offline(now)
         with self.lock:
-            state = self.get("state")
-            self._housekeeping(state, now)
-            claimed = self._claim(state, now)
-            self.commit(state)
+            jobs, busy = self.jobs, set(self.busy)
+            try:
+                claimed = self._round_of_work(now, waiting)
+            except Exception:       # nothing was claimed after all: free what this round took
+                self.sql.rollback()
+                self.jobs = jobs
+                self.busy.intersection_update(busy)
+                raise
         for item in claimed:
             self.pool.submit(self.execute, *item)
 
+    def _round_of_work(self, now, waiting):
+        raw = self._raw("state")
+        state = json.loads(raw)
+        self._housekeeping(state, now)
+        claimed = [] if waiting else self._claim(state, now)
+        if json.dumps(state, ensure_ascii=False) != raw:       # an idle round writes nothing
+            self.commit(state)
+        return claimed
+
+    def _save_waiting(self):
+        """What a step did but could not be written (a full disk) is written before anything new starts."""
+        while self._unsaved:
+            task, step, result, error = self._unsaved[0]
+            try:
+                outcome = self._save_outcome(task, step, result, error)
+            except (sqlite3.Error, OSError):
+                with self.lock:
+                    self.sql.rollback()
+                raise                       # still full: this round ends here and the page says so
+            except Exception as exc:
+                self._unsaved.pop(0)
+                if error is LOST:
+                    raise               # not even that: the step stays open until the program is started again
+                self._lose(task, step, exc)
+            else:
+                self._unsaved.pop(0)
+                self._tell(task, *outcome)
+
+    def _lose(self, task, step, exc):
+        """The outcome cannot be written down for a reason that will not pass. A plain failure takes its place, with the
+        usual waits and limits: what may have been sent is looked for first, never just sent again."""
+        with self.lock:
+            self._note_fault(exc)
+            self._unsaved.append((task, step, None, LOST))
+
+    def cut_off(self):
+        """Is the internet gone right now? Slow: never under the lock."""
+        return self.online is not None and not self.online()
+
+    def _still_offline(self, now):
+        """Looks for the connection every ``OFFLINE_WAIT`` seconds while it is gone. Not under the lock: it is slow."""
+        gone = self.offline
+        if not gone:
+            return False
+        if now.timestamp() < gone["next"]:
+            return True
+        self.offline = None if self.online() else dict(gone, next=now.timestamp() + OFFLINE_WAIT)
+        return self.offline is not None
+
+    def _blame_connection(self, error):
+        """With the internet gone every page looks broken or signed out. Then the queue waits, no try is used and no
+        account is held. Whether something may already have been sent is kept as the step said."""
+        if (getattr(error, "withdrawn", False) or getattr(error, "wait", None)
+                or getattr(error, "kind", "technical") not in ("technical", "login", "captcha") or not self.cut_off()):
+            return error
+        now = self.clock()
+        self.offline = dict(since=(self.offline or {}).get("since") or now.isoformat(), next=now.timestamp() + OFFLINE_WAIT)
+        return ServiceError("technical", OFFLINE, nothing_sent=getattr(error, "nothing_sent", False),
+                            wait=OFFLINE_WAIT, offline=True)
+
     def _housekeeping(self, state, now):
+        hour = now.strftime("%Y-%m-%d %H")
+        if self._compacted != hour:
+            self._compacted = hour
+            clip_store.sweep(self.root, state, now, (state.get("settings") or {}).get("keepClips", 0))
+            self.history.compact(state, now)
+        keep_late = (state.get("settings") or {}).get("late") == "keep"
         caps = self.capabilities()
         if capabilities.allowed(caps, "schedule"):
             for row in state["rows"]:
-                if row["active"]:
+                if row["active"] and not self._idle_row(row["id"]):
                     scheduler.enqueue_due(state, row, now)
-            scheduler.enqueue_auto(state, now)
+            if not any(r["active"] and r["schedule"].get("auto") and self._idle_row(r["id"]) for r in state["rows"]):
+                scheduler.enqueue_auto(state, now)     # one shared timeline: it waits for every automatic set
         presence = self._phones_now(state)
         for task in state["tasks"]:
             row = actions.row_for(state, task)
-            if legs.expire(task, now) and row:
-                self.event(row, "ข้ามงานที่เลยเวลาเกิน 2 ชั่วโมง")
+            if legs.expire(task, now, keep_late) and row:
+                self.event(row, "งานเลยเวลาเกิน 2 ชั่วโมง เก็บคลิปไว้ให้คุณเลือก" if keep_late and task["stage"] == "publish"
+                           else "ข้ามงานที่เลยเวลาเกิน 2 ชั่วโมง")
             legs.finish(task)
             self._park(task, row, caps)
             self._follow_phone(state, task, presence)
@@ -249,9 +411,12 @@ class Engine:
         Posts go first and one worker is always left for them."""
         ready = [(task, step) for task in state["tasks"]
                  for step in scheduler.due_steps(state, task, actions.row_for(state, task), now)]
-        ready.sort(key=lambda item: (item[1] not in DESTS, item[0]["at"]))
-        claimed = []
+        first = {r["id"]: -r.get("priority", 0) for r in state["rows"]}
+        ready.sort(key=lambda item: (item[1] not in DESTS, first.get(item[0]["row"], 0), item[0]["at"]))
+        claimed, styles, spacing = [], [], scheduler.Spacing(state, now)
         for task, step in ready:
+            if self._idle_task(task["id"]):
+                continue
             keys = scheduler.busy_keys(state, task, step)
             if self.jobs >= (WORKERS if step in DESTS else WORKERS - 1) or keys & self.busy:
                 continue
@@ -260,29 +425,98 @@ class Engine:
                 if why:
                     task["legs"]["ph"].update(state="hold", holdKind="target", note=why)
                     continue
+            if step == "search" and not self._styles_ready(state, task, now, styles):
+                continue
+            if step in DESTS and not self._has_room(task, step, spacing, now):
+                continue
             self.jobs += 1
             self.busy.update(keys)
             self._mark_running(task, step)
             claimed.append((copy.deepcopy(task), step, keys))
         return claimed
 
+    @staticmethod
+    def _has_room(task, step, spacing, now):
+        """A new post keeps its distance from the last one on the same Page, channel or phone. Looking for a post,
+        adding its link and saving a draft are not new posts, and a person's own "now" does not wait."""
+        leg = task["legs"][step]
+        if leg.get("receipt") or leg.get("submitted") or legs.kind_for(task, leg) != "publish":
+            return True
+        until, why = (None, "") if leg.get("forced") else spacing.wait(task, step)
+        if until:
+            leg.update(retryAt=until.timestamp(), note=why, spaced=True)
+            return False
+        if leg.pop("spaced", None):
+            leg["note"] = ""
+        spacing.add(scheduler.target_key(task["config"], step), now)
+        return True
+
+    def _styles_ready(self, state, task, now, styles):
+        """Asked before a search spends anything. ``styles`` keeps one reading of the catalog for this round."""
+        if not styles:
+            styles.append(style_gate.read(self.provider))
+        found = style_gate.verdict(task["config"], styles[0])
+        row = actions.row_for(state, task)
+        if found == "wait":
+            if not task.get("waitingStyles"):
+                self.event(row, style_gate.WAITING)
+            task.update(waitingStyles=True, retryAt=now.timestamp() + style_gate.WAIT_SECONDS)
+            return False
+        task.pop("waitingStyles", None)
+        if found == "gone":
+            state["holds"][style_gate.hold_key(row["id"])] = style_gate.HOLD
+            actions._pause_row(self, state, row)
+            self.event(row, style_gate.GONE)
+            return False
+        style_gate.freeze(task, styles[0])      # an edit or a delete from here on changes only later work
+        return True
+
     def _mark_running(self, task, step):
         """Claimed and, in the same commit, what is about to be sent is written down once (legs.record_send)."""
         now = self.clock()
         if step in DESTS:
             leg = task["legs"][step]
-            legs.record_send(task, leg, now)
-            leg.update(running=True, state="comment" if leg.get("receipt") else "publish")
+            if not leg.get("review"):
+                legs.record_send(task, leg, now)
+                leg["state"] = "comment" if leg.get("receipt") else "publish"
+            leg["running"] = True
         elif step == "render" and not task.get("generation"):
             task["generation"] = dict(at=now.isoformat(), intent=legs.intent_of(task))
+        if not task.get("running"):
+            task["runningSince"] = now.isoformat()
         task["running"] = True
 
     def execute(self, task, step, keys):
+        """A worker runs one step, then writes down what happened. That is never lost silently."""
+        held = set(keys)
         try:
-            self._execute(task, step, keys)
+            result, error = self._perform(task, step)
+            with self.lock:
+                self.busy.difference_update(held)
+                held.clear()            # somebody else may take them from here on
+                try:
+                    error, healthy = self._save_outcome(task, step, result, error)
+                except (sqlite3.Error, OSError) as exc:
+                    self.sql.rollback()
+                    self._unsaved.append((task, step, result, error))
+                    return self._note_fault(exc)
+            self._tell(task, error, healthy)
+        except Exception as exc:
+            self._lose(task, step, exc)
         finally:
             with self.lock:
+                self.busy.difference_update(held)
                 self.jobs -= 1
+
+    def _tell(self, task, error, healthy):
+        try:
+            if error and self._is_fault(error):
+                self.provider.incident(task, type(error).__name__)
+            elif not error and healthy:
+                issue_report.solved(self.root, task["id"])
+        except Exception as exc:        # a report that cannot be written must not undo what is saved already
+            with self.lock:
+                self._note_fault(exc)
 
     def _still_wanted(self, task_id, step):
         """Asked again right before the service is touched: things may have changed since the claim."""
@@ -297,16 +531,46 @@ class Engine:
         if not capabilities.allowed(self.capabilities(), key):
             return False      # a draft needs only phoneDraft, a post its publish key
         leg = task["legs"].get(step) if step in DESTS else None
-        if step in DESTS and (leg is None or legs.lapsed(leg, self.clock())):
+        if step in DESTS and (leg is None or legs.lapsed(task, leg, self.clock())):
             return False
         if leg is not None and not legs.sendable(task) and not leg.get("receipt"):
             return False        # the person chose to keep it since the claim
         if step == "ph" and leg.get("phoneWait"):
             return False
+        if task.get("cancelledAt") and not (leg or {}).get("checkOnly"):
+            return False        # stopped by a person: only a look for what may be public goes on
         return legs.permitted(task, row, leg)
 
-    def _execute(self, task, step, keys):
-        """Run one step outside the lock, then record what happened."""
+    def refuse_send(self, claimed, step):
+        """Asked by every publisher at the last moment before something becomes public, minutes after the claim:
+        "" when it may go, else why not. ``claimed`` is the copy the step works with."""
+        if self.closed.is_set() or (self.allowed and not self.allowed()):
+            return "โปรแกรมกำลังปิดหรือสิทธิ์ใช้งานไม่พร้อม"
+        with self.lock:
+            state = self.get("state")
+        task = self._find(state, claimed["id"])
+        leg = task and task["legs"].get(step)
+        if not leg or task["stage"] == "cancelled" or task.get("cancelledAt"):
+            return "งานนี้ถูกหยุดแล้ว"
+        if not legs.sendable(task) or not capabilities.allowed(
+                self.capabilities(), capabilities.send_key(legs.intent_of(task), step)):
+            return "งานนี้ไม่ได้สั่งให้โพสต์"
+        wanted, had = task["config"]["dest"].get(step) or {}, claimed["config"]["dest"].get(step) or {}
+        if not wanted.get("on") or any(wanted.get(k) != had.get(k) for k in ("account", "page", "channel")):
+            return "ปลายทางของช่องนี้ถูกเปลี่ยน"
+        if leg.get("receipt") and not (claimed["legs"].get(step) or {}).get("receipt"):
+            return "ช่องทางนี้โพสต์ไปแล้ว"
+        if legs.lapsed(task, leg, self.clock()):
+            return "เลยเวลาโพสต์แล้ว"
+        row = actions.row_for(state, task)
+        if not row or not legs.permitted(task, row, leg):
+            return "งานนี้ถูกพักไว้"
+        if scheduler.held(state, task, step):
+            return "บัญชีหรือเพจนี้ถูกพักไว้"
+        return ""
+
+    def _perform(self, task, step):
+        """Run one step outside the lock -> (result, error). Both None: it was no longer wanted."""
         result = error = None
         with self.lock:
             wanted = self._still_wanted(task["id"], step)
@@ -316,19 +580,33 @@ class Engine:
                 if not isinstance(result, dict):
                     raise ServiceError("technical", "ไม่พบตัวเชื่อมบริการ")
             except Exception as exc:
-                error = exc
+                error = self._blame_connection(exc)
+        return result, error
+
+    def _save_outcome(self, task, step, result, error):
+        """Record what the step did -> (what is wrong with it, whether the job has nothing left to complain about)."""
         with self.lock:
             state = self.get("state")
-            self.busy.difference_update(keys)
             live = self._find(state, task["id"])
             row = live and actions.row_for(state, live)
             if not live or not row:
-                return
+                return None, False
             error = self._record(state, live, row, step, result, error)
             live["running"] = any(leg.get("running") for leg in live["legs"].values())
             self.commit(state)
-        if error and getattr(error, "kind", "technical") not in legs.HUMAN:
-            self.provider.incident(task, type(error).__name__)
+            return error, self._healthy(live)
+
+    @staticmethod
+    def _is_fault(error):
+        """Something is broken. Waiting for a busy profile or phone, or a person's turn, is not."""
+        waiting = getattr(error, "wait", None) and (getattr(error, "nothing_sent", False) or getattr(error, "offline", False))
+        return (getattr(error, "kind", "technical") not in legs.HUMAN and not waiting
+                and not getattr(error, "withdrawn", False))
+
+    @staticmethod
+    def _healthy(task):
+        return not task.get("error") and not task.get("stopped") and all(
+            leg["state"] in ("wait", "comment", "done", "draft") for leg in task["legs"].values())
 
     def _find(self, state, task_id):
         return next((t for t in state["tasks"] if t["id"] == task_id), None)
@@ -340,14 +618,17 @@ class Engine:
         if result is None and error is None:
             if leg:
                 legs.stand_down(leg)
+                if task.get("cancelledAt"):
+                    legs.close(task, self.clock())
             elif step == "render" and not task.get("renderSubmitted"):
                 task.pop("generation", None)
             return None
-        if task["stage"] == "cancelled":
-            # A remote request may finish after cancellation. Keep its evidence only.
+        if task["stage"] == "cancelled" or (task.get("cancelledAt") and not (leg or {}).get("review")):
+            # A remote request may finish after cancellation. Nothing more is sent; what went out is told as it is.
             task.setdefault("cancellationResult", {})[step] = result or str(error)[:500]
-            if leg and not getattr(error, "nothing_sent", False):
-                leg["submitted"] = True
+            if leg:
+                legs.settle_stopped(leg, result, error, self.clock())
+                legs.close(task, self.clock())
             self.event(row, "ขั้นตอนที่กำลังทำจบแล้ว งานนี้ยังหยุดอยู่")
             return error
         if step in DESTS:
@@ -356,22 +637,30 @@ class Engine:
 
     def _record_leg(self, state, task, row, step, result, error):
         leg = task["legs"][step]
+        if getattr(error, "withdrawn", False):
+            legs.stand_down(leg)
+            self.event(row, _DEST_NAME[step] + " · ไม่ได้ส่ง · " + str(error)[:160])
+            legs.finish(task)
+            return error
         if error is None:
             try:
                 legs.apply_result(leg, result, self.clock())
             except ServiceError as exc:
                 error = exc
         if error is None:
-            self.event(row, _DEST_NAME[step] + _LEG_TEXT[leg["state"]])
+            self._say(row, _DEST_NAME[step] + _LEG_TEXT[leg["state"]])
         else:
             kind = legs.apply_error(leg, error, self.clock())
             if kind:
-                holder = getattr(error, "account", None) or task["config"]["dest"][step]["account"]
+                holder = getattr(error, "account", None) or (
+                    scheduler.target_key(task["config"], step) if kind == "target"
+                    else task["config"]["dest"][step]["account"])
                 state["holds"][holder] = kind
                 leg["holdOn"] = holder
-                if kind == "phone" and step == "ph" and leg.get("phoneWait"):
+                if kind == "phone" and step == "ph" and (leg.get("phoneWait") or getattr(error, "wait", None)):
                     leg["phoneGone"] = True
-            self.event(row, _DEST_NAME[step] + " · " + (_HOLD_TEXT.get(kind) or str(error)[:180]))
+            self.event(row, _DEST_NAME[step] + (_LEG_TEXT["check"] if leg["state"] == "check" else
+                                                " · " + (_HOLD_TEXT.get(kind) or str(error)[:180])))
         legs.finish(task)
         return error
 
@@ -386,25 +675,37 @@ class Engine:
                 task.pop("generation", None)
                 task.pop("renderSubmitted", None)
         if error:
-            kind = getattr(error, "kind", "technical")
-            task.update(error=str(error)[:500], attempts=task["attempts"] + 1)
+            kind, wait = getattr(error, "kind", "technical"), getattr(error, "wait", None)
+            task["error"] = str(error)[:500]
+            if wait and (getattr(error, "nothing_sent", False) or getattr(error, "offline", False)):    # not a failed try
+                task["retryAt"] = self.clock().timestamp() + wait
+                self._say(row, str(error)[:180])
+                return error
+            if kind not in legs.HUMAN:
+                task["attempts"] += 1
             task["retryAt"] = self.clock().timestamp() + legs.backoff(task["attempts"])
             if kind in legs.HUMAN:
                 used = scheduler.accounts_for(task, step) or ["codex"]
                 holder = getattr(error, "account", None) or used[0]
                 state["holds"][holder] = kind
                 self.event(row, str(error)[:180] if holder == "codex" else _HOLD_TEXT[kind])
+            elif task["attempts"] >= STAGE_ATTEMPTS:
+                self._stop(task, row, step, f"หยุดงานนี้ไว้ · ลอง {STAGE_ATTEMPTS} ครั้งแล้วไม่สำเร็จ · " + str(error)[:200])
             else:
                 self.event(row, "กำลังแก้ไขอัตโนมัติ · " + str(error)[:180])
             return error
-        task.update({k: result[k] for k in ("product", "affiliate", "creative", "image", "video", "clip") if k in result})
+        task.update({k: result[k] for k in ("product", "affiliate", "creative", "styleSet", "image", "video", "clip")
+                     if k in result})
         task.pop("error", None)
         task.update(attempts=0, retryAt=0)
         if result.get("wait"):
             task["retryAt"] = self.clock().timestamp() + result["wait"]
-            self.event(row, result.get("note") or "กำลังตรวจสอบผลจากบริการ")
+            self._say(row, result.get("note") or "กำลังตรวจสอบผลจากบริการ")
             return None
-        if result.get("stop"):
+        if result.get("stop") and not result.get("asked"):
+            self._stop(task, row, step, result.get("note") or _DONE_TEXT[step])
+            return None
+        if result.get("stop"):          # as far as the person asked for
             task["stage"] = "review"
             self.event(row, result.get("note") or _DONE_TEXT[step])
             return None
@@ -412,12 +713,36 @@ class Engine:
         self.event(row, _DONE_TEXT[step])
         return None
 
+    def _say(self, row, text):
+        """A long wait is one line in the story, not one for every look."""
+        if not row.get("events") or row["events"][0]["text"] != text:
+            self.event(row, text)
+
+    def _stop(self, task, row, step, why):
+        """This one job ends here until a person looks: what stopped it is kept, so it can go on from this step."""
+        task.update(stage="review", stopped=dict(stage=step, why=why[:300], at=self.clock().isoformat()))
+        self.event(row, why[:200])
+
+    def _round(self):
+        try:
+            self.tick()
+            self.fault = None
+        except Exception as exc:        # the next round may work; until then every page says the queue is stuck
+            self._note_fault(exc)
+
+    def _note_fault(self, exc):
+        """Called inside an ``except``. The page shows it, the file has the details for support."""
+        count = (self.fault or {}).get("count", 0) + 1
+        self.fault = dict(text=(str(exc) or type(exc).__name__)[:300], at=self.clock().isoformat(), count=count)
+        try:
+            (self.root / "scheduler-error.txt").write_text(
+                self.fault["at"] + "\n" + traceback.format_exc()[-8000:], encoding="utf8")
+        except OSError:
+            pass            # a full disk: the page still shows ``fault``, and the queue must go on
+
     def loop(self):
         while not self.closed.is_set():
-            try:
-                self.tick()
-            except Exception as exc:
-                (self.root / "scheduler-error.txt").write_text(str(exc), encoding="utf8")
+            self._round()
             self.wake.wait(5)
             self.wake.clear()
 
@@ -425,5 +750,9 @@ class Engine:
         self.closed.set()
         self.wake.set()
         self.pool.shutdown(wait=True)
+        try:
+            self._save_waiting()
+        except (sqlite3.Error, OSError):
+            pass            # the next launch treats those steps as cut off and looks before it sends
         self.sql.close()
         os.close(self.data_lock)

@@ -18,10 +18,13 @@ ground truth, so the gate is built from it and refuses whenever the answer is no
 PHONE's clock: the gate compares phone time with phone time only.
 
 Our files are named ``sa_<task id>.mp4``. A blocker is deleted only when it is one of ours by that
-exact shape AND sits in the push folder; a person's own video is never touched.
+exact shape AND sits in the push folder; a person's own video is never touched. The same rule holds for
+the clips cleaned up later (``care.py``): ``remove`` takes a name of ours, never a path from the phone.
 """
 import re
 import shlex
+
+from .discovery import MB, parse_free, size_text
 
 PUSH_DIR = "/sdcard/DCIM/Camera"
 PUSH_DIR_ALIASES = (PUSH_DIR, "/storage/emulated/0/DCIM/Camera", "/storage/self/primary/DCIM/Camera",
@@ -35,6 +38,9 @@ _ROW_RE = re.compile(r"_id=(?P<id>[^,]*), _data=(?P<data>.*?), _display_name=(?P
                      r"duration=(?P<duration>[^,]*), date_added=(?P<date_added>[^,]*), "
                      r"date_modified=(?P<date_modified>[^,]*), datetaken=(?P<datetaken>.*)$")
 SCAN = "am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file://"
+OLD_DAYS = 7
+FIND_OLD = f"find {PUSH_DIR} -maxdepth 1 -type f -name '{CLIP_PREFIX}*.mp4' -mtime +{OLD_DAYS}"
+SPARE = 300 * MB            # Shopee keeps its own copy of the clip and works on it before the upload
 
 
 def clip_name(task_id):
@@ -120,7 +126,26 @@ def clip_gate(rows, name):
     return verdict(True, row=ours)
 
 
+def space_problem(free, size):
+    """"" when a clip of ``size`` bytes fits with room for the app to work, or the phone did not say how much
+    is free; else what is missing, for the person. Pure."""
+    need = 2 * size + SPARE
+    if free is None or free >= need:
+        return ""
+    return (f"พื้นที่ในมือถือไม่พอ · คลิปนี้ต้องใช้ {size_text(need)} แต่เหลือ {size_text(free)} "
+            "· ลบวิดีโอหรือแอปที่ไม่ใช้บนมือถือแล้วสั่งใหม่")
+
+
+class PhoneFull(RuntimeError):
+    """The phone ran out of room. The message is Thai."""
+
+
 # ----- the device half ---------------------------------------------------------------------------
+
+def free_bytes(device):
+    _, out, _ = device.shell("df -k /sdcard")
+    return parse_free(out)
+
 
 def push(device, local, name):
     """Push, stamp with the phone's clock, ask MediaStore to read it. Returns the remote path."""
@@ -128,6 +153,8 @@ def push(device, local, name):
         raise ValueError("ชื่อคลิปไม่ถูกต้อง")
     remote = f"{PUSH_DIR}/{name}"
     rc, _, err = device.run("push", str(local), remote, timeout=600.0)
+    if rc != 0 and "no space" in (err or "").lower():
+        raise PhoneFull("มือถือเต็มระหว่างส่งคลิป · ลบวิดีโอหรือแอปที่ไม่ใช้บนมือถือแล้วสั่งใหม่")
     if rc != 0:
         raise RuntimeError("ส่งไฟล์เข้ามือถือไม่สำเร็จ · " + ((err or "").strip().splitlines() or ["adb push"])[0][:120])
     device.shell("touch " + shlex.quote(remote))       # non-fatal: some ROMs refuse touch on sdcard
@@ -152,10 +179,31 @@ def delete_own(device, rows, task_names):
         name, path = str(row.get("name") or ""), str(row.get("data") or "")
         if not OUR_CLIP_RE.match(name) or name in task_names or not is_push_path(path, name):
             continue
-        quoted = shlex.quote(path)
-        device.shell("rm -f " + quoted)
-        rc, out, _ = device.shell("ls " + quoted)
-        if rc != 0 or "No such file" in (out or ""):
+        if _delete(device, path):
             gone.append(name)
-            device.shell(SCAN + quoted, timeout=30.0)
     return gone
+
+
+def _delete(device, path):
+    quoted = shlex.quote(path)
+    device.shell("rm -f " + quoted)
+    rc, out, _ = device.shell("ls " + quoted)
+    if rc == 0 and "No such file" not in (out or ""):
+        return False
+    device.shell(SCAN + quoted, timeout=30.0)       # the phone's video list forgets it too
+    return True
+
+
+def remove(device, name):
+    """Take one clip of ours off the phone, by its exact name in the push folder. True when it is gone."""
+    if not OUR_CLIP_RE.match(name):
+        raise ValueError("ชื่อคลิปไม่ถูกต้อง")
+    return _delete(device, f"{PUSH_DIR}/{name}")
+
+
+def old_clips(device):
+    """Names of our own clips that have been in the push folder for over a week, whoever recorded them."""
+    _, out, _ = device.shell(FIND_OLD, timeout=30.0)
+    found = [line.strip().rsplit("/", 1) for line in (out or "").splitlines()]
+    return sorted({parts[1] for parts in found if len(parts) == 2 and parts[0] == PUSH_DIR
+                   and OUR_CLIP_RE.match(parts[1])})

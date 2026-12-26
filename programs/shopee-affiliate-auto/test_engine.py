@@ -103,14 +103,14 @@ class PipelineTests(QueueCase):
         for _ in range(8):
             self.drain()
             self.now += timedelta(minutes=16)
-        self.assertEqual(self.legs(), {"fb": "done", "yt": "failed", "ph": "done"})
-        self.assertEqual(self.task()["stage"], "partial")
+        self.assertEqual(self.legs(), {"fb": "done", "yt": "check", "ph": "done"}, "it may be public: never just failed")
+        self.assertEqual(self.task()["stage"], "check")
         self.assertEqual(self.provider.steps().count("fb"), 1)
-        self.assertEqual(self.provider.steps().count("yt"), 5)
+        self.assertIn(self.provider.steps().count("yt"), (5, 6), "five tries, then at most a look for the post")
         self.assertTrue(self.provider.incidents)
 
     def test_locked_phone_holds_only_the_phone(self):
-        self.provider.errors["ph"] = ServiceError("phone", "unlock the screen")
+        self.provider.errors["ph"] = ServiceError("phone", "unlock the screen", nothing_sent=True)
         self.run_row()
         self.now = NOW + timedelta(hours=1)
         self.drain()

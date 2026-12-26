@@ -19,9 +19,9 @@ FORBIDDEN = ("install", "uninstall", "kill-server", "reconnect", "ime set", "ime
 
 
 def phone(model="Redmi Note 12", state="device", locked=False, denied=False, shopee=True, asleep=False,
-          silent=False, helper=False, brand="Redmi"):
+          silent=False, helper=False, brand="Redmi", free=20 << 30, battery=80, awake="2"):
     return dict(model=model, state=state, locked=locked, denied=denied, shopee=shopee, asleep=asleep,
-                silent=silent, helper=helper, brand=brand)
+                silent=silent, helper=helper, brand=brand, free=free, battery=battery, awake=awake)
 
 
 class FakeCli:
@@ -76,7 +76,14 @@ class FakeCli:
                           "@@wake", "mWakefulness=" + ("Asleep" if p["asleep"] else "Awake"), "@@shopee",
                           *(["package:/data/app/com.shopee.th/base.apk", "    versionName=3.82.58"] if p["shopee"] else []),
                           "@@ime", "com.google.android.inputmethod.latin/.LatinIME", "@@helper",
-                          *(["package:/data/app/net.triplegen.tbime/base.apk"] if p["helper"] else []), "@@end"])
+                          *(["package:/data/app/net.triplegen.tbime/base.apk"] if p["helper"] else []),
+                          "@@storage", FakeCli.df(p["free"]), "@@battery", "  AC powered: false", "  USB powered: true",
+                          "  status: 2", f"  level: {p['battery']}", "@@awake", p["awake"], "@@end"])
+
+    @staticmethod
+    def df(free):
+        return ("Filesystem     1K-blocks     Used Available Use% Mounted on\n"
+                f"/dev/fuse      112000000 55000000 {free // 1024} 50% /storage/emulated")
 
     @staticmethod
     def done(out="", err="", rc=0):
@@ -149,7 +156,7 @@ class BinaryTests(unittest.TestCase):
         result = Scanner(adb_mod.Adb(folder=self.folder)).scan()
         self.assertFalse(result["ok"])
         self.assertEqual(result["code"], "adb_missing")
-        self.assertIn("tools\\adb_bundle.py", result["fix"])
+        self.assertIn("ไฟล์ติดตั้ง", result["fix"])
         self.assertEqual(result["devices"], [])
 
     def test_an_adb_of_another_build_is_never_run(self):
@@ -215,7 +222,7 @@ class ScanTests(unittest.TestCase):
         self.assertEqual(device["brand"], "redmi")
         checks = {c["key"]: c["status"] for c in device["checks"]}
         self.assertEqual(checks, dict(usb="pass", adb="pass", screen="pass", input="pass", shopeeApp="pass",
-                                      shopeeLogin="unknown", thai="fail"))
+                                      shopeeLogin="unknown", thai="fail", storage="pass", battery="pass", awake="pass"))
 
     def test_locked_asleep_untappable_and_no_shopee(self):
         result = scanner(FakeCli(a=phone(locked=True), b=phone(asleep=True), c=phone(denied=True),
@@ -257,6 +264,61 @@ class ScanTests(unittest.TestCase):
             thread.join(5)
         self.assertEqual(len(answers), 3)
         self.assertEqual(sum(c == "devices -l" for c in cli.sent()), 1)
+
+    def test_locked_and_asleep_say_different_things(self):
+        result = scanner(FakeCli(a=phone(locked=True), b=phone(asleep=True))).scan()
+        a, b = self.state_of(result, "a"), self.state_of(result, "b")
+        self.assertEqual((a["asleep"], b["asleep"]), (False, True))
+        self.assertNotEqual(a["reason"], b["reason"])
+        self.assertTrue(a["fix"] and b["fix"])
+
+    def test_a_phone_a_post_is_driving_is_asked_nothing(self):
+        cli = FakeCli(a=phone(battery=9), b=phone())
+        scan = scanner(cli)
+        scan.scan()
+        cli.calls.clear()
+        scan.in_use = lambda serial: serial == "a"
+        a = self.state_of(scan.scan(), "a")
+        self.assertEqual((a["state"], a["inUse"], a["model"]), ("ready", True, "Redmi Note 12"))
+        self.assertEqual({c["key"]: c["status"] for c in a["checks"]}["battery"], "warn", "what was known stays")
+        self.assertEqual({c[4] for c in cli.calls if c[3] == "-s"}, {"b"})
+
+    def test_two_phones_with_one_serial_become_one_row_nobody_can_use(self):
+        cli = FakeCli(a=phone())
+        listed = "List of devices attached\n" + "0123456789ABCDEF  device model:X\n" * 2
+        answer = Scanner(adb_mod.Adb(exe="adb.exe", runner=lambda argv, **kw: cli.done(listed)), usb_lister=list).scan()
+        self.assertEqual([(d["serial"], d["state"]) for d in answer["devices"]], [("0123456789ABCDEF", "same_serial")])
+        self.assertTrue(answer["devices"][0]["reason"] and answer["devices"][0]["fix"])
+
+    def test_a_background_look_does_not_repeat_the_tap_test_until_it_is_needed(self):
+        cli = FakeCli(a=phone())
+        scan = scanner(cli)
+
+        def taps(look):
+            cli.calls.clear()
+            look()
+            return sum("KEYCODE_UNKNOWN" in c for c in cli.sent())
+        self.assertEqual([taps(scan.glance), taps(scan.glance), taps(scan.scan)], [1, 0, 1])
+        del cli.phones["a"]
+        scan.glance()
+        cli.phones["a"] = phone(denied=True)
+        self.assertEqual([taps(scan.glance), taps(scan.glance)], [1, 1], "a phone that came back, or cannot, is asked")
+
+    def test_little_room_a_weak_battery_and_a_screen_that_sleeps_do_not_hide_the_phone(self):
+        device = scanner(FakeCli(a=phone(free=300 << 20, battery=8, awake="0"))).scan()["devices"][0]
+        checks = {c["key"]: c for c in device["checks"]}
+        self.assertEqual(device["state"], "ready")
+        self.assertEqual([checks[k]["status"] for k in ("storage", "battery", "awake")], ["fail", "warn", "warn"])
+        self.assertIn("300 MB", checks["storage"]["text"])
+
+    def test_no_scan_after_close(self):
+        cli = FakeCli(a=phone())
+        scan = scanner(cli)
+        first = scan.scan()
+        scan.close()
+        cli.calls.clear()
+        self.assertIs(scan.scan(), first)
+        self.assertEqual(cli.calls, [])
 
     def test_every_device_command_names_its_phone(self):
         cli = FakeCli(a=phone())

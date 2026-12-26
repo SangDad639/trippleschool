@@ -1,0 +1,12 @@
+/* The card and the pill of assets/feedback-issues.js. Colours come from feedback-host.css. */
+.desktop-feedback .fb-issue{flex:none;max-height:55%;overflow:auto;padding:10px 12px;border-top:1px solid var(--line);background:var(--card)}
+.desktop-feedback .fb-issue b{color:var(--ink);font-size:13px}
+.desktop-feedback .fb-issue p{margin:2px 0 8px;color:var(--ink-2);font-size:12px;line-height:1.5}
+.desktop-feedback .fb-issue-text{display:block;width:100%;padding:8px 10px;border:1px solid var(--line-2);border-radius:9px;background:var(--bg);color:var(--ink);font-size:12px;line-height:1.5;resize:vertical}
+.desktop-feedback .fb-issue-line{display:flex;gap:8px;margin-top:8px}
+.desktop-feedback .fb-issue-line button{min-height:32px;padding:4px 12px;font-size:12.5px}
+.desktop-feedback .fb-issue-put{border-color:transparent;background:#06c755;color:#04250f;font-weight:500}
+.desktop-feedback .fb-issue-put:hover:not(:disabled){background:#05b14c;border-color:transparent}
+.desktop-feedback .fb-issue-pill{position:fixed;right:86px;bottom:84px;z-index:70;min-height:34px;padding:4px 14px;border-radius:17px;border:1px solid var(--line-2);background:var(--card);color:var(--ink);font-size:12.5px}
+.desktop-feedback .fb-panel.on~.fb-issue-pill{display:none}
+@media(max-width:540px){.desktop-feedback .fb-issue-pill{right:80px}}

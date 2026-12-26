@@ -1,2 +1,2 @@
-"""Problem reports the person reads, edits and sends (issue_report.py)."""
+"""Problems the program wrote down, read and put into the feedback chat by the person (issue_report.py)."""
 from issue_report import ACTIONS, public  # noqa: F401

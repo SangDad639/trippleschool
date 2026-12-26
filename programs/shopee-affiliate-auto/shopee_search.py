@@ -2,7 +2,10 @@
 
 Searching and judging (``find``) is apart from making a link (``make_link``), so the Flow (``run``)
 and the "สินค้า Shopee" page use the same rules, limits and pauses. Links are remembered per
-Shopee user (``LinkMemory``) and the page's results per account and rules (``Previews``)."""
+Shopee user (``LinkMemory``) and the page's results per account and rules (``Previews``).
+
+What rules a product out is in product_judge.py, the blacklist in product_lists.py, and what was used where in
+product_history.py. A task gets a product only together with a short link that was followed to that very product."""
 from contextlib import suppress
 from datetime import datetime
 import hashlib
@@ -12,11 +15,12 @@ import random
 import threading
 import time
 
-import legs
+import product_history
+from product_judge import leave_out, rank, reason, removed, scores, verdict     # reason, rank: also used from here
+from product_rules import repeat_days, setting, split_terms, validate_product_rules
+from product_store import Saved
 import shopee_api as api
 from errors import ServiceError
-from product_rules import split_terms, validate_product_rules
-from rows import DESTS
 from storage import read, write
 
 NOTHING_FOUND_WAIT = 3600
@@ -26,12 +30,19 @@ REFRESH_AFTER = 600     # results newer than this are not asked for again just b
 WALK_GAP = 120          # seconds between two list walks of one account
 REFUSED_FOR = 86400     # a product Shopee gave no link for is left alone this long
 _ESCALATE = (1, 3, 18)  # 20 minutes, 1 hour, 6 hours when walls keep coming
-_RANK = {"payout": "payout", "rate": "rate", "sold": "sold", "low": "price", "high": "price"}
+LINK_WAITS = (300, 900, 1800)       # seconds between looks at a link that could not be followed yet
 LINK_ELSEWHERE = "ลิงก์ที่ Shopee ให้มาไม่ได้เปิดไปที่สินค้านี้"
+NOT_PROVEN = "ได้ลิงก์ Affiliate แล้ว แต่ยังเปิดตรวจไม่ได้ว่าไปสินค้าเดียวกัน จะตรวจใหม่เอง"
+NEVER_PROVEN = ("เปิดตรวจลิงก์ Affiliate ไม่สำเร็จ จึงหยุดงานนี้ "
+                "ไม่ใช้ลิงก์ที่ยังไม่ยืนยันและไม่ใช้ลิงก์สินค้าธรรมดาแทน "
+                "กดทำต่อเพื่อตรวจใหม่")
+CLAIMED = "อีกชุดกำลังใช้สินค้านี้กับชุดหรือปลายทางเดียวกัน"
 
 
 class SearchCache:
     """Shopee is asked once; clips made within the hour reuse the answer."""
+    KEEP = 86400        # seconds; far longer than any answer is used, then its file goes
+
     def __init__(self, root, ttl=3600, clock=time.time):
         self.folder, self.ttl, self.clock = Path(root) / "search-cache", ttl, clock
 
@@ -48,6 +59,10 @@ class SearchCache:
     def put(self, key, rows):
         self.folder.mkdir(parents=True, exist_ok=True)
         write(self._file(key), dict(at=self.clock(), rows=rows))
+        for old in self.folder.glob("*.json"):
+            with suppress(OSError):         # another search may be reading or removing it
+                if time.time() - old.stat().st_mtime > self.KEEP:
+                    old.unlink()
 
 
 class Cooldown:
@@ -89,86 +104,59 @@ class Cooldown:
                 write(self.path, saved)
 
 
-def reason(product, rules, seen=()):
-    """Why the rules leave this product out; empty when it qualifies."""
-    name = product["name"].casefold()
-    checks = (
-        (product["url"] in seen, "เคยใช้ในปลายทางนี้ภายในระยะห้ามซ้ำ"),
-        (not name or not product["image"], "ข้อมูลชื่อหรือรูปสินค้าไม่ครบ"),
-        (any(word.casefold() in name for word in split_terms(rules["avoid"])), "มีคำที่ไม่ต้องการ"),
-        (product["price"] is None, "ไม่มีข้อมูลราคา"),
-    )
-    for failed, why in checks:
-        if failed:
-            return why
-    if rules["min"] is not None and product["price"] < rules["min"]:
-        return "ราคาต่ำกว่าที่กำหนด"
-    if rules["max"] is not None and product["priceMax"] > rules["max"]:
-        return "ราคาสูงกว่าที่กำหนด"
-    if product["rate"] is None:
-        return "ไม่มีข้อมูลค่าคอม"
-    if rules["extra"] and not product["extra"]:
-        return "ไม่ใช่สินค้าค่าคอมพิเศษ"
-    if product["rate"] < rules["rate"]:
-        return "ค่าคอม (%) ต่ำกว่าที่กำหนด"
-    if product["payout"] < rules["payout"]:
-        return "ค่าคอม (บาท) ต่ำกว่าที่กำหนด"
-    return "สินค้าหมด" if product["stock"] == 0 else ""
-
-
-def rank(products, order):
-    key = _RANK[order]
-    return sorted(products, key=lambda p: (
-        p[key] is None, (p[key] or 0) * (1 if order == "low" else -1), -(p["payout"] or 0), p["url"]))
-
-
-def _targets(task):
-    return {(kind, dest["account"], dest.get("page", "")) for kind in DESTS
-            if (dest := task["config"]["dest"][kind])["on"]}
-
-
 def recent_products(state, task, now):
     """``{product address: days since used}`` in this set, or on a destination this task posts to."""
-    used, mine = {}, _targets(task)
-    for other in state["tasks"]:
-        url = (other.get("product") or {}).get("url")
-        look_only = other["test"] and not other["publish"]
-        dropped = other["stage"] in ("cancelled", "missed", "review") and not legs.sent(other)
-        if other["id"] == task["id"] or not url or look_only or dropped:
-            continue
-        if other["row"] != task["row"] and not mine & _targets(other):
-            continue
-        days = max(0, int((now - datetime.fromisoformat(other["at"])).total_seconds() // 86400))
-        used[url] = min(used.get(url, days), days)
-    return used
+    return {url: min(d for d in days.values() if d is not None)
+            for url, days in product_history.recent(state, task, now).items()}
 
 
-def _judge(found, rules, classify, used, held=lambda item: False):
+def _too_soon(days, rules):
+    """``(code, why)`` when this product was used too recently in the set or on the destination."""
+    for code, place, used, limit in zip(("repeatSet", "repeatDest"), ("ชุดนี้", "ปลายทางเดียวกัน"),
+                                        (days["set"], days["there"]), repeat_days(rules)):
+        if used is not None and used < limit:
+            return code, f"{place}ใช้ไปแล้ว{f'เมื่อ {used} วันก่อน' if used else 'วันนี้'} · ห้ามซ้ำ {limit} วัน"
+    return None
+
+
+def _never_used():
+    return {"set": None, "there": None}
+
+
+def _judge(found, rules, classify, used, held=lambda item: False, blocked=lambda item: None):
     """Mark every product with why it is out, and return the ones that may be chosen, best first."""
-    seen = {url for url, days in used.items() if days < rules["repeat"]}
     anything = validate_product_rules({})
     for item in found:
-        item["reason"] = reason(item, rules, seen)
-        # The screen re-judges price, commission, words and repeats while the rules are edited;
+        days = used.get(item["url"]) or _never_used()
+        leave_out(item, *(blocked(item) or _too_soon(days, rules) or verdict(item, rules)))
+        # The screen re-judges price, commission, words, the blacklist and repeats while the rules are edited;
         # only what no setting can change is fixed here.
-        item["immutableReason"] = reason(item, anything)
+        item["immutableRule"], item["immutableReason"] = verdict(item, anything)
         if item["url"] in used:
-            item["daysSinceLastUse"] = used[item["url"]]
-        if held(item):
-            item["reason"] = item["immutableReason"] = "Shopee ไม่ออกลิงก์ให้ พักสินค้านี้ 1 วัน"
+            item.update(daysInSet=days["set"], daysThere=days["there"],
+                        daysSinceLastUse=min(d for d in days.values() if d is not None))
+        if held(item) and not blocked(item):
+            leave_out(item, "held", "Shopee ไม่ออกลิงก์ให้ พักสินค้านี้ 1 วัน")
+            item["immutableRule"], item["immutableReason"] = item["rule"], item["reason"]
     ranked = rank([p for p in found if not p["reason"]], rules["order"])
     limit = AI_CHECKS if split_terms(rules["terms"]) else len(ranked)     # no keyword, no AI cost
     checked, rest = ranked[:limit], ranked[limit:]
     for item in rest:
-        item["reason"] = "เกินจำนวนที่ให้ AI ตรวจในรอบนี้"
+        leave_out(item, "aiLimit", "เกินจำนวนที่ให้ AI ตรวจในรอบนี้")
     if not checked:
         return []
     verdicts = classify(checked, rules["terms"])
     for item in checked:
         item["relevance"] = verdicts[item["url"]]
         if not item["relevance"]["matched"]:
-            item["reason"] = item["immutableReason"] = "ไม่ตรงคำค้น · " + item["relevance"]["reason"]
-    return [p for p in checked if not p["reason"]]
+            leave_out(item, "terms", "ไม่ตรงคำค้น · " + item["relevance"]["reason"])
+            item["immutableRule"], item["immutableReason"] = item["rule"], item["reason"]
+    passed = rank([p for p in checked if not p["reason"]], rules["order"])
+    if rules["order"] == "balanced":        # its points compare the products that are left
+        points = scores(passed)
+        for item in passed:
+            item["score"] = points[item["url"]]
+    return passed
 
 
 def _trial_order(candidates, pick, rng):
@@ -179,34 +167,21 @@ def _trial_order(candidates, pick, rng):
     return head + candidates[len(head):]
 
 
-def _link_one(candidates, portal, folder, set_aside, make):
-    last = None
-    for item in candidates[:LINK_TRIES]:
-        try:
-            data, suffix = portal.image(item["image"])      # before asking Shopee for a link
-            made = make(item)
-        except (api.LinkRejected, ValueError) as exc:
-            last = item["reason"] = item["immutableReason"] = str(exc)
-            set_aside(item)
-            continue
-        (folder / ("reference" + suffix)).write_bytes(data)
-        return {**item, "reference": "reference" + suffix, "linkCheck": made["checked"]}, made["link"]
-    raise ServiceError("technical", "เตรียมสินค้าไม่สำเร็จ · " + str(last))
-
-
 def owner_of(state, sp):
     """The Shopee user signed in on the card: results and links belong to them, not just to the card."""
     return next((a.get("email") for a in state.get("accounts", []) if a["id"] == sp), None)
 
 
-def find(sp, owner, rules, portal, classify, cache, *, used=None, refused=None, pace=None, shown=None):
-    """Search with validated ``rules`` and judge every product, without asking for any link.
+def find(sp, owner, rules, portal, classify, cache, *, used=None, refused=None, pace=None, shown=None, blocked=None):
+    """Search with validated ``rules`` and judge every product, without asking for any link. ``used`` is
+    ``product_history.recent``'s answer and ``blocked`` a ``Blacklist().checker()``.
 
     ``{"items", "candidates"}``: every product with its ``reason`` ("" = passes), and the ones that
     pass, best first. ``{"wait", "note", "items"}`` while this account's list walks are spaced.
     ``shown["items"]`` is filled as soon as there is a list, so a caller keeps it on a failure."""
     shown = {} if shown is None else shown
-    groups = api.search_pages(split_terms(rules["terms"]), rules["order"], rules["extra"])
+    groups = api.search_pages(split_terms(rules["terms"]), rules["order"], rules["extra"],
+                              setting(rules, "categories"))
     key = [sp, owner, groups]
     rows = cache.get(key)
     candidates = []
@@ -222,7 +197,7 @@ def find(sp, owner, rules, portal, classify, cache, *, used=None, refused=None, 
             rows = portal.fetch(groups)
             cache.put(key, rows)
         shown["items"] = api.products(rows, extra=rules["extra"])
-        candidates = _judge(shown["items"], rules, classify, used or {}, held)
+        candidates = _judge(shown["items"], rules, classify, used or {}, held, blocked or (lambda item: None))
         if candidates or fresh or cache.get(key, REFRESH_AFTER) is not None:
             break
     return dict(items=shown["items"], candidates=candidates)
@@ -258,78 +233,186 @@ def make_link(portal, item, *, memory=None, sp="", owner=None):
     return made
 
 
-def run(task, state, folder, portal, classify, cache, *, now, rng=random, refused=None, pace=None, links=None):
-    """``{"product", "affiliate"}``, or ``{"wait", "note"}``; ``empty`` marks that nothing qualified.
-    The link is made here, before any later step can spend a clip quota on the product."""
+class _Blocked(Exception):
+    """The product went on the blacklist while its link was being made. Its args: the rule's code and why."""
+
+
+class _Choice:
+    """One task's product and link: chosen once, proven, and kept in the task's own folder."""
+
+    def __init__(self, task, state, folder, portal, now, rules, *, used, refused, links, blocked, claims):
+        self.task, self.state, self.folder, self.portal, self.now, self.rules = task, state, folder, portal, now, rules
+        self.used, self.refused, self.links, self.blocked, self.claims = used, refused, links, blocked, claims
+        self.sp = task["config"]["sp"]
+        self.owner = owner_of(state, self.sp)
+        self.selection, self.unproven = folder / "selection.json", folder / "unproven-link.json"
+        self.fingerprint = hashlib.sha256(json.dumps(
+            [self.sp, self.owner, rules], sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+    def _saved(self, path):
+        """What this task already chose with the same account and rules, or {}."""
+        try:
+            saved = read(path)
+        except (OSError, ValueError):
+            return {}
+        usable = isinstance(saved, dict) and saved.get("fingerprint") == self.fingerprint
+        return saved if usable and isinstance(saved.get("product"), dict) else {}
+
+    def again(self):
+        """The answer of an earlier try of this task: a proven product, or one whose link is still to be proven.
+        None: choose a product now."""
+        saved = self._saved(self.selection)
+        if not saved or not self._is_free(saved["product"]):
+            saved = self._saved(self.unproven)
+        elif self._is_proven(saved):
+            return dict(product=saved["product"], affiliate=saved["affiliate"])
+        item = saved.get("product")
+        if not item:
+            return None
+        if self._is_refused(item) or not self._is_free(item):
+            self._let_go()
+            return None
+        try:
+            return self._finish(item)
+        except _Blocked:
+            self._let_go()
+        except (api.LinkRejected, ValueError):
+            self._set_aside(item)
+        return None
+
+    def _is_free(self, item):
+        """Hours may have passed since this product was chosen: it may be blocked, or used by another job, by now."""
+        return not (self.blocked(item) or _too_soon(self.used.get(item["url"]) or _never_used(), self.rules)
+                    or not self._claim(item))
+
+    def _is_proven(self, saved):
+        """The link was made for exactly this shop and item, and followed there when this portal can follow links."""
+        item, made = saved["product"], saved.get("link")
+        ids = item.get("shopId"), item.get("itemId")
+        return (isinstance(made, dict) and all(ids) and (made.get("shopId"), made.get("itemId")) == ids
+                and item.get("url") == api.product_url(*ids) and made.get("link") == saved.get("affiliate")
+                and api.is_short_link(saved["affiliate"])
+                and (made.get("checked") == "same" or not hasattr(self.portal, "resolve")))
+
+    def _claim(self, item):
+        look_only = self.task["test"] and not self.task["publish"]
+        return self.claims is None or self.claims.take(self.task, item["url"], self.state, self.now,
+                                                       repeat_days(self.rules), hold=not look_only)
+
+    def _is_refused(self, item):
+        return bool(self.refused and self.refused.remaining(self.sp + ":" + item["itemId"]))
+
+    def _let_go(self):
+        self.unproven.unlink(missing_ok=True)
+        if self.claims:
+            self.claims.release(self.task["id"])
+
+    def _set_aside(self, item):
+        self._let_go()
+        if self.refused:
+            self.refused.start(self.sp + ":" + item["itemId"], REFUSED_FOR)
+
+    def first_with_a_link(self, candidates):
+        """The first candidate nobody else is taking whose link is proven. None when others hold all of them."""
+        tries, last = 0, None
+        for item in candidates:
+            if tries == LINK_TRIES:
+                break
+            hit = self.blocked(item)        # it may have been blocked since this search began
+            if hit:
+                leave_out(item, *hit)
+                continue
+            if not self._claim(item):
+                leave_out(item, "claimed", CLAIMED)
+                continue
+            tries += 1
+            try:
+                data, suffix = self.portal.image(item["image"])      # before asking Shopee for a link
+                return self._finish({**item, "reference": "reference" + suffix}, data)
+            except _Blocked as gone:
+                leave_out(item, *gone.args)
+                self._let_go()
+            except (api.LinkRejected, ValueError) as exc:
+                last = str(exc)
+                leave_out(item, "link", last)
+                item["immutableRule"], item["immutableReason"] = "link", last
+                self._set_aside(item)
+        if last is not None:
+            raise ServiceError("technical", "เตรียมสินค้าไม่สำเร็จ · " + last)
+        return None
+
+    def _finish(self, item, picture=None):
+        """The task's answer once the link is proven to open this product, or a wait while that cannot be seen."""
+        made = make_link(self.portal, item, memory=self.links, sp=self.sp, owner=self.owner)
+        hit = self.blocked(item)
+        if hit:
+            raise _Blocked(*hit)
+        if picture is not None:
+            (self.folder / item["reference"]).write_bytes(picture)
+        if made["checked"] != "same" and hasattr(self.portal, "resolve"):
+            return self._look_later(item)
+        product = {**item, "linkCheck": made["checked"]}
+        write(self.selection, dict(fingerprint=self.fingerprint, product=product, affiliate=made["link"], link=made))
+        self.unproven.unlink(missing_ok=True)
+        return dict(product=product, affiliate=made["link"])
+
+    def _look_later(self, item):
+        """Keep the same product and look at its link again, a few times. An unproven link is never handed on."""
+        looks = self._saved(self.unproven).get("looks", 0)
+        done = looks >= len(LINK_WAITS)
+        write(self.unproven, dict(fingerprint=self.fingerprint, product=item, looks=0 if done else looks + 1))
+        return dict(stop=True, note=NEVER_PROVEN) if done else dict(wait=LINK_WAITS[looks], note=NOT_PROVEN)
+
+
+def run(task, state, folder, portal, classify, cache, *, now, rng=random, refused=None, pace=None, links=None,
+        blocked=None, claims=None):
+    """``{"product", "affiliate"}``, ``{"wait", "note"}`` (``empty`` marks that nothing qualified) or
+    ``{"stop", "note"}``. The link is made and proven here, before any later step can spend a clip quota on it."""
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     rules = validate_product_rules(task["config"]["productRules"])
-    selection = folder / "selection.json"
-    sp = task["config"]["sp"]
-    owner = owner_of(state, sp)
-    fingerprint = hashlib.sha256(json.dumps([sp, owner, rules], sort_keys=True, ensure_ascii=False).encode()).hexdigest()
-    if selection.exists() and (saved := read(selection))["fingerprint"] == fingerprint:
-        return dict(product=saved["product"], affiliate=saved["affiliate"])
+    blocked = blocked or (lambda item: None)
+    used = product_history.recent(state, task, now)
+    choice = _Choice(task, state, folder, portal, now, rules, used=used, refused=refused, links=links,
+                     blocked=blocked, claims=claims)
+    earlier = choice.again()
+    if earlier:
+        return earlier
     preview = dict(updatedAt=now.isoformat(), items=[], message="")
     try:
-        found = find(sp, owner, rules, portal, classify, cache, used=recent_products(state, task, now),
-                     refused=refused, pace=pace, shown=preview)
+        found = find(choice.sp, choice.owner, rules, portal, classify, cache, refused=refused, pace=pace,
+                     used=used, shown=preview, blocked=blocked)
         if "wait" in found:
             return dict(wait=found["wait"], note=found["note"])
-        candidates = found["candidates"]
-        if not candidates:
+        result = choice.first_with_a_link(_trial_order(found["candidates"], rules["pick"], rng))
+        if not result:
             preview["message"] = "ยังไม่มีสินค้าผ่านกฎสินค้า"
             return dict(wait=NOTHING_FOUND_WAIT, empty=True,
                         note="ยังไม่มีสินค้าผ่านกฎสินค้า จะค้นใหม่ในอีก 1 ชั่วโมง ดูเหตุผลที่ผลค้นหา")
-
-        def set_aside(item):
-            if refused:
-                refused.start(sp + ":" + item["itemId"], REFUSED_FOR)
-
-        def make(item):
-            return make_link(portal, item, memory=links, sp=sp, owner=owner)
-        product, link = _link_one(_trial_order(candidates, rules["pick"], rng), portal, folder, set_aside, make)
-        write(selection, dict(fingerprint=fingerprint, product=product, affiliate=link))
-        preview.update(selectedUrl=product["url"], message="เลือกสินค้าและสร้างลิงก์แล้ว")
-        return dict(product=product, affiliate=link)
+        if "product" in result:
+            preview.update(selectedUrl=result["product"]["url"], message="เลือกสินค้าและสร้างลิงก์แล้ว")
+        else:
+            preview["message"] = result["note"]
+        return result
     finally:
         if preview["items"] or preview["message"]:      # keep the last good list when nothing came back
+            preview.update(total=len(preview["items"]), removed=removed(preview["items"]))
             with suppress(OSError):     # a locked preview must not hide what really happened
                 write(folder / "product-preview.json", preview)
 
 
 # ----- what the "สินค้า Shopee" page keeps -------------------------------------------------------
 
-_GUARD = threading.Lock()
-_LOCKS = {}
 _SHOWN = ("url", "shopId", "itemId", "name", "image", "shop", "price", "priceMax", "rate", "payout",
-          "sold", "rating", "stock", "extra", "reason", "daysSinceLastUse")
-
-
-def _lock(path):
-    """One lock per file for every object that opens it, so two threads never write it at once."""
-    with _GUARD:
-        return _LOCKS.setdefault(str(Path(path).resolve()).lower(), threading.RLock())
+          "sold", "rating", "stock", "categoryId", "extra", "rule", "reason", "score", "daysSinceLastUse")
+SEARCH, LINKS = "search", "links"       # where a saved result set came from: a search, or addresses pasted by hand
 
 
 def _digest(value, size):
     return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:size]
 
 
-class _Saved:
-    def __init__(self, path):
-        self.path, self.lock = Path(path), _lock(path)
-
-    def load(self):
-        with self.lock:
-            try:
-                data = read(self.path)
-            except (OSError, ValueError):
-                return {}
-            return data if isinstance(data, dict) else {}
-
-
-class LinkMemory(_Saved):
+class LinkMemory(Saved):
     """Short links already made, per Shopee user and product. A link is never used for another user."""
     KEEP = 2000
 
@@ -343,6 +426,7 @@ class LinkMemory(_Saved):
     def get(self, sp, owner, item):
         found = self.load().get(self.key(sp, owner, item))
         ok = (isinstance(found, dict) and api.is_short_link(found.get("link"))
+              and (found.get("shopId"), found.get("itemId")) == (str(item["shopId"]), str(item["itemId"]))
               and found.get("checked") in ("same", "unknown"))
         return found if ok else None
 
@@ -361,15 +445,15 @@ class LinkMemory(_Saved):
                 write(self.path, saved)
 
 
-def preview_key(sp, owner, rules):
-    return _digest([sp, owner, rules], 24)
+def preview_key(sp, owner, rules, kind=SEARCH):
+    return _digest([sp, owner, rules] if kind == SEARCH else [sp, owner, kind], 24)
 
 
 def result_id(key, item):
     return _digest([key, item["shopId"], item["itemId"]], 32)
 
 
-class Previews(_Saved):
+class Previews(Saved):
     """The page's search results, one set per account, Shopee user and rules. Looking is not using:
     nothing here counts toward the repeat rule, which reads only the queue's own tasks."""
     KEEP, MAX_ITEMS, GIVE_UP = 12, 300, 5
@@ -377,8 +461,9 @@ class Previews(_Saved):
     def __init__(self, root):
         super().__init__(Path(root) / "product-previews.json")
 
-    def put(self, sp, owner, rules, found, *, at, simulated=False):
-        key = preview_key(sp, owner, rules)
+    def put(self, sp, owner, rules, found, *, at, simulated=False, kind=SEARCH, lines=None):
+        """``lines``: for pasted addresses, what became of each."""
+        key = preview_key(sp, owner, rules, kind)
         place = {item["url"]: n for n, item in enumerate(found["candidates"])}
         items = []
         for item in found["items"]:
@@ -389,7 +474,10 @@ class Previews(_Saved):
             items.append(shown)
         items.sort(key=lambda shown: (shown["rank"] is None, shown["rank"] or 0))
         preview = dict(key=key, account=sp, owner=owner, rules=rules, updatedAt=at, simulated=simulated,
-                       passed=len(found["candidates"]), total=len(items), items=items[:self.MAX_ITEMS])
+                       kind=kind, passed=len(found["candidates"]), total=len(items), removed=removed(items),
+                       items=items[:self.MAX_ITEMS])
+        if lines is not None:
+            preview["lines"] = lines
         with self.lock:
             data = self.load()
             kept = {**data.get("previews", {}), key: preview}
@@ -410,7 +498,7 @@ class Previews(_Saved):
 
     def summaries(self):
         found = sorted(self.load().get("previews", {}).values(), key=lambda p: p["updatedAt"], reverse=True)
-        return [{k: v for k, v in p.items() if k != "items"} for p in found]
+        return [{k: v for k, v in p.items() if k not in ("items", "lines")} for p in found]
 
     def failed(self, sp, signed_in_at):
         """Count one technical failure of a search with this account; the count so far."""

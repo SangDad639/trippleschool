@@ -28,7 +28,7 @@ INJECT_HELP = ("เครื่องนี้ไม่ยอมให้สั�
 KEYS = dict(back=4, home=3, enter=66, delete=67, menu=82, wakeup=224)
 TAP_HOLD_MS = 150
 GONE_WORDS = ("not found", "device offline", "no devices", "unauthorized", "device still authorizing",
-              "closed", "protocol fault", "no emulators")
+              "closed", "protocol fault", "no emulators", "couldn't read from device", "connection reset")
 GONE = "มือถือหลุดจากสาย USB หรือไม่ตอบ"
 _CUR_SIZE_RE = re.compile(r"\bcur=(\d+)x(\d+)")
 _DISPLAY_ID_RE = re.compile(r"Display: mDisplayId=(\d+)")
@@ -49,7 +49,7 @@ class InputRefused(AdbError):
 def gone_reason(rc, err):
     """adb's own words that the phone left, or "". Pure."""
     said = (err or "").lower()
-    if rc != 0 and said.startswith("error:") and any(w in said for w in GONE_WORDS):
+    if rc != 0 and said.startswith(("error:", "adb: error:")) and any(w in said for w in GONE_WORDS):
         return GONE + " · " + first_line(err)[:120]
     return ""
 

@@ -1,6 +1,11 @@
 """HTTP rules, login rules and problem reporting. Local only."""
+import contextlib
+import io
 import json
+import os
 from pathlib import Path
+import re
+import socket
 import tempfile
 import threading
 import unittest
@@ -10,7 +15,9 @@ from urllib.request import Request, urlopen
 
 import desktop_auth
 import incidents
+import storage
 import simulate
+import start
 from start import DesktopAccount, build_server
 
 
@@ -61,6 +68,12 @@ class AccessTests(ServerCase):
         self.assertEqual(self.status("/api/state", headers={"Host": "evil.example"}), 403)
         self.assertEqual(self.status("/api/action", b'{"action":"add"}'), 403)
 
+    def test_a_refusal_with_a_large_body_still_reaches_the_page(self):
+        self.server.account.allowed.return_value = False
+        for _ in range(20):
+            self.assertEqual(self.status("/api/action", b"x" * 300_000), 403)
+            self.assertEqual(self.post({"action": "add", "value": "x" * 300_000}), 401)
+
     def test_entitlement_is_rechecked_before_starting_work(self):
         self.server.account.check.return_value = {"allowed": False}
         for action in ("run", "test", "resume", "retryLeg"):
@@ -68,12 +81,32 @@ class AccessTests(ServerCase):
 
     def test_settings_mode_cannot_start_work(self):
         self.server.ui_only = True
-        for action in ("run", "test", "resume", "retryLeg", "connect"):
+        for action in ("run", "test", "resume", "retryLeg", "connect", "retryTask", "clipCreative", "clipRender",
+                       "clipFromProduct", "queueNow"):
             self.assertEqual(self.post({"action": action, "id": "x"}), 400, action)
+
+    def test_a_page_that_closed_early_is_not_printed_as_a_fault(self):
+        for problem, printed in ((ConnectionAbortedError(), False), (KeyError("x"), True)):
+            with patch("socketserver.sys.stderr") as screen:
+                try:
+                    raise problem
+                except Exception:
+                    self.server.handle_error(None, ("127.0.0.1", 1))
+            self.assertEqual(screen.write.called, printed, problem)
 
     def test_a_command_from_the_screen_is_applied(self):
         self.assertEqual(self.post({"action": "add"}), 200)
         self.assertEqual(len(self.server.engine.snapshot()["rows"]), 1)
+
+    def test_the_page_never_gets_a_phone_serial(self):
+        with self.server.engine.lock:
+            state = self.server.engine.get("state")
+            state["accounts"].append(dict(id="p1", service="ph", name="มือถือ 1", serial="R58SECRET01", pages=[], connected=True))
+            self.server.engine.commit(state)
+        with urlopen(Request(self.base + "/api/state")) as response:
+            text = response.read().decode()
+        self.assertNotIn("R58SECRET01", text)
+        self.assertIs(next(a for a in json.loads(text)["state"]["accounts"] if a["id"] == "p1")["serial"], True)
 
     def test_a_second_program_cannot_take_the_same_port(self):
         with tempfile.TemporaryDirectory() as other:
@@ -85,6 +118,25 @@ class AccessTests(ServerCase):
             second.engine.close()
             self.fail("a second program took the same port")
 
+    def test_the_page_carries_the_running_version_and_is_never_cached(self):
+        """An update must not run with the page files of the version before it."""
+        version = (start.APP / "VERSION").read_text(encoding="utf-8").strip()
+        with urlopen(self.base + "/?v=" + version) as response:
+            page = response.read().decode()
+            self.assertEqual(response.headers["Cache-Control"], "no-store")
+        self.assertIn(f'<span class="program-version">v{version}</span>', page)
+        self.assertNotIn(start.VERSION_MARK, page)
+        local = re.findall(r'(?:href|src)="([^"]+)"', page)
+        self.assertGreater(len(local), 10)
+        for ref in local:
+            self.assertTrue(ref.endswith("?v=" + version), ref)
+            with urlopen(self.base + "/" + ref) as response:
+                self.assertEqual(response.headers["Cache-Control"], "no-store", ref)
+        self.assertIn('data-action="updateAll"', page)
+        with urlopen(self.base + "/api/state") as response:
+            self.assertEqual(json.load(response)["state"]["version"], version)
+        self.assertEqual(self.server.request_queue_size, 64)
+
     def test_the_screen_cannot_be_framed_by_another_site(self):
         with urlopen(self.base + "/") as response:
             self.assertEqual(response.headers["X-Frame-Options"], "DENY")
@@ -93,6 +145,132 @@ class AccessTests(ServerCase):
         self.assertEqual(self.post({"action": "nope"}), 400)
         self.assertEqual(self.post({"action": "row", "id": "missing", "value": {}}), 400)
         self.assertEqual(self.post(["not", "an", "object"]), 400)
+
+
+class OpeningTests(unittest.TestCase):
+    """What a double-click does when something is in the way: a Thai sentence, never a traceback."""
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.data = temp.name
+
+    def listener(self):
+        taken = socket.socket()
+        self.addCleanup(taken.close)
+        taken.bind(("127.0.0.1", 0))
+        taken.listen(5)
+        return taken.getsockname()[1]
+
+    def test_a_port_used_by_another_program_is_explained_and_the_data_is_released(self):
+        port = self.listener()
+        with self.assertRaisesRegex(SystemExit, f"พอร์ต {port} มีโปรแกรมอื่นใช้อยู่"):
+            start.claim(port, self.data, account_factory=lambda data, port: Mock())
+        os.close(storage.lock_folder(self.data))
+
+    def test_a_second_open_shows_the_running_page_of_this_version(self):
+        port = self.listener()
+        with patch.object(start.webbrowser, "open") as browser, contextlib.redirect_stderr(io.StringIO()) as said:
+            start.show_running(port, True)
+            browser.assert_called_once_with(f"http://127.0.0.1:{port}/?v={start.updater.current_version()}")
+            start.show_running(port, False)
+        self.assertEqual(browser.call_count, 1)
+        self.assertIn("เปิดอยู่แล้ว", said.getvalue())
+
+    def test_a_running_copy_without_a_page_is_explained(self):
+        with patch.object(start.socket, "create_connection", side_effect=OSError), \
+                patch.object(start.webbrowser, "open") as browser:
+            with self.assertRaisesRegex(SystemExit, "รอสักครู่แล้วเปิดใหม่"):
+                start.show_running(1, True)
+        browser.assert_not_called()
+
+    def run_main(self, *arguments, env=(), held="k" * 40):
+        server = Mock()
+        server.engine.wait_for_run = False
+        with patch.object(start.sys, "argv", ["start.py", *arguments]), patch.dict(os.environ, dict(env)), \
+                patch.object(start, "claim", return_value=server) as claim, \
+                patch.object(start.page_key, "read", return_value=held), \
+                patch.object(start.page_key, "make", return_value="n" * 40), \
+                patch.object(start, "start_workers") as workers, patch.object(start, "serve") as serve:
+            workers.side_effect = lambda s: setattr(s, "seen", s.engine.wait_for_run)
+            start.main()
+            server.key = claim.call_args.kwargs["key_maker"]("data")
+        return server, claim, serve
+
+    def test_wait_for_run_reaches_the_engine_before_any_work_starts(self):
+        self.assertTrue(self.run_main("--wait-for-run")[0].seen)
+        self.assertFalse(self.run_main()[0].seen)
+
+    def test_a_copy_opened_again_by_an_update_opens_no_second_page(self):
+        self.assertTrue(self.run_main()[2].call_args.args[1])
+        self.assertFalse(self.run_main("--no-browser")[2].call_args.args[1])
+        server, _, serve = self.run_main(env={start.REOPENED: "1"})
+        self.assertFalse(serve.call_args.args[1])
+        self.assertEqual(server.key, "k" * 40)         # the open page goes on with the key it has
+        self.assertEqual(self.run_main()[0].key, "n" * 40)
+
+    def test_an_update_from_a_version_without_keys_opens_a_page_that_has_one(self):
+        server, _, serve = self.run_main(env={start.REOPENED: "1"}, held="")
+        self.assertTrue(serve.call_args.args[1])
+        self.assertEqual(server.key, "n" * 40)
+
+    def test_the_key_is_there_before_the_port_answers(self):
+        """A second double-click that finds the port reads the key at once: an old one would open a page that is refused."""
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder, \
+                patch.object(start, "Server", side_effect=OSError("in use")), self.assertRaises(start.PortInUse):
+            start.build_server(0, folder, key_maker=start.page_key.make)
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            seen = []
+            real = start.Server
+            with patch.object(start, "Server", side_effect=lambda *a: seen.append(start.page_key.read(folder)) or real(*a)):
+                server = start.build_server(0, folder, account_factory=lambda data, port: Mock(), key_maker=start.page_key.make)
+            self.addCleanup(server.server_close)
+            self.addCleanup(server.engine.close)
+            self.addCleanup(server.phones.close)
+            self.assertEqual(seen, [server.page_key])
+            self.assertGreater(len(server.page_key), 32)
+
+    def test_a_copy_that_is_already_open_is_shown(self):
+        with patch.object(start.sys, "argv", ["start.py", "--port", "8875"]), \
+                patch.object(start, "claim", side_effect=storage.FolderInUse("x")), \
+                patch.object(start.page_key, "read", return_value="k" * 40), \
+                patch.object(start, "show_running") as shown:
+            start.main()
+        shown.assert_called_once_with(8875, True, "k" * 40)
+
+
+class LaunchCheckTests(unittest.TestCase):
+    def launched(self, mode):
+        looked = threading.Event()
+        server = Mock()
+        server.engine.provider.MODE = mode
+        with patch.object(start.account_checks, "check_at_launch", create=True,
+                          side_effect=lambda s: looked.set()) as look:
+            start.check_accounts(server)
+            looked.wait(2 if mode == "production" else .05)
+        return look
+
+    def test_saved_accounts_are_looked_at_once_but_never_in_simulation(self):
+        self.launched("production").assert_called_once()
+        self.launched("simulation").assert_not_called()
+
+    def test_the_check_and_the_queue_wait_for_the_triple_school_account(self):
+        server, order, allowed = Mock(ui_only=False), [], []
+        server.engine.provider = Mock(spec=["MODE"], MODE="production")
+        closed = threading.Event()
+        server.engine.closed = closed
+        server.account.changed = threading.Event()
+        server.account.allowed.side_effect = lambda: bool(allowed)
+        server.account.check.side_effect = lambda: None
+        server.engine.loop.side_effect = lambda: (order.append("queue"), closed.set())
+        with patch.object(start, "check_accounts", side_effect=lambda s: order.append("accounts")), \
+                patch.object(start.updater, "updates_enabled", return_value=False):
+            start.start_workers(server)
+            self.assertFalse(closed.wait(.1))
+            self.assertEqual(order, [])
+            allowed.append(1)
+            server.account.changed.set()
+            self.assertTrue(closed.wait(5))
+        self.assertEqual(order, ["accounts", "queue"])
 
 
 class LoginClientTests(unittest.TestCase):

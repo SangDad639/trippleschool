@@ -17,6 +17,7 @@ from urllib.request import Request, urlopen
 import account_checks
 import capabilities
 import creative_plan
+import media_tools
 import meta_render
 import render_plan
 from engine import Engine
@@ -182,7 +183,7 @@ class RenderCase(unittest.TestCase):
         no_probe = patch.object(render_plan, "_ffprobe_path", return_value=None)
         no_probe.start()
         self.addCleanup(no_probe.stop)
-        no_ffmpeg = patch.object(meta_render.shutil, "which", return_value=None)
+        no_ffmpeg = patch.object(media_tools, "ffmpeg", return_value=None)
         no_ffmpeg.start()
         self.addCleanup(no_ffmpeg.stop)
 
@@ -437,7 +438,7 @@ class QueueTests(unittest.TestCase):
         PageProvider.codex = FakeCodex(answer())
         PageProvider.performed = []
         PageProvider.caps = staticmethod(capabilities.simulation)
-        for target, value in ((render_plan, "_ffprobe_path"), (meta_render.shutil, "which")):
+        for target, value in ((render_plan, "_ffprobe_path"), (media_tools, "ffmpeg")):
             stub = patch.object(target, value, return_value=None)
             stub.start()
             self.addCleanup(stub.stop)
@@ -560,7 +561,7 @@ class ClipPageTests(unittest.TestCase):
         PageProvider.codex = FakeCodex(answer())
         PageProvider.performed = []
         PageProvider.caps = staticmethod(capabilities.simulation)
-        for target, value in ((render_plan, "_ffprobe_path"), (meta_render.shutil, "which")):
+        for target, value in ((render_plan, "_ffprobe_path"), (media_tools, "ffmpeg")):
             stub = patch.object(target, value, return_value=None)
             stub.start()
             self.addCleanup(stub.stop)
@@ -673,7 +674,7 @@ class ClipScreenTests(BrowserCase):
         PageProvider.codex = FakeCodex(answer())
         PageProvider.performed = []
         PageProvider.caps = staticmethod(capabilities.simulation)
-        for target, value in ((render_plan, "_ffprobe_path"), (meta_render.shutil, "which")):
+        for target, value in ((render_plan, "_ffprobe_path"), (media_tools, "ffmpeg")):
             stub = patch.object(target, value, return_value=None)
             stub.start()
             self.addCleanup(stub.stop)

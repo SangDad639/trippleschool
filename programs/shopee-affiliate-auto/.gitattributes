@@ -1,0 +1,6 @@
+# Files checked by SHA-256 (ORIGINAL.json, assets/feedback-source.json, template_catalog/SOURCE.json): keep every byte.
+template_catalog/** -text
+assets/feedback* -text
+feedback_original/** -text
+feedback_service.py -text
+ORIGINAL.json -text

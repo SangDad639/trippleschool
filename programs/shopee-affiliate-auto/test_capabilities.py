@@ -96,8 +96,10 @@ class DeclarationTests(unittest.TestCase):
         for caps in (production, development):
             self.assertTrue(caps["search"]["on"])
             self.assertTrue(caps["phoneScan"]["on"])
-            self.assertFalse(caps["syncCatalog"]["on"])
-            self.assertTrue(caps["syncCatalog"]["reason"])
+        # คลัง Template กลาง: ทดสอบกับระบบจำลองแล้ว รอทดสอบกับ Server จริงก่อนเปิดในตัวที่ขาย
+        self.assertFalse(production["syncCatalog"]["on"])
+        self.assertTrue(production["syncCatalog"]["reason"])
+        self.assertTrue(development["syncCatalog"]["on"])
         for key in capabilities.UNPROVEN:
             self.assertFalse(production[key]["on"], "the sold build waits for a real test: " + key)
             self.assertTrue(production[key]["reason"], key)
@@ -262,6 +264,42 @@ class WorkerGateTests(ServerCase):
         task = self.engine.snapshot()["tasks"][0]
         self.assertEqual(self.engine.provider.performed, ["search"])
         self.assertEqual(task["stage"], "review")
+
+
+class ReleaseTests(unittest.TestCase):
+    """What a sold build may do: only what was seen working for real, with a record of it."""
+    GOOD = dict(at="2026-12-20T10:00:00+07:00", version="1.0.0", what="โพสต์ Reels จริง 1 คลิป เปิดดูที่เพจแล้ว")
+
+    def folder(self, build=None, evidence=None):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        for name, value in ((capabilities.BUILD, build), (capabilities.EVIDENCE, evidence)):
+            if value is not None:
+                (Path(temp.name) / name).write_text(value if isinstance(value, str) else json.dumps(value), "utf-8")
+        return Path(temp.name)
+
+    def test_a_build_without_evidence_keeps_unproven_steps_closed(self):
+        for folder in (self.folder(), self.folder(build="{broken"), self.folder(build=dict(channel="final"))):
+            caps = capabilities.production(folder)
+            self.assertEqual(capabilities.channel(folder), "final")
+            self.assertFalse([k for k in capabilities.UNPROVEN if caps[k]["on"]])
+        self.assertEqual(set(capabilities.unproven_for_release(folder)), set(capabilities.KEYS),
+                         "nothing is for sale before somebody wrote down having seen it work")
+
+    def test_a_release_candidate_opens_everything_and_says_what_is_unproven(self):
+        caps = capabilities.production(self.folder(build=dict(channel="rc"), evidence=dict(publishFb=self.GOOD)))
+        self.assertTrue(all(c["on"] for c in caps.values()))
+        self.assertEqual(caps["publishYt"]["note"], capabilities.RC_NOTE)
+        self.assertEqual(caps["publishFb"]["note"], "")
+
+    def test_only_a_complete_record_opens_a_step(self):
+        for bad in (True, {}, dict(self.GOOD, at="เมื่อวาน"), dict(self.GOOD, what="ok"), dict(self.GOOD, version=" ")):
+            folder = self.folder(evidence=dict(publishFb=bad))
+            self.assertFalse(capabilities.production(folder)["publishFb"]["on"], bad)
+        folder = self.folder(evidence=dict(publishFb=self.GOOD, madeUp=self.GOOD))
+        self.assertTrue(capabilities.production(folder)["publishFb"]["on"])
+        self.assertNotIn("publishFb", capabilities.unproven_for_release(folder))
+        self.assertNotIn("madeUp", capabilities.production(folder))
 
 
 class SimulationStillWorksTests(unittest.TestCase):

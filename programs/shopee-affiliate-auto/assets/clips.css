@@ -4,8 +4,9 @@
 #aff9 .clip-pick h2{margin:0 0 12px;font-size:17px}
 #aff9 .clip-handover{margin-bottom:14px}
 #aff9 .clip-handover select{width:100%}
-#aff9 .clip-list{max-height:60vh;overflow:auto;gap:6px}
-#aff9 .clip-list .choice{display:flex;gap:10px;align-items:center;width:100%;text-align:left}
+#aff9 .clip-list{max-height:60vh;overflow:auto;gap:6px;grid-auto-rows:max-content}
+#aff9 .clip-list .choice{display:flex;flex:none;gap:10px;align-items:center;width:100%;height:auto;min-height:56px;padding:10px 14px;text-align:left;white-space:normal}
+#aff9 .clip-list .choice .grow{min-width:0}
 #aff9 .clip-list .choice.selected{border-color:var(--gold);background:var(--tint)}
 #aff9 .clip-list .choice b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #aff9 .clip-work{min-width:0}

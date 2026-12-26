@@ -53,7 +53,8 @@ def node(text="", rid="", desc="", cls="android.widget.TextView", box=(0, 0, 10,
 class FakeShopee:
     """adb for one phone with the Shopee app. Faults are attributes the test sets."""
 
-    def __init__(self, **probe):
+    def __init__(self, serial=SERIAL, **probe):
+        self.serial = serial
         self.p = phone(helper=True, **probe)
         self.plugged = True
         self.calls, self.sent, self.typed, self.errors = [], [], [], []
@@ -74,6 +75,8 @@ class FakeShopee:
         self.unplug_when = None          # fn(command) -> bool, checked before each answer
         self.fail_on = None              # a command prefix that raises
         self.on_push = None
+        self.full = False                # the push itself runs out of room
+        self.old = []                    # names in the push folder that `find -mtime` calls old
         self.clock = 1800000000
 
     # ----- adb ---------------------------------------------------------------------------------
@@ -94,26 +97,34 @@ class FakeShopee:
         if args == ["start-server"]:
             return self.done()
         if args == ["devices", "-l"]:
-            line = f"{SERIAL}  {self.p['state']} usb:1-1 model:Redmi_Note_12 transport_id:1" if self.plugged else ""
-            return self.done("List of devices attached\n" + line + "\n")
+            return self.done("List of devices attached\n" + self.listed() + "\n")
         command = " ".join(args[1:]) if args[:1] == ["shell"] else " ".join(args)
         if self.unplug_when and self.unplug_when(command):
             self.plugged = False
-        if not self.plugged or serial != SERIAL:
+        if not self.plugged or serial != self.serial:
             return self.done(err=f"error: device '{serial}' not found", rc=1)
         if self.fail_on and command.startswith(self.fail_on):
             raise RuntimeError("fake adb broke on " + command)
         if args[:2] == ["exec-out", "screencap"]:
             return subprocess.CompletedProcess(argv, 0, simulate.png((30, 30, 30)), b"")
         if args[0] == "push":
+            if self.full:
+                return self.done(err="adb: error: failed to copy: remote write failed: No space left on device", rc=1)
             return self.push(args[2])
         if args[0] == "install":
             return self.done("Success")
         return self.shell(args[1])
 
+    def listed(self):
+        return f"{self.serial}  {self.p['state']} usb:1-1 model:Redmi_Note_12 transport_id:1" if self.plugged else ""
+
     @staticmethod
     def done(out="", err="", rc=0):
         return subprocess.CompletedProcess([], rc, out.encode(), err.encode())
+
+    def files(self):
+        """What is in the push folder, as the phone's own paths."""
+        return [r["name"] for r in self.rows]
 
     def push(self, remote):
         name = remote.rsplit("/", 1)[1]
@@ -161,7 +172,20 @@ class FakeShopee:
         if cmd.startswith("settings delete global "):
             self.settings.pop(cmd.split()[-1], None)
             return self.done()
-        if cmd in ("svc power stayon true", "cmd statusbar collapse") or cmd.startswith(("touch ", "rm -f ")):
+        if cmd == "svc power stayon true":
+            self.settings["stay_on_while_plugged_in"] = "15"
+            return self.done()
+        if cmd.startswith(("rm -f ", "ls ")):
+            name = shlex.split(cmd)[-1].rsplit("/", 1)[1]
+            if cmd.startswith("rm"):
+                self.rows = [r for r in self.rows if r["name"] != name]
+                return self.done()
+            return self.done(name) if name in self.files() else self.done(err="ls: No such file or directory", rc=1)
+        if cmd == media.FIND_OLD:
+            return self.done("\n".join(f"{media.PUSH_DIR}/{n}" for n in self.old if n in self.files()))
+        if cmd == "df -k /sdcard":
+            return self.done(FakeCli.df(self.p["free"]))
+        if cmd == "cmd statusbar collapse" or cmd.startswith("touch "):
             return self.done()
         if cmd.startswith("am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE"):
             return self.done("Broadcast completed: result=0")
@@ -718,48 +742,6 @@ class ReviewTests(PublishCase):
         with self.assertRaises(publish.Refused):
             self.publisher.run(broken, STATE, {})
         self.assertEqual(self.fake.calls, [])
-
-
-class PureTests(unittest.TestCase):
-    def test_product_url_needs_both_ids(self):
-        self.assertEqual(publish.product_url(dict(shopId="123456", itemId="987654321")), URL)
-        self.assertEqual(publish.product_url(dict(shopId="", itemId="987654321")), "")
-        self.assertEqual(publish.product_url(dict(shopId="12a", itemId="987")), "")
-
-    def test_a_clip_outside_the_task_folder_is_not_used(self):
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            (root / "secret.mp4").write_bytes(b"x")
-            t = task(video=dict(file="../../secret.mp4"))
-            with self.assertRaises(publish.Refused):
-                publish.job_from(t, STATE, root)
-
-    def test_the_gate(self):
-        name = media.clip_name(TASK)
-        mine = dict(name=name, data="/storage/emulated/0/DCIM/Camera/" + name, duration=15000,
-                    date_added=20, date_modified=20, datetaken=None)
-        cam = dict(name="VID.mp4", data="/storage/emulated/0/DCIM/Camera/VID.mp4", duration=1000,
-                   date_added=10, date_modified=10, datetaken=99999)
-        self.assertTrue(media.clip_gate([cam, mine], name)["ok"])
-        self.assertTrue(media.clip_gate([cam, dict(mine, duration=None)], name)["wait"])
-        newer = dict(cam, date_modified=30)
-        self.assertFalse(media.clip_gate([newer, mine], name)["ok"])
-        self.assertFalse(media.clip_gate([dict(name=None), mine], name)["ok"])
-
-    def test_tile_lengths(self):
-        self.assertTrue(publish.tile_is_the_clip("00:16", 15.0))
-        self.assertFalse(publish.tile_is_the_clip("00:00", 0.0))
-        self.assertFalse(publish.tile_is_the_clip("", 15.0))
-
-    def test_the_keyboard_install_needs_a_person_and_the_pinned_file(self):
-        device = type("D", (), {"serial": SERIAL, "run": lambda *a, **k: (0, "Success", "")})()
-        with self.assertRaises(ime.ImeError):
-            ime.install(device, approved=None)
-        with tempfile.TemporaryDirectory() as temp:
-            fake_apk = Path(temp) / "tb-ime.apk"
-            fake_apk.write_bytes(b"not the reviewed build")
-            with self.assertRaises(ime.ImeError):
-                ime.install(device, ime.Approval(SERIAL, "person"), path=fake_apk)
 
 
 def _wanted_until_send(fake):

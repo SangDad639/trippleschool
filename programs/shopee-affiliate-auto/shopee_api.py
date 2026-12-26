@@ -15,18 +15,22 @@ PAGE_SIZE = 20
 MAX_CALLS = 10                  # list calls per search; the account was walled on the 15th
 FILTER_COMM_XTRA = 2            # the portal's own "ค่าคอมพิเศษ" box
 FEEDS = (2, 7, 0)               # best sellers, extra commission, everything
-_SORT = {"payout": 5, "rate": 5, "sold": 2, "low": 4, "high": 3}
+# The portal cannot sort by rating or by several things at once: those two orders walk its nearest list.
+_SORT = {"payout": 5, "rate": 5, "sold": 2, "low": 4, "high": 3, "rating": 2, "balanced": 5}
 RELEVANCE = 1
-_PRODUCT = re.compile(r"shopee\.[a-z.]+/(?:(?:universal-link/)?product|opaanlp)/(\d+)/(\d+)"
-                      r"|-i\.(\d+)\.(\d+)(?:[?#/]|$)", re.IGNORECASE)
+CATEGORY_LIST = 3
+# A list row carries only the number of its category. These two names were read off the portal's own tabs;
+# no other name is known, and none is made up.
+CATEGORY_NAMES = {"100630": "ความงามและของใช้ส่วนตัว", "100636": "เครื่องใช้ในบ้าน"}
+KEYWORD_MAX = 400               # the portal takes up to 500 characters
 _SHORT_LINK = re.compile(r"https://s\.shopee\.co\.th/[A-Za-z0-9_-]+")
 # Where a short link may lead, measured on Triple Bot (shopee_links.py, 2026-09-24): the first
 # ``Location`` of s.shopee.co.th/<code> is shopee.co.th/opaanlp/<shop>/<item>?...
 SHORT_HOST = "s.shopee.co.th"
 PRODUCT_HOSTS = frozenset({"shopee.co.th", "www.shopee.co.th"})
 REDIRECT_HOSTS = PRODUCT_HOSTS | {SHORT_HOST}
-_PATH_IDS = re.compile(r"^/(?:universal-link/)?(?:product|opaanlp)/(\d{1,20})/(\d{1,20})(?:/|$)")
-_SLUG_IDS = re.compile(r"-i\.(\d{1,20})\.(\d{1,20})/?$")
+_PATH_IDS = re.compile(r"^/(?:universal-link/)?(?:product|opaanlp)/([0-9]{1,20})/([0-9]{1,20})(?:/|$)")
+_SLUG_IDS = re.compile(r"-i\.([0-9]{1,20})\.([0-9]{1,20})/?$")
 
 
 class ShopeeBusy(Exception):
@@ -40,8 +44,10 @@ class LinkRejected(Exception):
     """Shopee would not give a link for this product. Another product may still work."""
 
 
-def offer_url(*, keyword="", list_type=0, sort_type=RELEVANCE, page=0, extra=False):
-    params = {"list_type": list_type}
+def offer_url(*, keyword="", category="", list_type=0, sort_type=RELEVANCE, page=0, extra=False):
+    params = {"list_type": CATEGORY_LIST if category else list_type}
+    if category:
+        params.update(match_type=2, match_id=category)
     if keyword:
         params["keyword"] = keyword
     params.update(sort_type=sort_type, page_offset=page * PAGE_SIZE, page_limit=PAGE_SIZE)
@@ -52,9 +58,14 @@ def offer_url(*, keyword="", list_type=0, sort_type=RELEVANCE, page=0, extra=Fal
     return OFFER_LIST_PATH + "?" + urlencode(params)
 
 
-def search_pages(terms, order, extra):
-    """Groups of list addresses, one group per keyword (or feed), never more than MAX_CALLS in all."""
+def search_pages(terms, order, extra, categories=()):
+    """Groups of list addresses, one group per keyword (or feed), never more than MAX_CALLS in all.
+    Shopee has no list for a keyword inside a category: with keywords, the category only sorts out what came back."""
     ordered = _SORT[order]
+    if categories and not terms:
+        pages = max(1, min(3, MAX_CALLS // len(categories)))
+        return [[offer_url(category=c, sort_type=ordered, page=n, extra=extra) for n in range(pages)]
+                for c in categories]
     if not terms:
         return [[offer_url(list_type=feed, sort_type=ordered, page=n, extra=extra) for n in range(2)]
                 for feed in FEEDS]
@@ -67,6 +78,11 @@ def search_pages(terms, order, extra):
         if also_sorted:
             groups.append([offer_url(keyword=term, sort_type=ordered, extra=extra)])
     return groups
+
+
+def lookup_pages(names):
+    """One relevance search per product name. Shopee finds nothing by a product's number."""
+    return [[offer_url(keyword=name[:KEYWORD_MAX])] for name in names]
 
 
 def product_url(shop_id, item_id):
@@ -109,7 +125,16 @@ def product(row, *, extra):
                 payout=round(price * rate / 100, 2) if price and rate is not None else None,
                 sold=int(_number(card.get("historical_sold")) or 0),
                 rating=round(_number(rating) or 0, 2),
-                stock=card.get("stock"), extra=extra)
+                stock=card.get("stock"), categoryId=_category(card.get("catid")), extra=extra)
+
+
+def _category(value):
+    text = str(value if type(value) in (int, str) else "")
+    return text if text.isdigit() and int(text) else ""
+
+
+def category_name(category_id):
+    return CATEGORY_NAMES.get(category_id, "")
 
 
 def products(rows, *, extra):
@@ -139,8 +164,10 @@ def link_from_reply(body, shop_id, item_id):
     short = str(row.get("shortLink") or "").strip()
     if row.get("failCode") not in (0, "0", None) or not _SHORT_LINK.fullmatch(short):
         return "", "rejected"
-    named = _PRODUCT.search(str(row.get("longLink") or ""))
-    if named and tuple(filter(None, named.groups())) != (shop_id, item_id):
+    # Shopee's long link must name exactly this product. A reply without one proves nothing by itself:
+    # the caller follows the short link before it is used (shopee_search.make_link).
+    named = str(row.get("longLink") or "").strip()
+    if named and item_ids(named) != (shop_id, item_id):
         return "", "other_product"
     return short, ""
 
@@ -173,3 +200,76 @@ def may_follow(url):
     except ValueError:
         return False
     return parts.scheme in ("http", "https") and (parts.hostname or "").lower() in REDIRECT_HOSTS
+
+
+# ----- addresses a person pasted --------------------------------------------------------------------
+
+NOT_SHOPEE = "ไม่ใช่ลิงก์ของ shopee.co.th"
+OTHER_SHORT = "ลิงก์ย่อแบบนี้ตรวจไม่ได้ เปิดในเบราว์เซอร์ก่อน แล้วคัดลอกที่อยู่ของหน้าสินค้ามาวาง"
+NOT_PRODUCT = "ลิงก์นี้ไม่ใช่หน้าสินค้า เปิดหน้าสินค้าแล้วคัดลอกที่อยู่มาวาง"
+_OTHER_SHORT_HOSTS = frozenset({"shp.ee", "th.shp.ee", "shope.ee", "th.shope.ee"})
+_ID = r"([1-9][0-9]{0,19})"
+_PASTED_PATH = re.compile(rf"/(?:universal-link/)?(?:product|opaanlp)/{_ID}/{_ID}/?")
+_PASTED_SLUG = re.compile(rf"/([^/]*)-i\.{_ID}\.{_ID}/?")
+_SHOP_PATH = re.compile(rf"/shop/{_ID}(?:/[^/]*)?/?")
+# Without https:// everything written up against the name is taken too, so the host check sees "not" in notshopee.co.th.
+_ADDRESS = re.compile(r"https?://\S+|(?<![\w.@%=?#&+~\\/-])[A-Za-z0-9._@%=?#&+~\\/-]*shopee\.co\.th/\S+", re.IGNORECASE)
+
+
+def addresses(line):
+    """``(addresses in this line, the other words)``."""
+    found = [a.rstrip(",;)>\"'") for a in _ADDRESS.findall(line)]
+    return found, " ".join(_ADDRESS.sub(" ", line).split())
+
+
+def _shopee_parts(text):
+    """A pasted address, split, when it is certainly on Shopee's own hosts. Nothing is guessed: a name before
+    ``@``, a port, a backslash or a hidden character can make an address look like Shopee and open elsewhere."""
+    text = str(text or "").strip()
+    if not re.match(r"https?://", text, re.IGNORECASE):
+        text = "https://" + text
+    if len(text) > 2000 or "\\" in text or any(ord(c) < 33 or ord(c) == 127 for c in text):
+        raise ValueError("ลิงก์ไม่ถูกต้อง")
+    try:
+        parts = urlsplit(text)
+        host, port = (parts.hostname or "").lower(), parts.port
+    except ValueError:
+        raise ValueError("ลิงก์ไม่ถูกต้อง") from None
+    if "@" in parts.netloc or port is not None or parts.netloc.lower() != host:
+        raise ValueError(NOT_SHOPEE)
+    if host in _OTHER_SHORT_HOSTS:
+        raise ValueError(OTHER_SHORT)
+    if host not in REDIRECT_HOSTS:
+        raise ValueError(NOT_SHOPEE)
+    return host, unquote(parts.path)
+
+
+def pasted_product(text):
+    """What a pasted product address names: ``dict(shopId, itemId, name)`` (``name`` from the address itself, often
+    ""), or ``dict(short)`` for a short link still to be followed. Raises ValueError with the reason in Thai."""
+    host, path = _shopee_parts(text)
+    if host == SHORT_HOST:
+        short = f"https://{SHORT_HOST}{path.rstrip('/')}"       # tracking after "?" is dropped
+        if not is_short_link(short):
+            raise ValueError("ลิงก์ย่อไม่ถูกต้อง")
+        return dict(short=short)
+    if found := _PASTED_PATH.fullmatch(path):
+        return dict(shopId=found[1], itemId=found[2], name="")
+    if found := _PASTED_SLUG.fullmatch(path):
+        return dict(shopId=found[2], itemId=found[3], name=" ".join(found[1].replace("-", " ").split())[:300])
+    raise ValueError(NOT_PRODUCT)
+
+
+def pasted_shop(text):
+    """The shop number in a pasted ``/shop/<number>`` address, or in the address of one of its products."""
+    host, path = _shopee_parts(text)
+    found = _SHOP_PATH.fullmatch(path) if host != SHORT_HOST else None
+    if found:
+        return found[1]
+    try:
+        named = pasted_product(text)
+    except ValueError:
+        named = {}
+    if "shopId" not in named:
+        raise ValueError("ลิงก์นี้ไม่มีเลขร้าน วางลิงก์สินค้าของร้านนั้น หรือลิงก์แบบ shopee.co.th/shop/เลขร้าน")
+    return named["shopId"]

@@ -1,0 +1,32 @@
+<button class="fb-fab" id="fbFab" onclick="fbToggle()" aria-label="แจ้งปัญหา / เสนอความคิดเห็น" title="แจ้งปัญหา / เสนอความคิดเห็น">
+  <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 3C6.48 3 2 6.6 2 11.05c0 3.98 3.55 7.32 8.35 7.95.33.07.77.22.88.5.1.25.07.65.03.9l-.14.85c-.04.25-.2.98.86.53 1.06-.45 5.72-3.37 7.8-5.77C21.2 14.43 22 12.83 22 11.05 22 6.6 17.52 3 12 3z"/></svg>
+  <span class="fb-badge" id="fbBadge"></span>
+</button>
+
+<section class="fb-panel" id="fbPanel" role="dialog" aria-label="แจ้งปัญหา / เสนอความคิดเห็น">
+  <div class="fb-head">
+    <div class="fb-av"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 3C6.48 3 2 6.6 2 11.05c0 3.98 3.55 7.32 8.35 7.95.33.07.77.22.88.5.1.25.07.65.03.9l-.14.85c-.04.25-.2.98.86.53 1.06-.45 5.72-3.37 7.8-5.77C21.2 14.43 22 12.83 22 11.05 22 6.6 17.52 3 12 3z"/></svg></div>
+    <div><h3>แจ้งปัญหา · เสนอความคิดเห็น</h3><small id="fbStatus">AI ของคุณช่วยตอบ</small></div>
+    <button class="fb-x" onclick="fbToggle(false)" aria-label="ปิด">✕</button>
+  </div>
+  <div class="fb-kind">
+    <button class="on" data-kind="bug" onclick="fbKind('bug')">🐞 แจ้งปัญหา</button>
+    <button data-kind="idea" onclick="fbKind('idea')">💡 เสนอความคิดเห็น</button>
+  </div>
+  <div class="fb-off" id="fbOff">ตอนนี้ยังไม่มี AI เปิดรออยู่ ข้อความจะรอไว้ก่อน เปิดโปรแกรม AI แล้วพิมพ์ <code>/mv-studio</code> (หรือ <code>mv-studio</code>) แล้ว AI จะตอบทันที</div>
+  <div class="fb-list" id="fbList"></div>
+  <div class="fb-typing" id="fbTyping">AI กำลังดูให้อยู่นะ…</div>
+  <div class="fb-att" id="fbAtt"></div>
+  <div class="fb-foot">
+    <label class="fb-ic" title="แนบรูป (ไม่เกิน 5 รูป)" aria-label="แนบรูป">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>
+      <input type="file" id="fbFile" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden onchange="fbPick(this.files); this.value=''">
+    </label>
+    <textarea id="fbText" rows="1" placeholder="เล่าปัญหา หรือไอเดียของคุณ… (วางรูปได้)"></textarea>
+    <button class="fb-ic go" id="fbGo" onclick="fbSend()" aria-label="ส่ง">
+      <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3.4 20.4 21 12 3.4 3.6 3.4 10.2 15 12 3.4 13.8z"/></svg>
+    </button>
+  </div>
+</section>
+<div class="fb-zoom" id="fbZoom" onclick="this.classList.remove('on')"><img alt=""></div>
+

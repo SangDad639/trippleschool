@@ -1,0 +1,83 @@
+/* หน้าคลังเทมเพลต. Loaded by templates.js. Tokens and controls come from the shared styles; scope every rule under #aff9. */
+#aff9 .tc-head{gap:8px}
+#aff9 .tc-done{display:flex;align-items:flex-start;gap:8px;margin:0 0 14px;padding:10px 14px;border:1px solid #2f4a3e;border-radius:10px;background:#141d19;color:#a5e5c5;font-size:13px}
+#aff9 .tc-done svg{flex:none;width:16px;height:16px;margin-top:2px}
+#aff9 .tc-center{display:flex;align-items:center;gap:12px;margin-bottom:18px;padding:10px 0;border-block:1px solid var(--edge);font-size:13px}
+#aff9 .tc-center>svg{flex:none;color:var(--good)}
+#aff9 .tc-center.is-wait>svg{color:var(--gold)}
+#aff9 .tc-center>button{flex:none;font-size:13px}
+#aff9 .tc-news{margin-top:2px;color:#f3d6a4}
+#aff9 .tc-news button{min-height:28px;padding:2px 4px;color:var(--gold);font-size:13px}
+#aff9 .tc-tools{margin:0 0 22px;gap:12px}
+#aff9 .tc-tools .product-result-tabs button{min-height:34px;padding:7px 14px;font-size:13px}
+#aff9 .tc-group{margin-bottom:30px}
+#aff9 .tc-group>h3{margin-bottom:12px;font-size:17px}
+#aff9 .tc-group>h3 small{margin-left:4px;font-weight:400}
+#aff9 .tc-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(296px,1fr));gap:14px}
+#aff9 .tc-card{display:flex;flex-direction:column;gap:10px;padding:14px;border:1px solid var(--edge);border-radius:12px;background:var(--slab)}
+#aff9 .tc-card.is-mine{border-color:#5a4426}
+#aff9 .tc-card:hover{border-color:#5b5f69}
+#aff9 .tc-card.is-mine:hover{border-color:#89662c}
+#aff9 .tc-card-body{display:flex;gap:12px;align-items:flex-start}
+#aff9 .tc-card img{flex:none;width:84px;height:84px;border-radius:9px;object-fit:cover;background:#101113}
+#aff9 .tc-card h4{margin:3px 0 2px;font-size:15px;font-weight:500;line-height:1.35;overflow-wrap:anywhere}
+#aff9 .tc-card p{display:-webkit-box;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:2;color:var(--soft);font-size:12px;line-height:1.5;overflow-wrap:anywhere}
+#aff9 .tc-badge{display:inline-block;padding:1px 8px;border-radius:999px;background:#292c32;color:#c9ccd4;font-size:11px;line-height:1.6}
+#aff9 .is-mine .tc-badge,#aff9 .tile .tc-badge.is-mine{background:var(--gold);color:#20170e;font-weight:500}
+#aff9 .tc-facts{font-size:12px;line-height:1.5;overflow-wrap:anywhere}
+#aff9 .tc-actions{display:flex;align-items:center;gap:6px;margin-top:auto}
+#aff9 .tc-actions button{min-height:34px;padding:5px 10px;font-size:12px;white-space:nowrap}
+#aff9 .tc-actions svg{width:15px;height:15px}
+#aff9 .tc-actions .tc-icon{width:34px;padding:0}
+#aff9 .tc-actions .tc-icon:first-of-type,#aff9 .tc-actions button:not(.tc-icon)+.tc-icon{margin-left:auto}
+#aff9 .tc-none{padding:14px 0;color:var(--soft);font-size:13px}
+#aff9 .tc-empty{display:flex;flex-direction:column;align-items:flex-start;gap:6px;padding:20px;border:1px dashed #4a4d55;border-radius:12px}
+#aff9 .tc-empty small{max-width:62ch}
+#aff9 .tc-empty button{margin-top:8px}
+#aff9 .tc-empty.is-error{border:1px solid #7a3a40;background:#1f1517}
+/* editor */
+#aff9 .tc-back{min-height:32px;margin:0 0 8px;padding:4px 10px;color:var(--gold);font-size:13px}
+#aff9 .tc-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(300px,380px);gap:18px;align-items:start}
+#aff9 .tc-set{grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin:0 0 14px;padding:18px 20px}
+#aff9 .tc-set h3{grid-column:1/-1;margin:0;font-size:16px}
+#aff9 .tc-field{display:flex;flex-direction:column;gap:6px;font-size:13px}
+#aff9 .tc-field.is-wide{grid-column:1/-1}
+#aff9 .tc-label{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
+#aff9 .tc-label>:is(label,b){display:block;margin:0;color:#e6e8ec;font-size:13px;font-weight:400}
+#aff9 .tc-need{margin-left:6px;color:var(--gold);font-size:11px;font-style:normal}
+#aff9 .tc-count{flex:none;font-size:11px;font-variant-numeric:tabular-nums}
+#aff9 .tc-field textarea{line-height:1.55;resize:vertical}
+#aff9 .tc-field select{width:100%}
+#aff9 .tc-field ::placeholder{color:#7f838d}
+#aff9 .tc-field [aria-invalid="true"]{border-color:#c2545c}
+#aff9 .tc-error{color:#ff9ba1;font-size:12px}
+#aff9 .tc-error:empty{display:none}
+#aff9 .tc-side{position:sticky;top:14px;max-height:calc(100vh - 110px);gap:12px;margin:0;padding:18px 20px;overflow:auto}
+#aff9 .tc-side h3{font-size:16px}
+#aff9 .tc-product{font-size:13px}
+#aff9 .tc-product select{width:100%}
+#aff9 :is(#tcPreview,#tcPopup) h4{margin:6px 0;color:var(--gold);font-size:13px;font-weight:500}
+#aff9 :is(#tcPreview,#tcPopup) dl{margin:0 0 12px;font-size:13px}
+#aff9 :is(#tcPreview,#tcPopup) dt{color:var(--soft);font-size:12px}
+#aff9 :is(#tcPreview,#tcPopup) dd{margin:0 0 9px;white-space:pre-line;line-height:1.55;overflow-wrap:anywhere}
+#aff9 #tcPopup{margin-top:16px}
+#aff9 #tcPopup .tc-both{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:28px}
+#aff9 .tc-save{position:sticky;bottom:0;z-index:2;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:4px 0 -20px;padding:12px 0;border-top:1px solid var(--edge);background:#101113}
+#aff9 .tc-history{margin-bottom:14px;font-size:13px}
+#aff9 .tc-history summary{display:flex;align-items:center;gap:8px;padding:8px 0;color:var(--soft);cursor:pointer}
+#aff9 .tc-history ul{margin:0;padding:0;list-style:none}
+#aff9 .tc-history li{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0;border-top:1px solid var(--edge)}
+#aff9 .tc-history li button{flex:none;font-size:12px}
+/* the picker of a Flow set (app.js) */
+#aff9 .picker-group{margin:0 0 -4px;font-size:14px}
+#aff9 .tile .tc-badge{position:absolute;left:8px;top:8px}
+@container(max-width:780px){
+ #aff9 .tc-layout{grid-template-columns:minmax(0,1fr)}
+ #aff9 .tc-side{position:static;max-height:none}
+ #aff9 #tcPopup .tc-both{grid-template-columns:minmax(0,1fr);gap:0}
+}
+@container(max-width:520px){
+ #aff9 .tc-center{flex-wrap:wrap}
+ #aff9 .tc-set{grid-template-columns:minmax(0,1fr)}
+}
+@media(prefers-reduced-motion:no-preference){#aff9 .tc-card{transition:border-color .15s}}

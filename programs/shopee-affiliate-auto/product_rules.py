@@ -1,8 +1,18 @@
-"""Validated Shopee product rules shared by the UI and worker."""
-import math
+"""Validated Shopee product rules shared by the UI and worker.
 
-ORDERS = {"payout", "rate", "sold", "low", "high"}
+Rules added after the first version (``LATER``) are stored only when they are set. Rules saved before them validate
+to exactly what they were, so no queued work and no saved search result goes stale. Read those with ``setting``."""
+import math
+import re
+
+ORDERS = {"payout", "rate", "sold", "rating", "balanced", "low", "high"}
 PICKS = {"first", "top", "all"}
+# soldMin: pieces ever sold. ratingMin: stars. inStock: also leave out products whose stock Shopee does not tell.
+# categories: Shopee's own category numbers. repeatDest: days on one Page, channel or phone (None: same as ``repeat``).
+LATER = dict(soldMin=0, ratingMin=0, inStock=False, categories=[], repeatDest=None)
+MAX_CATEGORIES = 10
+MAX_REPEAT = 3650
+_CATEGORY = re.compile(r"[1-9][0-9]{0,11}")
 
 
 def _number(value, name, nullable=False, maximum=None):
@@ -38,12 +48,51 @@ def validate_product_rules(value):
     if (not isinstance(result["order"], str) or result["order"] not in ORDERS
             or not isinstance(result["pick"], str) or result["pick"] not in PICKS):
         raise ValueError("วิธีเรียงหรือเลือกสินค้าไม่ถูกต้อง")
-    repeat = value.get("repeat", 7)
-    if type(repeat) is not int or not 0 <= repeat <= 3650:
-        raise ValueError("วันป้องกันซ้ำต้องเป็นจำนวนเต็มตั้งแต่ 0 ถึง 3650")
-    result["repeat"] = repeat
+    result["repeat"] = _days(value.get("repeat", 7))
     result["extra"] = value.get("extra") is True
-    return result
+    return {**result, **_later(value)}
+
+
+def _days(value):
+    if type(value) is not int or not 0 <= value <= MAX_REPEAT:
+        raise ValueError(f"วันป้องกันซ้ำต้องเป็นจำนวนเต็มตั้งแต่ 0 ถึง {MAX_REPEAT}")
+    return value
+
+
+def _categories(value):
+    if value is None:
+        return []
+    if not isinstance(value, list) or any(not isinstance(c, str) or not _CATEGORY.fullmatch(c) for c in value):
+        raise ValueError("หมวดสินค้าไม่ถูกต้อง เลือกจากหมวดที่พบในผลค้นหา")
+    if len(set(value)) > MAX_CATEGORIES:
+        raise ValueError(f"เลือกหมวดสินค้าได้ไม่เกิน {MAX_CATEGORIES} หมวด")
+    return sorted(set(value))
+
+
+def _later(value):
+    """Only the later rules that are really set."""
+    sold = _number(value.get("soldMin"), "ยอดขายขั้นต่ำ", nullable=True) or 0
+    if sold != int(sold):
+        raise ValueError("ยอดขายขั้นต่ำต้องเป็นจำนวนเต็ม")
+    stock, there = value.get("inStock"), value.get("repeatDest")
+    if stock is not None and type(stock) is not bool:
+        raise ValueError("ตัวเลือกเฉพาะสินค้ามีสต็อกไม่ถูกต้อง")
+    found = dict(soldMin=int(sold), inStock=bool(stock), categories=_categories(value.get("categories")),
+                 ratingMin=_number(value.get("ratingMin"), "คะแนนรีวิวขั้นต่ำ", nullable=True, maximum=5) or 0)
+    if there not in (None, "") or there is False:
+        found["repeatDest"] = _days(there)      # 0 is a choice of its own: no limit per destination
+    return {k: v for k, v in found.items() if k == "repeatDest" or v != LATER[k]}
+
+
+def setting(rules, name):
+    """One of the later rules, or what it means when it was never set."""
+    return rules.get(name, LATER[name])
+
+
+def repeat_days(rules):
+    """``(days in the same set, days on the same Page, channel or phone)``."""
+    there = setting(rules, "repeatDest")
+    return rules["repeat"], rules["repeat"] if there is None else there
 
 
 def split_terms(text):

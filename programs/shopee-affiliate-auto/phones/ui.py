@@ -372,6 +372,15 @@ def asks_something(nodes):
     return any(norm(n.label) in wanted for n in nodes if n.enabled)
 
 
+# Triple Bot read these off a signed-out Shopee app on a real phone.
+SIGN_IN = ("ป้อนรหัสผ่าน", "ลืมรหัสผ่าน", "Enter password", "Forgot password")
+
+
+def sign_in_page(nodes):
+    """Is the Shopee app asking for a password instead of showing the page a run needs?"""
+    return any(word in (n.label or "") for n in nodes if n.package == SHOPEE for word in SIGN_IN)
+
+
 def link_box(nodes):
     sel = SELECTORS["product_link_input"]
     box = find_editable(nodes, hints=sel.texts)

@@ -86,3 +86,28 @@
 }
 @media(max-width:600px){#aff9 .home-page{flex-wrap:wrap}#aff9 .home-page>.grow{flex:1 1 60%}#aff9 .home-page>span:last-of-type{order:3;width:100%}}
 @media(max-width:600px){#aff9 .mock-note{padding-top:26px}}
+
+/* ปุ่มอัปเดตและเลขรุ่นที่หัวโปรแกรม */
+#aff9 .program-version{font-size:11px;font-weight:400;color:#aeb1ba;white-space:nowrap}
+#aff9 .school-tools [data-action=updateAll]{white-space:nowrap}
+#aff9 .school-tools [data-action=updateAll]:disabled{opacity:.6;cursor:progress}
+#aff9 .school-tools [data-action=updateAll].has-update{border-color:var(--gold);color:var(--gold);font-weight:600}
+#aff9 .update-notes{white-space:pre-wrap}
+/* หน้าเลือกแนวคลิป */
+#aff9 .picker-waiting{margin:0;padding:12px;border:1px dashed var(--edge);border-radius:8px;color:var(--soft);font-size:13px}
+#aff9 .picker-waiting small{display:block;margin-top:4px}
+#aff9 .picker-auto{display:flex;align-items:flex-start;gap:10px;padding:12px;border:1px solid var(--edge);border-radius:8px}
+#aff9 .picker-auto input{width:18px;height:18px;min-height:0;margin:3px 0 0;flex:none;accent-color:var(--gold)}
+#aff9 .picker-auto small{display:block;color:var(--soft)}
+/* ค้นหาเพจ */
+#aff9 .page-picker{display:grid;gap:8px;min-width:0}
+#aff9 .page-picker select[size]:not([size="1"]){height:auto;padding:4px}
+#aff9 .page-picker option{padding:5px 8px;border-radius:6px}
+/* รายละเอียดงาน */
+#aff9 dialog footer.task-actions{display:flex;flex-wrap:wrap;gap:10px}
+#aff9 .task-actions .task-back{margin-right:auto}
+#aff9 .task-external-link{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:38px;padding:9px 13px;border:1px solid #3a3c42;border-radius:8px;color:inherit;font-size:13px;text-decoration:none}
+#aff9 .task-external-link:hover{background:#2d3036;border-color:#777b85}
+#aff9 .task-external-link:focus-visible{outline:2px solid var(--gold);outline-offset:3px}
+#aff9 .task-external-link svg{width:14px;height:14px}
+#aff9 .phone-frame video{display:block;width:100%;height:100%;object-fit:contain;background:#000}

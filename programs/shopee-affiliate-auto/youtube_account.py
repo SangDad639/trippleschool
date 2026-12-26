@@ -60,7 +60,9 @@ CHANNELS_JS = r"""async () => {
                    ...(menu ? all(menu, n => n.accountName) : [])];
     for (const item of items) {
       const browse = all(item, n => typeof n.browseId === 'string' && n.browseId.indexOf('UC') === 0)[0];
-      out.channels.push({id: browse ? browse.browseId : '', name: txt(item.accountName),
+      // Not measured: the switcher's entries are said to carry the channel id without its "UC" here.
+      const token = all(item, n => /^[\w-]{22}$/.test(n.clientCacheKey || ''))[0];
+      out.channels.push({id: browse ? browse.browseId : token ? 'UC' + token.clientCacheKey : '', name: txt(item.accountName),
                          handle: txt(item.channelHandle), selected: item.isSelected === true});
     }
   } catch (e) {}
@@ -84,13 +86,15 @@ def signed_in(page):
 
 
 def channels_from(data):
-    """One entry per channel, the selected one marked. Pure, so it is tested without Chrome."""
+    """One entry per channel, the selected one marked. Pure, so it is tested without Chrome. A channel listed
+    a second time without its id (the menu's own header) is the one with the same handle, not another."""
     found = {}
-    for item in data.get("channels") or []:
+    for item in sorted(data.get("channels") or [], key=lambda i: not _CHANNEL_ID.fullmatch(str(i.get("id") or ""))):
         name = re.sub(r"\s+", " ", str(item.get("name") or "")).strip()[:80]
         handle = str(item.get("handle") or "").strip()[:80]
         ident = str(item.get("id") or "")
-        key = ident if _CHANNEL_ID.fullmatch(ident) else handle or name
+        key = ident if _CHANNEL_ID.fullmatch(ident) else next(
+            (k for k, c in found.items() if handle and c["handle"] == handle), handle or name)
         if not key or not name:
             continue
         entry = found.setdefault(key, dict(id=key, name=name, handle=handle, selected=False))
@@ -129,6 +133,9 @@ def inspect(page, progress, cancel=None):
         studio = studio_reason(page.url)
         if studio == SIGNED_OUT:
             raise ServiceError("login", SIGNED_OUT)
+        opened = re.search(r"/channel/(UC[0-9A-Za-z_-]{20,})", urlsplit(page.url).path)
+        if opened and not _CHANNEL_ID.fullmatch(chosen["id"]):      # posting asks for a channel by its id
+            chosen["id"] = opened[1]
     email = str(data.get("email") or "").strip()[:120]
     return dict(name=chosen["name"] if chosen else email, owner=email, channels=channels,
                 studio=studio, checks=dict(signedIn=dict(ok=True, reason="")))
@@ -158,7 +165,18 @@ def merge(account, found):
                                      "แล้วกดเข้าสู่ระบบอีกครั้ง")
     if post["ok"] and found.get("studio"):
         post = dict(ok=False, reason=found["studio"])
+    if open_now:
+        values["openChannel"] = dict(id=open_now["id"], name=open_now["name"], problem=found.get("studio") or "")
     if channels:
-        values["channels"] = [dict(id=c["id"], name=c["name"], handle=c["handle"]) for c in channels]
+        values["channels"] = [dict(id=c["id"], name=c["name"], handle=c.get("handle", "")) for c in channels]
     values["checks"] = dict(values.get("checks") or {}, post=post)
     return values
+
+
+def post_problem(account, channel_id):
+    """``(reason, kind)`` why the chosen channel cannot be posted to now, or ``("", "")``. Another channel being
+    open is not a reason here: youtube_publish.py opens the chosen one in Studio and makes sure of it."""
+    if not any(c["id"] == channel_id for c in account.get("channels") or []):
+        return "ไม่พบช่องที่เลือกในบัญชีนี้แล้ว เลือกช่องใหม่ในหน้า Flow", "target"
+    opened = account.get("openChannel") or {}
+    return (opened["problem"], "technical") if opened.get("id") == channel_id and opened.get("problem") else ("", "")

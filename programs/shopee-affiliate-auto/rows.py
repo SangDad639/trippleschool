@@ -8,10 +8,13 @@ DESTS = ("fb", "yt", "ph")
 SERVICES = ("sp", "ai") + DESTS
 LENGTHS = ("auto", 10, 20, 30)
 MAX_PER_DAY = 30
+EVERY_DAY = [0, 1, 2, 3, 4, 5, 6]       # Monday is 0
+PRIORITIES = (-1, 0, 1)
 _TIME = re.compile(r"(?:[01]\d|2[0-3]):[0-5]\d")
 _PHOTO = re.compile(r"data:image/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+")
 _EDITABLE = ("name", "photo", "sp", "ai", "dest", "schedule", "productRules",
-             "length", "designs", "styles", "custom")
+             "length", "designs", "styles", "custom", "autoTemplates", "seenTemplates", "priority")
+SEEN_MAX = 1000
 
 
 def validate_schedule(value):
@@ -25,8 +28,13 @@ def validate_schedule(value):
             raise ValueError("ค่าระยะเวลาไม่ถูกต้อง")
     if not isinstance(value.get("auto", False), bool):
         raise ValueError("เลือกเวลาที่ตั้งเองหรือเกลี่ยเวลาอัตโนมัติ")
+    days = value.get("days", EVERY_DAY)
+    if (not isinstance(days, list) or not days or len(set(days)) != len(days)
+            or any(type(d) is not int or d not in EVERY_DAY for d in days)):
+        raise ValueError("เลือกวันที่จะโพสต์อย่างน้อย 1 วัน")
     # auto: the Auto Agent spreads len(times) clips a day over every such set; the times themselves are then unused.
-    return {"times": sorted(times), "lead": value["lead"], "jitter": value["jitter"], "auto": value.get("auto", False)}
+    return {"times": sorted(times), "lead": value["lead"], "jitter": value["jitter"], "auto": value.get("auto", False),
+            "days": sorted(days)}
 
 
 def blank_row(row_id):
@@ -35,7 +43,8 @@ def blank_row(row_id):
                           yt=dict(on=False, account="", link="comment"),
                           ph=dict(on=False, account="")),
                 schedule=dict(times=["09:00"], lead=60, jitter=0, auto=False), productRules=None,
-                length="auto", designs=[], styles=[], custom="", active=False, events=[])
+                length="auto", designs=[], styles=[], custom="", autoTemplates=False, seenTemplates=[],
+                active=False, events=[])
 
 
 def _has_account(state, account_id, service):
@@ -61,7 +70,7 @@ def _clean_dest(state, value):
             if item["page"] and not any(p["id"] == item["page"] for p in account.get("pages", [])):
                 raise ValueError("เพจไม่อยู่ในบัญชีที่เลือก")
         if key == "yt":
-            # Empty: the publisher uses the account's own channel (account["channel"]["id"]).
+            # Empty is fine for an account with one channel; with several, needs_channel() asks for one.
             item["channel"] = str(given.get("channel") or "")
             account = next((a for a in state["accounts"] if a["id"] == item["account"]), {})
             if item["channel"] and not any(c.get("id") == item["channel"] for c in account.get("channels") or []):
@@ -82,6 +91,17 @@ def _check_text(row):
             raise ValueError("รายการแนวคลิปหรือสไตล์ไม่ถูกต้อง")
 
 
+def _clean_templates(row):
+    """autoTemplates: this set may use styles that appear on the server later. seenTemplates: the styles the
+    person has already been shown, so one they left out is never taken as new."""
+    if type(row.setdefault("autoTemplates", False)) is not bool:
+        raise ValueError("ตัวเลือกเทมเพลตใหม่ไม่ถูกต้อง")
+    seen = row.setdefault("seenTemplates", [])
+    if not isinstance(seen, list) or len(seen) > SEEN_MAX or any(not isinstance(x, str) or len(x) > 120 for x in seen):
+        raise ValueError("รายการเทมเพลตไม่ถูกต้อง")
+    row["seenTemplates"] = list(dict.fromkeys(seen))
+
+
 def updated_row(state, row, value):
     """A validated copy of ``row`` with the editable settings in ``value``."""
     new = copy.deepcopy(row)
@@ -95,13 +115,21 @@ def updated_row(state, row, value):
         new["productRules"] = validate_product_rules(new["productRules"])
     if new["length"] not in LENGTHS:
         raise ValueError("ความยาวคลิปไม่ถูกต้อง")
+    if new.setdefault("priority", 0) not in PRIORITIES or type(new["priority"]) is not int:
+        raise ValueError("ลำดับความสำคัญไม่ถูกต้อง")
     _check_text(new)
+    _clean_templates(new)
     return new
 
 
-def ensure_ready(state, row, look_only=False):
+def needs_channel(account, dest):
+    """A YouTube account with several channels posts only to a channel a person chose, never to a guess."""
+    return len((account or {}).get("channels") or []) > 1 and not dest.get("channel")
+
+
+def ensure_ready(state, row, look_only=False, clip_only=False):
     """Raise unless the row has everything a clip needs. Looking at products and links needs only
-    the Shopee account and the product rules."""
+    the Shopee account and the product rules; a clip that is not posted needs no destination."""
     connected = {a["id"] for a in state["accounts"] if a.get("connected")}
     if look_only:
         if row["sp"] not in connected:
@@ -111,10 +139,15 @@ def ensure_ready(state, row, look_only=False):
         return
     if row["sp"] not in connected or row["ai"] not in connected:
         raise ValueError("เชื่อมบัญชี Shopee และ Meta AI ให้ครบ")
+    if not row["productRules"] or not row["designs"] or not (row["styles"] or row["custom"]):
+        raise ValueError("ตั้งกฎสินค้า แนวคลิป และสไตล์ให้ครบ")
+    if clip_only:
+        return
     used = [(k, row["dest"][k]) for k in DESTS if row["dest"][k]["on"]]
     # A phone never chosen is allowed: the clip is made and kept, and nothing goes to any phone (legs.NO_PHONE).
     chosen = [(k, d) for k, d in used if k != "ph" or d["account"]]
     if not used or any(d["account"] not in connected or (k == "fb" and not d["page"]) for k, d in chosen):
         raise ValueError("เลือกปลายทางอย่างน้อย 1 ช่องทาง และเลือกบัญชีให้ครบ")
-    if not row["productRules"] or not row["designs"] or not (row["styles"] or row["custom"]):
-        raise ValueError("ตั้งกฎสินค้า แนวคลิป และสไตล์ให้ครบ")
+    accounts = {a["id"]: a for a in state["accounts"]}
+    if any(k == "yt" and needs_channel(accounts[d["account"]], d) for k, d in chosen):
+        raise ValueError("บัญชี YouTube นี้มีหลายช่อง เลือกช่องที่จะโพสต์ในปลายทางก่อน")

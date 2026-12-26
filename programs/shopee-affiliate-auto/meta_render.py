@@ -18,12 +18,12 @@ import base64
 import json
 from pathlib import Path
 import re
-import shutil
-import subprocess
 import time
 from urllib.parse import urlsplit
 
+import media_tools
 import render_plan as plan_mod
+import video_artifact
 
 META_URL = "https://www.meta.ai/"
 WAIT_IMAGE = 240
@@ -56,11 +56,12 @@ class MetaPending(Exception):
     """No answer yet, or none that can be read. The request may still produce a clip."""
 
 
-def _result(task, receipt, note):
+def _result(task, folder, receipt, note):
     tid = task["id"]
-    video = dict(url=f"/api/clip-file?task={tid}&kind=clip", seconds=receipt["seconds"], parts=receipt["parts"],
-                 hash=receipt["outputHash"], width=receipt["probe"].get("width"),
-                 height=receipt["probe"].get("height"))
+    video = video_artifact.build(tid, Path(folder) / plan_mod.CLIP, source="meta", info=receipt["probe"],
+                                 url=f"/api/clip-file?task={tid}&kind=clip", parts=receipt["parts"],
+                                 creativeHash=receipt["creativeHash"])
+    video["seconds"] = receipt["seconds"]       # what the script asked for; the file runs a moment longer
     return dict(video=video, image=f"/api/clip-file?task={tid}&kind=image", note=note)
 
 
@@ -209,7 +210,7 @@ def render(task, folder, open_page, *, join=plan_mod.join_parts, fetch=None):
     plan = plan_mod.compile_plan(task, reference)
     receipt = plan_mod.require_receipt(folder, plan["creativeHash"])
     if receipt and receipt.get("identity") == plan["identity"]:
-        return _result(task, receipt, "สร้างคลิปแล้ว")
+        return _result(task, folder, receipt, "สร้างคลิปแล้ว")
     try:
         ledger = plan_mod.ledger_for(folder, plan)
     except plan_mod.LookFirst as exc:
@@ -223,7 +224,7 @@ def render(task, folder, open_page, *, join=plan_mod.join_parts, fetch=None):
         receipt = plan_mod.finish(folder, ledger, plan, join)
     except RuntimeError as exc:     # no ffmpeg, or it could not join: every part is kept, nothing is asked again
         return dict(stop=True, note=str(exc)[:300])
-    return _result(task, receipt, f"สร้างคลิป {receipt['seconds']} วินาทีแล้ว")
+    return _result(task, folder, receipt, f"สร้างคลิป {receipt['seconds']} วินาทีแล้ว")
 
 
 def abandon(folder, request_id):
@@ -244,11 +245,13 @@ def abandon(folder, request_id):
 def last_frame(video, out):
     """The last frame of a part, attached to the next part so the person and product stay the same.
     None when the computer has no ffmpeg (the part is then asked for from the chat alone)."""
-    tool = shutil.which("ffmpeg")
+    tool = media_tools.ffmpeg()
     if not tool or not Path(video).is_file():
         return None
-    done = subprocess.run([tool, "-y", "-v", "error", "-sseof", "-0.2", "-i", str(video), "-frames:v", "1", str(out)],
-                          capture_output=True, timeout=60, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    try:
+        done = media_tools.run(tool, "-y", "-v", "error", "-sseof", "-0.2", "-i", video, "-frames:v", "1", out, timeout=60)
+    except RuntimeError:        # the picture only helps; the part can be asked for without it
+        return None
     return Path(out) if not done.returncode and Path(out).is_file() else None
 
 
@@ -401,11 +404,12 @@ class ChromeMetaPage:
 
 
 def chrome_pages(profile):
-    """``open_page`` for render(): the account's own Chrome profile, off screen."""
+    """``open_page`` for render(): one tab in the account's Chrome profile, also when another program has
+    that profile open (chrome_session.py)."""
     @contextmanager
     def open_page():
-        import shopee_chrome
-        with shopee_chrome.background_tab(profile) as tab:
+        import chrome_session
+        with chrome_session.tab(profile) as tab:
             yield ChromeMetaPage(tab)
     return open_page
 

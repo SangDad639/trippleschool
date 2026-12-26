@@ -118,7 +118,10 @@ class AgentQueueTests(QueueCase):
         self.engine.tick()
         tasks = [t for t in self.engine.snapshot()["tasks"] if t["row"] == self.row_id]
         self.assertTrue(tasks and all(t.get("auto") for t in tasks))
-        self.assertTrue(self.engine.snapshot()["archive"])
+        with self.engine.lock:
+            kept = self.engine.sql.execute("SELECT count(*) FROM history WHERE why='replaced' AND row=?",
+                                           (self.row_id,)).fetchone()[0]
+        self.assertGreater(kept, 0, "replaced work is kept as history")
 
     def test_a_set_never_gets_more_than_thirty_a_day(self):
         row_id = self.spread_row()

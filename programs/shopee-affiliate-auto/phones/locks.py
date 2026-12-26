@@ -69,6 +69,8 @@ def dev_repo(env=None):
     """The Triple-Bot source checkout beside this repo, or None."""
     env = os.environ if env is None else env
     given = (env.get("SHOPEE_AUTO_TB_REPO") or "").strip()
+    if not given and len(APP.parents) < 3:      # installed right under a drive: there is nothing beside it
+        return None
     repo = Path(given).expanduser() if given else APP.parents[2] / "Triple-Bot"
     return repo if (repo / "app" / "triple_bot_app").is_dir() else None
 
@@ -141,6 +143,27 @@ def unlock(fd):
             pass
 
 
+def held(path):
+    """Does somebody hold this lock right now? Only looks: takes nothing and creates nothing, so a program
+    that is about to claim the phone never finds us in its way. (Windows refuses to read a locked byte,
+    also inside the same process; elsewhere a shared lock is asked for and dropped at once.)"""
+    try:
+        fd = os.open(str(path), os.O_RDONLY)
+    except OSError:
+        return False
+    try:
+        if sys.platform == "win32":
+            os.read(fd, 1)
+        else:
+            import fcntl
+            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        return False
+    except OSError:
+        return True
+    finally:
+        os.close(fd)
+
+
 class Lane:
     """One phone taken in every folder. Release it with ``release()`` or a ``with`` block."""
 
@@ -175,6 +198,9 @@ class PhoneLocks:
     def folders(self):
         """Every folder to lock in, each once, in one fixed order."""
         self.own.mkdir(parents=True, exist_ok=True)
+        return self._places()
+
+    def _places(self):
         listed = list(self._folders() if callable(self._folders) else
                       self._folders if self._folders is not None else triple_bot_folders())
         unique = {}
@@ -227,3 +253,11 @@ class PhoneLocks:
             lane.release()
             return True
         return False
+
+    def in_use(self, serial):
+        """Is a post driving ``serial`` right now, ours or Triple Bot's? Only looks (``held``)."""
+        return any(held(folder / lane_name(serial)) for folder in self._places())
+
+    def gate_held(self):
+        """Is Triple Bot keeping every phone still at this moment (a Facebook post, an adb restart)?"""
+        return any(held(folder / RUN_FILE) for folder in self._places())

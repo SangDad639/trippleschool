@@ -12,12 +12,14 @@ THE ORDER, and why each check comes where it does:
 1. the task: intent, phone, clip file, caption, product link — before the phone is touched;
 2. the journal (``tasks/<id>/phone/journal.json``, one entry per kind — "draft", "post"): a send
    that was pressed before is never pressed again — "sent" returns its receipt, "pressing" (the
-   program stopped before it saw the result) asks a person to look in the Shopee app. A draft
+   program stopped before it saw the result) asks a person to look in the Shopee app, and what they
+   say goes through ``forget_press`` or ``confirm_press`` (``journal.py``). A draft
    saved earlier does not stop a later "publish": that is a fresh post of the same clip (Triple
    Bot's โพสต์ใหม่ does the same); the draft stays in the app's drafts box;
 3. the phone's lane (``locks.py``) for the whole run, waiting while Triple Bot has it;
 4. the phone: on the cable, unlocked, takes taps, has Shopee, can type Thai when the caption is Thai;
-5. push the clip, and MediaStore says it is the newest video (``media.clip_gate``);
+5. room: clips of ours whose time is over go (``care.py``), and the phone has space for this one; push
+   the clip, and MediaStore says it is the newest video (``media.clip_gate``);
 6. Shopee cold-started (its picker caches the media list for the life of the app), Live & Video,
    create, the gallery, and the first tile — whose own length must match the clip's;
 7. the publish screen, the caption typed and read back off the box;
@@ -29,25 +31,30 @@ Anything that cannot be verified stops the run with the reason (``Refused``: not
 Once the send button was pressed, a failure is ``Unsure``: maybe sent, never pressed again.
 """
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
-import json
-import os
+from itertools import count
 from pathlib import Path
 import re
 import time
 
-from . import discovery, ime, media, ui
-from .adb import SERIAL
+from errors import ServiceError
+import video_artifact
+
+from . import care, discovery, ime, media, ui
+from .adb import SERIAL, AdbError, AdbMissing
 from .input import Device, InputRefused, PhoneGone
+from .journal import (confirm_press, driving, forget_press, kept_shots, kind_of,  # noqa: F401  (actions.py calls them)
+                      now_text as _now, read as _read, write as _write)
 from .locks import PhoneBusy, PhoneLocks
 from .ui import (CALIBRATED_ON, EDITOR, GALLERY, PUBLISH, SELECTORS, SHOPEE, asks_something, box_text, control as find,
                  flow_screen, holds, import_button, link_add_count, link_box, link_icon, link_rows, link_titles,
                  on_publish_screen, pick_link_row, picker_open, product_card, tile_is_the_clip, tile_length,
                  window_screen)
 
+SIGNED_OUT = "แอป Shopee บนมือถือยังไม่ได้ล็อกอิน · เปิดแอป Shopee บนมือถือ ล็อกอินบัญชีที่จะโพสต์ แล้วสั่งใหม่"
 HOME_ACTIVITY = "com.shopee.app.ui.home.HomeActivity_"
 MAX_CAPTION = 150
 REMOTE_DUMP = "/sdcard/sa_ui.xml"
+OUT_OF_REACH = ("unplugged", "unauthorized", "offline", "same_serial")     # no picture: it may show another phone
 INTENTS = ("draft", "publish")
 _ID = re.compile(r"[a-f0-9]{32}")
 
@@ -70,37 +77,16 @@ class Timings:
 class Refused(Exception):
     """Stopped before anything was sent. ``wait``: it clears by itself — the phone unplugged or locked
     (``kind`` "phone": the engine holds only this phone's leg until a scan sees it ready again) or
-    the phone busy with Triple Bot (``kind`` "technical": try again shortly)."""
+    the phone busy with Triple Bot (``kind`` "technical": try again shortly). ``state``: what the phone
+    was seen in, in the scan's words. ``withdrawn``: nobody wants it sent any more."""
 
-    def __init__(self, reason, *, kind="technical", wait=False):
+    def __init__(self, reason, *, kind="technical", wait=False, state="", withdrawn=False):
         super().__init__(reason)
-        self.kind, self.wait = kind, wait
+        self.kind, self.wait, self.state, self.withdrawn = kind, wait, state, withdrawn
 
 
 class Unsure(Exception):
     """The send button was pressed (or may have been); the result is not known. Never press again."""
-
-
-def _now():
-    return datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
-
-
-def _write(path, data):
-    """Atomic and on the disk before it returns: the journal is the only memory of a press."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temp = path.with_suffix(".tmp")
-    with open(temp, "w", encoding="utf-8") as file:
-        json.dump(data, file, ensure_ascii=False)
-        file.flush()
-        os.fsync(file.fileno())
-    os.replace(temp, path)
-
-
-def _read(path):
-    try:
-        return json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
 
 
 # ----- the task --------------------------------------------------------------------------------
@@ -129,16 +115,12 @@ def _caption_of(task):
     return ""
 
 
-def _clip_of(task, folder):
-    video = task.get("video")
-    name = video.get("file") if isinstance(video, dict) else video if isinstance(video, str) else ""
-    if not name:
-        return None
-    path = (folder / name).resolve()
-    inside = folder.resolve()
-    if inside not in path.parents or path.suffix.lower() != ".mp4" or not path.is_file():
-        return None
-    return path
+def _clip_of(task, root):
+    """The same checked file every destination sends (video_artifact.py)."""
+    try:
+        return video_artifact.resolve(root, task)
+    except ServiceError as exc:
+        raise Refused(str(exc)) from exc
 
 
 def product_url(product):
@@ -166,9 +148,7 @@ def job_from(task, state, root):
     if not SERIAL.match(serial) or serial.startswith("usb:"):
         raise Refused("ยังไม่ได้เลือกมือถือที่ตรวจพบจริงให้งานนี้ เลือกเครื่องที่หน้า “เชื่อมต่อมือถือ” ก่อน", kind="phone")
     folder = Path(root) / "tasks" / task_id
-    clip = _clip_of(task, folder)
-    if clip is None:
-        raise Refused("ไม่พบไฟล์คลิป MP4 ของงานนี้ในโฟลเดอร์งาน")
+    clip = _clip_of(task, root)
     caption = _caption_of(task)
     if not caption:
         raise Refused("งานนี้ยังไม่มีแคปชัน Shopee Video")
@@ -194,6 +174,8 @@ class Run:
     steps: list = field(default_factory=list)
     evidence: list = field(default_factory=list)
     pressed: bool = False
+    kept: frozenset = frozenset()       # pictures of a press a person set aside: their names stay theirs
+    seen: list = field(default_factory=list)        # the last screen that could be read
 
     # -- record --
     def record(self, name, detail="", ok=True):
@@ -210,12 +192,15 @@ class Run:
             raise
         except Exception:
             return ""
-        name = f"phone-{len(self.evidence) + 1:02d}-{label}.png"
+        names = (f"phone-{n:02d}-{label}.png" for n in count(len(self.evidence) + 1))
+        name = next(n for n in names if n not in self.kept)
         (self.job.folder.parent / name).write_bytes(data)
         self.evidence.append(name)
         return name
 
     def stop(self, reason, **kw):
+        if not kw and ui.sign_in_page(self.seen):
+            reason, kw = SIGNED_OUT, dict(kind="phone", state="signedOut")
         self.record("หยุด", reason, ok=False)
         raise Refused(reason, **kw)
 
@@ -231,6 +216,7 @@ class Run:
                 _, xml, _ = self.device.shell(f"cat {REMOTE_DUMP}", timeout=45.0)
                 nodes = ui.parse_nodes(xml)
                 if nodes:
+                    self.seen = nodes
                     return nodes
             self.sleep(self.timings.dump_pause)
         raise Refused("อ่านหน้าจอมือถือไม่ได้ · " + (last.splitlines() or ["uiautomator ไม่ตอบ"])[0][:120])
@@ -282,18 +268,29 @@ class Run:
         return flow_screen(nodes) or window_screen(self.device.focus()), nodes
 
     # -- the steps --
-    def check_phone(self):
-        listed = {s: st for s, st, _ in self.device.adb.devices()}
-        if self.job.serial not in listed:
-            self.stop("ไม่พบมือถือของงานนี้บนสาย USB · เสียบสายแล้วจะทำต่อเอง", kind="phone", wait=True)
-        if listed[self.job.serial] != "device":
+    def find_phone(self):
+        try:
+            found = [state for serial, state, _ in self.device.adb.devices() if serial == self.job.serial]
+        except AdbMissing as exc:
+            self.stop(f"{exc} · {exc.fix}", kind="phone", wait=True)
+        except AdbError as exc:
+            self.stop(f"{exc} · จะลองใหม่เอง", wait=True)
+        if not found:
+            self.stop("ไม่พบมือถือของงานนี้บนสาย USB · เสียบสายแล้วจะทำต่อเอง", kind="phone", wait=True,
+                      state="unplugged")
+        if len(found) > 1:
+            self.stop(" · ".join(discovery.TEXT["same_serial"]), kind="phone", wait=True, state="same_serial")
+        if found[0] != "device":
             self.stop("มือถือยังไม่อนุญาต USB debugging หรือไม่ตอบ · ปลดล็อกแล้วกดอนุญาตบนมือถือ", kind="phone",
-                      wait=True)
+                      wait=True, state="unauthorized" if found[0] == "unauthorized" else "offline")
+
+    def check_phone(self):
+        self.find_phone()
         _, out, _ = self.device.shell(discovery.PROBE, timeout=discovery.PROBE_TIMEOUT)
-        facts, checks, locked = discovery.read_probe(out)
-        if locked:
-            self.stop("หน้าจอมือถือล็อกหรือดับอยู่ · ปลดล็อกหน้าจอแล้วจะทำต่อเอง (โปรแกรมไม่ปลดล็อกให้)", kind="phone",
-                      wait=True)
+        facts, checks, away = discovery.read_probe(out)
+        if away:
+            self.stop(discovery.TEXT[away][0] + " · ปลดล็อกหน้าจอมือถือแล้วจะทำต่อเอง (โปรแกรมไม่ปลดล็อกให้)", kind="phone",
+                      wait=True, state=away)
         app = next(c for c in checks if c["key"] == "shopeeApp")
         if app["status"] != "pass":
             self.stop("ไม่พบแอป Shopee บนมือถือเครื่องนี้ · ติดตั้งและล็อกอินแอป Shopee ก่อน", kind="phone")
@@ -305,8 +302,21 @@ class Run:
         screen = next(c for c in checks if c["key"] == "screen")
         self.record("ตรวจมือถือ", f"{facts.get('model') or 'มือถือ'} · {screen['text']} · รับคำสั่งแตะได้ · {app['text']}")
 
-    def push_and_gate(self):
-        media.push(self.device, self.job.clip, self.job.clip_name)
+    def make_room(self, book):
+        """Our own clips whose time is over go first; then this clip must fit, before a byte is sent."""
+        gone = care.tidy(self.device, book, keep=self.job.clip_name)
+        if gone:
+            self.record("ลบคลิปเก่าของโปรแกรม", f"{len(gone)} คลิป")
+        problem = media.space_problem(media.free_bytes(self.device), self.job.clip.stat().st_size)
+        if problem:
+            self.stop(problem, kind="phone")
+
+    def push_and_gate(self, book):
+        book.note(self.job.clip_name, "pushed")
+        try:
+            media.push(self.device, self.job.clip, self.job.clip_name)
+        except media.PhoneFull as exc:
+            self.stop(str(exc), kind="phone")
         self.record("ส่งคลิปเข้ามือถือ", f"{media.PUSH_DIR}/{self.job.clip_name}")
         verdict = None
         for look in range(1, self.timings.gate_looks + 1):
@@ -408,7 +418,7 @@ class Run:
             self.sleep(1.5)
         self.stop("ออกจากโหมดแก้แคปชันไม่ได้ จึงไม่ส่ง")
 
-    def type_caption(self):
+    def type_caption(self, book):
         sel = SELECTORS["caption_input"]
         self.hide_keyboard()
         nodes = self.dump()
@@ -422,7 +432,7 @@ class Run:
             if self.job.caption.isascii():
                 self.device.text(self.job.caption)
             else:
-                with ime.ImeSession(self.device):
+                with ime.ImeSession(self.device, remember=lambda previous: book.save(keyboard=previous)):
                     ime.type_text(self.device, self.job.caption, self.sleep)
                 how = "พิมพ์ภาษาไทยผ่านตัวช่วยพิมพ์ไทย"
         except (ime.ImeError, InputRefused) as exc:
@@ -588,14 +598,15 @@ class Run:
             self.sleep(2.5)
         self.stop("หลังปักสินค้าไม่เห็นหน้าโพสต์ จึงไม่ส่ง")
 
-    def send(self, journal):
+    def send(self, journal, book):
         key = "save_draft" if self.job.intent == "draft" else "post"
         nodes = self.dump(3)         # a fresh look: the button is pressed where it is now
         button = find(nodes, key)
         if button is None or not product_card(nodes, self.job.product_name, self.job.caption):
             self.stop(f"ไม่พบ “{SELECTORS[key].what}” คู่กับสินค้าที่ปักไว้บนหน้าโพสต์ จึงไม่ส่ง")
         if not self.still_wanted():
-            self.stop("งานนี้ถูกพักหรือยกเลิกก่อนส่ง จึงไม่ส่ง")
+            self.stop("งานนี้ถูกพักหรือยกเลิกก่อนส่ง จึงไม่ส่ง", withdrawn=True)
+        book.note(self.job.clip_name, "unclear")
         journal[kind_of(self.job.intent)] = dict(phase="pressing", at=_now(), serial=self.job.serial)
         _write(self.job.folder / "journal.json", journal)
         self.pressed = True
@@ -620,10 +631,6 @@ class Run:
 
 # ----- the whole thing -------------------------------------------------------------------------
 
-def kind_of(intent):
-    return "draft" if intent == "draft" else "post"
-
-
 def _answer(receipt, url=""):
     """A draft is never reported as a post: ``state`` "draft" for a saved draft, "done" for a post."""
     kind = receipt.get("kind") if isinstance(receipt, dict) else ""
@@ -631,10 +638,10 @@ def _answer(receipt, url=""):
 
 
 class Publisher:
-    def __init__(self, adb, root, locks=None, sleep=time.sleep, timings=Timings()):
+    def __init__(self, adb, root, locks=None, sleep=time.sleep, timings=Timings(), wall=time.time):
         self.adb, self.root = adb, Path(root)
         self.locks = locks or PhoneLocks(self.root / "phone-locks")
-        self.sleep, self.timings = sleep, timings
+        self.sleep, self.timings, self.wall = sleep, timings, wall
 
     def run(self, task, state, leg=None, still_wanted=lambda: True):
         """``{"state": "draft" | "done" | "absent", "receipt": ...}``. Raises Refused (nothing sent)
@@ -643,6 +650,10 @@ class Publisher:
         task_id = str(task.get("id") or "")
         if not _ID.fullmatch(task_id):
             raise Refused("รหัสงานไม่ถูกต้อง")
+        with driving(self.root, task_id):
+            return self._run(task, task_id, state, leg, still_wanted)
+
+    def _run(self, task, task_id, state, leg, still_wanted):
         journal, known = self._journal(task_id, task.get("intent"), leg)
         if known:
             return known
@@ -676,33 +687,37 @@ class Publisher:
         return journal, None
 
     def _drive(self, job, journal, still_wanted):
-        device = Device(self.adb, job.serial)
-        run = Run(device, job, self.timings, self.sleep, still_wanted)
+        device, book = Device(self.adb, job.serial), care.Book(self.root, job.serial, self.wall)
+        run = Run(device, job, self.timings, self.sleep, still_wanted, kept=frozenset(kept_shots(job.folder)))
         job.folder.mkdir(parents=True, exist_ok=True)
         restore = []
         try:
             run.check_phone()
-            self._prepare(device, restore)
-            run.push_and_gate()
+            self._prepare(device, book, restore)
+            run.make_room(book)
+            run.push_and_gate(book)
             run.launch()
             run.open_gallery()
             run.pick_clip()
             run.reach_publish()
-            run.type_caption()
+            run.type_caption(book)
             run.open_picker()
             run.attach_product()
             card, _ = run.verify_ready()
             run.shot("before-send")
-            run.send(journal)
+            run.send(journal, book)
             run.confirm_sent()
+            book.note(job.clip_name, "draft" if job.intent == "draft" else "sent")
             self._failure_shot(run, "after-send")      # sent and seen: a lost picture changes nothing
         except PhoneGone as exc:
             if run.pressed:
                 raise Unsure("กดส่งแล้วมือถือหลุด · ตรวจในแอป Shopee ก่อนสั่งใหม่ · " + str(exc)) from None
             run.record("หยุด", str(exc), ok=False)
-            raise Refused(str(exc) + " · เสียบสายแล้วจะทำต่อเอง ยังไม่ได้ส่งอะไร", kind="phone", wait=True) from None
-        except (Refused, Unsure):
-            self._failure_shot(run)
+            raise Refused(str(exc) + " · เสียบสายแล้วจะทำต่อเอง ยังไม่ได้ส่งอะไร", kind="phone", wait=True,
+                          state="unplugged") from None
+        except (Refused, Unsure) as exc:
+            if getattr(exc, "state", "") not in OUT_OF_REACH:
+                self._failure_shot(run)
             raise
         except Exception as exc:
             if run.pressed:
@@ -710,7 +725,7 @@ class Publisher:
             run.record("หยุด", str(exc)[:200], ok=False)
             raise Refused("ขั้นตอนบนมือถือผิดพลาด ยังไม่ได้ส่ง · " + str(exc)[:150]) from None
         finally:
-            self._restore(device, restore)
+            self._leave(run, book, restore)
         receipt = dict(kind="draft" if job.intent == "draft" else "post", clip=job.clip_name, product=job.product_url,
                        productTitle=card[:120], phone=job.serial[-4:], at=_now(),
                        evidence=list(run.evidence))
@@ -730,29 +745,37 @@ class Publisher:
             pass
 
     @staticmethod
-    def _prepare(device, before):
-        """Keep the screen awake and animations off for the run. Each setting goes into ``before``
-        just ahead of its change, so one that fails half way still gets everything put back."""
-        ime.release_stranded(device)
-        keys = [("global", "stay_on_while_plugged_in")] + [("global", k) for k in (
-            "window_animation_scale", "transition_animation_scale", "animator_duration_scale")]
-        for space, key in keys:
-            rc, out, _ = device.shell(f"settings get {space} {key}")
-            before.append((space, key, (out or "").strip() if rc == 0 else ""))
-            if key == "stay_on_while_plugged_in":
-                device.shell("svc power stayon true")
-            else:
-                device.shell(f"settings put {space} {key} 0")
+    def _prepare(device, book, before):
+        """Keep the screen awake and animations off for the run. What the phone had is in ``before`` and in the
+        phone's book ahead of the first change, so a run cut off anywhere still gets everything put back. A
+        book that still holds values from a run cut off earlier knows the person's own; the phone no longer does."""
+        care.keyboard_back(device, book)
+        known = {(space, key): value for space, key, value in book.read()["settings"]}
+        for key in ("stay_on_while_plugged_in", "window_animation_scale", "transition_animation_scale",
+                    "animator_duration_scale"):
+            if ("global", key) not in known:
+                rc, out, _ = device.shell(f"settings get global {key}")
+                if rc == 0:         # one that cannot be read is not changed: it could not be put back
+                    known["global", key] = (out or "").strip()
+        before += [[space, key, value] for (space, key), value in known.items()]
+        book.save(settings=before)
+        for _, key, _ in before:
+            device.shell("svc power stayon true" if key == "stay_on_while_plugged_in" else f"settings put global {key} 0")
 
     @staticmethod
-    def _restore(device, before):
-        for space, key, value in before:
-            if value and value.lower() != "null" and re.fullmatch(r"[0-9.]{1,8}", value):
-                command = f"settings put {space} {key} {value}"
-            else:
-                command = f"settings delete {space} {key}"
-            try:
-                device.shell(command)
-            except Exception:       # best effort: the phone may be gone, and that is said elsewhere
-                pass
+    def _leave(run, book, before):
+        """Whatever happened: the person's settings back, our screen dump gone, and the clip too when nothing was
+        sent. What a phone already unplugged could not take stays in its book for ``care.look_after``."""
+        if not before:
+            return          # stopped before anything on the phone was changed
+        care.keyboard_back(run.device, book)
+        if care.put_back(run.device, before):       # from memory: the note may never have reached the disk
+            book.save(settings=[])
+        try:
+            run.device.shell(f"rm -f {REMOTE_DUMP}")
+            name = run.job.clip_name
+            if not run.pressed and name in book.expired() and media.remove(run.device, name):
+                book.gone(name)
+        except Exception:
+            pass
 

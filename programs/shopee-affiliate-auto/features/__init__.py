@@ -13,7 +13,7 @@ calls a device or a browser while holding ``engine.lock``.
 """
 import importlib
 
-MODULES = ("accounts", "products", "media", "queue", "clips", "issues")
+MODULES = ("accounts", "products", "media", "queue", "clips", "issues", "templates", "setup", "posts", "library")
 
 
 def load():

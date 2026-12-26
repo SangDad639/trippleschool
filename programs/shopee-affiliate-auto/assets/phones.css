@@ -63,3 +63,4 @@
 #aff9 .phone-guide ol{list-style:decimal;padding-left:20px}
 #aff9 .phone-guide ol li{display:list-item;padding:3px 0;border:0}
 @media(max-width:600px){#aff9 .rail button{padding:10px 2px;font-size:11.5px;line-height:1.3;flex-direction:column;gap:3px}}
+#aff9 .phone-check-fix{display:block;margin-top:2px;color:#ffc98a}

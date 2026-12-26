@@ -3,6 +3,7 @@ no adb process, no internet. Screenshots go to .test-data/screens for a person t
 from pathlib import Path
 import tempfile
 import threading
+import time
 import unittest
 
 import shopee_chrome
@@ -15,6 +16,16 @@ from test_phone_discovery import FakeCli, phone
 
 SHOTS = Path(__file__).resolve().parent / ".test-data" / "screens"
 WAIT = 8000
+STAY_HERE = "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1"      # nothing in a test can reach a real site
+
+
+def until(page, expression, timeout=WAIT):
+    """Wait until ``expression`` is true. Playwright's own wait builds code from text, which the page's policy refuses."""
+    stop = time.monotonic() + timeout / 1000
+    while not page.evaluate(expression):
+        if time.monotonic() > stop:
+            raise AssertionError(f"still not true after {timeout} ms: {expression}")
+        page.wait_for_timeout(50)
 
 
 class BrowserCase(unittest.TestCase):
@@ -28,7 +39,7 @@ class BrowserCase(unittest.TestCase):
         except (RuntimeError, ImportError) as exc:
             raise unittest.SkipTest(str(exc))
         cls.playwright = sync_playwright().start()
-        cls.browser = cls.playwright.chromium.launch(executable_path=path, headless=True)
+        cls.browser = cls.playwright.chromium.launch(executable_path=path, headless=True, args=[STAY_HERE])
 
     @classmethod
     def tearDownClass(cls):
@@ -74,6 +85,22 @@ class BrowserCase(unittest.TestCase):
         SHOTS.mkdir(parents=True, exist_ok=True)
         self.page.screenshot(path=str(SHOTS / name), full_page=True)
 
+    def play(self, seconds):
+        """The page's own timers run through this many seconds at once, and what they asked for is answered."""
+        self.page.clock.run_for(seconds * 1000)
+        self.page.evaluate("fetch('/api/state').then(r => r.json())")
+        thread = self.server.phones.thread
+        if thread:
+            thread.join(5)
+
+    def until(self, true, what):
+        """The page's clock goes on, a little at a time, until it happened."""
+        for _ in range(40):
+            if true():
+                return
+            self.play(1)
+        self.fail(what)
+
     def cards(self):
         return self.page.locator(".phone-card")
 
@@ -82,13 +109,12 @@ class BrowserCase(unittest.TestCase):
 
 
 class PhonePageTests(BrowserCase):
-    def test_the_menu_starts_with_the_phone(self):
+    def test_the_menu_has_every_page_in_order(self):
         self.open()
         labels = [b.strip() for b in self.page.locator("nav button").all_inner_texts()]
-        order = ["หน้าแรก", "เชื่อมต่อมือถือ", "เชื่อมต่อบัญชี", "สินค้า Shopee", "ทดลองสร้างคลิป",
-                 "Flow อัตโนมัติ", "คิวโพสต์", "Dashboard"]
-        self.assertEqual(labels[:3], order[:3])
-        self.assertEqual(labels, [label for label in order if label in labels], "pages follow the plan's menu order")
+        self.assertEqual(labels, ["หน้าแรก", "เริ่มต้นใช้งาน", "เชื่อมต่อบัญชี", "เชื่อมต่อมือถือ", "สินค้า Shopee",
+                                  "ทดลองสร้างคลิป", "คลังวิดีโอ", "คลังเทมเพลต", "Flow อัตโนมัติ", "คิวโพสต์", "Dashboard",
+                                  "ประวัติโพสต์", "ตั้งค่า", "คู่มือ"], "every page, in the menu's order")
         self.text("รุ่นนี้ทำอะไรได้แล้ว")
 
     def test_no_phone_says_what_to_do_and_shows_nothing_ready(self):
@@ -124,25 +150,68 @@ class PhonePageTests(BrowserCase):
         self.assertEqual(self.cards().count(), 1)
 
     def test_the_screen_is_only_looked_at_while_it_is_open(self):
+        self.page.clock.install()
         self.cli.phones["a"] = phone()
         self.server.phones.scan_now()
         self.server.phones.bind(self.server.phones.token("a"), "ซ้าย")
         self.open("phones")
         self.page.locator('.phone-card [data-action^="phoneScreen:"]').click(timeout=WAIT)
-        self.page.wait_for_function("document.querySelector('#phoneScreen')?.naturalWidth>0", timeout=WAIT)
+        until(self.page, "document.querySelector('#phoneScreen')?.naturalWidth>0")
         self.text("ดูอย่างเดียว", "dialog")
+        def looks():
+            return sum("screencap" in c for c in self.cli.sent())
+        first = looks()
+        self.until(lambda: looks() > first, "it goes on looking while the window is open")
         self.page.locator('dialog [data-action="close"]').first.click()
-        taken = sum("screencap" in c for c in self.cli.sent())
-        self.page.wait_for_timeout(2600)
-        self.assertEqual(sum("screencap" in c for c in self.cli.sent()), taken, "stops when the window closes")
+        self.play(0)            # a picture already asked for
+        taken = looks()
+        self.play(10)
+        self.assertEqual(looks(), taken, "stops when the window closes")
 
     def test_scanning_stops_when_the_page_is_left(self):
+        def scans():
+            return self.cli.sent().count("devices -l")
+        self.page.clock.install()
         self.open("phones")
-        self.page.wait_for_timeout(700)
+        self.until(lambda: scans() >= 2, "it goes on scanning while the page is open")
         self.page.locator('nav [data-action="tab:dashboard"]').click()
-        scans = self.cli.sent().count("devices -l")
-        self.page.wait_for_timeout(6000)
-        self.assertEqual(self.cli.sent().count("devices -l"), scans)
+        self.play(0)
+        before = scans()
+        self.play(20)
+        self.assertEqual(scans(), before)
+
+    def test_each_card_says_what_is_wrong_and_what_to_do_and_the_computer_is_checked_too(self):
+        self.cli.phones["AAA1"] = phone(shopee=False, free=200 << 20, battery=9, awake="0", helper=True)
+        self.cli.phones["BBB2"] = phone(asleep=True)
+        self.open("phones")
+        self.text("ยังส่งคลิปไม่ได้ · ต้องแก้ 2 ข้อด้านล่าง", ".phone-card")
+        for words in ("ติดตั้งแอป Shopee จาก Play Store", "เหลือ 200 MB", "อย่างน้อย 2 GB", "9% · กำลังชาร์จ · แบตต่ำมาก",
+                      "Stay awake", "กดปุ่มเปิดจอแล้วปลดล็อก", "มีรุ่นเดียวกันมากกว่า 1 เครื่อง ดูเลขท้าย …AAA1"):
+            self.text(words, ".phone-card")
+        self.assertEqual(self.page.locator(".phone-card .connection-state", has_text="จอดับอยู่").count(), 1)
+        lines = self.page.locator("#phoneSelfCheck")
+        for words in ("เครื่องมือ ADB ของโปรแกรม", "ตอบปกติ", "พบ 2 เครื่อง ใช้ได้ 1 เครื่อง", "ไฟล์ติดตั้งตัวช่วยพิมพ์ไทย"):
+            lines.get_by_text(words).first.wait_for(timeout=WAIT)
+        self.shot("phones-checks.png")
+        self.cli.devices_timeout = True
+        self.scan()
+        lines.get_by_text("ถอดสายมือถือแล้วเสียบใหม่").first.wait_for(timeout=WAIT)
+
+    def test_a_phone_whose_serial_changed_can_take_the_place_of_the_old_one(self):
+        self.cli.phones["OLD1"] = phone()
+        self.server.phones.scan_now()
+        account = self.server.phones.bind(self.server.phones.token("OLD1"), "เครื่องโปรโมท")["id"]
+        self.cli.phones.clear()
+        self.cli.phones["NEW2"] = phone()
+        self.open("phones")
+        self.page.get_by_text("ตั้งชื่อและใช้เครื่องนี้").click(timeout=WAIT)
+        self.page.fill("#phoneNameInput", "เครื่องโปรโมท")
+        self.page.select_option("#phoneReplace", account)
+        self.page.locator('[data-action^="phoneNameSave:"]').click()
+        until(self.page, "document.querySelectorAll('.phone-card').length === 1")
+        self.text("เชื่อมต่อแล้ว", ".phone-card")
+        saved = [a for a in self.engine.snapshot()["accounts"] if a["service"] == "ph"]
+        self.assertEqual([(a["id"], a["serial"]) for a in saved], [(account, "NEW2")])
 
     def test_narrow_screen_has_no_sideways_scroll(self):
         self.cli.phones["a"] = phone(locked=True)
