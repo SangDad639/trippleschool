@@ -14,7 +14,8 @@
     "test:desktop": "tsx --test src/routes/__tests__/desktopVersion.test.ts",
     "test:tripleidol": "tsx --test src/routes/__tests__/tripleidol.test.ts",
     "test:mvstudio": "tsx --test src/routes/__tests__/mvstudio.test.ts src/routes/__tests__/mvstudioFeedback.test.ts",
-    "test:password": "tsx --test src/routes/__tests__/password.test.ts"
+    "test:password": "tsx --test src/routes/__tests__/password.test.ts",
+    "test:enrollments": "tsx --test src/routes/__tests__/adminProductApproval.test.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.39.0",

@@ -50,6 +50,7 @@ export function revenueQuery(requestedRange: unknown, requestedScope: unknown = 
   // price, which can differ from the approved transfer after a manual discount.
   // verified_slips and approval share a transaction timestamp (CURRENT_TIMESTAMP).
   // Never pick another payment by the same user or guess a missing amount.
+  // A receipt under '' is a sale an admin recorded without a slip (services/adminProductApproval.ts).
   const sql = `
     WITH revenue_transactions AS (
       SELECT 'subscription_' || s.id AS id, s.user_id,
@@ -77,7 +78,7 @@ export function revenueQuery(requestedRange: unknown, requestedScope: unknown = 
         e.referrer_user_id, e.admin_code_id
       FROM course_enrollments e
       JOIN courses c ON c.id = e.course_id
-      LEFT JOIN program_sale_receipts r ON r.enrollment_id = e.id AND r.slip_url = e.slip_url
+      LEFT JOIN program_sale_receipts r ON r.enrollment_id = e.id AND r.slip_url = COALESCE(e.slip_url, '')
       LEFT JOIN LATERAL (
         SELECT vs.amount FROM verified_slips vs
         WHERE vs.source = 'course' AND vs.user_id = e.user_id AND vs.plan_slug = 'course_' || e.course_id

@@ -18,6 +18,8 @@ import { cancelCommissionsBySource } from '../services/affiliateRules.js';
 import { healEnrollment, validLessonIds } from '../services/lessonRefs.js';
 import { notProgramSql } from '../services/programProducts.js';
 import { tryAutoApproveCourseSlip } from '../services/courseSlipAutoApprove.js';
+import { approveProducts, isDbId, listApprovableProducts, parseCourseIds } from '../services/adminProductApproval.js';
+import { getMembership } from '../services/membership.js';
 import { verifySlipImage } from '../utils/thunderApi.js';
 
 const router = Router();
@@ -538,6 +540,43 @@ router.post('/admin/bulk-approve', authenticate, async (req: AuthRequest, res: R
   } catch (error) {
     console.error('Error bulk approving enrollments:', error);
     res.status(500).json({ error: 'Failed to approve enrollments' });
+  }
+});
+
+// ============ Admin: เปิดสิทธิ์รายคอร์ส / รายโปรแกรมให้ลูกค้าคนหนึ่ง (services/adminProductApproval.ts) ============
+router.get('/admin/users/:userId/products', authenticate, async (req: AuthRequest, res: Response) => {
+  try {
+    if (!req.isAdmin) return res.status(403).json({ error: 'Admin access required' });
+    const userId = Number(req.params.userId);
+    if (!isDbId(userId)) return res.status(400).json({ error: 'รหัสลูกค้าไม่ถูกต้อง' });
+    // สถานะสมาชิกไว้เตือนแอดมินว่าลูกค้าเข้าได้อยู่แล้ว — ตัวเดียวกับที่ใช้ตัดสินสิทธิ์จริง
+    const [products, { active, isYearly }] = await Promise.all([listApprovableProducts(pool, userId), getMembership(userId)]);
+    res.json({ products, membership: { active, isYearly } });
+  } catch (error) {
+    console.error('Error listing products for user:', error);
+    res.status(500).json({ error: 'โหลดรายการไม่สำเร็จ' });
+  }
+});
+
+router.post('/admin/users/:userId/products', authenticate, async (req: AuthRequest, res: Response) => {
+  try {
+    if (!req.isAdmin) return res.status(403).json({ error: 'Admin access required' });
+    const userId = Number(req.params.userId);
+    const courseIds = parseCourseIds(req.body?.course_ids);
+    if (!isDbId(userId) || !courseIds) return res.status(400).json({ error: 'เลือกรายการที่จะอนุมัติก่อน' });
+    const result = await approveProducts(pool, { userId, courseIds, adminId: req.userId! });
+    if (!result.ok) {
+      return result.reason === 'USER_NOT_FOUND'
+        ? res.status(404).json({ error: 'ไม่พบลูกค้าคนนี้', errorCode: result.reason })
+        : res.status(400).json({ error: 'มีรายการที่ปิดขายไปแล้ว เลือกใหม่อีกครั้ง', errorCode: result.reason });
+    }
+    const approved = result.approved.map(({ name, amount, enrollment }) => ({ course_id: Number(enrollment.course_id), name, amount }));
+    console.log(`[Enrollments][AUDIT] approve products user=${userId} approved=[${approved.map((p) => `${p.course_id}:฿${p.amount}`).join(', ')}] skipped=[${result.skipped.join(', ')}] by admin ${req.userId} (${req.userEmail})`);
+    for (const { enrollment } of result.approved) await settleAffiliateOnApprove(enrollment);
+    res.json({ approved, skipped: result.skipped });
+  } catch (error) {
+    console.error('Error approving products for user:', error);
+    res.status(500).json({ error: 'อนุมัติไม่สำเร็จ ลองใหม่อีกครั้ง' });
   }
 });
 
