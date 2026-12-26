@@ -13,7 +13,6 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from folder_lock import lock_folder
 from product_rules import validate_product_rules
-from template_center import is_album
 
 BKK = timezone(timedelta(hours=7))
 HUMAN = {"login", "captcha", "credit"}
@@ -35,13 +34,18 @@ def validate_schedule(s):
             raise ValueError("ค่าระยะเวลาไม่ถูกต้อง")
     return {"times":sorted(times),"lead":s["lead"],"jitter":s["jitter"]}
 
-def draw_format(row):
+def row_format(row):
+    """หนึ่ง Row โพสต์แบบเดียว: ภาพเดี่ยว หรือ ชุด 4 ภาพ"""
     formats=row.get("formats") or ["single"]
-    return formats[0] if len(formats)==1 else random.choice(formats)
+    return formats[0] if formats[0] in FORMATS else "single"
 def validate_formats(value):
-    if not isinstance(value,list) or not value or any(x not in FORMATS for x in value):
-        raise ValueError("เลือกภาพเดี่ยว ชุด 4 ภาพ หรือทั้งสองแบบ")
-    return [x for x in FORMATS if x in value]
+    if not isinstance(value,list) or len(value)!=1 or value[0] not in FORMATS:
+        raise ValueError("เลือกภาพเดี่ยวหรือชุด 4 ภาพ อย่างใดอย่างหนึ่ง")
+    return list(value)
+def of_format(state,designs,kind):
+    """เฉพาะเทมเพลตชนิดเดียวกับรูปแบบโพสต์ของ Row"""
+    albums=set(state.get("album",[]))
+    return [x for x in designs if (x in albums)==(kind=="album")]
 
 def validate_seen(value):
     if (not isinstance(value,list) or len(value)>1000
@@ -141,7 +145,7 @@ class Engine:
                     row["commission"]=row["productRules"]["rate"]
                 if row.get("linkPlacement","comment") not in {"comment","caption"}:
                     raise ValueError("เลือกตำแหน่งลิงก์ในโพสต์หรือคอมเมนต์แรก")
-                row["formats"]=validate_formats(row.get("formats",["single"]))
+                row["formats"]=validate_formats(v["formats"]) if "formats" in v else [row_format(row)]
                 row["seenTemplates"]=validate_seen(row.get("seenTemplates",[]))
                 if type(row.setdefault("autoTemplates",False)) is not bool:
                     raise ValueError("ตัวเลือกเทมเพลตใหม่ไม่ถูกต้อง")
@@ -315,24 +319,29 @@ class Engine:
         has_rule=isinstance(r.get("productRules"),dict) or bool(r["rule"])
         if not r["page"] or not has_rule or not r["designs"] or not (r["styles"] or r["custom"]):
             raise ValueError("เลือกเพจ กฎสินค้า เทมเพลต และสไตล์ให้ครบ")
+        if not hasattr(self.provider,"template_state"):return
+        try:state=self.provider.template_state()
+        except (OSError,ValueError):return
+        kind=row_format(r)
+        if state["synced"] and not of_format(state,[x for x in self.template_pool(r) if x in state["ids"]],kind):
+            raise ValueError("เลือกเทมเพลต"+("ชุด 4 ภาพ" if kind=="album" else "ภาพเดี่ยว")+"อย่างน้อย 1 แบบ")
     def template_pool(self,r):
-        """แบบที่เลือกไว้ + แบบใหม่จากคลังกลางที่เพิ่มหลังบันทึก Row (เมื่อเปิดใช้เทมเพลตใหม่อัตโนมัติ)"""
-        if not r.get("autoTemplates") or not hasattr(self.provider,"template_state"):return r["designs"]
+        """แบบที่เลือกไว้ + แบบใหม่จากคลังกลางที่เพิ่มหลังบันทึก Row (เมื่อเปิดใช้เทมเพลตใหม่อัตโนมัติ)
+        เฉพาะชนิดที่ตรงกับรูปแบบโพสต์ · Row จำแบบของอีกชนิดไว้ให้ เผื่อเปลี่ยนกลับ"""
+        if not hasattr(self.provider,"template_state"):return r["designs"]
+        try:state=self.provider.template_state()
+        except (OSError,ValueError):return r["designs"]  # อ่านคลังไม่ได้รอบนี้: ใช้เฉพาะแบบที่เลือกไว้
         known={*r["designs"],*r.get("seenTemplates",[])}
-        try:
-            state=self.provider.template_state()
-            # Row ที่ตั้งภาพเดี่ยวอย่างเดียว ไม่ดึงแบบชุด 4 ภาพเข้ามาเอง
-            skipped=set() if "album" in (r.get("formats") or []) else set(state.get("album",[]))
-            central=[x for x in state["central"] if x not in skipped]
-        except (OSError,ValueError):central=[]  # อ่านคลังไม่ได้รอบนี้: ใช้เฉพาะแบบที่เลือกไว้
-        return r["designs"]+[x for x in central if x not in known]
+        new=[x for x in state["central"] if x not in known] if r.get("autoTemplates") else []
+        return of_format(state,r["designs"]+new,row_format(r)) or r["designs"]
     def lock_template(self,r,t):
         """ตรึงเทมเพลตรุ่นล่าสุดตอนงานเริ่มจริง แล้วไม่เปลี่ยนอีก · คืน False เมื่อไม่เหลือแบบให้ใช้และพัก Row แล้ว"""
         if t["stage"]!="search" or t.get("templateLocked") or not hasattr(self.provider,"template_state"):return True
         design=t["design"]
         try:
             state=self.provider.template_state()
-            available=set(state["ids"])
+            kind=row_format(r)
+            available=set(of_format(state,state["ids"],kind))
             queued=t.get("templatePin") or {}
             # อ่านคลังกลางไม่ได้ชั่วคราว ไม่ใช่การถอนเทมเพลต: ใช้ชุดที่ตรึงไว้ตอนเข้าคิว
             # (แบบที่ผูกรหัสเดิมไว้ยังเห็นในคลัง แต่เป็นของที่มากับโปรแกรม ห้ามเอามาทับของกลาง)
@@ -364,13 +373,10 @@ class Engine:
         except (OSError,ValueError):
             # ไฟล์คลังอ่านไม่ได้รอบนี้: ทำต่อด้วยชุดเดิม ไม่ให้ Row อื่นหยุดตาม
             return True
-        was_album=is_album(t.get("templatePin"))
         if design!=t["design"]:t.pop("templatePin",None)
         if isinstance(pin,dict):t["templatePin"]=pin
-        if is_album(t.get("templatePin")):t["format"]="album"
-        elif was_album:t["format"]=draw_format(t["config"])
         t.pop("waitingTemplates",None)
-        t.update(design=design,templateLocked=True)
+        t.update(design=design,format=kind,templateLocked=True)
         return True
     def enqueue(self,s,r,at,test=False,publish=False):
         key=(r["id"]+":"+at.strftime("%Y-%m-%d:%H:%M")) if not test else uid()
@@ -383,11 +389,10 @@ class Engine:
             start=(at-timedelta(minutes=r["schedule"]["lead"])).isoformat(),stage="search",
             test=test,publish=publish,config=copy.deepcopy(r),renderVersion=2,attempts=0,retryAt=0,running=False,
             design=design,style=random.choice(r["styles"]) if r["styles"] else None)
-        task["format"]=draw_format(r)
+        task["format"]=row_format(r)
         # ตรึงเทมเพลตไว้กับงาน: revision ใหม่ในคลังไม่เปลี่ยนงานที่สร้างแล้ว และ retry ได้ข้อมูลเดิม
         pin=self.provider.pin_template(design) if hasattr(self.provider,"pin_template") else None
         if isinstance(pin,dict):task["templatePin"]=pin
-        if is_album(pin):task["format"]="album"
         s["tasks"].append(task)
     def tick(self,at=None):
         if self.allowed and not self.allowed():return

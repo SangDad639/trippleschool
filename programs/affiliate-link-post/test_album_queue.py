@@ -11,9 +11,10 @@ class CatalogProvider(FakeProvider):
     def __init__(self):
         super().__init__()
         self.ids, self.central, self.synced, self.revision = ["a", "b"], ["a", "b"], True, 1
+        self.album = []
 
     def template_state(self):
-        return dict(ids=list(self.ids), central=list(self.central), synced=self.synced)
+        return dict(ids=list(self.ids), central=list(self.central), synced=self.synced, album=list(self.album))
 
     def pin_template(self, design):
         return dict(designId=design, revision=self.revision) if design in self.ids else None
@@ -40,20 +41,42 @@ class AlbumQueueTests(Base):
         self.wait()
         return self.engine.snapshot()
 
-    def test_format_defaults_to_single_and_is_drawn_once_when_both(self):
+    def albums(self, *ids):
+        self.provider.album = list(ids)
+        self.provider.ids = self.provider.central = ["a", "b", *ids]
+
+    def test_format_defaults_to_single_and_follows_the_row(self):
         self.start()
         self.assertEqual(self.engine.snapshot()["tasks"][0]["format"], "single")
-        self.save(formats=["album", "single"])
-        self.assertEqual(self.engine.snapshot()["rows"][0]["formats"], ["single", "album"])
-        with patch("engine.random.choice", side_effect=["a", "friend", "album"]) as choose:
-            self.engine.action(dict(action="test", id=self.row["id"], fresh=True))
-        self.assertEqual(choose.call_args_list[-1].args[0], ["single", "album"])
-        self.provider.fail = True
-        with patch("engine.random.choice", side_effect=AssertionError("ลองใหม่ห้ามสุ่มซ้ำ")):
-            self.assertEqual(self.step()["tasks"][-1]["format"], "album")
+        self.albums("four")
+        self.save(formats=["album"], designs=["a", "four"])
+        state = self.step()
+        self.assertEqual((state["tasks"][0]["format"], state["tasks"][0]["design"]), ("album", "four"),
+                         "งานที่ยังไม่เริ่มใช้รูปแบบล่าสุดของ Row")
+
+    def test_only_templates_of_the_row_format_are_drawn(self):
+        self.albums("four")
+        self.save(designs=["a", "four"])
+        self.assertEqual(self.engine.template_pool(self.engine.snapshot()["rows"][0]), ["a"])
+        self.save(formats=["album"])
+        self.assertEqual(self.engine.template_pool(self.engine.snapshot()["rows"][0]), ["four"], "แบบของอีกชนิดยังถูกจำไว้ แต่ไม่ถูกสุ่ม")
+
+    def test_row_without_a_template_of_its_format_cannot_start(self):
+        self.albums("four")
+        self.save(formats=["album"])
+        with self.assertRaisesRegex(ValueError, "ชุด 4 ภาพอย่างน้อย 1"):
+            self.start()
+
+    def test_row_saved_with_both_formats_becomes_single(self):
+        with self.engine.lock:
+            stored = self.engine.get("state")
+            stored["rows"][0]["formats"] = ["single", "album"]
+            self.engine.commit(stored)
+        self.save(repeat=7)
+        self.assertEqual(self.engine.snapshot()["rows"][0]["formats"], ["single"])
 
     def test_bad_formats_are_refused(self):
-        for value in ([], ["video"], "album", None):
+        for value in ([], ["video"], ["single", "album"], "album", None):
             with self.assertRaisesRegex(ValueError, "4 ภาพ"):
                 self.save(formats=value)
 
@@ -133,21 +156,13 @@ class AlbumQueueTests(Base):
         self.assertIn("ข้ามโพสต์", state["rows"][0]["events"][0]["text"])
         self.assertNotIn("hold", state["rows"][0])
 
-    def test_album_template_always_posts_four_photos(self):
-        pin = dict(designId="a", revision=1, photoFormat="album")
-        with patch.object(self.provider, "pin_template", return_value=pin):
-            self.start()
-            self.assertEqual(self.engine.snapshot()["tasks"][0]["format"], "album")
-        self.assertEqual(self.step()["tasks"][0]["format"], "single", "แบบเดียวกันถูกแก้เป็นภาพเดี่ยวก่อนงานเริ่ม")
-
-    def test_single_only_row_does_not_pull_new_album_templates(self):
+    def test_new_templates_join_only_the_matching_format(self):
         self.save(autoTemplates=True, seenTemplates=["a", "b"])
+        self.albums("new-album")
         self.provider.ids = self.provider.central = ["a", "b", "new", "new-album"]
-        full = self.provider.template_state()
-        with patch.object(self.provider, "template_state", return_value=dict(full, album=["new-album"])):
-            self.assertEqual(self.engine.template_pool(self.engine.snapshot()["rows"][0]), ["a", "new"])
-            self.save(formats=["single", "album"])
-            self.assertEqual(self.engine.template_pool(self.engine.snapshot()["rows"][0]), ["a", "new", "new-album"])
+        self.assertEqual(self.engine.template_pool(self.engine.snapshot()["rows"][0]), ["a", "new"])
+        self.save(formats=["album"])
+        self.assertEqual(self.engine.template_pool(self.engine.snapshot()["rows"][0]), ["new-album"])
 
     def test_catalog_file_error_does_not_stop_the_round(self):
         self.save(autoTemplates=True, seenTemplates=["a", "b"])

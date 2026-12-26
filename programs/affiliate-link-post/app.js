@@ -26,9 +26,12 @@ const dot=color=>'<i class="dot '+color+'"></i>';
 const linkPlacement=r=>r?.linkPlacement==='caption'?'caption':'comment';
 const isAlbum=t=>t?.photoFormat==='album';
 const formatNames={single:'ภาพเดี่ยว',album:'ชุด 4 ภาพ'};
-const rowFormats=r=>{const chosen=Object.keys(formatNames).filter(key=>(r?.formats||[]).includes(key));return chosen.length?chosen:['single']};
-const formatCount=r=>rowFormats(r).map(key=>key==='album'?'4':'1').join('·');
-const formatLabel=r=>rowFormats(r).length>1?'สุ่มภาพเดี่ยวหรือชุด 4 ภาพ':formatNames[rowFormats(r)[0]];
+// หนึ่ง Row โพสต์แบบเดียว และเลือกได้เฉพาะเทมเพลตชนิดเดียวกัน
+const rowFormat=r=>(r?.formats||[])[0]==='album'?'album':'single';
+const formatCount=r=>rowFormat(r)==='album'?'4':'1';
+const formatLabel=r=>formatNames[rowFormat(r)];
+const ofFormat=(t,kind)=>isAlbum(t)===(kind==='album');
+const rowDesigns=r=>r.designs.filter(id=>!design(id)||ofFormat(design(id),rowFormat(r)));
 const placementName=value=>value==='caption'?'ท้ายแคปชัน':'คอมเมนต์แรก';
 const placementIcon=value=>value==='caption'?icon('Link2'):'<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="placement-icon"><path d="M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.4 8.4 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8z"/></svg>';
 function notify(message,error=false){
@@ -177,14 +180,14 @@ function flowView(){
  const choice=(key,value,placeholder='เลือก')=>cell(key,'<span>'+esc(value||placeholder)+'</span>'+icon('ChevronDown'),value?'chosen':'',value||'ยังไม่เลือก');
  const [s,color]=status(r),resultCount=jobs(r).filter(t=>t.image).length;
  const style=r.custom?'เขียนเอง':r.styles.length>1?r.styles.length+' สไตล์':r.styles[0];
- const preview=thumb(r.designs[0]);
- const template=preview?preview+(r.designs.length>1?'<span class="extra-count">+'+(r.designs.length-1)+'</span>':''):'<span>เลือก</span>'+icon('ChevronDown');
+ const designs=rowDesigns(r),preview=thumb(designs.find(id=>design(id)));
+ const template=preview?preview+(designs.length>1?'<span class="extra-count">+'+(designs.length-1)+'</span>':''):'<span>เลือก</span>'+icon('ChevronDown');
  return '<tr><td data-field="order"><span>'+String(i+1).padStart(2,'0')+'</span></td>'+cell('profile',pic(r)+'<span>'+esc(name(r))+'</span>','profile')+
  choice('tm',acct(r.tm)?.name)+choice('fb',acct(r.fb)?.name)+choice('page',page(r)?.name,'เลือกเพจ')+
  cell('schedule','<b>'+r.schedule.times.length+'</b>','',String(r.schedule.times.length))+
  cell('rules',icon('ListFilter')+'<span>'+((r.productRules||r.rule)?'ตั้งกฎ':'+ กฎ')+'</span>',(r.productRules||r.rule)?'chosen':'',(r.productRules?.terms||r.rule||'').slice(0,300))+
  cell('format',icon('Image')+'<span>'+formatCount(r)+'</span><span class="format-link-mark" aria-hidden="true">'+placementIcon(linkPlacement(r))+'</span>','',formatLabel(r)+' · ลิงก์ใน'+placementName(linkPlacement(r)))+
- cell('templates',template,'',r.designs.map(id=>design(id)?.name||'กำลังโหลดเทมเพลต').join(', ')||'ยังไม่เลือก')+
+ cell('templates',template,'',designs.map(id=>design(id)?.name||'กำลังโหลดเทมเพลต').join(', ')||'ยังไม่เลือก')+
  cell('styles','<span>'+esc(style||'เลือก')+'</span>'+icon('ChevronDown'),style?'chosen':'',r.custom.slice(0,300)||r.styles.join(', ')||'ยังไม่เลือก')+
  cell('results','<span>'+resultCount+'</span>','',String(resultCount))+cell('activity',dot(color)+'<span>'+esc(s)+'</span>',color,s)+cell('play',icon(r.active?'Pause':'Play'),'run')+
  cell('delete',icon('Trash2'),'trash')+'</tr>';
@@ -430,8 +433,7 @@ function formatPreview(row){
   return Number(second.known)-Number(first.known)||second.milliseconds-first.milliseconds;
  });
  const rendered=recent.find(task=>safeRenderedImage(task));
- const usable=(draft.designs||[]).map(id=>design(id)).filter(template=>template&&templatePreviewImage(template));
- const selected=usable.find(template=>!isAlbum(template))||usable[0];
+ const selected=(draft.designs||[]).map(id=>design(id)).find(template=>template&&!isAlbum(template)&&templatePreviewImage(template));
  const product=recent.map(task=>task.product).find(item=>item&&safeProductImage(item.image));
  const choices=[
   rendered?{image:safeRenderedImage(rendered),caption:rendered.creative?.caption||'รอสร้างแคปชัน',headline:rendered.creative?.headline||'',affiliate:rendered.affiliate||'',source:'ผลงานล่าสุดของเพจ'}:null,
@@ -455,25 +457,26 @@ function nextFormatImage(image){
  photo.innerHTML=next?.image?'<img class="format-photo-image" src="'+esc(next.image)+'" alt="'+esc(next.source)+'" referrerpolicy="no-referrer">':icon('Image')+'<span>รูปตัวอย่างไม่พร้อม</span>';
 }
 /** ตัวอย่างชุดจากงานจริงล่าสุด · ยังไม่มีงานจริง = ปกจากภาพตัวอย่าง และเว้นภาพ 2-4 ไว้ ไม่ใช้ภาพปลอม */
-function albumSample(row,cover){
+function albumSample(row){
  const done=jobs(row).filter(t=>t.stage!=='cancelled'&&taskImages(t).length).sort((a,b)=>previewTaskTime(a).milliseconds-previewTaskTime(b).milliseconds).pop();
- const example=!done&&(draft.designs||[]).map(id=>design(id)).find(template=>isAlbum(template)&&templatePreviewImage(template));
+ const example=!done&&[...(draft.designs||[]).map(id=>design(id)),...catalog.templates].find(template=>isAlbum(template)&&templatePreviewImage(template));
  // ภาพตัวอย่างของแบบชุดมี 4 ช่องอยู่แล้ว: แสดงช่องละภาพ
- if(example)return ['0 0','100% 0','0 100%','100% 100%'].map((spot,i)=>'<span class="album-cell" role="img" aria-label="ตัวอย่างภาพที่ '+(i+1)+' ของ '+esc(example.name)+'" style="background-image:url(&quot;'+esc(templatePreviewImage(example))+'&quot;);background-position:'+spot+'"></span>').join('');
- const images=done?taskImages(done):[cover,'','',''];
- return images.map((src,i)=>src?'<img src="'+esc(src)+'" alt="ภาพที่ '+(i+1)+'" referrerpolicy="no-referrer">':'<span>ภาพ '+(i+1)+'<small>สร้างตอนทำงานจริง</small></span>').join('');
+ if(example)return {source:'ภาพตัวอย่างเทมเพลต · '+example.name,html:['0 0','100% 0','0 100%','100% 100%'].map((spot,i)=>'<span class="album-cell" role="img" aria-label="ตัวอย่างภาพที่ '+(i+1)+' ของ '+esc(example.name)+'" style="background-image:url(&quot;'+esc(templatePreviewImage(example))+'&quot;);background-position:'+spot+'"></span>').join('')};
+ const images=done?taskImages(done):['','','',''];
+ return {source:done?'ผลงานล่าสุดของเพจ':'ยังไม่มีเทมเพลตชุด 4 ภาพ',html:images.map((src,i)=>src?'<img src="'+esc(src)+'" alt="ภาพที่ '+(i+1)+'" referrerpolicy="no-referrer">':'<span>ภาพ '+(i+1)+'<small>สร้างตอนทำงานจริง</small></span>').join('')};
 }
 function formatView(){
- draft.linkPlacement=linkPlacement(draft);draft.formats=rowFormats(draft);draft.sample=draft.formats.at(-1);
- const preview=formatPreview(current),link=preview.affiliate||'app.thaimart.com/p/ตัวอย่าง';
- popup('รูปแบบโพสต์','<div class="stack"><section><h3>จำนวนภาพต่อโพสต์</h3><div class="format-placements">'+Object.keys(formatNames).map(value=>'<button type="button" class="format-placement format-kind" data-action="formatKind:'+value+'">'+icon(value==='album'?'Images':'Image')+'<span><b>'+formatNames[value]+'</b><small>'+(value==='album'?'ภาพปก 1 + ภาพสินค้า 3':'ภาพปกพร้อมหัวข้อ')+'</small></span><span class="format-check" aria-hidden="true">'+icon('Check')+'</span></button>').join('')+'</div><small id="formatNote" role="status"></small></section><section><h3>วางลิงก์ Affiliate ที่ไหน</h3><div class="format-placements">'+['comment','caption'].map(value=>'<button type="button" class="format-placement" data-action="linkPlacement:'+value+'" aria-pressed="'+(draft.linkPlacement===value)+'">'+placementIcon(value)+'<span><b>'+placementName(value)+'</b><small>'+(value==='comment'?'ใต้โพสต์ของเพจ':'ท้ายข้อความในโพสต์')+'</small></span><span class="format-radio" aria-hidden="true"></span></button>').join('')+'</div></section><section><h3>ตัวอย่างบน Facebook</h3><small id="formatPreviewSource">'+esc(preview.source)+'</small><div class="format-post"><div class="format-post-content"><div class="line">'+pic(current)+'<div><b>'+esc(name(current))+'</b><small class="blockline">เมื่อสักครู่ · สาธารณะ</small></div></div><p class="format-caption">'+esc(preview.caption)+'</p><small>เพจอาจได้รับค่าคอมมิชชันเมื่อซื้อผ่านลิงก์นี้</small><div class="format-example-link" id="formatCaptionLink">ดูสินค้า → '+esc(link)+'</div>'+(preview.headline?'<b class="format-headline">'+esc(preview.headline)+'</b>':'')+'<div class="format-album" id="formatAlbum" hidden>'+albumSample(current,preview.image)+'</div><div class="format-photo" data-fallbacks="'+esc(JSON.stringify(preview.fallbacks))+'">'+(preview.image?'<img class="format-photo-image" src="'+esc(preview.image)+'" alt="'+esc(preview.headline||preview.source)+'" referrerpolicy="no-referrer">':icon('Image')+'<span>เลือกเทมเพลตเพื่อดูตัวอย่างภาพ</span>')+'</div></div><div class="format-comment" id="formatCommentLink">'+pic(current)+'<div><b>'+esc(name(current))+'</b><div class="format-example-link">ดูสินค้า → '+esc(link)+'</div></div></div></div></section><small>ใช้กับงานใหม่ของ Row นี้</small></div>',footer('saveFormat','บันทึกรูปแบบ'));
+ draft.linkPlacement=linkPlacement(draft);draft.formats=[rowFormat(draft)];
+ const preview=formatPreview(current),album=albumSample(current),link=preview.affiliate||'app.thaimart.com/p/ตัวอย่าง';
+ popup('รูปแบบโพสต์','<div class="stack"><section><h3>จำนวนภาพต่อโพสต์</h3><div class="format-placements">'+Object.keys(formatNames).map(value=>'<button type="button" class="format-placement format-kind" data-action="formatKind:'+value+'">'+icon(value==='album'?'Images':'Image')+'<span><b>'+formatNames[value]+'</b><small>'+(value==='album'?'ภาพปก 1 + ภาพสินค้า 3':'ภาพปกพร้อมหัวข้อ')+'</small></span><span class="format-radio" aria-hidden="true"></span></button>').join('')+'</div><small id="formatNote" role="status"></small></section><section><h3>วางลิงก์ Affiliate ที่ไหน</h3><div class="format-placements">'+['comment','caption'].map(value=>'<button type="button" class="format-placement" data-action="linkPlacement:'+value+'" aria-pressed="'+(draft.linkPlacement===value)+'">'+placementIcon(value)+'<span><b>'+placementName(value)+'</b><small>'+(value==='comment'?'ใต้โพสต์ของเพจ':'ท้ายข้อความในโพสต์')+'</small></span><span class="format-radio" aria-hidden="true"></span></button>').join('')+'</div></section><section><h3>ตัวอย่างบน Facebook</h3><small id="formatPreviewSource">'+esc(preview.source)+'</small><small id="formatAlbumSource">'+esc(album.source)+'</small><div class="format-post"><div class="format-post-content"><div class="line">'+pic(current)+'<div><b>'+esc(name(current))+'</b><small class="blockline">เมื่อสักครู่ · สาธารณะ</small></div></div><p class="format-caption">'+esc(preview.caption)+'</p><small>เพจอาจได้รับค่าคอมมิชชันเมื่อซื้อผ่านลิงก์นี้</small><div class="format-example-link" id="formatCaptionLink">ดูสินค้า → '+esc(link)+'</div>'+(preview.headline?'<b class="format-headline">'+esc(preview.headline)+'</b>':'')+'<div class="format-album" id="formatAlbum" hidden>'+album.html+'</div><div class="format-photo" data-fallbacks="'+esc(JSON.stringify(preview.fallbacks))+'">'+(preview.image?'<img class="format-photo-image" src="'+esc(preview.image)+'" alt="'+esc(preview.headline||preview.source)+'" referrerpolicy="no-referrer">':icon('Image')+'<span>เลือกเทมเพลตเพื่อดูตัวอย่างภาพ</span>')+'</div></div><div class="format-comment" id="formatCommentLink">'+pic(current)+'<div><b>'+esc(name(current))+'</b><div class="format-example-link">ดูสินค้า → '+esc(link)+'</div></div></div></div></section><small>ใช้กับงานใหม่ของ Row นี้</small></div>',footer('saveFormat','บันทึกรูปแบบ'));
  drawFormat();
 }
 function drawFormat(){
- $$('[data-action^="formatKind:"]').forEach(b=>b.setAttribute('aria-pressed',String(draft.formats.includes(b.dataset.action.split(':')[1]))));
- $('#formatNote').textContent=(draft.formats.length>1?'ระบบสุ่ม 1 แบบต่อโพสต์':(draft.designs||[]).some(id=>isAlbum(design(id)))&&!draft.formats.includes('album')?'เทมเพลตชุด 4 ภาพที่เลือกไว้จะโพสต์เป็น 4 ภาพเสมอ':'')+(draft.formats.includes('album')?(draft.formats.length>1?' · ':'')+'ชุด 4 ภาพใช้เวลาสร้างนานขึ้น ควรตั้งเวลาผลิตล่วงหน้าเพิ่ม':'');
- $('#formatAlbum').hidden=draft.sample!=='album';
- $('.format-photo').hidden=draft.sample==='album';
+ $$('[data-action^="formatKind:"]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.action.split(':')[1]===rowFormat(draft))));
+ const album=rowFormat(draft)==='album';
+ $('#formatNote').textContent=album?'ใช้เวลาสร้างนานขึ้น ควรตั้งเวลาผลิตล่วงหน้าเพิ่ม · เลือกได้เฉพาะเทมเพลตชุด 4 ภาพ':'เลือกได้เฉพาะเทมเพลตภาพเดี่ยว';
+ $('#formatAlbum').hidden=$('#formatAlbumSource').hidden=!album;
+ $('.format-photo').hidden=$('#formatPreviewSource').hidden=album;
  $$('[data-action^="linkPlacement:"]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.action.split(':')[1]===draft.linkPlacement)));
  $('#formatCaptionLink').hidden=draft.linkPlacement!=='caption';
  $('#formatCommentLink').hidden=draft.linkPlacement!=='comment';
@@ -528,22 +531,23 @@ function picker(key){
  if(tpl)draft.designs=selected;else draft.styles=selected;
  const bulk='<div class="picker-bulk">'+button('selectAll:'+key,'เลือกทั้งหมด')+button('clearSelection:'+key,'ล้างการเลือก','bare')+'</div>';
  const tile=(x,i)=>{const id=tpl?x.id:x.name,on=selected.includes(id);
- return '<button type="button" class="tile '+(on?'on':'')+'" data-action="toggle:'+key+':'+i+'" aria-pressed="'+on+'"><span class="tick">'+icon('Check')+'</span>'+(tpl?'<img src="'+esc(x.preview)+'" alt="'+esc(x.name)+'">':'')+'<b>'+esc(x.name)+'</b>'+(tpl&&isAlbum(x)?'<small class="tile-badge">ชุด 4 ภาพ</small>':'')+(!tpl?'<small>'+esc(x.text)+'</small>':'')+'</button>'};
- popup(tpl?'เลือกเทมเพลต':'เลือกสไตล์คำพาดหัวและแคปชัน','<div class="stack"><div class="picker-note"><small>ระบบจะสุ่มใช้ 1 แบบจากที่เลือกไว้สำหรับแต่ละโพสต์</small><small data-picker-count="'+key+'" role="status" aria-live="polite"></small></div><div class="'+(tpl?'templates':'styles')+'">'+(tpl?templateTiles(list,tile):list.map(tile).join(''))+'</div>'+(tpl&&catalog.center?'<label class="picker-auto"><input type="checkbox" id="autoTemplates" '+(draft.autoTemplates?'checked':'')+(catalog.center.usingFallback&&!draft.autoTemplates?' disabled':'')+'><span>ใช้เทมเพลตใหม่จากคลังกลางอัตโนมัติ<small>'+(catalog.center.usingFallback?'เปิดได้หลังโปรแกรมโหลดคลังกลางสำเร็จ':'แบบที่เพิ่มหลังจากวันนี้จะเข้าร่วมการสุ่มเอง แบบที่ไม่ได้เลือกในหน้านี้จะไม่ถูกใช้')+'</small></span></label>':'')+(!tpl?'<label>เขียนเองแทนการสุ่ม<textarea id="custom" rows="2" maxlength="1200">'+esc(draft.custom)+'</textarea></label>':'')+'</div>',bulk+'<div class="picker-confirm">'+footer('savePicker:'+key,'ยืนยัน')+'</div>',true);
+ return '<button type="button" class="tile '+(on?'on':'')+'" data-action="toggle:'+key+':'+i+'" aria-pressed="'+on+'"><span class="tick">'+icon('Check')+'</span>'+(tpl?'<img src="'+esc(x.preview)+'" alt="'+esc(x.name)+'">':'')+'<b>'+esc(x.name)+'</b>'+(!tpl?'<small>'+esc(x.text)+'</small>':'')+'</button>'};
+ popup(tpl?'เลือกเทมเพลต · '+formatLabel(draft):'เลือกสไตล์คำพาดหัวและแคปชัน','<div class="stack"><div class="picker-note"><small>ระบบจะสุ่มใช้ 1 แบบจากที่เลือกไว้สำหรับแต่ละโพสต์</small><small data-picker-count="'+key+'" role="status" aria-live="polite"></small></div><div class="'+(tpl?'templates':'styles')+'">'+(tpl?templateTiles(list,tile):list.map(tile).join(''))+'</div>'+(tpl&&catalog.center?'<label class="picker-auto"><input type="checkbox" id="autoTemplates" '+(draft.autoTemplates?'checked':'')+(catalog.center.usingFallback&&!draft.autoTemplates?' disabled':'')+'><span>มีแบบใหม่เมื่อไหร่ ให้เพจนี้สุ่มใช้เองเลย<small>'+(catalog.center.usingFallback?'เปิดได้หลังดึงเทมเพลตจาก Server สำเร็จ':'ถ้าไม่ติ๊ก ต้องเข้ามาเลือกแบบใหม่เอง')+'</small></span></label>':'')+(!tpl?'<label>เขียนเองแทนการสุ่ม<textarea id="custom" rows="2" maxlength="1200">'+esc(draft.custom)+'</textarea></label>':'')+'</div>',bulk+'<div class="picker-confirm">'+footer('savePicker:'+key,'ยืนยัน')+'</div>',true);
  updatePicker(key);
 }
-/** แยกหมวดให้เห็นว่าแบบไหนโพสต์ภาพเดียว แบบไหนโพสต์เป็นชุด · เลขลำดับยังอ้างรายการเต็ม */
+/** แบบที่แสดงในหน้าเลือก: เทมเพลตเฉพาะชนิดของ Row · สไตล์ทั้งหมด */
+const pickerItems=key=>key==='templates'?catalog.templates.filter(t=>ofFormat(t,rowFormat(draft))):catalog.styles;
 function templateTiles(list,tile){
- if(!list.length)return '<p class="picker-waiting" role="status">'+icon('RefreshCw')+(catalog.center&&!catalog.center.usingFallback?' ยังไม่มีเทมเพลตใน Server':' กำลังดึงเทมเพลตจาก Server')+(catalog.center?.lastError?'<small>'+esc(catalog.center.lastError)+'</small>':'')+'</p>';
- const items=list.map((x,i)=>[x,i]);
- return [['ภาพเดี่ยว','โพสต์ 1 ภาพ หรือ 4 ภาพตามรูปแบบโพสต์ของ Row',items.filter(([x])=>!isAlbum(x))],['ชุด 4 ภาพ','โพสต์เป็น 4 ภาพเสมอ',items.filter(([x])=>isAlbum(x))]]
-  .filter(([, ,group])=>group.length).map(([name,hint,group])=>'<h3 class="picker-group">'+name+' <small>'+group.length+' แบบ · '+hint+'</small></h3>'+group.map(([x,i])=>tile(x,i)).join('')).join('');
+ const shown=pickerItems('templates'),kind=formatLabel(draft);
+ if(!shown.length)return '<p class="picker-waiting" role="status">'+icon('RefreshCw')+(catalog.center&&!catalog.center.usingFallback?' ยังไม่มีเทมเพลต'+kind+'ใน Server':' กำลังดึงเทมเพลตจาก Server')+(catalog.center?.lastError?'<small>'+esc(catalog.center.lastError)+'</small>':'')+'</p>';
+ const other=rowFormat(draft)==='album'?'single':'album';
+ return '<h3 class="picker-group">'+kind+' <small>'+shown.length+' แบบ · อยากใช้'+formatNames[other]+' ให้เปลี่ยนที่ช่องรูปแบบโพสต์</small></h3>'+shown.map(x=>tile(x,list.indexOf(x))).join('');
 }
 function updatePicker(key){
- const tpl=key==='templates',list=tpl?catalog.templates:catalog.styles,selected=new Set(tpl?draft.designs:draft.styles);
- const count=list.filter(x=>selected.has(tpl?x.id:x.name)).length;
- $('[data-picker-count="'+key+'"]').textContent='เลือกแล้ว '+count+' จาก '+list.length+' แบบ';
- $('[data-action="selectAll:'+key+'"]').disabled=count===list.length;
+ const tpl=key==='templates',list=tpl?catalog.templates:catalog.styles,shown=pickerItems(key),selected=new Set(tpl?draft.designs:draft.styles);
+ const count=shown.filter(x=>selected.has(tpl?x.id:x.name)).length;
+ $('[data-picker-count="'+key+'"]').textContent='เลือกแล้ว '+count+' จาก '+shown.length+' แบบ';
+ $('[data-action="selectAll:'+key+'"]').disabled=count===shown.length;
  $('[data-action="clearSelection:'+key+'"]').disabled=count===0;
  $('[data-action="savePicker:'+key+'"]').disabled=count===0&&(tpl||!$('#custom').value.trim());
  $$('[data-action^="toggle:'+key+':"]').forEach(tile=>{
@@ -659,12 +663,15 @@ document.addEventListener('click',async event=>{
  if(action==='saveRules'){if(!productRulesValid(true))return;return await saveRow({productRules:productRulesFromFields()})}
  if(action==='productPreview'){productPreviewFilter=key;return drawProductPreview()}
  if(action==='linkPlacement'){draft.linkPlacement=key;return drawFormat()}
- if(action==='formatKind'){
-  const next=draft.formats.includes(key)?draft.formats.filter(x=>x!==key):[...draft.formats,key];
-  if(!next.length)return notify('เลือกอย่างน้อย 1 รูปแบบ',true);
-  $('#modalNotice')?.remove();draft.formats=rowFormats({formats:next});draft.sample=next.includes(key)?key:next[0];return drawFormat();
+ if(action==='formatKind'){draft.formats=[key];return drawFormat()}
+ if(action==='saveFormat'){
+  const changed=rowFormat(draft)!==rowFormat(current);
+  await saveRow({linkPlacement:draft.linkPlacement,formats:draft.formats});
+  const saved=state.rows.find(r=>r.id===current.id);
+  // เปลี่ยนชนิดแล้วยังไม่มีเทมเพลตของชนิดนั้น: พาไปเลือกต่อเลย
+  if(changed&&saved&&!rowDesigns(saved).length){notify('บันทึกแล้ว เลือกเทมเพลต'+formatLabel(saved)+'ต่อได้เลย');return edit('templates',saved)}
+  return;
  }
- if(action==='saveFormat')return await saveRow({linkPlacement:draft.linkPlacement,formats:draft.formats});
  if(action==='clock'||action==='closeClock')return toggleClock(el.closest('.slot'));
  if((action==='saveSchedule'||action==='commitPreset')&&!$$('#qty,#lead,#times input').every(input=>input.reportValidity()))return;
  if(action==='saveSchedule')return await saveRow({schedule:draft.schedule});
@@ -678,9 +685,10 @@ document.addEventListener('click',async event=>{
  }
  if(action==='deletePreset'){await act('deletePreset',{id:preset});preset='';return scheduleView()}
  if(action==='selectAll'||action==='clearSelection'){
-  const tpl=key==='templates',list=tpl?catalog.templates:catalog.styles;
-  const values=action==='selectAll'?[...new Set(list.map(x=>tpl?x.id:x.name))]:[];
-  if(tpl)draft.designs=values;else draft.styles=values;
+  const tpl=key==='templates',names=pickerItems(key).map(x=>tpl?x.id:x.name);
+  const values=action==='selectAll'?[...new Set(names)]:[];
+  // แบบของอีกชนิดที่เคยเลือกไว้ไม่แสดงในหน้านี้ จึงไม่ล้างให้โดยไม่รู้ตัว
+  if(tpl)draft.designs=[...draft.designs.filter(id=>!names.includes(id)),...values];else draft.styles=values;
   return updatePicker(key);
  }
  if(action==='toggle'){
@@ -688,7 +696,7 @@ document.addEventListener('click',async event=>{
   const i=values.indexOf(id);if(i<0)values.push(id);else values.splice(i,1);return updatePicker(key);
  }
  if(action==='savePicker'){
-  if(key==='templates'&&!draft.designs.length)throw Error('เลือกอย่างน้อย 1 เทมเพลต');
+  if(key==='templates'&&!pickerItems(key).some(t=>draft.designs.includes(t.id)))throw Error('เลือกอย่างน้อย 1 เทมเพลต');
   if(key==='styles'&&!draft.styles.length&&!$('#custom').value.trim())throw Error('เลือกสไตล์หรือเขียนเอง');
   return await saveRow(key==='templates'?{designs:draft.designs,autoTemplates:!!$('#autoTemplates')?.checked,seenTemplates:[...new Set([...(draft.seenTemplates||[]),...catalog.templates.map(t=>t.id)])].slice(-1000)}:{styles:draft.styles,custom:$('#custom').value.trim()});
  }
