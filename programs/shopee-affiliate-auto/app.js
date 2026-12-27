@@ -514,8 +514,8 @@ function lengthNote(x){
  return draft.length==='auto'||x.lengths.includes(draft.length)?'<small>ใช้กับคลิป '+esc(x.lengths.join(', '))+' วินาที</small>':'<small class="orange">ไม่ถูกใช้ · ชุดนี้ตั้ง '+esc(draft.length)+' วินาที แนวนี้ทำได้ '+esc(x.lengths.join(', '))+'</small>';
 }
 function videoTemplateCard(x,tile){
- const duration=esc(x.video.seconds)+' วิ';
- const preview='<button type="button" class="template-play" data-action="videoExample:'+esc(x.centralId)+'" aria-haspopup="dialog" aria-label="ดูวิดีโอ '+duration+' · '+esc(x.name)+'">'+icon('Play')+'<span><span class="play-label">ดูวิดีโอ </span>'+duration+'</span></button>';
+ const label='ดูวิดีโอ '+esc(x.video.seconds)+' วิ';
+ const preview='<button type="button" class="template-play" data-action="videoExample:'+esc(x.centralId)+'" title="'+label+'" aria-haspopup="dialog" aria-label="'+label+' · '+esc(x.name)+'">'+icon('Play')+'</button>';
  return '<div class="video-template-card">'+tile+'<div class="template-overlay">'+preview+'</div></div>';
 }
 function picker(key){
@@ -633,13 +633,38 @@ document.addEventListener('click',async event=>{
  if(action==='length'){draft.length=key==='auto'?'auto':Number(key);return drawFormat()}
  if(action==='formatDest'){formatDest=key;return drawFormat()}
  if(action==='videoExample'&&/^tpl_[a-f0-9]{12}$/.test(key)){
-  const dialog=document.createElement('dialog'), player=document.createElement('video'), close=document.createElement('button');
-  player.controls=true;player.playsInline=true;player.autoplay=true;
-  dialog.className='template-player';dialog.setAttribute('aria-label','วิดีโอตัวอย่าง');
-  player.src='/api/template-video?id='+key;
-  close.textContent='ปิด';close.onclick=()=>dialog.close();
-  dialog.append(player,close);dialog.addEventListener('close',()=>{player.pause();dialog.remove()},{once:true});
-  document.body.append(dialog);dialog.showModal();return;
+  const dialog=document.createElement('dialog');
+  dialog.className='template-player';
+  dialog.setAttribute('aria-label','วิดีโอตัวอย่าง');
+
+  const toolbar=document.createElement('div');
+  toolbar.className='template-player-toolbar';
+  const close=document.createElement('button');
+  close.type='button';
+  close.autofocus=true;
+  close.textContent='ปิดวิดีโอ';
+  close.addEventListener('click',()=>dialog.close());
+  toolbar.append(close);
+
+  const video=document.createElement('video');
+  video.controls=true;
+  video.playsInline=true;
+  video.autoplay=true;
+  video.src='/api/template-video?id='+key;
+  dialog.append(toolbar,video);
+  dialog.addEventListener('click',event=>{
+   if(event.target!==dialog)return;
+   const {left,right,top,bottom}=dialog.getBoundingClientRect();
+   if(event.clientX<left||event.clientX>right||event.clientY<top||event.clientY>bottom)dialog.close();
+  });
+  dialog.addEventListener('close',()=>{
+   video.pause();
+   dialog.remove();
+   el.focus();
+  },{once:true});
+  $('#aff9').append(dialog);
+  dialog.showModal();
+  return;
  }
  if(action==='saveFormat')return await saveRow({dest:draft.dest,length:draft.length});
  if(action==='destToggle'){draft.dest[key].on=!draft.dest[key].on;return drawDest()}

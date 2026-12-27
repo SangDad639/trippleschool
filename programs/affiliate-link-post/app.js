@@ -670,8 +670,8 @@ async function loadTemplates(showing){
  picker('templates');
 }
 function videoTemplateCard(x,tile){
- const duration=esc(x.video.seconds)+' วิ';
- const preview='<button type="button" class="template-play" data-action="videoExample:'+esc(x.centralId)+'" aria-haspopup="dialog" aria-label="ดูวิดีโอ '+duration+' · '+esc(x.name)+'">'+icon('Play')+'<span><span class="play-label">ดูวิดีโอ </span>'+duration+'</span></button>';
+ const label='ดูวิดีโอ '+esc(x.video.seconds)+' วิ';
+ const preview='<button type="button" class="template-play" data-action="videoExample:'+esc(x.centralId)+'" title="'+label+'" aria-haspopup="dialog" aria-label="'+label+' · '+esc(x.name)+'">'+icon('Play')+'</button>';
  return '<div class="video-template-card">'+tile+'<div class="template-overlay">'+preview+'</div></div>';
 }
 function picker(key){
@@ -842,13 +842,38 @@ document.addEventListener('click',async event=>{
  if(action==='productPreview'){productPreviewFilter=key;return drawProductPreview()}
  if(action==='linkPlacement'){draft.linkPlacement=key;return drawFormat()}
  if(action==='videoExample'&&/^tpl_[a-f0-9]{12}$/.test(key)){
-  const player=document.createElement('dialog'), video=document.createElement('video'), close=document.createElement('button');
-  video.controls=true;video.playsInline=true;video.autoplay=true;
-  player.className='template-player';player.setAttribute('aria-label','วิดีโอตัวอย่าง');
+  const dialog=document.createElement('dialog');
+  dialog.className='template-player';
+  dialog.setAttribute('aria-label','วิดีโอตัวอย่าง');
+
+  const toolbar=document.createElement('div');
+  toolbar.className='template-player-toolbar';
+  const close=document.createElement('button');
+  close.type='button';
+  close.autofocus=true;
+  close.textContent='ปิดวิดีโอ';
+  close.addEventListener('click',()=>dialog.close());
+  toolbar.append(close);
+
+  const video=document.createElement('video');
+  video.controls=true;
+  video.playsInline=true;
+  video.autoplay=true;
   video.src='/template-center/video/'+key+'.mp4';
-  close.textContent='ปิด';close.onclick=()=>player.close();
-  player.append(video,close);player.addEventListener('close',()=>{video.pause();player.remove()},{once:true});
-  document.body.append(player);player.showModal();return;
+  dialog.append(toolbar,video);
+  dialog.addEventListener('click',event=>{
+   if(event.target!==dialog)return;
+   const {left,right,top,bottom}=dialog.getBoundingClientRect();
+   if(event.clientX<left||event.clientX>right||event.clientY<top||event.clientY>bottom)dialog.close();
+  });
+  dialog.addEventListener('close',()=>{
+   video.pause();
+   dialog.remove();
+   el.focus();
+  },{once:true});
+  $('#aff9').append(dialog);
+  dialog.showModal();
+  return;
  }
  if(action==='formatKind'){draft.formats=[key];return drawFormat()}
  if(action==='saveFormat'){
