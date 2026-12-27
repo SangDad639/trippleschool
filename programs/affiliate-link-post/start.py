@@ -169,11 +169,13 @@ class Handler(SimpleHTTPRequestHandler):
             return self.reply(self.server.update_status(updater.read_result()))
         if path=="/api/product-preview":
             row_id=parse_qs(urlsplit(self.path).query).get("row",[""])[0]
+            task_id=parse_qs(urlsplit(self.path).query).get("task",[""])[0]
             state=self.server.engine.snapshot()
             if not any(r["id"]==row_id for r in state["rows"]):
                 return self.reply({"error":"ไม่พบ Row"},404)
             files=[]
             for task in state["tasks"]:
+                if task_id and task["id"]!=task_id:continue
                 if task["row"]!=row_id or not re.fullmatch(r"[a-f0-9]{32}",task["id"]):continue
                 file=self.server.engine.root/"tasks"/task["id"]/"product-preview.json"
                 try:
@@ -225,9 +227,9 @@ class Handler(SimpleHTTPRequestHandler):
             if account_action:
                 try:return self.reply(self.server.account.action(account_action[1],p))
                 except OSError:return self.reply({"error":"บันทึกข้อมูลบัญชีไม่ได้"},500)
-            if getattr(self.server,"ui_only",False) and p["action"] in {"run","test","resume","connect","reloadPages","importAccounts"}:
+            if getattr(self.server,"ui_only",False) and p["action"] in {"run","test","resume","retryRules","connect","reloadPages","importAccounts"}:
                 raise ValueError("ขณะนี้เปิดเฉพาะหน้าตั้งค่า คิวงานยังไม่เริ่มทำงาน")
-            if p["action"] in {"run","test","resume"} and not self.server.account.check()["allowed"]:
+            if p["action"] in {"run","test","resume","retryRules"} and not self.server.account.check()["allowed"]:
                 return self.account_required()
             if p["action"]=="importAccounts":
                 result=import_connections(self.server.engine)

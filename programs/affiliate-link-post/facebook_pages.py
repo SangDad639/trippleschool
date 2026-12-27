@@ -12,7 +12,7 @@ from pathlib import Path
 import re
 import sys
 from types import ModuleType
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 APP=Path(__file__).resolve().parent
 SCROLL_JS="""() => {
@@ -100,7 +100,7 @@ def switch_page(page, pages, page_id, is_target, check):
     """Select via Facebook controls. Only the caller's session check proves identity."""
     from playwright.sync_api import TimeoutError as PlaywrightTimeout
 
-    def click(scope, label, timeout, *, menu=False):
+    def click(scope, label, timeout, *, menu=False, profile_switch=False):
         # Never select controls inside feed items, even if their text matches.
         surface = page.locator(scope).locator(
             ':visible:not(:is(article,[role=article],[role=feed]) *)')
@@ -113,10 +113,25 @@ def switch_page(page, pages, page_id, is_target, check):
             match.first.wait_for(state="visible", timeout=timeout)
         except PlaywrightTimeout:
             return False
-        if match.count() != 1:
-            raise RuntimeError("พบตัวเลือกสลับเพจซ้ำ จึงยังไม่ส่งงาน")
-        if urlsplit(page.url).scheme != "https" or urlsplit(page.url).hostname != "www.facebook.com":
+        url = urlsplit(page.url)
+        if url.scheme != "https" or url.hostname != "www.facebook.com":
             raise RuntimeError("ยังยืนยันหน้า Facebook สำหรับสลับเพจไม่ได้")
+        if url.path == "/profile.php" and parse_qs(url.query, keep_blank_values=True).get("id") != [page_id]:
+            raise RuntimeError("รหัสเพจในหน้า Facebook ไม่ตรงกับเพจที่เลือก")
+        if match.count() != 1:
+            # Facebook can show both a sidebar Switch and a Switch now banner.
+            # Only resolve this pair on the requested numeric profile, never in menus.
+            ambiguous = "พบตัวเลือกสลับเพจซ้ำ จึงยังไม่ส่งงาน"
+            if (not profile_switch or url.path != "/profile.php" or match.count() != 2
+                    or page.locator('[role=dialog]:visible').count()):
+                raise RuntimeError(ambiguous)
+            banner = match.and_(page.locator('main,[role=main]').get_by_role(
+                "button", name=re.compile(r"^(Switch now|สลับเลย|สลับตอนนี้)$", re.I)))
+            sidebar = match.and_(page.locator('nav,[role=navigation],aside,[role=complementary]').get_by_role(
+                "button", name=re.compile(r"^(Switch|สลับ)$", re.I)))
+            if banner.count() != 1 or sidebar.count() != 1:
+                raise RuntimeError(ambiguous)
+            match = banner
         match.click(timeout=4000)
         return True
 
@@ -127,7 +142,7 @@ def switch_page(page, pages, page_id, is_target, check):
     # Managed Pages can put a plain "Switch" button in their left sidebar.
     # It is still subject to the same session identity check after clicking.
     switch_surface = 'main,[role=main],nav,[role=navigation],aside,[role=complementary],[role=dialog]'
-    if not click(switch_surface, direct, 4000):
+    if not click(switch_surface, direct, 4000, profile_switch=True):
         check(page)
         if is_target():
             return

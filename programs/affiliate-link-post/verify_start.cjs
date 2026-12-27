@@ -41,6 +41,12 @@ async function withPage(browser,options,body){
   if(url.pathname==='/api/account')return route.fulfill({json:{allowed:true,loggedIn:true,email:'preview@example.com',token:'isolated-test-token'}});
   if(url.pathname==='/api/state')return stateError?route.abort('connectionreset'):route.fulfill({json:{state,token:'isolated-test-token'}});
   if(url.pathname==='/api/catalog')return route.fulfill({json:catalog});
+  if(url.pathname==='/api/update'&&route.request().method()==='GET')return route.fulfill({json:{enabled:false,busy:false}});
+  if(url.pathname==='/api/product-preview'&&options.rulePreview){
+   assert.equal(url.searchParams.get('row'),rowId);
+   assert.equal(url.searchParams.get('task'),taskId);
+   return route.fulfill({json:options.rulePreview});
+  }
   if(url.pathname==='/api/feedback')return route.fulfill({json:{scope:'isolated',messages:[],aiOnline:false,handled:true}});
   if(url.pathname==='/api/action'){
    calls.push(route.request().postDataJSON());
@@ -62,6 +68,33 @@ async function withPage(browser,options,body){
 (async()=>{
  const browser=await chromium.launch({executablePath:'C:/Program Files/Google/Chrome/Application/chrome.exe',headless:true,args:['--no-proxy-server','--disable-background-networking']});
  try{
+  const rulePreview={items:[{name:'ชั้นวางครัว',price:199,priceMax:199,rate:15,payout:29.85,reason:'ราคาต่ำกว่าที่กำหนด'}]};
+  await withPage(browser,{pending:true,rulePreview},async({page,state,calls,setAction})=>{
+   const row=state.rows[0],task=state.tasks[0],ruleHold={taskId,token:'test-hold'};
+   row.productRules={terms:'ครัว',min:200,rate:15};
+   task.stage='search';task.config=structuredClone(row);
+   Object.assign(row,{hold:'rules',ruleHold});
+   await page.reload();
+   await expect(page.locator('#ruleSummary')).toContainText('199 บาท');
+   await page.getByRole('button',{name:'ไว้ทีหลัง'}).click();
+   await page.locator('.rule-banner button').click();
+   await page.locator('dialog footer button.hot').click();
+   await expect(page.locator('.product-source')).toContainText('โพสต์จริง');
+   await page.locator('[data-action="tryRule:min:199"]').click();
+   await expect(page.locator('[data-action="productPreview:pass"]')).toContainText('ผ่านเบื้องต้น 1');
+   assert.equal(calls.length,0);
+   setAction((route,body)=>{
+    assert.equal(body.action,'retryRules');
+    assert.deepEqual(body.ruleHold,ruleHold);
+    assert.equal(body.productRules.min,199);
+    assert.equal(body.productRules.rate,15);
+    delete row.hold;delete row.ruleHold;
+    return route.fulfill({json:{ok:true,taskId}});
+   });
+   await page.locator('[data-action="saveRules"]').click();
+   await expect(page.locator('dialog')).not.toBeVisible();
+   assert.equal(calls.length,1);
+  });
   for(const postUrl of ['', 'https://www.facebook.com/123/posts/456', 'javascript:alert(1)', 'https://facebook.com.evil.example/posts/456', 'https://[invalid']){
    await withPage(browser,{pending:true},async({page,state,calls})=>{
     state.rows[0].page='999';

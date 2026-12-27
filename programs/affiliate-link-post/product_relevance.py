@@ -64,6 +64,7 @@ def _verdicts(products, queries, response):
                    and all(isinstance(term, str) and term in queries for term in matched_terms))
         result[product["url"]] = {
             "version": VERSION, "terms": queries, "productHash": _fingerprint(product),
+            "verified": bool(matched or (valid and item["relevant"] is False)),
             "matched": bool(matched), "matchedTerms": matched_terms if matched else [],
             "evidence": quote if matched else "",
             "reason": (reason.strip() if valid and item["relevant"] is False

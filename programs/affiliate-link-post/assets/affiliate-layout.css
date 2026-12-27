@@ -164,6 +164,18 @@
 #aff9 .post{max-width:480px;margin:auto}
 #aff9 .post>img{width:100%;display:block}
 /* Product settings share the existing studio controls and dialog shell. */
+#aff9 .rule-banner{flex-wrap:wrap;gap:10px;padding:13px 16px;margin-bottom:16px;border:1px solid #755127;border-radius:12px;background:#302417;color:#ffc471;overflow-wrap:anywhere}
+#aff9 .rule-banner svg,#aff9 #modalTitle svg{width:19px;height:19px;color:var(--gold);vertical-align:middle}
+#aff9 .rule-alert{overflow-wrap:anywhere;gap:12px}
+#aff9 .rule-alert h3{font-size:19px;margin:0}
+#aff9 .rule-alert p{margin:10px 0 0}
+#aff9 .rule-alert summary{cursor:pointer;padding:10px 0;color:var(--soft)}
+#aff9 .rule-alert details .pair{padding:6px 0;gap:10px;border-top:1px solid var(--edge)}
+#aff9 .rule-facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 16px;padding:14px 16px;margin-top:15px;background:#121416;border-radius:10px}
+#aff9 .rule-facts small{display:block;color:var(--soft);font-size:12px}
+#aff9 .rule-alert .orange,#aff9 .product-source.orange,#aff9 .flow .cell.orange{color:#ffb343}
+#aff9 .flow .dot.orange{background:#ffb343}
+#aff9 .product-rules-dialog footer{flex-wrap:wrap}
 #aff9 dialog.product-rules-dialog{width:min(740px,94vw)}
 #aff9 .product-source{display:flex;align-items:center;gap:7px}
 #aff9 .product-source svg{width:15px;height:15px}

@@ -7,6 +7,7 @@ const opt=(v,l,chosen)=>'<option value="'+esc(v)+'" '+(v===chosen?'selected':'')
 const routeTab=()=>['home','input','flow','dashboard'].includes(location.hash.slice(1))?location.hash.slice(1):'home';
 let state,catalog,token,tab=routeTab(),current,draft,preset='',filter='',query='',poll,updateTimer,timer,photo='',connection='';
 let productPreview={items:[]},productPreviewFilter='pass';
+const shownRuleAlerts=new Set();
 let startPending=false,activityRow='',launchRequestId='';
 const services={tm:'Thaimart',fb:'Facebook',ai:'Meta AI'};
 const inputAccounts={};
@@ -140,6 +141,7 @@ function popup(text,body,foot='',large=false){
 }
 const footer=(a,label='บันทึก')=>button('close','ยกเลิก')+button(a,label,'hot');
 function status(r){
+  if(r.hold==='rules')return ['รอแก้กฎสินค้า','orange'];
   if(r.hold)return [{login:'เข้าสู่ระบบอีกครั้ง',captcha:'ยืนยัน CAPTCHA',credit:'เติมเครดิต',template:'เลือกเทมเพลตใหม่'}[r.hold],'red'];
   const task=jobs(r).find(t=>t.running&&t.stage!=='cancelled')||jobs(r).find(t=>t.error&&t.stage!=='cancelled');
   if(task?.running&&task.stage==='render'&&task.format==='album')return ['กำลังสร้างภาพ '+Math.min((task.shotsDone||0)+1,4)+'/4','blue'];
@@ -157,6 +159,12 @@ function draw(){
   $('nav').innerHTML=[['home','Link2','หน้าแรก'],['input','Plug','บัญชี'],['flow','Workflow','Flow'],['dashboard','LayoutDashboard','Dashboard']].map(([k,i,n])=>button('tab:'+k,icon(i)+n,tab===k?'active':'')).join('');
   $('nav .active')?.setAttribute('aria-current','page');
   $('main').innerHTML=({home:homeView,input:inputView,flow:flowView,dashboard:dashboard})[tab]();
+  const held=state.rows.filter(r=>r.hold==='rules');
+  if(held.length&&tab!=='dashboard'){
+    $('main').insertAdjacentHTML('afterbegin',held.map(r=>'<div class="rule-banner pair"><span>'+icon('TriangleAlert')+' <b>'+esc(name(r))+'</b> · รอแก้กฎสินค้า · พักการค้นหาแล้ว</span>'+button('activity:'+r.id,'ดูเหตุผลและแก้กฎ')+'</div>').join(''));
+  }
+  const pendingAlert=held.find(r=>!shownRuleAlerts.has(r.ruleHold?.token));
+  if(pendingAlert&&!modal.open&&!startPending&&!document.activeElement?.matches('input,select,textarea'))edit('activity',pendingAlert);
   if(state.runtimeMode==='settings')$('main').insertAdjacentHTML('afterbegin','<div class="block" role="status"><small>เปิดเฉพาะหน้าตั้งค่า · คิวงานยังไม่เริ่มทำงาน</small></div>');
   if($('.scroll'))$('.scroll').scrollLeft=scroll;
   if(focusedFlowScroll)$('.flow-scroll')?.focus({preventScroll:true});
@@ -269,7 +277,7 @@ function dashboard(){
  const done=tasks.filter(t=>t.stage==='done'),waiting=tasks.filter(t=>!terminal(t)),holds=state.rows.filter(r=>r.hold);
  const top=title('ภาพรวมวันนี้',today+' · เวลาไทย',button('tab:flow','จัดการ Flow','hot'));
  if(!state.rows.length)return top+empty('ยังไม่มีข้อมูลการโพสต์','เพิ่มเพจและเริ่ม Flow เพื่อดูความคืบหน้า',button('tab:flow','ไปที่ Flow','hot'));
- const stats=[['เพจทั้งหมด',state.rows.length],['กำลังทำงาน',state.rows.filter(r=>r.active).length],['เป้าโพสต์วันนี้',tasks.length],['แปะลิงก์แล้ว',done.length],['รอโพสต์',waiting.length],['รอคุณแก้ไข',holds.length]];
+ const stats=[['เพจทั้งหมด',state.rows.length],['กำลังทำงาน',state.rows.filter(r=>r.active&&!r.hold).length],['เป้าโพสต์วันนี้',tasks.length],['แปะลิงก์แล้ว',done.length],['รอโพสต์',waiting.length],['รอคุณแก้ไข',holds.length]];
  const queue=waiting.slice().sort((a,b)=>a.at.localeCompare(b.at)).slice(0,4);
  const recent=state.tasks.filter(t=>t.image).slice(-6).reverse();
  return top+'<div class="block metrics">'+stats.map(([text,n])=>'<div><small>'+text+'</small><strong>'+n+'</strong></div>').join('')+'</div>'+
@@ -379,7 +387,7 @@ function productImageView(src,label){
  preview.innerHTML='<div class="pair modalHead"><h2 id="productImageTitle">'+esc(label)+'</h2>'+button('closeProductImage',icon('X'),'bare')+'</div><div class="product-image-content"><img src="'+esc(src)+'" alt="'+esc(label)+'" referrerpolicy="no-referrer"></div>';
  preview.showModal();
 }
-function productPreviewReason(item,rules){
+function productPreviewReason(item,rules,estimate=false){
  const valid=v=>typeof v==='number'&&Number.isFinite(v);
  if(typeof item.immutableReason==='string'&&item.immutableReason&&!item.immutableReason.startsWith('ไม่ตรงคำค้น'))return item.immutableReason;
  const priceLow=item.priceMin??item.price_min??item.price,priceHigh=item.priceMax??item.price_max??item.price;
@@ -393,7 +401,7 @@ function productPreviewReason(item,rules){
  if(!valid(payout))return 'ยังยืนยันค่าคอมเป็นบาทไม่ได้';
  if(payout<rules.payout)return 'รับเพียง '+productMoney(payout);
  const topics=rules.terms.replaceAll('，',',').split(',').map(s=>s.trim()).filter(Boolean);
- if(topics.length){
+ if(topics.length&&!estimate){
   const audit=item.relevance;
   if(!audit||!Array.isArray(audit.terms))return 'ยังไม่ได้ตรวจว่าสินค้าตรงกับคำค้น';
   const normalized=values=>JSON.stringify([...new Set(values)].sort());
@@ -410,7 +418,8 @@ function drawProductPreview(){
  const invalidInput=$$('#productRulesForm input,#productRulesForm select').find(el=>!el.validity.valid);
  $('#productRuleError').textContent=valid?'':invalidInput?.validationMessage||'ตรวจข้อมูลในช่องที่กรอก';
  $('#productRuleError').hidden=valid;
- const items=Array.isArray(productPreview.items)?productPreview.items:[],results=items.map(item=>({...item,localReason:productPreviewReason(item,rules)}));
+ const estimating=current.hold==='rules';
+ const items=Array.isArray(productPreview.items)?productPreview.items:[],results=items.map(item=>({...item,localReason:productPreviewReason(item,rules,estimating)}));
  const accepted=results.filter(item=>!item.localReason),rejected=results.filter(item=>item.localReason);
  const rankKey={payout:'payout',rate:'rate',sold:'sold',low:'price',high:'price'}[rules.order];
  accepted.sort((a,b)=>{
@@ -420,20 +429,74 @@ function drawProductPreview(){
  });
  for(const [key,list] of [['pass',accepted],['reject',rejected]]){
   const b=$('[data-action="productPreview:'+key+'"]');
-  b.textContent=(key==='pass'?'ผ่านกฎ ':'ไม่ผ่าน ')+list.length;
+  b.textContent=(key==='pass'?(estimating?'ผ่านเบื้องต้น ':'ผ่านกฎ '):'ไม่ผ่าน ')+list.length;
   b.setAttribute('aria-pressed',String(productPreviewFilter===key));
  }
  const shown=productPreviewFilter==='pass'?accepted:rejected;
  const summary=productPreview.updatedAt?'ผลค้นหาล่าสุด · '+at(productPreview.updatedAt):'ผลค้นหาล่าสุด';
  $('#productPreviewSource').textContent=items.length?summary:'ข้อมูลจากบัญชี Thaimart ของ Row นี้';
- $('#productPreviewMessage').textContent=items.length?'ผลจากการค้นหาครั้งก่อน · รอบถัดไปจะใช้กฎที่บันทึกใหม่':productPreview.message||'ผลคัดสินค้าจะปรากฏเมื่อระบบค้นหาครั้งแรก';
+ $('#productPreviewMessage').textContent=items.length?(estimating?'ประเมินจากผลเดิม '+items.length+' รายการ · ยังต้องตรวจคำค้นและราคาหน้าสินค้าอีกครั้ง':'ผลจากการค้นหาครั้งก่อน · รอบถัดไปจะใช้กฎที่บันทึกใหม่'):productPreview.message||'ผลคัดสินค้าจะปรากฏเมื่อระบบค้นหาครั้งแรก';
  $('#productPreviewItems').innerHTML=shown.length?'<div class="product-preview-row product-preview-head"><span>สินค้า</span><span>ราคา</span><span>คอม</span><span>รับต่อชิ้น</span></div>'+shown.map((item,i)=>{
-  const mark=productPreviewFilter==='pass'?(rules.pick==='first'&&i===0?'เลือกก่อน':rules.pick==='all'||rules.pick==='top'&&i<3?'อยู่ในชุดสุ่ม':''):'';
+  const mark=!estimating&&productPreviewFilter==='pass'?(rules.pick==='first'&&i===0?'เลือกก่อน':rules.pick==='all'||rules.pick==='top'&&i<3?'อยู่ในชุดสุ่ม':''):'';
   return '<div class="product-preview-row"><div class="product-preview-name">'+productPreviewImage(item)+'<span>'+esc(item.name||'สินค้า')+(mark?'<small class="orange">'+mark+'</small>':'')+'</span></div><span>'+productMoney(item.price)+'</span><span>'+(typeof item.rate==='number'?esc(item.rate)+'%':'—')+'</span><span class="green">'+productMoney(item.payout)+'</span>'+(item.localReason?'<small class="product-preview-reason">'+esc(item.localReason)+'</small>':'')+'</div>';
  }).join(''):'<p class="product-preview-empty">'+(items.length?(productPreviewFilter==='pass'?'ยังไม่มีสินค้าผ่านกฎที่ตั้งไว้':'ไม่มีสินค้าที่ถูกตัดออก'):'ยังไม่มีผลค้นหา')+'</p>';
 }
+async function readRulePreview(row){
+ const params=new URLSearchParams({row:row.id});
+ if(row.ruleHold)params.set('task',row.ruleHold.taskId);
+ const response=await fetch('/api/product-preview?'+params);
+ const data=await response.json();
+ if(!response.ok)throw Error(data.error||'อ่านผลค้นหาล่าสุดไม่ได้');
+ return data;
+}
+function heldTask(row){
+ return jobs(row).find(t=>t.id===row.ruleHold?.taskId);
+}
+function ruleSuggestions(items,rules){
+ const result=[];
+ for(const field of ['min','rate','payout','max']){
+  const threshold=rules[field];
+  if(threshold==null)continue;
+  const relaxed={...rules,[field]:field==='max'||field==='min'?null:0};
+  const key={min:'price',max:'priceMax',rate:'rate',payout:'payout'}[field];
+  const values=items.filter(i=>!productPreviewReason(i,relaxed,true)).map(i=>i[key]).filter(Number.isFinite);
+  if(!values.length)continue;
+  const value=field==='max'?Math.min(...values):Math.max(...values);
+  if(field==='max'?value<=threshold:value>=threshold)continue;
+  const label={min:'ราคาขั้นต่ำ',max:'ราคาสูงสุด',rate:'คอมขั้นต่ำ',payout:'คอมต่อชิ้น'}[field];
+  const unit=field==='rate'?'%':' บาท';
+  result.push({field,value,label,unit,diff:Number(Math.abs(threshold-value).toFixed(2))});
+ }
+ return result;
+}
+async function ruleAlert(row){
+ shownRuleAlerts.add(row.ruleHold.token);
+ const task=heldTask(row),rules=productRuleDefaults(task?.config||row);
+ popup(icon('TriangleAlert')+' รอแก้กฎสินค้า','<div class="stack rule-alert"><b>'+esc(name(row))+'</b><div id="ruleSummary" role="status">กำลังอ่านผลค้นหา…</div><p class="orange">พักเฉพาะเพจนี้แล้ว ระบบจะไม่ค้นหาซ้ำจนกว่าคุณจะสั่งค้นหาใหม่</p></div>',
+  button('close','ไว้ทีหลัง')+button('rules:'+row.id,icon('ListFilter')+' แก้กฎสินค้า','hot'));
+ const summary=$('#ruleSummary');
+ try{
+  const data=await readRulePreview(row);
+  if(!summary.isConnected)return;
+  const items=data.items||[],counts=new Map();
+  for(const item of items){
+   const reason=String(item.reason||'ตรวจสอบไม่ได้').replace(/^หน้ารายละเอียดสินค้าไม่ผ่านกฎ · /,'').split(' · ')[0];
+   counts.set(reason,(counts.get(reason)||0)+1);
+  }
+  const hint=ruleSuggestions(items,rules)[0];
+  const fields=[['คำค้น',rules.terms||'ทุกสินค้า'],['คำที่ไม่ต้องการ',rules.avoid||'ไม่มี'],['ราคาขั้นต่ำ',rules.min==null?'ไม่จำกัด':rules.min+' บาท'],['ค่าคอมขั้นต่ำ',rules.rate+'%']];
+  if(rules.max!=null)fields.push(['ราคาสูงสุด',rules.max+' บาท']);
+  if(rules.payout)fields.push(['คอมต่อชิ้น',rules.payout+' บาท']);
+  fields.push(['ไม่ซ้ำในเพจ',rules.repeat+' วัน']);
+  summary.innerHTML='<h3>'+(items.length?'ไม่มีสินค้าผ่านกฎจาก '+items.length+' รายการ':data.noMatch?'ไม่พบสินค้าตามคำค้น':'ไม่พบสินค้าเข้าเกณฑ์')+'</h3>'+
+   (data.updatedAt?'<small>ค้นหาล่าสุด '+taskDate(data.updatedAt)+' · '+at(data.updatedAt)+' น.</small>':'')+
+   (hint?'<p>ลองปรับ'+hint.label+'เป็น <b>'+hint.value+hint.unit+'</b> ต่างจากเกณฑ์เดิม '+hint.diff+hint.unit+' อาจมีสินค้าผ่านเบื้องต้น</p>':items.length?'':'<p>ลองเปลี่ยนคำค้นให้กว้างขึ้น</p>')+
+   '<div class="rule-facts">'+fields.map(([label,value])=>'<div><small>'+label+'</small><b>'+esc(value)+'</b></div>').join('')+'</div>'+
+   (counts.size?'<details><summary>ดูเหตุผลที่คัดออก</summary>'+[...counts].sort((a,b)=>b[1]-a[1]).map(([reason,n])=>'<div class="pair"><span>'+esc(reason)+'</span><b>'+n+'</b></div>').join('')+'</details>':'');
+ }catch(error){summary.textContent='อ่านผลค้นหาไม่ได้ · '+error.message}
+}
 async function rulesView(){
- const row=current,editDraft=draft,s=productRuleDefaults(row);
+ const row=current,editDraft=draft,task=heldTask(row),s=productRuleDefaults(task?.config||row);
  draft.productRules=s;productPreview={items:[],message:'กำลังอ่านผลค้นหาล่าสุด…'};productPreviewFilter='pass';
  popup('ค้นหาสินค้า','<div class="stack" id="productRulesForm"><small class="product-source">'+icon('Search')+' Thaimart Affiliate</small><div class="product-rule-fields product-rule-terms">'+
   field('คำค้น · หลายคำเลือกจากคำใดคำหนึ่ง คั่นด้วยจุลภาค','product-terms',s.terms,'text','maxlength="2000" placeholder="เว้นว่างเพื่อค้นหาทุกสินค้า"')+
@@ -442,12 +505,20 @@ async function rulesView(){
   '<div class="product-rule-fields product-rule-options"><label>เรียงสินค้าที่ผ่านกฎ<select id="product-order">'+[['payout','ค่าคอมสูงสุด (฿)'],['rate','ค่าคอมสูงสุด (%)'],['sold','ขายดี'],['low','ราคาต่ำไปสูง'],['high','ราคาสูงไปต่ำ']].map(([id,label])=>opt(id,label,s.order)).join('')+'</select></label><label>เลือกต่อโพสต์<select id="product-pick">'+[['first','อันดับแรก'],['top','สุ่ม 3 อันดับแรก'],['all','สุ่มจากที่ผ่าน']].map(([id,label])=>opt(id,label,s.pick)).join('')+'</select></label>'+field('ไม่ซ้ำในเพจ (วัน)','repeat',s.repeat,'number','min="0" max="3650" step="1" required')+'</div>'+
   '<small id="productRuleError" role="alert" class="red" hidden></small><section class="product-results"><div class="pair product-results-head"><div><h3>ผลคัดสินค้า</h3><small id="productPreviewSource"></small></div><div class="product-result-tabs">'+button('productPreview:pass','ผ่านกฎ')+button('productPreview:reject','ไม่ผ่าน')+'</div></div><small id="productPreviewMessage" role="status"></small><div id="productPreviewItems" aria-live="polite"></div></section></div>',footer('saveRules','บันทึกกฎ'));
  modal.classList.add('product-rules-dialog');
+ if(task){
+  $('#modalTitle').textContent='แก้กฎสินค้า · '+name(row);
+  $('[data-action="saveRules"]').textContent='บันทึกและค้นหาใหม่';
+  $('.product-source').textContent=task.test&&!task.publish?'ค้นหาใหม่ในงานเดิม · ทดสอบโดยไม่โพสต์':task.test?'หากผ่านกฎ งานเดิมจะทำต่อและโพสต์จริง 1 ครั้ง':'หากผ่านกฎ ระบบจะกลับมาทำงานและโพสต์ตามตารางเดิม';
+  $('.product-source').classList.add('orange');
+ }
  drawProductPreview();
  try{
-  const response=await fetch('/api/product-preview?row='+encodeURIComponent(row.id));
-  const data=await response.json();
-  if(!response.ok)throw Error(data.error||'อ่านผลค้นหาล่าสุดไม่ได้');
+  const data=await readRulePreview(row);
   if(draft!==editDraft||!modal.open||!$('#productRulesForm'))return;
+  if(task){
+   const hints=ruleSuggestions(data.items||[],s);
+   $('.product-rule-numbers').insertAdjacentHTML('afterend','<div class="line wrap">'+hints.map(h=>button('tryRule:'+h.field+':'+h.value,'ลอง'+h.label+' '+h.value+h.unit)).join('')+'</div>');
+  }
   productPreview=data;drawProductPreview();
  }catch(error){
   if(draft!==editDraft||!modal.open||!$('#productRulesForm'))return;
@@ -550,6 +621,8 @@ function chooseAccounts(key){
 }
 function edit(action,r){
  current=r;draft=structuredClone(r);preset='';photo=r.photo;
+ if(r.hold==='rules'&&action==='rules')return rulesView();
+ if(r.hold==='rules'&&action==='play')return ruleAlert(r);
  const busy=r.active||jobs(r).some(t=>t.running);
  if(busy&&!['results','activity','play','delete'].includes(action))return popup('พัก Flow ก่อนแก้ไข','<p>ให้ขั้นตอนปัจจุบันจบก่อนเปลี่ยนบัญชีหรือการตั้งค่า</p>',button('pause','พัก Flow','hot'));
  if(action==='profile')return popup('รูปโปรไฟล์และชื่อ','<div class="stack"><div class="line" id="profilePic">'+pic(r)+button('upload',icon('Upload')+' อัปรูป')+'<input id="photo" type="file" accept="image/jpeg,image/png,image/webp" hidden></div>'+field('ชื่อที่แสดง','name',name(r),'text','maxlength="80"')+button('syncProfile','ดึงชื่อและรูปจากเพจ','',!page(r))+'<small>ชื่อและรูปนี้ใช้แสดงในโปรแกรม</small></div>',footer('saveProfile'));
@@ -644,6 +717,7 @@ function safeFB(s){
  try{const u=new URL(s,'https://www.facebook.com');return u.protocol==='https:'&&!u.username&&!u.password&&['www.facebook.com','facebook.com','m.facebook.com'].includes(u.host)?u.href:''}catch{return ''}
 }
 function activity(r){
+ if(r.hold==='rules')return ruleAlert(r);
  popup('กำลังทำอะไรอยู่',activityContent(r),r.hold==='template'?button('templates:'+r.id,'เลือกเทมเพลต','hot'):r.hold?button('reconnectHold','เปิดบริการ')+button('resume','ตรวจสอบและทำต่อ','hot'):button('results:'+r.id,'ดูผลลัพธ์'));
  activityRow=r.id;
 }
@@ -730,7 +804,24 @@ document.addEventListener('click',async event=>{
  if(action==='syncProfile'){$('#name').value=page(current).name;photo='';notify('ใช้ชื่อและรูปเริ่มต้นจากเพจแล้ว');return}
  if(action==='upload')return $('#photo').click();
  if(action==='saveProfile')return await saveRow({name:$('#name').value.trim(),photo});
- if(action==='saveRules'){if(!productRulesValid(true))return;return await saveRow({productRules:productRulesFromFields()})}
+ if(action==='tryRule'){
+  const input=$({min:'#product-min',max:'#product-max',rate:'#commission',payout:'#product-payout'}[key]);
+  input.value=index;productPreviewFilter='pass';drawProductPreview();input.focus();return;
+ }
+ if(action==='saveRules'){
+  if(!productRulesValid(true)||startPending)return;
+  const productRules=productRulesFromFields();
+  if(current.hold!=='rules')return await saveRow({productRules});
+  const id=current.id;
+  startPending=true;el.disabled=true;
+  try{
+   await request({action:'retryRules',id,ruleHold:current.ruleHold,productRules});
+   modal.close();
+   await refresh();
+   notify('บันทึกกฎแล้ว · เริ่มค้นหาใหม่ในงานเดิม');
+  }finally{startPending=false;el.disabled=false}
+  return;
+ }
  if(action==='productPreview'){productPreviewFilter=key;return drawProductPreview()}
  if(action==='linkPlacement'){draft.linkPlacement=key;return drawFormat()}
  if(action==='formatKind'){draft.formats=[key];return drawFormat()}
@@ -844,7 +935,7 @@ async function boot(){
   watchUpdate();updateTimer=setInterval(watchUpdate,30*60*1000);
   poll=setInterval(async()=>{try{
    // เปิดครั้งแรกก่อนคลังซิงก์เสร็จ: รอบถัดไปจึงมีเทมเพลตให้หน้าแรกและ Flow
-   if(!catalog.templates.length)catalog=await fetchJSON('/api/catalog');
+   if(!catalog.templates.length)await loadTemplates(()=>modal.open&&$('.templates'));
    await refresh(!modal.open&&!document.activeElement?.matches('input,select,textarea'));
    if(activityRow&&modal.open&&!startPending){
     const row=state.rows.find(r=>r.id===activityRow);

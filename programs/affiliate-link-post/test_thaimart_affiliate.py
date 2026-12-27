@@ -35,7 +35,8 @@ class AffiliateTests(unittest.TestCase):
         self.page.url = AFFILIATE
         self.page.goto.side_effect = lambda url, **kw: setattr(self.page, "url", url)
         self.cards = [raw_card()]
-        self.page.locator.return_value.evaluate_all.side_effect = lambda code: self.cards if code == READ_CARDS else []
+        self.page.locator.return_value.evaluate_all.side_effect = (
+            lambda code, limit=None: self.cards[:limit] if code == READ_CARDS else [])
         self.page.locator.return_value.inner_text.side_effect = lambda **kw: self.cards[0]["text"]
         self.ctx = MagicMock()
         self.ctx.request.get.return_value = MagicMock(
@@ -73,6 +74,25 @@ class AffiliateTests(unittest.TestCase):
         self.assertIn("ไม่มีข้อมูลค่าคอม", candidate_reason(parse_affiliate_card(bad), validate_product_rules({})))
         self.assertTrue(candidate_reason(p, validate_product_rules({"max": 500})))
         self.assertTrue(candidate_reason(p, validate_product_rules({"payout": 20})))
+
+    def test_only_confirmed_filter_misses_hold_search(self):
+        from thaimart_affiliate import NoMatchingProducts
+        self.config["productRules"]["min"]=300
+        with self.assertRaises(NoMatchingProducts):
+            self.run_search()
+        self.assertTrue(json.loads((self.folder/"product-preview.json").read_text("utf8"))["noMatch"])
+        self.config["productRules"]["min"]=200
+        self.page.locator.return_value.inner_text.side_effect=lambda **kw:raw_card(price="฿199.00")["text"]
+        with self.assertRaises(NoMatchingProducts):
+            self.run_search()
+        self.page.locator.return_value.inner_text.side_effect=lambda **kw:"unavailable"
+        with self.assertRaises(RuntimeError) as exc:
+            self.run_search()
+        self.assertNotIsInstance(exc.exception,NoMatchingProducts)
+        with patch("thaimart_affiliate._collect_cards",return_value=[]):
+            with self.assertRaises(NoMatchingProducts):
+                self.run_search()
+        self.assertEqual(json.loads((self.folder/"product-preview.json").read_text("utf8"))["items"],[])
 
     def test_url_boundaries_and_canonicalization(self):
         self.assertEqual(canonical_product_url(PRODUCT + "?redirectPath=x&trackingContext=y"), PRODUCT)
@@ -233,6 +253,42 @@ class AffiliateTests(unittest.TestCase):
         self.assertIn("บาท", preview["items"][0]["reason"])
         self.assertTrue(preview["message"])
 
+    def test_expands_search_beyond_first_hundred_without_relaxing_rules(self):
+        self.config["productRules"].update(min=200, rate=15, avoid="มีด")
+        cheap = raw_card(url=PRODUCT+"cheap", price="฿79", rate="15%", payout="฿11.85")
+        low_commission = [raw_card(url=PRODUCT+"low"+str(i)) for i in range(99)]
+        blocked = raw_card(url=PRODUCT+"knife", name="มีดครัว", rate="20%", payout="฿59.80")
+        accepted = raw_card(url=PRODUCT+"eligible", rate="15%", payout="฿44.85")
+        self.cards = [cheap, *low_commission, blocked, accepted]
+        self.page.locator.return_value.inner_text.return_value = accepted["text"]
+        self.page.locator.return_value.inner_text.side_effect = None
+        with patch("thaimart_affiliate._capture_revenue_link", return_value=LINK) as capture:
+            result = search_affiliate(self.ctx, self.page, self.config, self.state, self.task,
+                                      self.folder, self.cli, self.check)
+        self.assertEqual(result["product"]["url"], accepted["url"])
+        self.assertEqual(result["stage"], "creative")
+        self.assertEqual(self.page.get_by_role.return_value.or_.return_value.first.fill.call_count, 2)
+        capture.assert_called_once()
+        self.assertEqual(self.cli.call_count, 1)
+        preview = json.loads((self.folder / "product-preview.json").read_text(encoding="utf-8"))
+        self.assertEqual(len(preview["items"]), 102)
+        self.assertEqual(preview["items"][0]["reason"], "ราคาต่ำกว่าที่กำหนด")
+        self.assertEqual(preview["items"][-2]["reason"], "มีคำที่ไม่ต้องการ")
+        self.assertFalse((self.folder / "publish-attempt.json").exists())
+
+    def test_expanded_search_stays_bounded_when_every_offer_is_rejected(self):
+        self.config["productRules"]["rate"] = 15
+        self.cards = [raw_card(url=PRODUCT+str(i)) for i in range(301)]
+        with patch("thaimart_affiliate._capture_revenue_link") as capture:
+            with self.assertRaisesRegex(RuntimeError, "300 รายการ"):
+                self.run_search()
+        capture.assert_not_called()
+        self.cli.assert_not_called()
+        self.ctx.request.get.assert_not_called()
+        preview = json.loads((self.folder / "product-preview.json").read_text(encoding="utf-8"))
+        self.assertEqual(len(preview["items"]), 300)
+        self.assertTrue(all("ค่าคอม" in item["reason"] for item in preview["items"]))
+
     def test_seen_url_variants_cannot_be_reused(self):
         self.state["tasks"].append({
             "id": "other", "row": "r", "at": datetime.now(timezone.utc).isoformat(),
@@ -290,6 +346,23 @@ class AffiliateTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "รายละเอียดสินค้าไม่ผ่านกฎ"):
             self.run_search()
         self.ctx.request.get.assert_not_called()
+
+    def test_no_loop_when_more_than_five_price_checks_fail(self):
+        from thaimart_affiliate import NoMatchingProducts
+        self.config["productRules"]["min"]=200
+        self.cards=[raw_card(url=PRODUCT+str(i)) for i in range(6)]
+        self.page.locator.return_value.inner_text.side_effect=lambda **kw:raw_card(price="฿199.00")["text"]
+        with self.assertRaises(NoMatchingProducts):self.run_search()
+        preview=json.loads((self.folder/"product-preview.json").read_text("utf8"))
+        self.assertEqual(len(preview["items"]),6)
+        self.assertTrue(all(i["reason"] for i in preview["items"]))
+        self.ctx.request.get.assert_not_called()
+
+    def test_incomplete_classifier_response_is_technical(self):
+        from thaimart_affiliate import NoMatchingProducts
+        self.cli=MagicMock(return_value={"items":[]})
+        with self.assertRaises(RuntimeError) as exc:self.run_search()
+        self.assertNotIsInstance(exc.exception,NoMatchingProducts)
 
     def test_rejected_detail_moves_to_next_candidate_before_capturing_link(self):
         self.config["productRules"]["rate"] = 10

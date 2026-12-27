@@ -44,6 +44,83 @@ class QueueTests(unittest.TestCase):
         deadline=time.time()+3
         while self.engine.busy and time.time()<deadline:time.sleep(.01)
         self.assertFalse(self.engine.busy)
+    def test_rule_miss_waits_for_edited_snapshot_and_cannot_be_replayed(self):
+        e=self.engine
+        row=self.row["id"]
+        e.action(dict(action="row",id=row,value={"productRules":{"min":200,"rate":15}}))
+        original=e.action(dict(action="test",id=row,publish=True))["taskId"]
+        self.provider.fail=True
+        self.provider.kind="rules"
+        with patch.object(self.provider,"incident") as repair:
+            e.tick()
+            self.wait()
+            e.tick()
+            repair.assert_not_called()
+        self.assertEqual(self.provider.calls,[(original,"search")])
+        s=e.snapshot()
+        self.assertEqual(s["tasks"][0]["retryAt"],0)
+        self.assertEqual(s["rows"][0]["hold"],"rules")
+        retry=dict(action="retryRules",id=row,ruleHold=s["rows"][0]["ruleHold"],productRules={"min":199,"rate":15})
+        e.close()
+        e=self.engine=Engine(self.temp.name,self.provider,wait_for_run=True)
+        for action in ("resume","run","test"):
+            with self.assertRaises(ValueError):e.action(dict(action=action,id=row))
+        with self.assertRaises(ValueError):e.action(dict(retry,productRules={"min":-1}))
+        e.action(retry)
+        with self.assertRaises(ValueError):e.action(retry)
+        s=e.snapshot()
+        self.assertFalse(s["rows"][0]["active"])
+        self.assertEqual(len(s["tasks"]),1)
+        self.assertTrue(s["tasks"][0]["publish"])
+        self.assertEqual(s["tasks"][0]["config"]["productRules"]["min"],199)
+        self.assertEqual(s["rows"][0]["productRules"]["min"],199)
+        e.tick()
+        self.wait()
+        with self.assertRaises(ValueError):e.action(retry)
+        self.assertEqual(self.provider.calls,[(original,"search")]*2)
+        e.action(dict(action="cancelTask",id=row,taskId=original))
+        self.assertNotIn("hold",e.snapshot()["rows"][0])
+    def test_previous_rule_miss_restored_only_with_saved_evidence(self):
+        import json
+        e=self.engine
+        task=e.action(dict(action="test",id=self.row["id"]))["taskId"]
+        s=e.snapshot()
+        message="หน้ารายละเอียดสินค้าไม่ผ่านกฎ · ราคาต่ำกว่าที่กำหนด"
+        s["tasks"][0].update(error=message,attempts=7,retryAt=1234)
+        e.commit(s)
+        folder=e.root/"tasks"/task
+        folder.mkdir(parents=True)
+        e.close()
+        e=self.engine=Engine(self.temp.name,self.provider)
+        self.assertNotIn("hold",e.snapshot()["rows"][0])
+        e.close()
+        (folder/"product-preview.json").write_text(json.dumps({"message":message,"items":[{"reason":message}]}))
+        e=self.engine=Engine(self.temp.name,self.provider)
+        self.assertEqual(e.snapshot()["rows"][0]["hold"],"rules")
+        e.tick()
+        self.assertFalse(self.provider.calls)
+    def test_scheduled_rule_hold_stops_enqueue_and_preserves_receipts(self):
+        e=self.engine
+        row=self.row["id"]
+        now=datetime.now(BKK).replace(second=0,microsecond=0)
+        e.action(dict(action="row",id=row,value={"schedule":dict(times=[now.strftime("%H:%M")],lead=0,jitter=0)}))
+        e.action(dict(action="run",id=row))
+        self.provider.fail=True
+        self.provider.kind="rules"
+        e.tick(now)
+        self.wait()
+        s=e.snapshot()
+        task=s["tasks"][0]
+        self.assertEqual(s["rows"][0]["hold"],"rules")
+        e.tick(now+timedelta(days=2))
+        self.assertEqual(len(e.snapshot()["tasks"]),len(s["tasks"]))
+        self.provider.fail=False
+        e.action(dict(action="retryRules",id=row,ruleHold=s["rows"][0]["ruleHold"],productRules={"rate":9}))
+        self.assertTrue(all(t["config"]["productRules"]["rate"]==9 for t in e.snapshot()["tasks"]))
+        e.tick(now)
+        self.wait()
+        self.assertEqual(self.provider.calls,[(task["id"],"search")]*2)
+        self.assertEqual(e.snapshot()["tasks"][0]["stage"],"creative")
     def test_lost_entitlement_retains_queued_step_until_verified(self):
         self.engine.action(dict(action="test",id=self.row["id"]))
         self.engine.allowed=lambda:False

@@ -95,7 +95,27 @@ class Engine:
                 if t.get("running"):
                     t["running"]=False
                     t["retryAt"]=0
+                elif t["stage"]=="search" and t.get("error") and t.get("retryAt"):
+                    row=next((r for r in state["rows"] if r["id"]==t["row"]),None)
+                    if row and not row.get("hold") and (row["active"] or t["test"]) and self.previous_rule_miss(t):
+                        self.hold_rules(row,t)
             self.put("state",state)
+    def previous_rule_miss(self,t):
+        """Recognize pre-upgrade retries only when the stored search backs them up."""
+        if not re.fullmatch(r"[a-f0-9]{32}",t["id"]):return False
+        try:
+            preview=json.loads((self.root/"tasks"/t["id"]/"product-preview.json").read_text(encoding="utf8"))
+        except (OSError,ValueError):return False
+        if not isinstance(preview,dict) or preview.get("message")!=t["error"]:return False
+        items=preview.get("items")
+        if not isinstance(items,list) or not items or not all(isinstance(i,dict) and i.get("reason") for i in items):return False
+        return (t["error"].startswith("ยังไม่มีสินค้า Affiliate ผ่านกฎ") or
+                t["error"].startswith("หน้ารายละเอียดสินค้าไม่ผ่านกฎ · ")) and any(
+                    not i.get("immutableReason") or i.get("relevance") for i in items)
+    def hold_rules(self,row,task):
+        task["retryAt"]=0
+        row.update(hold="rules",ruleHold={"taskId":task["id"],"token":uid()})
+        self.event(row,"รอแก้กฎสินค้า · ไม่พบสินค้าที่ผ่านกฎ พักการค้นหาแล้ว")
     def get(self,key):
         result=self.sql.execute("SELECT value FROM store WHERE key=?",(key,)).fetchone()
         return json.loads(result[0]) if result else None
@@ -134,8 +154,37 @@ class Engine:
                     repeat=30,extra=False,flash=False,designs=[],styles=[],custom="",linkPlacement="comment",
                     formats=["single"],autoTemplates=False,seenTemplates=[],active=False,events=[])
                 s["rows"].append(row)
+            elif act=="retryRules":
+                if not row or row.get("hold")!="rules" or not row.get("ruleHold") or p.get("ruleHold")!=row["ruleHold"]:
+                    raise ValueError("สถานะงานเปลี่ยนแล้ว กรุณาเปิดกฎสินค้าอีกครั้ง")
+                task=next((t for t in s["tasks"] if t["row"]==row["id"] and t["id"]==row["ruleHold"]["taskId"]),None)
+                if not task or task["stage"]!="search" or task["running"]:
+                    raise ValueError("งานนี้ไม่อยู่ในขั้นค้นหาสินค้าแล้ว")
+                rules=validate_product_rules(p.get("productRules"))
+                self.ready(s,row)
+                if any(row[k]!=task["config"][k] for k in ("tm","fb","ai","page")):
+                    raise ValueError("บัญชีหรือเพจเปลี่ยนไป กรุณาหยุดงานเดิมก่อน")
+                changes=dict(productRules=rules,repeat=rules["repeat"],commission=rules["rate"])
+                row.update(changes)
+                for queued in s["tasks"]:
+                    if queued["row"]!=row["id"] or queued["stage"]!="search" or queued["running"]:continue
+                    if queued is task or (not queued["test"] and not queued.get("attempts") and not queued.get("templateLocked")):
+                        queued["config"].update(changes)
+                task.update(retryAt=0,attempts=0)
+                task.pop("error",None)
+                row.pop("hold")
+                row.pop("ruleHold")
+                if task["test"]:
+                    activation=("task",task["id"])
+                else:
+                    row["active"]=True
+                    activation=("row",row["id"])
+                result.update(taskId=task["id"])
+                self.event(row,"บันทึกกฎแล้ว · ค้นหาสินค้าใหม่ในงานเดิม")
             elif act=="row":
                 if not row: raise ValueError("ไม่พบ Row")
+                if row.get("hold")=="rules" and set(p["value"]) & {"tm","fb","ai","page","rule","productRules","commission","repeat"}:
+                    raise ValueError("แก้กฎผ่านหน้ารอแก้กฎสินค้า หรือหยุดงานเดิมก่อนเปลี่ยนบัญชี")
                 if row["active"] or any(t.get("running") and t["row"]==row["id"] for t in s["tasks"]):
                     raise ValueError("พัก Row ก่อนแก้การตั้งค่า")
                 v=p["value"]
@@ -204,12 +253,17 @@ class Engine:
                 if task["stage"]!="cancelled":
                     task.update(cancelledFrom=task["stage"],cancelledAt=moment().isoformat(),stage="cancelled")
                     self.event(row,"หยุดงานนี้แล้ว เก็บประวัติและหลักฐานเดิมไว้ตรวจสอบ")
+                if row.get("ruleHold",{}).get("taskId")==task["id"]:
+                    row.pop("ruleHold",None)
+                    row.pop("hold",None)
                 row["active"]=False
                 row["pausedAt"]=moment().isoformat()
                 activation=("pause",row["id"])
                 result.update(taskId=task["id"],stage="cancelled")
             elif act in {"run","test","resume","pause"}:
                 if not row: raise ValueError("ไม่พบ Row")
+                if row.get("hold")=="rules" and act!="pause":
+                    raise ValueError("กรุณาแก้กฎสินค้าแล้วกดบันทึกและค้นหาใหม่")
                 if act in {"run","test"} and "requestId" in p:
                     request_id=p["requestId"]
                     if not isinstance(request_id,str) or not re.fullmatch(r"[a-fA-F0-9]{8}-(?:[a-fA-F0-9]{4}-){3}[a-fA-F0-9]{12}",request_id):
@@ -408,7 +462,7 @@ class Engine:
             if self.paused:return
             s=self.get("state")
             for r in s["rows"]:
-                if r["active"] and self.execution_enabled(r["id"]):
+                if r["active"] and r.get("hold")!="rules" and self.execution_enabled(r["id"]):
                     # Look ahead for preparation that starts on the preceding day.
                     for offset in (0,1):
                         day=(at+timedelta(days=offset)).date()
@@ -476,7 +530,9 @@ class Engine:
                 live["error"]=str(error)[:500]
                 live["attempts"]+=1
                 live["retryAt"]=time.time()+min(900,10*2**min(live["attempts"],6))
-                if kind in HUMAN:
+                if kind=="rules" and t["stage"]=="search":
+                    self.hold_rules(r,live)
+                elif kind in HUMAN:
                     r["hold"]=kind
                     self.event(r,{"login":"กรุณาเข้าสู่ระบบอีกครั้ง","captcha":"กรุณายืนยัน CAPTCHA","credit":"เครดิตหมด กรุณาเติมเครดิต"}[kind])
                 else:
@@ -497,7 +553,7 @@ class Engine:
             if not error and live["stage"]=="done":resolved_task=copy.deepcopy(live)
         if resolved_task and self.provider and hasattr(self.provider,"resolve_incident"):
             self.provider.resolve_incident(resolved_task)
-        if error and getattr(error,"kind","technical") not in HUMAN and self.provider:
+        if error and getattr(error,"kind","technical") not in HUMAN and not (kind=="rules" and t["stage"]=="search") and self.provider:
             self.provider.incident(t,type(error).__name__)
     def loop(self):
         while not self.closed.is_set():

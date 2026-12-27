@@ -55,10 +55,36 @@ def facebook_composer_dialog(page):
     return page.get_by_role("dialog").filter(has=editor).first
 
 def facebook_publish_button(page,dialog):
-    next_button=dialog.get_by_role("button",name=re.compile(r"^(Next|ถัดไป)$",re.I))
-    if next_button.count() and next_button.is_visible():
-        next_button.click()
     post_name=re.compile(r"^(Post|โพสต์)$",re.I)
+    next_button=dialog.get_by_role("button",name=re.compile(r"^(Next|ถัดไป)$",re.I))
+    if next_button.count():
+        # The full-screen album composer already has a Post action. Both Next
+        # controls may be carousel arrows (photos and contact options).
+        direct=dialog.get_by_role("button",name=post_name).and_(
+            page.locator(':visible:not(:is(article,[role=article],[role=feed],[contenteditable=true]) *)'))
+        count=direct.count()
+        if count>1:
+            raise RuntimeError("พบปุ่มโพสต์หลายปุ่มในหน้าสร้างโพสต์ จึงยังไม่ส่งงาน")
+        if count==1:
+            direct.click(trial=True)
+            return direct
+        # Only the two-step composer needs a labelled Next action. Do not
+        # choose an icon or guess between two equally labelled text buttons.
+        text_action=r"""button=>{
+            const walker=document.createTreeWalker(button,NodeFilter.SHOW_TEXT);
+            while(walker.nextNode()){
+                const node=walker.currentNode;
+                if(!/^(Next|ถัดไป)$/i.test(node.textContent.trim()))continue;
+                const el=node.parentElement,r=el.getBoundingClientRect();
+                if(r.width>12 && r.height>8 && el.checkVisibility({opacityProperty:true,visibilityProperty:true}))
+                    return true;
+            }
+            return false;
+        }"""
+        actions=[node for node in next_button.element_handles() if node.evaluate(text_action)]
+        if len(actions)!=1:
+            raise RuntimeError("ยังแยกปุ่มถัดไปของโพสต์ออกจากปุ่มเลื่อนรูปไม่ได้ จึงยังไม่ส่งงาน")
+        actions[0].click()
     post=page.get_by_role("dialog").filter(has=page.get_by_role("button",name=post_name)).first.get_by_role("button",name=post_name)
     # Confirm that the final control can be clicked before recording a submit attempt.
     post.click(trial=True)
