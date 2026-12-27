@@ -54,9 +54,9 @@ _LOOK_JS = r"""(([composer, send, mine]) => {
   const ts = [...document.querySelectorAll('[data-testid="thinking-status"]')];
   const t = ts.length ? ts[ts.length - 1] : null;
   const s = document.querySelector(send);
-  const busy = !!(s && /stop/i.test(s.getAttribute('aria-label') || ''))
+  const busy = !!(s && /stop|หยุด/i.test(s.getAttribute('aria-label') || ''))
     || (!!t && !/^(show thinking|แสดงการคิด)/i.test((t.innerText || '').trim()));
-  const replies = [...document.querySelectorAll('[data-testid="assistant-message"]')];
+  const replies = [...document.querySelectorAll('[data-testid="assistant-message"],[aria-label="Meta AI response"],[aria-label="คำตอบของ Meta AI"]')];
   const reply = replies.length ? (replies[replies.length - 1].innerText || '').trim().slice(0, 400) : '';
   const loginish = [...document.querySelectorAll('a,button,[role="button"]')].some(b => vis(b)
     && /^(log in|sign in|continue with (facebook|instagram)|เข้าสู่ระบบ)$/i.test((b.innerText || b.getAttribute('aria-label') || '').trim()));
@@ -82,6 +82,8 @@ class ChromeMetaPage:
     def __init__(self, tab):
         self.tab = tab
         self.fresh = False
+        self.sent_prompt = ""
+        self.sent_history = []
 
     def _look(self):
         return self.tab.evaluate(_LOOK_JS, [_COMPOSER, _SEND, _MINE])
@@ -107,6 +109,43 @@ class ChromeMetaPage:
         url = self.tab.url.split("?")[0]
         return url if _CHAT.fullmatch(url) else None
 
+    def history_chats(self):
+        hrefs = self.tab.locator('nav a[href]').evaluate_all("(links) => links.map(link => link.href)")
+        return list(dict.fromkeys(url.split("?", 1)[0] for url in hrefs
+                                  if _CHAT.fullmatch(url.split("?", 1)[0])))[:20]
+
+    def _matching_prompt(self, prompt):
+        message = self.tab.locator(_MINE).last
+        if not message.count():
+            return False
+        expand = message.get_by_role("button", name=re.compile(r"^(Expand message|ขยายข้อความ)$", re.I))
+        if expand.count() and expand.is_visible():
+            expand.click(timeout=3000)
+        return " ".join(message.inner_text(timeout=3000).split()) == " ".join(prompt.split())
+
+    def recover_chat(self, prompt, before=()):
+        """Find the exact sent text in recent Meta chats. Reading history never sends a new turn."""
+        if self.chat() and self._matching_prompt(prompt):
+            return self.chat()
+        from playwright.sync_api import Error as BrowserError
+        original = self.chat()
+        matches = []
+        candidates = [url for url in self.history_chats() if url != original and url not in before][:4]
+        for url in candidates:
+            try:
+                self.tab.goto(url, wait_until="domcontentloaded", timeout=12_000)
+                self.tab.locator(_MINE).last.wait_for(timeout=3500)
+                if self.chat() == url and self._matching_prompt(prompt):
+                    matches.append(url)
+            except BrowserError:
+                # A loading/error page cannot establish that this is the submitted turn.
+                continue
+            if len(matches) > 1:
+                break
+        if candidates:
+            self.open(matches[0] if len(matches) == 1 else original)
+        return matches[0] if len(matches) == 1 and self.chat() == matches[0] else None
+
     def look(self):
         state = self._look()
         return dict(mine=state["mine"], images=state["images"], videos=state["videos"], busy=state["busy"])
@@ -124,6 +163,8 @@ class ChromeMetaPage:
         time.sleep(.5)
         if not self._look()["typed"]:
             raise MetaNotSent("พิมพ์ข้อความลง Meta AI ไม่สำเร็จ")
+        self.sent_prompt = text
+        self.sent_history = self.history_chats() if self.fresh else []
         button = self.tab.locator(_SEND).first
         if button.count() and button.is_enabled():
             button.click()
@@ -136,11 +177,12 @@ class ChromeMetaPage:
                 self.fresh = False
                 return
         if self._look()["typed"]:
-            raise MetaNotSent("Meta AI ไม่รับข้อความ (ข้อความยังค้างในช่องพิมพ์)")
+            raise MetaPending("ยังยืนยันไม่ได้ว่า Meta AI รับข้อความแล้ว")
         self.fresh = False
 
     def wait(self, kind, before, timeout):
         start, last, stable = time.monotonic(), None, 0
+        checked_history = set()
         key = "images" if kind == "image" else "videos"
         while time.monotonic() - start < timeout:
             time.sleep(3)
@@ -152,12 +194,23 @@ class ChromeMetaPage:
                 if stable >= 2 and not state["busy"]:
                     return last
                 continue
-            quiet = time.monotonic() - start > 45 and not state["busy"]
+            elapsed = time.monotonic() - start
+            if elapsed > 12 and self.sent_prompt and not self.chat():
+                new_chats = set(self.history_chats()) - set(self.sent_history)
+                if new_chats - checked_history:
+                    checked_history.update(new_chats)
+                    try:
+                        if self.recover_chat(self.sent_prompt, self.sent_history):
+                            # The next poll reads the original conversation, not the composer home.
+                            continue
+                    except MetaNotSent as exc:
+                        raise MetaPending("ยังเปิดแชทเดิมของ Meta AI ไม่สำเร็จ") from exc
+            quiet = elapsed > 45 and not state["busy"] and bool(self.chat())
             if quiet and state["reply"] and _QUOTA.search(state["reply"]):
                 raise MetaQuota("Meta AI แจ้งว่าใช้ครบโควตาแล้ว · " + state["reply"][:150])
-            if quiet and time.monotonic() - start > 135:
+            if quiet and elapsed > 135 and state["reply"]:
                 raise MetaRefused("Meta AI ตอบโดยไม่ทำ" + ("ภาพ" if kind == "image" else "คลิป")
-                                  + (" · " + state["reply"][:150] if state["reply"] else ""))
+                                  + " · " + state["reply"][:150])
         raise MetaPending("ยังไม่ได้ผลจาก Meta AI")
 
     def download(self, src):

@@ -1,9 +1,15 @@
+from contextlib import nullcontext
 import tempfile
 import unittest
 from pathlib import Path
+import threading
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
-from meta_clip10 import media, overlay
-from meta_clip10.video import compose, prepare
+from meta_clip10 import media, meta_page, overlay
+from meta_clip10.pipeline import NeedsConfirm, Pipeline
+from meta_clip10.store import Store
+from meta_clip10.video import _result_of, compose, prepare
 from template_catalog import validate
 
 
@@ -62,6 +68,64 @@ class VideoTemplateTest(unittest.TestCase):
                 self.assertGreater(pixels.stdout[0], 200)
                 self.assertGreater(pixels.stdout[1], 200)
                 self.assertLess(pixels.stdout[2], 60)
+
+
+class MetaRecoveryTests(unittest.TestCase):
+    def test_homepage_without_response_leaves_the_request_pending(self):
+        browser=meta_page.ChromeMetaPage(SimpleNamespace(url=meta_page.META_URL))
+        state=dict(images=[],videos=[],busy=False,reply="")
+        clock=iter((0,1,150,200))
+        with patch.object(browser,"_look",return_value=state), patch.object(meta_page.time,"sleep"), \
+             patch.object(meta_page.time,"monotonic",side_effect=lambda:next(clock)):
+            with self.assertRaises(meta_page.MetaPending):
+                browser.wait("image",0,180)
+
+    def test_only_one_exact_history_match_is_reopened(self):
+        old = meta_page.META_URL+"prompt/older"
+        wrong = meta_page.META_URL+"prompt/unrelated"
+        right = meta_page.META_URL+"prompt/correct"
+        tab = Mock(url=meta_page.META_URL)
+        def navigate(url, **kwargs):
+            tab.url=url
+        tab.goto.side_effect=navigate
+        browser=meta_page.ChromeMetaPage(tab)
+        with patch.object(browser,"history_chats",return_value=[old,wrong,right]), \
+             patch.object(browser,"open",side_effect=lambda chat: navigate(chat or meta_page.META_URL)), \
+             patch.object(browser,"_matching_prompt",side_effect=lambda text: tab.url==right):
+            self.assertEqual(browser.recover_chat("Exact submitted text",before=[old]),right)
+            self.assertNotIn(old,[call.args[0] for call in tab.goto.call_args_list])
+        navigate(meta_page.META_URL)
+        with patch.object(browser,"history_chats",return_value=[right,wrong]), \
+             patch.object(browser,"open",side_effect=lambda chat: navigate(chat or meta_page.META_URL)), \
+             patch.object(browser,"_matching_prompt",return_value=True):
+            self.assertIsNone(browser.recover_chat("Exact submitted text"))
+
+    def test_existing_request_without_chat_is_recovered_and_never_resent(self):
+        with tempfile.TemporaryDirectory() as temp:
+            store=Store(Path(temp))
+            known=meta_page.META_URL+"prompt/correct"
+            page=Mock()
+            page.look.return_value={"mine":1}
+            page.recover_chat.return_value=known
+            page.download.return_value=b"mp4"
+            host=SimpleNamespace(errors=meta_page,meta_page=lambda _:nullcontext(page))
+            pipeline=Pipeline(host,store,threading.RLock())
+            old_notice="Meta AI ตอบโดยไม่ทำคลิป"
+            request=dict(id="old",key="video-key",state="refused",chat=None,kind="video",mineBefore=0,
+                         mediaBefore=0,looks=0,note=old_notice)
+            job=dict(id="1"*32,ledger=[request])
+            store.save(job)
+            selected=_result_of(pipeline,job,"video-key","video","Exact submitted text",[],lambda _:None)
+            self.assertEqual(selected.read_bytes(),b"mp4")
+            self.assertEqual(len(job["ledger"]),1)
+            self.assertEqual(store.load(job["id"])["ledger"][0]["state"],"done")
+            self.assertEqual(request["chat"],known)
+            self.assertEqual(request["note"],old_notice)
+            page.send.assert_not_called()
+            page.recover_chat.return_value=None
+            with self.assertRaises(NeedsConfirm):
+                pipeline.check_turn(job,dict(request,chat=None),"Missing request")
+            page.send.assert_not_called()
 
 
 if __name__ == "__main__":

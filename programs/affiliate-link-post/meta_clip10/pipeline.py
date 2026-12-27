@@ -64,6 +64,9 @@ class Pipeline:
             look = page.look()
             request = {"id": uuid.uuid4().hex[:12], "kind": kind, "key": key, "state": "intent", "chat": None,
                        "mineBefore": look["mine"], "mediaBefore": len(look[kind + "s"]), "at": time.time(), "looks": 0}
+            history = getattr(page, "history_chats", None)
+            if history:
+                request["beforeChats"] = history()
             ledger.append(request)
             self.store.save(job)                     # จดก่อนส่งเสมอ
             try:
@@ -81,15 +84,24 @@ class Pipeline:
             wait = WAIT_IMAGE if kind == "image" else WAIT_VIDEO
             return self._collect(job, request, page, wait), request
 
-    def check_turn(self, job: dict, request: dict) -> bytes:
-        """ดูผลของคำขอที่ค้างในแชทเดิม ไม่ส่งข้อความใด ๆ — หาข้อความไม่เจอก็ให้คนตัดสิน"""
-        if not request.get("chat"):
-            raise NeedsConfirm()
+    def check_turn(self, job: dict, request: dict, prompt: str | None = None) -> bytes:
+        """ดูผลของคำขอที่ค้างในแชทเดิมโดยไม่ส่งซ้ำ"""
         with self.meta_lock, self.host.meta_page(job.get("rowId", "")) as page:
-            page.open(request["chat"])
+            if request.get("chat"):
+                page.open(request["chat"])
+            else:
+                recover = getattr(page, "recover_chat", None)
+                if not recover or not prompt:
+                    raise NeedsConfirm("ยังยืนยันแชทของคำขอ Meta AI เดิมไม่ได้")
+                page.open(None)
+                chat = recover(prompt, request.get("beforeChats", ()))
+                if not chat:
+                    raise NeedsConfirm("ยังยืนยันแชทของคำขอ Meta AI เดิมไม่ได้")
+                request["chat"] = chat
             if page.look()["mine"] <= request["mineBefore"]:
-                raise NeedsConfirm()                 # ประวัติยังไม่ขึ้นก็ได้ จึงไม่ถือว่าส่งไม่ถึง
+                raise NeedsConfirm("แชท Meta AI ยังไม่แสดงคำขอเดิม")
             request["state"] = "sent"
+            self.store.save(job)
             return self._collect(job, request, page, LOOK_AGAIN)
 
     def resume(self, job_id: str) -> None:
@@ -128,9 +140,13 @@ class Pipeline:
         except errors.MetaPending:
             request["looks"] = request.get("looks", 0) + 1
             self.store.save(job)
-            if request["looks"] >= MAX_LOOKS or not request.get("chat"):
-                raise NeedsConfirm() from None
+            if request["looks"] >= MAX_LOOKS or not (request.get("chat") or page.chat()):
+                raise NeedsConfirm("ยังยืนยันผลจากคำขอ Meta AI เดิมไม่ได้") from None
             raise
+        finally:
+            if not request.get("chat") and (chat := page.chat()):
+                request["chat"] = chat
+                self.store.save(job)
 
     # -- ภาพตั้งต้นจาก Meta ------------------------------------------------------------------------
     def start_image(self, job_id: str) -> None:

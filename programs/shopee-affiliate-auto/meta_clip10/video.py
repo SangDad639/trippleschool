@@ -136,13 +136,18 @@ def _result_of(pipeline, job, key, kind, prompt, files, review):
     for request in reversed(job["ledger"]):
         if request["key"] == key and request["state"] == "done" and (folder / request["file"]).is_file():
             return folder / request["file"]
-    if sum(r["key"] == key and r["state"] in ("invalid", "refused") for r in job["ledger"]) >= 2:
-        raise ClipError("Meta สร้างฉากเดิมไม่ผ่านสองครั้ง ตรวจงานนี้ในคิว")
     pending = open_request(job)
+    if not pending:
+        # Older versions marked the idle homepage as a refusal even when the chat got a result.
+        empty_home_notice = "Meta AI ตอบโดยไม่ทำ" + ("ภาพ" if kind == "image" else "คลิป")
+        pending = next((r for r in reversed(job["ledger"]) if r["key"] == key and
+                        r["state"] == "refused" and not r.get("chat") and r.get("note") == empty_home_notice), None)
+    if not pending and sum(r["key"] == key and r["state"] in ("invalid", "refused") for r in job["ledger"]) >= 2:
+        raise ClipError("Meta สร้างฉากเดิมไม่ผ่านสองครั้ง ตรวจงานนี้ในคิว")
     if pending:
         if pending["key"] != key:
             raise NeedsConfirm("มีคำขอ Meta ที่ต้องตรวจในแชทก่อน")
-        data, request = pipeline.check_turn(job, pending), pending
+        data, request = pipeline.check_turn(job, pending, prompt), pending
     else:
         data, request = pipeline.meta_turn(job, kind, key, prompt, files)
     ext = image_suffix(data) if kind == "image" else "mp4"
