@@ -513,6 +513,11 @@ function lengthNote(x){
  if(!x.lengths)return '';
  return draft.length==='auto'||x.lengths.includes(draft.length)?'<small>ใช้กับคลิป '+esc(x.lengths.join(', '))+' วินาที</small>':'<small class="orange">ไม่ถูกใช้ · ชุดนี้ตั้ง '+esc(draft.length)+' วินาที แนวนี้ทำได้ '+esc(x.lengths.join(', '))+'</small>';
 }
+function videoTemplateCard(x,tile){
+ const duration=esc(x.video.seconds)+' วิ';
+ const preview='<button type="button" class="template-play" data-action="videoExample:'+esc(x.centralId)+'" aria-haspopup="dialog" aria-label="ดูวิดีโอ '+duration+' · '+esc(x.name)+'">'+icon('Play')+'<span><span class="play-label">ดูวิดีโอ </span>'+duration+'</span></button>';
+ return '<div class="video-template-card">'+tile+'<div class="template-overlay">'+preview+'</div></div>';
+}
 function picker(key){
  const tpl=key==='templates',list=tpl?catalog.templates:catalog.styles,available=new Set(list.map(x=>tpl?x.id:x.name));
  const selected=[...new Set(tpl?draft.designs:draft.styles)].filter(id=>available.has(id)||(tpl&&unseenStyle(id)));
@@ -520,7 +525,8 @@ function picker(key){
  pickerList=list;
  const tile=(x,i)=>{
   const on=selected.includes(tpl?x.id:x.name);
-  return '<button type="button" class="tile '+(on?'on':'')+'" data-action="toggle:'+key+':'+i+'" aria-pressed="'+on+'"><span class="tick">'+icon('Check')+'</span>'+(tpl?'<img src="'+esc(x.preview)+'" alt="'+esc(x.name)+'">'+(x.mine?'<span class="tc-badge is-mine">ของฉัน</span>':''):'')+'<b>'+esc(x.name)+'</b>'+(tpl?lengthNote(x):'<small>'+esc(x.text)+'</small>')+'</button>'+(tpl&&x.video?button('videoExample:'+x.centralId,'ดูวิดีโอ '+x.video.seconds+' วิ','choice'):'');
+  const card='<button type="button" class="tile '+(on?'on':'')+'" data-action="toggle:'+key+':'+i+'" aria-pressed="'+on+'"><span class="tick">'+icon('Check')+'</span>'+(tpl?'<img src="'+esc(x.preview)+'" alt="'+esc(x.name)+'">'+(x.mine?'<span class="tc-badge is-mine">ของฉัน</span>':''):'')+'<b>'+esc(x.name)+'</b>'+(tpl?lengthNote(x):'<small>'+esc(x.text)+'</small>')+'</button>';
+  return tpl&&x.video?videoTemplateCard(x,card):card;
  };
  const bulk='<div class="picker-bulk">'+button('selectAll:'+key,'เลือกทั้งหมด')+button('clearSelection:'+key,'ล้างการเลือก','bare')+'</div>';
  popup(tpl?'เลือกแนวคลิป':'เลือกสไตล์แคปชัน','<div class="stack"><div class="picker-note"><small>'+(tpl?'AI จะเลือกแนวที่เข้ากับสินค้า 1 แบบจากที่เลือกไว้ รวมถึงฉากและผู้นำเสนอ':'ระบบจะสุ่มใช้ 1 แบบจากที่เลือกไว้สำหรับแต่ละคลิป')+'</small><small data-picker-count="'+key+'" role="status" aria-live="polite"></small></div>'+(tpl?styleTiles(tile):'<div class="styles">'+list.map(tile).join('')+'</div>')+(tpl?autoStyles():'')+(!tpl?'<label>เขียนเองแทนการสุ่ม<textarea id="custom" rows="2" maxlength="1200">'+esc(draft.custom)+'</textarea></label>':'')+'</div>',bulk+'<div class="picker-confirm">'+footer('savePicker:'+key,'ยืนยัน')+'</div>',true);
@@ -628,7 +634,8 @@ document.addEventListener('click',async event=>{
  if(action==='formatDest'){formatDest=key;return drawFormat()}
  if(action==='videoExample'&&/^tpl_[a-f0-9]{12}$/.test(key)){
   const dialog=document.createElement('dialog'), player=document.createElement('video'), close=document.createElement('button');
-  player.controls=true;player.playsInline=true;player.style.maxHeight='75vh';player.style.maxWidth='100%';
+  player.controls=true;player.playsInline=true;player.autoplay=true;
+  dialog.className='template-player';dialog.setAttribute('aria-label','วิดีโอตัวอย่าง');
   player.src='/api/template-video?id='+key;
   close.textContent='ปิด';close.onclick=()=>dialog.close();
   dialog.append(player,close);dialog.addEventListener('close',()=>{player.pause();dialog.remove()},{once:true});

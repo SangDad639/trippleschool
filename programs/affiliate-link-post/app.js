@@ -669,6 +669,11 @@ async function loadTemplates(showing){
  draft.autoTemplates=$('#autoTemplates')?.checked??draft.autoTemplates;
  picker('templates');
 }
+function videoTemplateCard(x,tile){
+ const duration=esc(x.video.seconds)+' วิ';
+ const preview='<button type="button" class="template-play" data-action="videoExample:'+esc(x.centralId)+'" aria-haspopup="dialog" aria-label="ดูวิดีโอ '+duration+' · '+esc(x.name)+'">'+icon('Play')+'<span><span class="play-label">ดูวิดีโอ </span>'+duration+'</span></button>';
+ return '<div class="video-template-card">'+tile+'<div class="template-overlay">'+preview+'</div></div>';
+}
 function picker(key){
  const tpl=key==='templates',list=tpl?catalog.templates:catalog.styles,available=new Set(list.map(x=>tpl?x.id:x.name));
  const waiting=tpl&&!list.length;
@@ -686,7 +691,10 @@ const pickerItems=key=>key==='templates'?catalog.templates.filter(t=>ofFormat(t,
 function templateTiles(list,tile){
  const shown=pickerItems('templates'),kind=formatLabel(draft);
  if(!shown.length)return '<p class="picker-waiting" role="status">'+icon('RefreshCw')+(catalog.center&&!catalog.center.usingFallback?' ยังไม่มีเทมเพลต'+kind+'ใน Server':' กำลังดึงเทมเพลตจาก Server')+(catalog.center?.lastError?'<small>'+esc(catalog.center.lastError)+'</small>':'')+'</p>';
- return '<h3 class="picker-group">'+kind+' <small>'+shown.length+' แบบ</small></h3>'+shown.map(x=>tile(x,list.indexOf(x))+(x.video?button('videoExample:'+x.centralId,'ดูวิดีโอ '+x.video.seconds+' วิ','choice'):'')).join('');
+ return '<h3 class="picker-group">'+kind+' <small>'+shown.length+' แบบ</small></h3>'+shown.map(x=>{
+  const card=tile(x,list.indexOf(x));
+  return x.video?videoTemplateCard(x,card):card;
+ }).join('');
 }
 function updatePicker(key){
  const tpl=key==='templates',list=tpl?catalog.templates:catalog.styles,shown=pickerItems(key),selected=new Set(tpl?draft.designs:draft.styles);
@@ -835,7 +843,8 @@ document.addEventListener('click',async event=>{
  if(action==='linkPlacement'){draft.linkPlacement=key;return drawFormat()}
  if(action==='videoExample'&&/^tpl_[a-f0-9]{12}$/.test(key)){
   const player=document.createElement('dialog'), video=document.createElement('video'), close=document.createElement('button');
-  video.controls=true;video.playsInline=true;video.style.maxHeight='75vh';video.style.maxWidth='100%';
+  video.controls=true;video.playsInline=true;video.autoplay=true;
+  player.className='template-player';player.setAttribute('aria-label','วิดีโอตัวอย่าง');
   video.src='/template-center/video/'+key+'.mp4';
   close.textContent='ปิด';close.onclick=()=>player.close();
   player.append(video,close);player.addEventListener('close',()=>{video.pause();player.remove()},{once:true});
