@@ -42,6 +42,7 @@ class MetaPending(Exception):
 _COMPOSER = '[data-testid="composer-input"][contenteditable="true"]'
 _SEND = '[data-testid="composer-send-button"]'
 _MINE = '[aria-label="Your message"],[aria-label="ข้อความของคุณ"]'
+_REPLY = '[data-testid="assistant-message"],[aria-label="Meta AI response"],[aria-label="คำตอบของ Meta AI"]'
 _LOOK_JS = r"""(([composer, send, mine]) => {
   const vis = el => { if (!el) return false; const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
   const images = [...document.querySelectorAll('img')]
@@ -122,7 +123,8 @@ class ChromeMetaPage:
         if expand.count() and expand.is_visible():
             expand.click(timeout=3000)
         return message.evaluate(r"""(message, prompt) => {
-          const normalize = text => (text || '').replace(/\s+/g, ' ').trim();
+          // Chrome can expose the spoken line as a separate block with its quote marks removed.
+          const normalize = text => (text || '').normalize('NFKC').replace(/[\s\u200b-\u200d\u2060\ufeff«»]/gu, '');
           const expected = normalize(prompt);
           return [message, ...message.querySelectorAll('div,p,[dir=auto]')]
             .some(node => normalize(node.innerText) === expected);
@@ -189,6 +191,7 @@ class ChromeMetaPage:
     def wait(self, kind, before, timeout):
         start, last, stable = time.monotonic(), None, 0
         checked_history = set()
+        opened_video = False
         key = "images" if kind == "image" else "videos"
         while time.monotonic() - start < timeout:
             time.sleep(3)
@@ -201,6 +204,17 @@ class ChromeMetaPage:
                     return last
                 continue
             elapsed = time.monotonic() - start
+            if kind == "video" and not opened_video and self.chat():
+                result = self.tab.locator(_REPLY).last.get_by_role(
+                    "button", name=re.compile(r"^(View video|ดูวิดีโอ|ดูคลิป)$", re.I)).last
+                if result.count() and result.is_visible():
+                    from playwright.sync_api import Error as BrowserError
+                    try:
+                        result.click(timeout=3000)
+                        opened_video = True
+                        continue
+                    except BrowserError:
+                        pass  # The player may still be mounting; keep checking rather than resubmit.
             if elapsed > 12 and self.sent_prompt and not self.chat():
                 new_chats = set(self.history_chats()) - set(self.sent_history)
                 if new_chats - checked_history:

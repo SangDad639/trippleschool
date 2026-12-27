@@ -100,6 +100,48 @@ class MetaRecoveryTests(unittest.TestCase):
              patch.object(browser,"_matching_prompt",return_value=True):
             self.assertIsNone(browser.recover_chat("Exact submitted text"))
 
+    def test_chrome_recovers_a_split_spoken_line_and_opens_only_the_existing_clip(self):
+        try:
+            from playwright.sync_api import Error, sync_playwright
+        except ImportError:
+            self.skipTest("Playwright is needed for the offline Chrome fixture")
+        url=meta_page.META_URL+"prompt/scene-one"
+        prompt="Create a vertical video. Thai speech: «สวัสดีครับ». Use the original reference."
+        with sync_playwright() as runtime:
+            try:
+                browser=runtime.chromium.launch(channel="chrome",headless=True)
+            except Error as exc:
+                self.skipTest(f"Chrome is needed for the offline fixture: {exc}")
+            try:
+                tab=browser.new_page()
+                methods=[]
+                def route_page(route):
+                    methods.append(route.request.method)
+                    html='<nav><a href="/prompt/scene-one">Scene one</a></nav>'
+                    html+='<div data-testid="composer-input" contenteditable="true" style="min-height:40px"></div>'
+                    if route.request.url==url:
+                        html+="""
+                        <article aria-label="Your message"><div>
+                        <span>Create a vertical video. Thai speech: </span><div>สวัสดีครับ</div>
+                        <span>. Use the original reference.</span>
+                        </div><time>Today</time></article>
+                        <article aria-label="Meta AI response">
+                        <button onclick="const v=document.createElement('video');
+                          v.src='/existing-scene.mp4';
+                          Object.defineProperty(v,'duration',{value:10});
+                          this.replaceWith(v)">View video</button></article>
+                        """
+                    route.fulfill(content_type="text/html; charset=utf-8",body=html)
+                tab.route("https://www.meta.ai/**",route_page)
+                tab.goto(meta_page.META_URL)
+                page=meta_page.ChromeMetaPage(tab)
+                with patch.object(meta_page.time,"sleep"):
+                    self.assertEqual(page.recover_chat(prompt),url)
+                    self.assertEqual(page.wait("video",0,10),meta_page.META_URL+"existing-scene.mp4")
+                self.assertTrue(methods and all(method=="GET" for method in methods))
+            finally:
+                browser.close()
+
     def test_existing_request_without_chat_is_recovered_and_never_resent(self):
         with tempfile.TemporaryDirectory() as temp:
             store=Store(Path(temp))
