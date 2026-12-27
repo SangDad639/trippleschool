@@ -148,6 +148,23 @@ class AffiliateTests(unittest.TestCase):
         self.assertEqual(self.page.goto.call_args_list[0].args[0], AFFILIATE)
         self.page.get_by_placeholder.assert_not_called()
 
+    def test_missing_rules_draws_from_affiliate_offers_without_an_ai_keyword(self):
+        second=raw_card(url=PRODUCT+"2", name="กระทะเคลือบ", rate="5%", payout="฿14.95")
+        self.cards.append(second)
+        self.page.locator.return_value.inner_text.side_effect=lambda **kw:second["text"]
+        self.config={"rule":" ", "repeat":7}
+        self.task["config"]=self.config
+        def pick_last(candidates):
+            self.assertEqual(len(candidates),2)
+            return candidates[-1]
+        with patch("thaimart_affiliate.random.choice",side_effect=pick_last) as draw:
+            result=self.run_search()
+        draw.assert_called_once()
+        self.assertEqual(result["product"]["url"],second["url"])
+        self.assertEqual(self.page.goto.call_args_list[0].args[0],AFFILIATE)
+        self.page.get_by_placeholder.assert_not_called()
+        self.cli.assert_not_called()
+
     def test_unrelated_high_payout_dryer_cannot_win_a_kitchen_search(self):
         dryer = raw_card(name="ไดร์เป่าลมแรงสูง ใช้กับเฟอร์นิเจอร์และเบาะรถยนต์", payout="฿100.00")
         pan = raw_card(url=PRODUCT + "2", name="กระทะเคลือบ ขนาด 28 ซม.", payout="฿29.90")
@@ -365,7 +382,7 @@ class AffiliateTests(unittest.TestCase):
         self.assertNotIsInstance(exc.exception,NoMatchingProducts)
 
     def test_rejected_detail_moves_to_next_candidate_before_capturing_link(self):
-        self.config["productRules"]["rate"] = 10
+        self.config["productRules"].update(rate=10,pick="first")
         first = raw_card(name="ชั้นวางครัว ค่าคอม 50% ราคา ฿999", payout="฿50.00")
         second = raw_card(url=PRODUCT + "2", name="กล่องครัว", payout="฿29.90")
         self.cards = [first, second]

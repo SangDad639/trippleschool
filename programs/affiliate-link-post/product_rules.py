@@ -34,7 +34,7 @@ def validate_product_rules(value):
     result["rate"] = _number(value.get("rate", 0), "คอมขั้นต่ำ (%)", maximum=100)
     result["payout"] = _number(value.get("payout", 0), "คอมขั้นต่ำ (บาท)")
     result["order"] = value.get("order", "payout")
-    result["pick"] = value.get("pick", "first")
+    result["pick"] = value.get("pick", "all")
     if (not isinstance(result["order"], str) or result["order"] not in ORDERS
             or not isinstance(result["pick"], str) or result["pick"] not in PICKS):
         raise ValueError("วิธีเรียงหรือเลือกสินค้าไม่ถูกต้อง")

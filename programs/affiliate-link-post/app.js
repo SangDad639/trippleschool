@@ -256,7 +256,7 @@ function flowView(){
  return '<tr><td data-field="order"><span>'+String(i+1).padStart(2,'0')+'</span></td>'+cell('profile',pic(r)+'<span>'+esc(name(r))+'</span>','profile')+
  choice('tm',acct(r.tm)?.name)+choice('fb',acct(r.fb)?.name)+choice('page',page(r)?.name,'เลือกเพจ')+
  cell('schedule','<b>'+r.schedule.times.length+'</b>','',String(r.schedule.times.length))+
- cell('rules',icon('ListFilter')+'<span>'+((r.productRules||r.rule)?'ตั้งกฎ':'+ กฎ')+'</span>',(r.productRules||r.rule)?'chosen':'',(r.productRules?.terms||r.rule||'').slice(0,300))+
+ cell('rules',icon('ListFilter')+'<span>'+((r.productRules||r.rule)?'ตั้งกฎ':'สุ่ม')+'</span>',(r.productRules||r.rule)?'chosen':'',(r.productRules?.terms||r.rule||(!r.productRules?'สุ่มจากสินค้า Affiliate':'')).slice(0,300))+
  cell('format',icon(rowFormat(r)==='video'?'Video':'Image')+'<span>'+formatCount(r)+'</span><span class="format-link-mark" aria-hidden="true">'+placementIcon(linkPlacement(r))+'</span>','',formatLabel(r)+' · ลิงก์ใน'+placementName(linkPlacement(r)))+
  cell('templates',template,'',designs.map(id=>design(id)?.name||'กำลังโหลดเทมเพลต').join(', ')||'ยังไม่เลือก')+
  (rowFormat(r)==='video'?'<td data-field="styles"><span title="ใช้สไตล์จากเทมเพลตวิดีโอ">ตามเทมเพลต</span></td>':
@@ -349,7 +349,7 @@ function toggleClock(slot){
  trigger.setAttribute('aria-expanded','true');
  picker.querySelector('select').focus();
 }
-const productRuleDefaults=r=>({terms:'',avoid:'',min:null,max:null,rate:r.commission||0,payout:0,order:'payout',pick:'first',repeat:r.repeat??7,...(r.productRules||{})});
+const productRuleDefaults=r=>({terms:'',avoid:'',min:null,max:null,rate:r.commission||0,payout:0,order:'payout',pick:'all',repeat:r.repeat??7,...(r.productRules||{})});
 function productRulesFromFields(){
  const optional=id=>$(id).value===''?null:Number($(id).value);
  return {terms:$('#product-terms').value.trim(),avoid:$('#product-avoid').value.trim(),min:optional('#product-min'),max:optional('#product-max'),
@@ -499,7 +499,7 @@ async function ruleAlert(row){
 async function rulesView(){
  const row=current,editDraft=draft,task=heldTask(row),s=productRuleDefaults(task?.config||row);
  draft.productRules=s;productPreview={items:[],message:'กำลังอ่านผลค้นหาล่าสุด…'};productPreviewFilter='pass';
- popup('ค้นหาสินค้า','<div class="stack" id="productRulesForm"><small class="product-source">'+icon('Search')+' Thaimart Affiliate</small><div class="product-rule-fields product-rule-terms">'+
+ popup('ค้นหาสินค้า','<div class="stack" id="productRulesForm"><small class="product-source">'+icon('Search')+' Thaimart Affiliate</small><small>เว้นกฎสินค้าว่างได้ ระบบจะสุ่มจากสินค้า Affiliate ที่ผ่านการตรวจสอบ</small><div class="product-rule-fields product-rule-terms">'+
   field('คำค้น · หลายคำเลือกจากคำใดคำหนึ่ง คั่นด้วยจุลภาค','product-terms',s.terms,'text','maxlength="2000" placeholder="เว้นว่างเพื่อค้นหาทุกสินค้า"')+
   field('คำที่ไม่ต้องการ','product-avoid',s.avoid,'text','maxlength="2000" placeholder="เช่น อะไหล่, เครื่องสำอาง"')+'</div>'+
   '<div class="product-rule-fields product-rule-numbers">'+field('ราคาต่ำสุด (฿)','product-min',s.min,'number','min="0" step=".01" placeholder="ไม่จำกัด"')+field('ราคาสูงสุด (฿)','product-max',s.max,'number','min="0" step=".01" placeholder="ไม่จำกัด"')+field('คอมขั้นต่ำ (%)','commission',s.rate||'','number','min="0" max="100" step=".01" placeholder="ไม่จำกัด"')+field('คอมขั้นต่ำ (฿)','product-payout',s.payout||'','number','min="0" step=".01" placeholder="ไม่จำกัด"')+'</div>'+
@@ -649,11 +649,9 @@ function edit(action,r){
  if(action==='play'){
   const pending=jobs(r).find(t=>t.test&&!terminal(t))||jobs(r).find(t=>!terminal(t)),busy=jobs(r).some(t=>t.running);
   const notice=state.runtimeMode==='settings'?'<p class="modal-notice is-error" role="alert">ขณะนี้เปิดเฉพาะหน้าตั้งค่า ยังเริ่มงานไม่ได้</p>':pending?'<p class="modal-notice">มีคิวเดิมที่ขั้น '+esc(stage(pending))+' การเริ่มใหม่จะหยุดคิวค้างและค้นสินค้าใหม่ เก็บประวัติและโพสต์ที่ส่งแล้วไว้'+(busy?' โดยรอขั้นตอนปัจจุบันจบก่อน':'')+'</p>':'';
-  const needsRules=!r.productRules&&!r.rule;
-  const rulesLink=needsRules?button('rules:'+r.id,icon('ListFilter')+' ตั้งกฎสินค้าก่อนเริ่มงาน','choice'):'';
   const previewLabel=rowFormat(r)==='video'?'ดูวิดีโอและแคปชัน':'ดูภาพและแคปชัน';
   launchRequestId=crypto.randomUUID();
-  return popup('เริ่มงาน · '+esc(name(r)),'<div class="stack">'+notice+rulesLink+button('run',icon('Play')+' เริ่ม Flow ใหม่ · ตามตาราง','choice')+button('test',icon('Eye')+' เริ่มใหม่ทันที 1 ครั้ง · '+previewLabel,'choice')+button('testPublish',icon('Play')+' เริ่มใหม่ทันที 1 ครั้ง · โพสต์และแปะลิงก์จริง','choice')+(pending?button('resume',icon('Play')+' ทำงานเดิมต่อ · '+esc(stage(pending)),'choice',busy):'')+((r.active||busy)?button('pause','พัก Flow','choice'):'')+'<label>บัญชี Meta AI<select id="ai">'+opt('','เลือกบัญชี',r.ai)+state.accounts.filter(a=>a.service==='ai'&&a.connected).map(a=>opt(a.id,a.name,r.ai)).join('')+'</select></label></div>');
+  return popup('เริ่มงาน · '+esc(name(r)),'<div class="stack">'+notice+button('run',icon('Play')+' เริ่ม Flow ใหม่ · ตามตาราง','choice')+button('test',icon('Eye')+' เริ่มใหม่ทันที 1 ครั้ง · '+previewLabel,'choice')+button('testPublish',icon('Play')+' เริ่มใหม่ทันที 1 ครั้ง · โพสต์และแปะลิงก์จริง','choice')+(pending?button('resume',icon('Play')+' ทำงานเดิมต่อ · '+esc(stage(pending)),'choice',busy):'')+((r.active||busy)?button('pause','พัก Flow','choice'):'')+'<label>บัญชี Meta AI<select id="ai">'+opt('','เลือกบัญชี',r.ai)+state.accounts.filter(a=>a.service==='ai'&&a.connected).map(a=>opt(a.id,a.name,r.ai)).join('')+'</select></label></div>');
  }
  if(action==='delete')return act('challenge',{id:r.id}).then(({code})=>popup('ลบ Row · '+esc(name(r)),'<div class="stack"><p>ยกเลิกคิวที่เหลือ เก็บประวัติที่แปะลิงก์แล้ว</p>'+field('กรอกรหัส '+code+' เพื่อยืนยัน','code','','text','maxlength="4" inputmode="numeric" autocomplete="off" data-code="'+code+'"')+'</div>',button('close','ยกเลิก')+button('deleteConfirm','ยืนยันลบ Row','danger',true)));
 }

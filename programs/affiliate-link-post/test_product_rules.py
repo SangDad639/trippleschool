@@ -8,7 +8,7 @@ class ProductRuleTests(unittest.TestCase):
         rule = validate_product_rules({})
         self.assertEqual(rule, {
             "terms": "", "avoid": "", "min": None, "max": None, "rate": 0,
-            "payout": 0, "order": "payout", "pick": "first", "repeat": 7})
+            "payout": 0, "order": "payout", "pick": "all", "repeat": 7})
         self.assertEqual(split_terms(" ชั้นวาง,กล่อง，ชั้นวาง, "), ["ชั้นวาง", "กล่อง"])
 
     def test_numeric_and_enum_validation(self):

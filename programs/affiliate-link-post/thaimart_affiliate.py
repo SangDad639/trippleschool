@@ -381,8 +381,9 @@ def search_affiliate(ctx, page, config, state, task, folder, cli_json, check):
                 "publish-attempt.json", "publication-receipt.json", "comment-attempt.json",
                 "comment-receipt.json", "render-receipt.json")):
             raise RuntimeError("งานนี้มีหลักฐานผลิตภาพหรือส่งแล้ว จึงไม่เปลี่ยนสินค้าเดิม")
-        legacy = config.get("productRules") is None
-        rules = validate_product_rules(config["productRules"]) if not legacy else validate_product_rules({
+        saved_rules = config.get("productRules")
+        legacy = saved_rules is None and bool((config.get("rule") or "").strip())
+        rules = validate_product_rules(saved_rules if saved_rules is not None else {
             "rate": config.get("commission", 0), "repeat": config.get("repeat", 30)})
         if selection_path.exists():
             selection = json.loads(selection_path.read_text(encoding="utf-8"))

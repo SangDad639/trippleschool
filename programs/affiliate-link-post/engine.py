@@ -377,7 +377,6 @@ class Engine:
         kind=row_format(r)
         missing=[]
         if not r["page"]:missing.append("เพจ Facebook")
-        if not isinstance(r.get("productRules"),dict) and not r["rule"]:missing.append("กฎสินค้า")
         if not r["designs"]:missing.append("เทมเพลต"+format_name(kind))
         if kind!="video" and not (r["styles"] or r["custom"]):missing.append("สไตล์")
         if missing:raise ValueError("ตั้งค่าก่อนเริ่มงาน · "+" · ".join(missing))

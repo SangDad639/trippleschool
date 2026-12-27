@@ -48,11 +48,11 @@ class QueueTests(unittest.TestCase):
         task=self.engine.snapshot()["tasks"][0]
         self.assertEqual((task["format"],task["design"],task["style"]),("video","template",None))
 
-    def test_video_reports_only_missing_product_rules_when_template_is_selected(self):
+    def test_video_can_queue_without_product_rules(self):
         self.engine.action({"action":"row","id":self.row["id"],"value":{"formats":["video"],"styles":[],"rule":""}})
-        with self.assertRaisesRegex(ValueError,r"^ตั้งค่าก่อนเริ่มงาน · กฎสินค้า$"):
-            self.engine.action({"action":"test","id":self.row["id"],"publish":False})
-        self.assertEqual(self.engine.snapshot()["tasks"],[])
+        self.engine.action({"action":"test","id":self.row["id"],"publish":False})
+        task=self.engine.snapshot()["tasks"][0]
+        self.assertEqual((task["format"],task["stage"],task["config"]["rule"]),("video","search",""))
 
     def wait(self):
         deadline=time.time()+3
