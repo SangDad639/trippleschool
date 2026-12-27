@@ -1,0 +1,57 @@
+/* หน้าคิวโพสต์: built on the Thaimart cards (affiliate-layout.css, shopee.css), only what they lack. */
+#aff9 .queue-layout{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:18px;align-items:start}
+#aff9 .queue-form h2{margin:0 0 6px}
+#aff9 .queue-step{padding:14px 0;border-top:1px solid var(--edge)}
+#aff9 .queue-step:first-of-type{border-top:0}
+#aff9 .queue-step h3{display:flex;align-items:center;gap:8px;margin:0 0 10px;font-size:15px}
+#aff9 .queue-step h3 span{display:grid;place-items:center;width:22px;height:22px;border-radius:50%;background:#2b2618;color:var(--gold);font-size:12px}
+#aff9 .queue-step>select{width:100%}
+#aff9 .queue-step small{display:block;margin-top:6px;font-size:12px}
+#aff9 .queue-clip .line select{flex:1;min-width:180px}
+#aff9 .queue-video{display:block;width:150px;aspect-ratio:9/16;margin-top:10px;border-radius:10px;background:#111;object-fit:cover}
+#aff9 .queue-progress{height:6px;margin-top:10px;border-radius:3px;background:#2d2f35;overflow:hidden}
+#aff9 .queue-progress i{display:block;height:100%;background:var(--gold);transition:width .2s}
+#aff9 .queue-dest .dest-fields{display:flex;gap:8px;flex-wrap:wrap;margin:2px 0 8px}
+#aff9 .queue-dest .dest-fields select{flex:1;min-width:150px}
+#aff9 .queue-dest textarea,#aff9 .queue-dest input{width:100%;margin:6px 0 10px}
+#aff9 .queue-phone{display:flex;align-items:center;gap:6px;font-size:12px}
+#aff9 .queue-intents{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+#aff9 .queue-intent{display:flex;flex-direction:column;align-items:flex-start;gap:4px;padding:12px;border:1px solid var(--edge);border-radius:10px;background:var(--slab);text-align:left}
+#aff9 .queue-intent svg{color:var(--soft)}
+#aff9 .queue-intent small{font-size:12px;line-height:1.45}
+#aff9 .queue-intent.on{border-color:var(--gold);background:#231f16}
+#aff9 .queue-intent.on svg{color:var(--gold)}
+#aff9 .queue-intent:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+#aff9 .queue-intent:disabled{opacity:.55;cursor:not-allowed}
+#aff9 .queue-at{display:flex;flex-direction:column;gap:6px;margin-top:10px;font-size:13px}
+#aff9 .queue-submit{padding-top:14px;border-top:1px solid var(--edge);gap:12px}
+#aff9 .queue-submit small{font-size:12px}
+#aff9 .queue-list{display:flex;flex-direction:column;gap:12px}
+#aff9 .queue-filter{gap:6px}
+#aff9 .queue-filter button{padding:6px 12px;border:1px solid var(--edge);border-radius:999px;background:transparent;font-size:13px}
+#aff9 .queue-filter button.active{border-color:var(--gold);color:var(--gold)}
+#aff9 .queue-card.is-closed{background:#1b1c20}
+#aff9 .queue-card small{font-size:12px}
+#aff9 .queue-card .connection-actions{flex-wrap:wrap;gap:8px}
+#aff9 .queue-card .connection-actions button{white-space:nowrap}
+#aff9 .queue-badge{flex:none;padding:3px 10px;border-radius:999px;border:1px solid var(--edge);font-size:12px}
+#aff9 .queue-badge.is-publish{border-color:#2f6b4a;color:#8fe0b0}
+#aff9 .queue-badge.is-draft{border-color:#6b5326;color:#f3d6a4}
+#aff9 .queue-badge.is-preview{color:#9da3af}
+#aff9 .queue-legs{display:flex;flex-direction:column;gap:8px;margin:12px 0 0;padding:0;list-style:none}
+#aff9 .queue-leg{display:grid;grid-template-columns:auto 1fr;gap:4px 10px;align-items:center;padding:9px 12px;border-radius:9px;background:var(--slab)}
+#aff9 .queue-leg>span:nth-child(2){justify-self:end;display:flex;align-items:center;gap:6px;font-size:13px}
+#aff9 .queue-leg>small,#aff9 .queue-leg>button{grid-column:1/-1}
+#aff9 .queue-leg>button{justify-self:start}
+#aff9 .queue-proof{color:var(--soft)}
+#aff9 .queue-proof-list{margin:0;padding-left:18px;font-size:13px;overflow-wrap:anywhere}
+@media(max-width:980px){#aff9 .queue-layout{grid-template-columns:1fr}#aff9 .queue-intents{grid-template-columns:1fr}}
+@media(prefers-reduced-motion:reduce){#aff9 .queue-progress i{transition:none}}
+/* Flow start: manual times or the Auto Agent's spread (app.js spreadChoice) */
+#aff9 .spread-set{display:flex;flex-direction:column;gap:8px;margin:0;padding:0;border:0}
+#aff9 .spread-set legend{margin-bottom:8px;font-size:13px;color:var(--soft)}
+#aff9 .spread-choice{display:flex;align-items:center;gap:12px;padding:10px 14px;border:1px solid var(--edge);border-radius:10px;background:var(--slab);cursor:pointer}
+#aff9 .spread-choice:has(input:checked){border-color:var(--gold);background:#231f16}
+#aff9 .spread-choice input{flex:none;width:18px;height:18px;min-height:0;margin:0;padding:0;accent-color:var(--gold)}
+#aff9 .spread-choice>span{flex:1;min-width:0}
+#aff9 .spread-choice small{font-size:12px}

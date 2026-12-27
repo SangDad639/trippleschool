@@ -64,12 +64,36 @@ def discovery_script():
     ).decode("utf8")
 
 
+# Facebook shows about 20 Pages, then waits for a button. Its exact label keeps us away from the row
+# menus ("เพิ่มเติม") and from the list of disabled Pages ("ดูทั้งหมด").
+NEXT_PAGES_JS = """()=>{
+    const more=[...document.querySelectorAll('[role=main] [role=button],[role=main] button')].find(e=>
+        /^(โหลดเพิ่มเติม|Load more)$/i.test((e.innerText||e.getAttribute('aria-label')||'').trim())
+        && e.offsetParent!==null && e.getAttribute('aria-disabled')!=='true')
+    if(more)more.click()
+    for(const e of document.querySelectorAll('[role=main], [role=main] div, [role=dialog] div')){
+        const s=getComputedStyle(e);if(e.scrollHeight>e.clientHeight+100 && /auto|scroll/.test(s.overflowY)) e.scrollTop+=Math.max(600,e.clientHeight-100)
+    }window.scrollBy(0,900)}"""
+NOTIFICATION = re.compile(r"ยังไม่ได้อ่าน.*ติดตามคุณ|unread.*follow(?:ed|ing)? you", re.I)
+
+
+def on_page_list(page):
+    """Other Facebook screens also show profiles that this person does not manage."""
+    url = urlsplit(page.url)
+    return url.path.rstrip("/") == "/pages" and "your_pages" in parse_qs(url.query).get("category", [])
+
+
 def read_pages(page):
     rows = json.loads(page.evaluate(discovery_script()))
     found = {}
     for row in rows:
         key = row.get("id") or row.get("assetId") or row.get("vanity")
-        if key and row.get("kind") == "page" and row.get("name"):
+        if (
+            key
+            and row.get("kind") == "page"
+            and row.get("name")
+            and not NOTIFICATION.search(row["name"])
+        ):
             found[str(key)] = {"id": str(key), "name": row["name"][:120]}
             picture = row.get("picture", "")
             if isinstance(picture, str) and re.match(
@@ -89,9 +113,7 @@ def facebook_assets(page):
         stable=stable+1 if len(found)==previous else 0
         if stable>=5:
             break
-        page.evaluate("""()=>{for(const e of document.querySelectorAll('[role=main], [role=main] div, [role=dialog] div')){
-            const s=getComputedStyle(e);if(e.scrollHeight>e.clientHeight+100 && /auto|scroll/.test(s.overflowY)) e.scrollTop+=Math.max(600,e.clientHeight-100)
-        }window.scrollBy(0,900)}""")
+        page.evaluate(NEXT_PAGES_JS)
         page.wait_for_timeout(900)
     accounts = []
     note = ""

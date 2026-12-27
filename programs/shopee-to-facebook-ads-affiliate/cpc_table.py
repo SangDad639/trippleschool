@@ -51,7 +51,8 @@ class Table(ExitStack):
         field = "campaign_group_id" if level=="campaigns" else "adset_id"
         query = dict(act=self.record["account"],selected_campaign_ids=self.record["campaign"],
                      date="_".join(day.isoformat() for day in self.period),
-                     columns=f"name,{field},spend,inline_link_clicks")
+                     columns=("name,ad_id,delivery,adset_id,campaign_group_id" if level == "ads"
+                              else f"name,{field},spend,inline_link_clicks"))
         path = "/adsmanager/manage/"+level
         if self.level != level:
             self.page.goto("https://adsmanager.facebook.com"+path+"?"+urlencode(query,safe=","),
@@ -82,6 +83,27 @@ class Table(ExitStack):
         if value not in ("true","false") or switch.is_checked() != (value=="true"):
             raise ValueError("สถานะสวิตช์ไม่ชัดเจน")
         return switch, value=="true", row.inner_text().splitlines()
+
+    def delivery(self):
+        """Read all the reviewed ad identities. A switch alone can belong to a draft."""
+        self.load("ads")
+        result = {}
+        for item in self.record["sets"].values():
+            for name, ad in item["ads"].items():
+                ident = ad["id"]
+                anchor = self.page.get_by_text(ident,exact=True)
+                row = anchor.locator("xpath=ancestor::*[.//*[@role='switch']][1]")
+                if row.count()!=1 or row.get_by_role("switch").count()!=1:
+                    raise ValueError("ยังไม่พบแถวโฆษณาที่ตรงเพียงแถวเดียว")
+                switch = row.get_by_role("switch")
+                lines = row.inner_text().splitlines()
+                if (len(lines)!=5 or lines[:2]!=[self.labels["ads"][name],ident]
+                        or lines[3:]!=[item["id"],self.record["campaign"]]
+                        or switch.get_attribute("aria-checked")!="true" or not switch.is_checked()):
+                    raise ValueError("ชื่อหรือสถานะโฆษณาไม่ตรงกับงาน")
+                result[ident] = lines[2]
+        self.load("ads")  # Recheck account, campaign, date and columns after the last read.
+        return result
 
     def campaign_on(self):
         return self.row()[1]

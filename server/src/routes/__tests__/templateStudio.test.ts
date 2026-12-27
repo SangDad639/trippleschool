@@ -273,3 +273,44 @@ test('ปิดใช้แล้วลูกค้าไม่เห็น เ�
   assert.equal((await call('DELETE', `/editors/${friendId}`, 'owner')).status, 200);
   assert.equal((await call('GET', '/', 'friend')).status, 403);
 });
+
+test('video: existing editors can publish and edit one example for all three version-3 catalogs', async (t) => {
+  const example = process.env.TC_TEST_VIDEO;
+  if (!example) { t.skip('set TC_TEST_VIDEO to a portrait 30-second MP4'); return; }
+  const grant = await call('POST', '/editors', 'owner', { email: 'friend@test.local' });
+  assert.equal(grant.status, 200);
+  const form = new FormData();
+  form.append('video', new Blob([new Uint8Array(readFileSync(example))], { type: 'video/mp4' }), 'agate.mp4');
+  const response = await fetch(base + '/videos', {
+    method: 'POST', headers: { Authorization: 'Bearer ' + tokens.friend }, body: form,
+  });
+  const uploaded = await response.json() as { sourceAssetId: string; previewAssetId: string };
+  assert.equal(response.status, 201, JSON.stringify(uploaded));
+  const preset = JSON.parse(readFileSync(join(FIXTURES, '..', 'examples', 'thai-ugc-pov-video.json'), 'utf8'));
+  const video = { ...preset, ...uploaded, rightsConfirmed: true, submit: true };
+  const wrong = await call('POST', '/submissions', 'friend', { ...video, video: { ...video.video, seconds: 40 } });
+  assert.equal(wrong.status, 422);
+  const created = await call('POST', '/submissions', 'friend', video);
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  const template = created.body.item.templateId;
+  const path = '/templates/' + template;
+  const live = await call('GET', path, 'friend');
+  assert.equal(live.body.kind, 'video');
+  assert.equal(live.body.imagePrompt, video.imagePrompt.trim());
+  const edited = await call('PUT', path, 'friend', { ...video, name: 'รีวิว POV ฉบับแก้', liveRevision: live.body.liveRevision });
+  assert.equal(edited.status, 200, JSON.stringify(edited.body));
+  for (const program of ['affiliate-link-post', 'shopee-affiliate-auto', 'shopee-to-facebook-ads-affiliate'] as const) {
+    const old = await buildCatalog(sb.db, { offPrograms: () => [] }, program, 2);
+    assert.ok(!old.body.items.some((item: any) => item.id === template));
+    const current = await buildCatalog(sb.db, { offPrograms: () => [] }, program, 3);
+    const match = current.body.items.find((item: any) => item.id === template) as any;
+    assert.equal(match.name, 'รีวิว POV ฉบับแก้');
+    assert.equal(match.payload.video.exampleAssetId, uploaded.sourceAssetId);
+    assert.equal(match.payload.video.seconds, 30);
+  }
+  const mp4 = await fetch(base + '/images/' + uploaded.sourceAssetId, { headers: { Authorization: 'Bearer ' + tokens.friend } });
+  assert.equal(mp4.headers.get('content-type'), 'video/mp4');
+  assert.ok((await mp4.arrayBuffer()).byteLength > 1000);
+  assert.equal((await call('POST', path + '/enabled', 'friend', { enabled: false, liveRevision: edited.body.liveRevision })).status, 403);
+  assert.equal((await call('POST', path + '/enabled', 'owner', { enabled: false, liveRevision: edited.body.liveRevision })).status, 200);
+});

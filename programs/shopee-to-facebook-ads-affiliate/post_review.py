@@ -10,9 +10,11 @@ import time
 import uuid
 from datetime import datetime
 from io import BytesIO
+from pathlib import Path
 from PIL import Image,ImageOps
 from core import MEDIA_FILES, BKK, now, read, write, money
 import ad_naming
+from link_reserve import matches_claim
 
 
 def _image_path(d,filename):
@@ -191,7 +193,7 @@ def snapshot(d):
     tags=set()
     expected_formats=job.get("formats",[])
     if (plan.get("name")!="AS-"+d.name or plan.get("account")!=job.get("account")
-            or plan.get("page")!=job.get("page") or plan.get("objective")!="Traffic"
+            or plan.get("page")!=job.get("page") or plan.get("page_id")!=job.get("page_id") or plan.get("objective")!="Traffic"
             or [p["key"] for p in plan["sets"]]!=job.get("keys")
             or plan.get("start_mode")!=job.get("start_mode") or plan.get("start_at")!=job.get("start_at")):
         issues.append("บัญชี เพจ สินค้า หรือเวลาเริ่มไม่ตรงกับที่เลือก")
@@ -218,7 +220,7 @@ def snapshot(d):
             caption=ad.get("caption","")
             tag=ad.get("tag",product["tag"])
             valid_link=bool(re.fullmatch(r"https://s\.shopee\.co\.th/[\w-]+",link))
-            if not re.fullmatch("as"+d.name+r"\d{3}[123]?",tag):
+            if not re.fullmatch("as"+d.name+r"\d{3}[123]?",tag) and not matches_claim(d,product,ad):
                 problems.append("รหัสติดตามไม่ตรงกับงานนี้")
             if not valid_link:
                 problems.append("ยังไม่มีลิงก์ Affiliate จริง")
@@ -229,7 +231,7 @@ def snapshot(d):
             if not caption.strip() or not valid_link or link not in caption:
                 problems.append("แคปชันยังไม่มีลิงก์ของโพสต์นี้")
             expected=[product["tag"]+"/"+f for f in MEDIA_FILES.get(ad["kind"],())]
-            if ad["kind"] not in ("square","carousel") or ad.get("files")!=expected:
+            if ad["kind"] not in ("square","carousel","video") or ad.get("files")!=expected:
                 problems.append("จำนวนหรือรูปแบบไฟล์ภาพไม่ตรงกับโพสต์")
             images=[]
             for filename in expected:
@@ -240,15 +242,21 @@ def snapshot(d):
                     try:
                         data=path.read_bytes()
                         digest=hashlib.sha256(data).hexdigest()
-                        with Image.open(BytesIO(data)) as image:
-                            valid=image.format=="JPEG" and image.size==(1080,1080)
-                            image.verify()
-                    except (OSError,ValueError):
+                        if ad["kind"]=="video":
+                            from meta_clip10 import media as clip_media
+                            info=clip_media.probe(clip_media.find_tools(Path(__file__).parent/"bin"/"ffmpeg"),path)
+                            valid=bool(info["video"] and info["audio"] and (info["width"],info["height"])==(1080,1920)
+                                       and abs(info["duration"]-30)<.07)
+                        else:
+                            with Image.open(BytesIO(data)) as image:
+                                valid=image.format=="JPEG" and image.size==(1080,1080)
+                                image.verify()
+                    except (OSError,ValueError,RuntimeError):
                         valid=False
                 media.append(dict(file=filename,sha256=digest))
                 images.append(dict(file=filename,valid=valid))
                 if not valid:
-                    problems.append("ภาพเปิดไม่ได้หรือขนาดไม่ใช่ 1080 × 1080")
+                    problems.append("วิดีโอไม่ผ่านการตรวจไฟล์" if ad["kind"]=="video" else "ภาพเปิดไม่ได้หรือขนาดไม่ใช่ 1080 × 1080")
             posts.append(dict(name=ad["name"],product=product["name"],kind=ad["kind"],
                 set_tag=product["tag"],set_index=set_index,budget=product["budget"],
                 campaign_key=product.get("campaign_key",plan["name"]),adset_name=labels["sets"][product["tag"]],display_name=labels["ads"][ad["name"]],

@@ -68,6 +68,27 @@ def next_run(r, t, launch=None, initial=False):
     return min(times).isoformat()
 
 
+def coverage(r):
+    """Number of scheduled CPC reads on a complete Bangkok day, including open."""
+    midnight = datetime(2026,1,1,tzinfo=BKK)
+    first = at(midnight,r["start_time"])
+    step = timedelta(minutes=r["interval_minutes"])
+    times = set()
+    t = first
+    while t.date() == midnight.date():
+        if within(r,t):
+            times.add(t)
+        t += step
+    if r["scheduled"] and at(midnight,r["open"]) >= first:
+        times.add(at(midnight,r["open"]))
+    return len(times)
+
+
+def require_coverage(r):
+    if not coverage(r):
+        raise ValueError("ไม่มีรอบตรวจ CPC ในช่วงเปิดแคมเปญ ตั้งเวลาเริ่มตรวจให้ตรงเวลาเปิด")
+
+
 def reason(r, spend, clicks):
     if spend is None or type(clicks) is not int or clicks < 0:
         return "รอข้อมูล"
@@ -98,6 +119,7 @@ def apply(r, t, state, ui, save):
         return "รอตรวจ CPC เวลา " + r["start_time"]
     rows = {}
     state["rows"] = rows
+    state["read_at"] = t.isoformat()
     state["day"]=str(t.date())
     for tag in ui.tags:
         if tag in state.get("deleted",{}) or tag in state.get("deleting",{}):
@@ -120,8 +142,10 @@ def apply(r, t, state, ui, save):
                 save()
         except ValueError as error:
             rows[tag] = dict(result="รอข้อมูล", note=str(error)[:120])
-    missing = sum(x["result"] in ("รอข้อมูล","รอคลิกแรก") for x in rows.values())
-    return f"ปิดตามกฎสะสม {len(state.get('stopped',{}))}/{len(ui.tags)} ชุด · รอข้อมูล {missing} ชุด"
+    expected = [x for x in rows.values() if x.get("result") != "เคยปิดตามกฎ"]
+    good = sum(x.get("state") == "off" or x.get("clicks") is not None for x in expected)
+    state.update(read_count=good, expected_count=len(expected))
+    return f"อ่านสถานะ {good}/{len(expected)} ชุด · ปิดตามกฎสะสม {len(state.get('stopped',{}))}/{len(ui.tags)} ชุด"
 
 
 def monitor(d, job):
@@ -157,12 +181,23 @@ def monitor(d, job):
     except Exception as exc:
         retry = True
         message = "รอตรวจรอบถัดไป · " + (str(exc)[:160] if isinstance(exc,ValueError) else "อ่าน Ads Manager ไม่สำเร็จ")
+    if retry or state.get("read_at")==t.isoformat():
+        if retry or state["read_count"] < state["expected_count"]:
+            state["consecutive_errors"] = state.get("consecutive_errors",0)+1
+            if retry:
+                state.update(read_count=0,expected_count=len(plan["sets"]))
+            if state["consecutive_errors"] >= 2:
+                state.setdefault("alert_since",t.isoformat())
+        else:
+            state.update(last_success=t.isoformat(),consecutive_errors=0)
+            state.pop("alert_since",None)
     state.update(checked=t.isoformat(),message=message)
     save()
     finished = now()
     due = finished.isoformat() if within(r,t)!=within(r,finished) else next_run(r,finished)
     if retry:
-        due = min(due,(finished+timedelta(minutes=r["interval_minutes"])).isoformat())
+        delay = r["interval_minutes"] if within(r,finished) else min(2,r["interval_minutes"])
+        due = min(due,(finished+timedelta(minutes=delay)).isoformat())
     update(d,state="ready",phase="sent",watch=True,message=message,next=due)
 
 
@@ -176,6 +211,9 @@ def manage_set(d, tag, target):
             or tag in state.get("deleted",{}) or tag in state.get("deleting",{})):
         raise ValueError("ไม่พบชุดโฆษณาที่ตรงกับบัญชีและแคมเปญนี้")
     t = now()
+    if target:
+        import routine
+        routine.check_reopen(d,job,plan,tag,t)
     with Table(plan,record,job,t) as ui:
         switch, active, _ = ui.row(tag)
         if active!=target:
@@ -188,11 +226,32 @@ def manage_set(d, tag, target):
     write(path,state)
 
 
+class ProcessingDelivery(ValueError):
+    """The ads are identified, but Meta has not confirmed their delivery state."""
+
+
+def wait_for_confirmation(d):
+    """Defer only the read of an existing submission. Report persistent failures."""
+    status = read(d/"status.json") if (d/"status.json").exists() else {}
+    waits = status.get("reconcile_waits", 0)
+    if (d/"published.json").exists():
+        # Another worker may have confirmed the job while this reader waited.
+        return status.get("phase")=="sent" and status.get("watch") is True
+    if waits >= 15 or not (d/"publishing.lock").exists():
+        return False
+    update(d,state="ready",stage="publish",phase="submit",watch=False,
+           reconcile_at=(now()+timedelta(minutes=1)).isoformat(),reconcile_waits=waits+1,
+           error_code=None,daily_retry=None,
+           message="กำลังรอผลจาก Meta · จะตรวจผลอีกครั้งโดยไม่ส่งซ้ำ")
+    return True
+
+
 def attach(d, rules, ident):
     """Explicit opt-in for an existing published job. Never resubmit a draft."""
     import workflow, facebook_ads
     from cpc_table import Table, parse_metrics
     r = validate(rules)
+    require_coverage(r)
     job = read(d/"job.json")
     plan = read(d/"campaign.json")
     record = read(d/"ads-draft.json")
@@ -216,29 +275,55 @@ def attach(d, rules, ident):
             sent_day = moment.date()
         since = min(sent_day,moment.date())
         with Table(plan,record,job,moment,period=(since,moment.date())) as ui:
-            _,_,lines = ui.row()
-            if parse_metrics(lines)[0] <= 0:
-                raise ValueError("ยังไม่พบยอดใช้จ่ายของแคมเปญนี้วันนี้ จึงยังยืนยันการเผยแพร่ไม่ได้")
+            _,active,lines = ui.row()
+            spent = parse_metrics(lines)[0] > 0
             for tag in ui.tags:
-                ui.row(tag)
+                active = ui.row(tag)[1] and active
+            proof = dict(receipt="ตรวจพบยอดใช้จ่ายและรหัสชุดครบใน Ads Manager")
+            if not spent:
+                # A lock and enabled switches also exist on unsubmitted drafts.
+                # Recover a missed notification only from exact, post-submit delivery states.
+                review = read(d/"ads-review.json") if (d/"ads-review.json").exists() else {}
+                expected = {a["id"] for item in record["sets"].values() for a in item["ads"].values()}
+                if (not active or not expected or review.get("campaign") != ident
+                        or review.get("fingerprint") != record["reviewed"]
+                        or {a["id"] for a in review.get("ads",[])} != expected):
+                    raise ValueError("ยังไม่พบหลักฐานการส่งโฆษณาครบทุกชิ้น")
+                delivery = ui.delivery()
+                confirmed = {"อยู่ระหว่างการตรวจสอบ","กำลังเตรียมการ","ใช้งานอยู่","กำลังใช้งาน"}
+                remaining = set(delivery.values()) - confirmed
+                if set(delivery)==expected and remaining=={"กำลังประมวลผล"}:
+                    raise ProcessingDelivery("Meta กำลังประมวลผลโฆษณา")
+                if set(delivery)!=expected or remaining:
+                    raise ValueError("รอ Meta ยืนยันสถานะโฆษณาทุกชิ้น")
+                proof = dict(receipt="ยืนยันการส่งจากสถานะโฆษณาครบทุกรหัสใน Ads Manager", delivery=delivery)
+        if record.get("limit_hash"):
+            limit = read(d/"run-limit.json")
+            if facebook_ads.fingerprint(limit)!=record["limit_hash"]:
+                raise ValueError("เพดานงบทดสอบเปลี่ยนไป")
+            proof["run_limit"] = limit
         write(path,dict(driver="meta-ui",account=job["account"],campaign=plan["name"],id=ident,
-                        time=now().isoformat(),receipt="ตรวจพบยอดใช้จ่ายและรหัสชุดครบใน Ads Manager"))
+                        time=now().isoformat(),**proof))
     else:
         raise ValueError("ยังไม่ได้ส่งแคมเปญนี้")
     job.update(rules=r,scale_recipe=None)
     job["cpc_request"]=workflow.publish_scope(job)
     write(d/"job.json",job)
     update(d,state="ready",stage="monitor",phase="sent",watch=True,error_code=None,
+           reconcile_at=None,reconcile_waits=0,
            next=next_run(r,now(),job.get("start_at"),initial=True),message="เปิดกฎ CPC แล้ว")
 
 
 def reconcile(d, job):
     """Recover a confirmed Meta submission without ever submitting again."""
+    from facebook_ads import AdsManagerBusy
     try:
         record = read(d/"ads-draft.json")
         attach(d,job["rules"],record["campaign"])
         update(d,reconcile_at=None,message="ยืนยันผลจาก Meta แล้ว · เปิดกฎ CPC")
     except Exception as error:
+        if isinstance(error,(AdsManagerBusy,ProcessingDelivery)) and wait_for_confirmation(d):
+            return
         note = str(error)[:140] if isinstance(error,ValueError) else "อ่าน Ads Manager ไม่สำเร็จ"
         update(d,state="error",stage="publish",phase="submit",watch=False,
                reconcile_at=(now()+timedelta(minutes=15)).isoformat(),

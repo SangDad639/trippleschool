@@ -1,0 +1,45 @@
+/* หน้าสินค้า Shopee: built on the rules form and result rows of affiliate-layout.css. Scope every rule under #aff9. */
+#aff9 #productsPage .pp-form .stack{gap:14px}
+#aff9 #productsPage .pp-options{grid-template-columns:repeat(2,minmax(0,1fr))}
+#aff9 #productsPage .pp-run{flex-wrap:wrap;gap:12px;padding-top:12px;border-top:1px solid var(--edge)}
+#aff9 #productsPage .pp-run small{font-size:12px;color:var(--soft);max-width:60ch}
+#aff9 #productsPage .pp-status{margin:0 0 18px}
+#aff9 #productsPage .pp-status.is-error{border-color:#7a3a40;background:#1f1517}
+#aff9 #productsPage .pp-status.is-error>svg{color:#ff9097}
+#aff9 #productsPage .pp-status.is-wait{border-color:#6b5326;background:#1c1914}
+#aff9 #productsPage .pp-status.is-wait>svg{color:var(--gold)}
+#aff9 #productsPage .pp-status small button{min-height:30px;padding:4px 0;color:var(--gold)}
+#aff9 #productsPage .pp-results{padding:20px 24px}
+#aff9 #productsPage .pp-item{display:grid;grid-template-columns:minmax(0,1fr) 92px 62px 92px minmax(210px,260px);align-items:start;gap:10px;padding:14px 0;border-bottom:1px solid var(--edge);font-size:13px}
+#aff9 #productsPage .pp-item:last-child{border-bottom:0}
+#aff9 #productsPage .pp-item.product-preview-head{align-items:center;padding:7px 0;font-size:12px;color:var(--soft)}
+#aff9 #productsPage .pp-item.is-out{opacity:.82}
+#aff9 #productsPage .pp-item .product-preview-name{align-items:flex-start}
+#aff9 #productsPage .pp-item .product-preview-name b{display:block;font-size:13px;line-height:1.45}
+#aff9 #productsPage .pp-item .product-preview-name small{display:block;font-size:11px;color:var(--soft)}
+#aff9 #productsPage .pp-item .product-preview-name small.orange{color:#ffae4a}
+#aff9 #productsPage .pp-num{text-align:right;font-variant-numeric:tabular-nums;padding-top:2px}
+#aff9 #productsPage .pp-open{display:inline-flex;gap:4px;align-items:center;margin-top:4px;font-size:12px;color:var(--gold);text-decoration:none}
+#aff9 #productsPage .pp-open:hover{text-decoration:underline}
+#aff9 #productsPage .pp-open svg{width:13px;height:13px}
+#aff9 #productsPage .pp-act{display:flex;flex-direction:column;gap:6px;min-width:0}
+#aff9 #productsPage .pp-act .product-preview-reason{grid-column:auto}
+#aff9 #productsPage .pp-act>small{font-size:12px;line-height:1.45}
+#aff9 #productsPage .pp-actions{flex-wrap:wrap;gap:6px}
+#aff9 #productsPage .pp-actions button{min-height:32px;padding:5px 10px;font-size:12px}
+#aff9 #productsPage .pp-link{display:flex;align-items:center;gap:4px;min-width:0;padding:4px 4px 4px 10px;border:1px solid #2f4a3e;border-radius:8px;background:#141d19}
+#aff9 #productsPage .pp-link code{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;color:#a5e5c5}
+#aff9 #productsPage .pp-link button{min-height:28px;padding:3px 8px;font-size:12px}
+#aff9 #productsPage .pp-selected{padding:16px 20px;border-color:#5a4426;background:#1c1914}
+#aff9 #productsPage .pp-selected-body{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+#aff9 #productsPage .pp-selected-body .grow{display:flex;flex-direction:column;min-width:200px}
+#aff9 #productsPage .pp-selected-body .grow>small:first-child{font-size:12px;color:var(--soft)}
+#aff9 #productsPage .pp-selected-body .grow>small:last-child{font-size:12px;overflow-wrap:anywhere}
+@media(max-width:900px){
+ #aff9 #productsPage .pp-item{grid-template-columns:repeat(3,minmax(0,1fr))}
+ #aff9 #productsPage .pp-item.product-preview-head{display:none}
+ #aff9 #productsPage .pp-item .product-preview-name,#aff9 #productsPage .pp-act{grid-column:1/-1}
+ #aff9 #productsPage .pp-num{text-align:left}
+ #aff9 #productsPage .pp-num.green:before{content:"รับ "}
+ #aff9 #productsPage .pp-options{grid-template-columns:1fr}
+}

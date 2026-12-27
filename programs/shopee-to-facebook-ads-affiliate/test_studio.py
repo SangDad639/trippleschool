@@ -33,7 +33,8 @@ class TestCatalog(unittest.TestCase):
                     ),
                 ]
             ),
-            self.ps[:1],
+            # Promotions are opt-in. A non-promoted item still earns commission.
+            [self.ps[0], dict(self.ps[0], key="1-92", discount=0, flash=False, extra=False)],
         )
         self.assertEqual(self.ps[0]["estimate"], 430.20)
         self.assertEqual(c.offers([dict(x, commissionRate="0.18")]), self.ps[:1])

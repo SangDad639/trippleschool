@@ -83,7 +83,8 @@ def _produce(d,job):
     request["state"]="running"
     write(d/"regeneration.json",request)
     update(d,message="Meta AI กำลังเจนภาพใหม่ • เก็บรูปเดิมไว้จนกว่าจะเลือกใช้")
-    studio.triple("render",folder)
+    with studio.RENDER:     # โปรไฟล์ Meta AI ใช้ได้ทีละงาน (ร่วมกับการสร้างชิ้นงานและวิดีโอ 10 วิ)
+        studio.triple("render",folder)
     media.render(folder,row)
     for frame in row["frames"]:
         name="square.jpg" if frame==0 else f"{frame}.jpg"

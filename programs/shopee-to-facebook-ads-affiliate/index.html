@@ -5,6 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Shopee to Facebook Ads Affiliate</title>
     <link rel="stylesheet" href="/style.css" />
+    <link rel="stylesheet" href="/meta_clip10/ui.css" />
+    <script defer src="/meta_clip10/ui.js"></script>
     <script defer src="/app.js"></script>
     <script defer src="/support.js"></script>
   </head>
@@ -15,16 +17,23 @@
       <main class="scene"></main>
       <footer class="pair end"></footer>
       <dialog aria-labelledby="dialogTitle"><div id="popup"></div></dialog>
+      <dialog id="postReviewDialog" aria-labelledby="postReviewTitle" aria-describedby="reviewCounts">
+        <div id="reviewBody" class="scene" tabindex="0" role="region" aria-label="โพสต์และแผนโฆษณา" autofocus></div>
+        <div id="reviewNotice" class="orange" role="alert" hidden></div>
+        <div class="pair end review-actions"></div>
+      </dialog>
       <dialog id="viewer" aria-labelledby="previewTitle">
-        <div class="pair">
-          <div aria-live="polite"><h3 id="previewTitle"></h3><small id="previewCount"></small></div>
-          <button type="button" data-view="close" autofocus>ปิดภาพ ✕</button>
-        </div>
-        <div class="preview-frame"><img id="previewImage" alt=""></div>
-        <div class="pair">
-          <button type="button" data-view="prev">‹ ก่อนหน้า</button>
-          <button type="button" data-view="zoom" aria-pressed="false">ขยาย 2×</button>
-          <button type="button" data-view="next">ถัดไป ›</button>
+        <div id="previewPanel" role="group" aria-labelledby="previewCount">
+          <div class="pair">
+            <div aria-live="polite"><h3 id="previewTitle"></h3><small id="previewCount"></small></div>
+            <button type="button" data-view="close" autofocus>ปิดภาพ ✕</button>
+          </div>
+          <div class="preview-frame"><img id="previewImage" alt=""></div>
+          <div class="pair">
+            <button type="button" data-view="prev">‹ ก่อนหน้า</button>
+            <button type="button" data-view="zoom" aria-pressed="false">ขยาย 2×</button>
+            <button type="button" data-view="next">ถัดไป ›</button>
+          </div>
         </div>
       </dialog>
       <div id="toast" role="status" hidden></div>

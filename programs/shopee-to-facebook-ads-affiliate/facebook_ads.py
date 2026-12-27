@@ -19,6 +19,10 @@ BUDGET = "งบประมาณตลอดอายุการใช้ง�
 MONTHS = "มกราคม กุมภาพันธ์ มีนาคม เมษายน พฤษภาคม มิถุนายน กรกฎาคม สิงหาคม กันยายน ตุลาคม พฤศจิกายน ธันวาคม".split()
 
 
+class AdsManagerBusy(ValueError):
+    """Another process owns the editor. No browser action was attempted."""
+
+
 @contextmanager
 def exclusive():
     """Release the OS lock even if a worker crashes; never share one live editor."""
@@ -37,7 +41,7 @@ def exclusive():
                 import fcntl
                 fcntl.flock(handle.fileno(),fcntl.LOCK_EX|fcntl.LOCK_NB)
         except OSError as error:
-            raise ValueError("Ads Manager มีงานกำลังใช้หน้าต่างอยู่ กรุณารอให้งานนั้นจบ") from error
+            raise AdsManagerBusy("Ads Manager มีงานกำลังใช้หน้าต่างอยู่ กรุณารอให้งานนั้นจบ") from error
         try:
             yield
         finally:
@@ -50,6 +54,9 @@ def exclusive():
 
 def calendar_date(value):
     value = value.strip()
+    numeric = re.fullmatch(r"(\d{1,2})/(\d{1,2})/(\d{4})", value)
+    if numeric and int(numeric[3]) > 2400:
+        return datetime(int(numeric[3])-543, int(numeric[2]), int(numeric[1])).date()
     for pattern in ("%d/%m/%Y", "%Y-%m-%d"):
         try:
             return datetime.strptime(value, pattern).date()
@@ -115,6 +122,31 @@ def tree_children(grid, set_id):
     return children
 
 
+class EditorFieldsError(ValueError):
+    code = "ads_editor_fields"
+
+
+def limited_run(folder, plan, record):
+    """An optional, stricter ceiling for a single existing draft. No publish authority."""
+    file = folder / "run-limit.json"
+    if not file.exists():
+        if record.get("limit_hash"):
+            raise ValueError("ไม่พบเพดานงบเดิม หยุดก่อนส่ง")
+        return None
+    limit = read(file)
+    if (not isinstance(limit,dict) or limit.get("plan") != fingerprint(plan)
+            or limit.get("campaign") != record.get("campaign") or not record.get("campaign")
+            or limit.get("account") != plan["account"] or len(plan["sets"]) != 1
+            or limit.get("adset") != record["sets"][plan["sets"][0]["tag"]]["id"]
+            or limit.get("currency") != "THB" or plan["start_mode"]!="immediate"
+            or limit.get("day") != now().date().isoformat()
+            or not 0 < money(limit["net"]) <= money(limit["total"]) <= money(plan["sets"][0]["budget"])
+            or money(limit["net"])*(100+money(limit["tax_percent"])) > money(limit["total"])*100
+            or record.get("limit_hash",fingerprint(limit)) != fingerprint(limit)):
+        raise ValueError("ปลายทาง วันทดสอบ หรือเพดานงบไม่ตรง หยุดก่อนส่ง")
+    return limit
+
+
 class Editor:
     def __init__(self, page, folder, plan):
         self.page, self.d, self.plan = page, folder, plan
@@ -125,8 +157,43 @@ class Editor:
         if self.record["account"] != plan["account"] or self.record["fingerprint"] != fingerprint(plan):
             raise ValueError("แผนเปลี่ยนจากแบบร่างที่บันทึกไว้ ต้องตรวจแบบร่างเดิมก่อน")
 
+        self.limit = limited_run(folder, plan, self.record)
+        if self.limit:
+            self.record["limit_hash"] = fingerprint(self.limit)
+
     def save(self):
         write(self.file, self.record)
+
+    def verify_lifetime(self):
+        if not self.limit or limited_run(self.d,self.plan,self.record) != self.limit:
+            raise ValueError("เพดานงบทดสอบเปลี่ยน")
+        self.page.get_by_role("combobox", name="งบประมาณตลอดอายุการใช้งาน โหมดงบประมาณ งบประมาณตลอดอายุการใช้งาน",exact=True).wait_for(timeout=15000)
+        box = self.page.get_by_role("textbox",name=BUDGET,exact=True)
+        if money(box.input_value()) != money(self.limit["net"]):
+            raise ValueError("งบตลอดอายุไม่ตรงกับที่จำกัดไว้")
+        dates = self.page.get_by_role("textbox",name="เลือกวันที่และเวลา ตัวเลือกวันที่",exact=True)
+        dates.nth(1).wait_for(state="visible",timeout=20000)
+        browser.expect(self.page.locator("body")).to_contain_text("GMT+7",timeout=20000)
+        browser.expect(self.page.locator("body")).to_contain_text("ตลอดอายุการใช้งานของชุดโฆษณา",timeout=20000)
+        body = self.page.locator("body").inner_text()
+        cap = re.search(r"ใช้จ่ายไม่เกิน\s*฿([0-9,.]+)\s*ตลอดอายุการใช้งานของชุดโฆษณา",body)
+        if (not cap or money(cap[1].replace(",",""))!=money(self.limit["net"])
+                or "เป็นฉบับร่าง" not in body or "GMT+7" not in body or "THB" not in body
+                or "คุณกำลังใช้การแชร์งบประมาณ" in body or re.search(r"\(#\d+\)",body)):
+            raise ValueError("ยืนยันงบตลอดอายุและสถานะร่างจาก Meta ไม่ได้")
+        if dates.count()!=2:
+            raise ValueError("ไม่พบวันสิ้นสุดแอด")
+        times=[]
+        for i in range(2):
+            date=calendar_date(dates.nth(i).input_value())
+            hour, minute = (int(self.page.get_by_role("spinbutton",name=label,exact=True).nth(i).get_attribute("aria-valuenow"))
+                            for label in ("ชั่วโมง","นาที"))
+            times.append(datetime(date.year,date.month,date.day,hour,minute,tzinfo=BKK))
+        if (any(t.date().isoformat()!=self.limit["day"] for t in times)
+                or times[1].strftime("%H:%M") != self.limit["end"] or not times[0]<=now()<times[1]):
+            raise ValueError("เวลาเริ่มหรือสิ้นสุดแอดไม่ตรงกับการทดสอบวันนี้")
+        self.verified_limit = fingerprint(self.limit)
+
 
     def button(self, name, scope=None):
         return (scope or self.page).get_by_role("button", name=name, exact=True)
@@ -196,11 +263,7 @@ class Editor:
         self.button("ดำเนินการต่อ").click()
         self.page.get_by_role("heading", name="ชื่อแคมเปญ", exact=True).first.wait_for(timeout=40000)
         self.name("campaigns", self.labels["campaign"])
-        self.page.get_by_role("button", name=re.compile("^งบประมาณของชุดโฆษณา")).click()
-        self.page.wait_for_timeout(500)
-        dialog = self.page.get_by_role("dialog")
-        if dialog.count():
-            self.button("ปิดการแชร์งบประมาณ", dialog).click()
+        self.ensure_adset_budget()
         self.button("ถัดไป").click()
         self.page.get_by_role("heading", name="ชื่อชุดโฆษณา", exact=True).first.wait_for(timeout=40000)
         ids = selected_ids(self.page.url, self.plan["account"])
@@ -212,6 +275,9 @@ class Editor:
     def set_budget(self, product):
         self.checked(self.page.get_by_role("radio", name="เว็บไซต์", exact=True), True)
         self.reveal("คอนเวอร์ชั่น", 1000)
+        if self.limit:
+            self.verify_lifetime()
+            return
         field = self.page.get_by_role("textbox", name=BUDGET, exact=True)
         number = self.page.get_by_role("spinbutton", name=BUDGET, exact=True)
         field.or_(number).wait_for(timeout=40000)
@@ -230,16 +296,31 @@ class Editor:
         text = self.page.locator("body").inner_text()
         if "GMT+7" not in text or "THB" not in text:
             raise ValueError("Ads Manager ต้องใช้เงินบาทและเวลาไทย")
+        self.set_start()
+
+    def set_start(self):
+        if self.limit:
+            self.verify_lifetime()
+            return
+        date = self.page.get_by_role("textbox", name="เลือกวันที่และเวลา ตัวเลือกวันที่", exact=True)
+        date.wait_for(timeout=40000)
+        moment = now()
         if self.plan.get("start_mode") == "scheduled":
             at = datetime.fromisoformat(self.plan["start_at"]).astimezone(BKK)
-            if at <= now():
+            if at <= moment:
                 raise ValueError("พ้นเวลาเริ่มยิงแอด กรุณาเลือกเวลาใหม่")
+        elif self.plan.get("start_mode") == "immediate":
+            at = moment
         else:
-            at = now()
-        date = self.page.get_by_role("textbox", name="เลือกวันที่และเวลา ตัวเลือกวันที่", exact=True)
-        date.fill(at.strftime("%d/%m/%Y"))
-        date.press("Tab")
-        if self.plan.get("start_mode") == "scheduled":
+            raise ValueError("ไม่พบวิธีเริ่มโฆษณาในแผน")
+        previous = date.input_value().strip()
+        same_day = bool(previous) and calendar_date(previous) == at.date()
+        if not same_day:
+            date.fill(at.strftime("%d/%m/%Y"))
+            date.press("Tab")
+        # An immediate draft saved yesterday can retain yesterday's hour after
+        # changing the date, accidentally scheduling delivery later today.
+        if self.plan["start_mode"] == "scheduled" or not same_day:
             for label, value in (("ชั่วโมง", at.hour), ("นาที", at.minute)):
                 field = self.page.get_by_role("spinbutton", name=label, exact=True)
                 current = int(field.get_attribute("aria-valuenow"))
@@ -253,27 +334,33 @@ class Editor:
             if (hour, minute) > (at.hour, at.minute):
                 raise ValueError("เวลาเริ่มแบบร่างอยู่ในอนาคต ต้องตรวจเวลาเริ่มทันที")
         self.saved()
+        if calendar_date(date.input_value()) != at.date():
+            raise ValueError("วันเริ่มในแบบร่างไม่ตรงกับแผน")
 
     def identity(self):
         picker = self.page.get_by_role("combobox", name=re.compile("^เลือกเพจ "))
         picker.wait_for(timeout=40000)
+        check_page(self.plan)
         if picker.inner_text().strip() != self.plan["page"]:
             picker.click()
             self.page.get_by_role("combobox", name="เลือกเพจ", exact=True).fill(self.plan["page"])
             self.page.get_by_role("option", name=self.plan["page"], exact=True).click()
             self.saved()
-        browser.expect(picker).to_contain_text(self.plan["page"])
+        browser.expect(picker).to_have_text(self.plan["page"])
+        check_page(self.plan, picker)
 
     def upload(self, ad, carousel=False):
-        if not re.fullmatch(r"as[a-f0-9]{12}\d{3}-(square|carousel)",ad.get("name","")):
+        if not re.fullmatch(r"as[a-f0-9]{12}\d{3}-(square|carousel|video)",ad.get("name","")):
             raise ValueError("ชื่อชิ้นงานอัปโหลดไม่ตรงกับรหัสโปรเจกต์")
         paths = []
+        is_video = ad["kind"] == "video"
+        extension = ".mp4" if is_video else ".jpg"
         for index, source in enumerate(ad["files"], 1):
             source_path = (self.d / source).resolve()
-            if not source_path.is_relative_to(self.d.resolve()) or source_path.suffix != ".jpg":
+            if not source_path.is_relative_to(self.d.resolve()) or source_path.suffix != extension:
                 raise ValueError("ไฟล์อัปโหลดต้องเป็นภาพภายในโปรเจกต์นี้")
             revision=hashlib.sha256(source_path.read_bytes()).hexdigest()[:12]
-            target = self.d / "ads-upload" / f'{ad["name"]}-{revision}-{index}.jpg'
+            target = self.d / "ads-upload" / f'{ad["name"]}-{revision}-{index}{extension}'
             target.parent.mkdir(exist_ok=True)
             shutil.copyfile(source_path, target)
             paths.append(target)
@@ -282,7 +369,15 @@ class Editor:
             self.button("อัพโหลด", box).click()
         chooser.value.set_files([str(p) for p in paths])
         for path in paths:
-            box.get_by_role("button", name=re.compile(r"(?:^|\s)" + re.escape(path.name) + r" 1080 ⨯ 1080$")).wait_for(timeout=60000)
+            if is_video:
+                choice=box.get_by_role("button",name=re.compile(r"(?:^|\s)"+re.escape(path.name)+r"(?:\s|$)"))
+                choice.wait_for(timeout=180000)
+                if not choice.is_enabled():
+                    raise ValueError("Ads Manager ยังประมวลผลวิดีโอไม่เสร็จ")
+                if choice.get_attribute("aria-pressed") != "true" and choice.get_attribute("aria-selected") != "true":
+                    choice.click()
+            else:
+                box.get_by_role("button", name=re.compile(r"(?:^|\s)" + re.escape(path.name) + r" 1080 ⨯ 1080$")).wait_for(timeout=60000)
         if carousel:
             for path in paths:
                 box.get_by_role("button", name=re.compile(r"(?:^|\s)" + re.escape(path.name) + r" 1080 ⨯ 1080$")).click()
@@ -292,6 +387,7 @@ class Editor:
         return paths
 
     def square(self, ad):
+        is_video=ad["kind"]=="video"
         if not self.page.get_by_role("dialog").count():
             self.reveal("ชิ้นงานโฆษณา")
             remove = self.button("ลบสื่อออก")
@@ -301,10 +397,10 @@ class Editor:
             setup = self.button("ตั้งค่าชิ้นงานโฆษณา")
             if setup.count():
                 setup.click()
-                self.page.get_by_role("menuitem", name="โฆษณาแบบรูปภาพ", exact=True).click()
+                self.page.get_by_role("menuitem", name="โฆษณาแบบวิดีโอ" if is_video else "โฆษณาแบบรูปภาพ", exact=True).click()
             else:
                 self.button("เพิ่มสื่อ").click()
-                self.page.get_by_role("menuitem", name="เพิ่มรูปภาพ", exact=True).click()
+                self.page.get_by_role("menuitem", name="เพิ่มวิดีโอ" if is_video else "เพิ่มรูปภาพ", exact=True).click()
         self.upload(ad)
         box = self.page.get_by_role("dialog").first
         box.get_by_role("heading", name="การตั้งค่าชิ้นงานโฆษณา", exact=True).wait_for()
@@ -317,16 +413,9 @@ class Editor:
         box = self.page.get_by_role("dialog").first
         box.get_by_role("heading", name="ข้อความ", exact=True).wait_for()
         box.get_by_text("คำอธิบาย", exact=True).wait_for(timeout=40000)
-        caption = box.get_by_role("combobox", name="ข้อความหลัก", exact=True)
-        if caption.count():
-            caption.fill(ad["caption"])
-            box.get_by_role("textbox", name="ข้อความพาดหัว", exact=True).fill(ad["headline"])
-        else:
-            fields = box.get_by_role("textbox")
-            if fields.count() != 3:
-                raise ValueError("ช่องข้อความ Ads Manager เปลี่ยน ต้องตรวจแบบร่างก่อน")
-            fields.nth(0).fill(ad["caption"])
-            fields.nth(1).fill(ad["headline"])
+        caption, headline = self.square_fields(box)
+        self.write_text(caption, ad["caption"], caption=True)
+        self.write_text(headline, ad["headline"])
         for _ in range(50):
             choices = box.get_by_role("checkbox", checked=True)
             before = choices.count()
@@ -385,28 +474,101 @@ class Editor:
         browser.expect(cards).to_have_count(4)
         self.fill_carousel(ad)
 
-    def square_fields(self):
-        self.reveal("ชิ้นงานโฆษณา",500)
-        fields=self.page.get_by_role("textbox",name="",exact=True)
-        for _ in range(8):
-            if fields.count()==3:
-                # Recommendations load above this block and can move/unmount it.
-                self.page.wait_for_timeout(1200)
-                if fields.count()==3:
-                    fields.first.scroll_into_view_if_needed(timeout=3000)
-                    self.page.wait_for_timeout(300)
-                    if fields.count()==3:
-                        return fields
-            self.page.mouse.wheel(0,400)
-            self.page.wait_for_timeout(600)
-        browser.expect(fields).to_have_count(3,timeout=5000)
-        return fields
+    @staticmethod
+    def named_caption(scope):
+        caption = scope.get_by_role("combobox", name="ข้อความหลัก", exact=True).or_(
+            scope.get_by_role("textbox", name="ข้อความหลัก", exact=True))
+        if caption.count() == 1 and not caption.evaluate("el => el.isContentEditable || 'value' in el"):
+            inner = caption.locator('textarea:visible, input:visible, [contenteditable="true"]:visible')
+            if inner.count() == 1:
+                return inner
+        return caption
 
-    def square_text(self,ad):
-        fields=self.square_fields()
-        self.field(fields.nth(0),ad["caption"])
-        self.field(fields.nth(1),ad["headline"])
+    def square_fields(self, dialog=None):
+        scope = dialog or self.page
+        headline = scope.get_by_role("textbox", name="ข้อความพาดหัว", exact=True)
+        anonymous = scope.get_by_role("textbox", name="", exact=True)
+        # Meta virtualizes the editor. Look before scrolling and never mix layouts.
+        seen_named = False
+        for attempt in range(10):
+            caption = self.named_caption(scope)
+            counts = caption.count(), headline.count()
+            if counts == (1, 1):
+                return caption, headline
+            seen_named |= any(counts)
+            if not seen_named and anonymous.count() == 3 and anonymous.first.evaluate(
+                "el => el.tagName === 'TEXTAREA' || el.isContentEditable"
+            ):
+                self.page.wait_for_timeout(450)
+                if (anonymous.count() == 3 and not self.named_caption(scope).count()
+                        and not headline.count()):
+                    return anonymous.first, anonymous.nth(1)
+                continue
+            if dialog is None and attempt == 0:
+                self.reveal("ชิ้นงานโฆษณา", 200)
+            elif dialog is None and not any(counts) and attempt < 8:
+                self.page.mouse.wheel(0, 220)
+            self.page.wait_for_timeout(450)
+        raise EditorFieldsError("ระบุช่องข้อความหลักและข้อความพาดหัวในแบบร่าง Meta ไม่ได้")
+
+    @staticmethod
+    def text_value(node):
+        value = node.evaluate("el => el.isContentEditable ? el.innerText : el.value")
+        if not isinstance(value, str):
+            raise EditorFieldsError("อ่านค่าช่องข้อความในแบบร่าง Meta ไม่ได้")
+        return value.replace("\r\n", "\n")
+
+    def text_matches(self, node, expected, *, caption=False):
+        actual = self.text_value(node)
+        if not caption:
+            return actual == expected
+        # Meta's rich editor represents a blank paragraph as extra line breaks
+        # or a space. Keep every token (including case-sensitive URLs) intact.
+        return actual.split() == expected.split()
+
+    def write_text(self, node, value, *, caption=False):
+        if not self.text_matches(node, value, caption=caption):
+            if node.evaluate("el => el.isContentEditable"):
+                # Meta can retain the duplicated ad's rich text when fill() replaces the DOM.
+                # Clear through editor events before inserting the approved paragraphs.
+                node.click()
+                node.press("Control+a")
+                node.press("Backspace")
+                if self.text_value(node).strip() or not node.evaluate("el => document.activeElement === el"):
+                    raise EditorFieldsError("ล้างข้อความเดิมในแบบร่าง Meta ไม่สำเร็จ")
+                lines = value.split("\n")
+                self.page.keyboard.insert_text(lines[0])
+                for line in lines[1:]:
+                    node.press("Shift+Enter")
+                    if line:
+                        self.page.keyboard.insert_text(line)
+            else:
+                node.fill(value)
+            node.press("Tab")
+
+    def check_square_text(self, ad):
+        caption, headline = self.square_fields()
+        if not self.text_matches(caption, ad["caption"], caption=True):
+            raise EditorFieldsError("ข้อความหลักในแบบร่าง Meta ไม่ตรงกับโพสต์ที่อนุมัติ")
+        if not self.text_matches(headline, ad["headline"]):
+            raise EditorFieldsError("ข้อความพาดหัวในแบบร่าง Meta ไม่ตรงกับโพสต์ที่อนุมัติ")
+
+    def square_text(self, ad):
+        caption, headline = self.square_fields()
+        self.write_text(caption, ad["caption"], caption=True)
+        self.write_text(headline, ad["headline"])
         self.saved()
+        self.check_square_text(ad)
+
+    def carousel_caption(self):
+        caption = self.named_caption(self.page)
+        if not caption.count():
+            caption = self.page.locator('textarea:visible').and_(
+                self.page.get_by_role("textbox", name="", exact=True)
+            ).filter(has_not=self.page.locator('xpath=ancestor::*[@role="region"]'))
+        if caption.count() != 1:
+            raise EditorFieldsError("ระบุช่องข้อความหลักของโฆษณาชุดภาพไม่ได้")
+        return caption
 
     def fill_carousel(self, ad):
         container = self.page.locator('[data-surface="/am/editor_drawer/editor:ad/ad_creative_section/carousel_cards_field"]')
@@ -423,9 +585,13 @@ class Editor:
             self.saved()
             self.field(region.get_by_role("textbox", name="", exact=True), ad["link"])
             self.saved()
-        # Main caption is the textarea outside the four card regions.
-        self.field(self.page.get_by_role("textbox", name="", exact=True).last, ad["caption"])
+        self.write_carousel_caption(ad)
+
+    def write_carousel_caption(self, ad):
+        self.write_text(self.carousel_caption(), ad["caption"], caption=True)
         self.saved()
+        if not self.text_matches(self.carousel_caption(), ad["caption"], caption=True):
+            raise EditorFieldsError("ข้อความหลักของชุดภาพไม่ตรงกับโพสต์ที่อนุมัติ")
 
     def reconcile_duplicate(self):
         pending=self.record.get("pending_duplicate")
@@ -547,7 +713,7 @@ class Editor:
         self.field(link, ad["link"])
         self.saved()
         if remote.get("text_only"):
-            if ad["kind"]=="square":
+            if ad["kind"]!="carousel":
                 self.square_text(ad)
             else:
                 self.reveal("ชิ้นงานโฆษณา")
@@ -556,7 +722,7 @@ class Editor:
             remote.pop("text_only",None)
             self.save()
             return
-        if ad["kind"] == "square":
+        if ad["kind"] != "carousel":
             self.square(ad)
             self.square_text(ad)
         else:
@@ -622,12 +788,20 @@ class Editor:
             if (item and item.get("prepared") and not item.get("new_ads")
                     and set(item["ads"])=={ad["name"] for ad in product["ads"]}
                     and all(ad.get("prepared") for ad in item["ads"].values())):
+                today = now().date().isoformat()
+                if self.plan.get("start_mode") == "immediate" and item.get("prepared_on") != today:
+                    self.go("adsets", item)
+                    self.reveal("คอนเวอร์ชั่น", 1000)
+                    self.set_start()
+                    item["prepared_on"] = today
+                    self.save()
                 # The read-back review below still checks every saved remote object.
                 continue
             if item is None:
                 item = self.duplicate("adsets", self.record["sets"][first["tag"]], product["tag"])
             self.go("adsets", item)
             self.name("adsets", self.labels["sets"][product["tag"]])
+            prepared_on = now().date().isoformat()
             self.set_budget(product)
             self.facebook_only()
             self.map_ads(product, item)
@@ -638,18 +812,57 @@ class Editor:
                     remote = self.duplicate("ads", item, ad["name"], source["id"])
                 if not remote.get("prepared"):
                     self.configure_ad(product, ad, item, remote)
-            item["prepared"] = True
+            item.update(prepared=True, prepared_on=prepared_on)
             self.save()
 
     def campaign_budget(self):
         self.go("campaigns")
         self.reveal("รายละเอียดแคมเปญ", 850)
-        self.page.get_by_role("button", name=re.compile("^งบประมาณของชุดโฆษณา")).click()
+        self.ensure_adset_budget()
+
+    def confirm_no_sharing(self):
         self.page.wait_for_timeout(700)
         dialogs = self.page.get_by_role("dialog")
         if dialogs.count():
-            self.button("ปิดการแชร์งบประมาณ", dialogs.last).click()
+            confirm = self.button("ปิดการแชร์งบประมาณ", dialogs)
+            if dialogs.count() != 1 or confirm.count() != 1:
+                raise EditorFieldsError("มีหน้าต่างอื่นบังการตั้งค่างบประมาณ")
+            confirm.click()
+            dialogs.wait_for(state="hidden", timeout=8000)
+
+    def ensure_adset_budget(self):
+        label = "งบประมาณของชุดโฆษณา"
+        choice = self.page.get_by_role("radio", name=label, exact=True)
+        strategy = self.button("กลยุทธ์ด้านงบประมาณ")
+        old_button = self.page.get_by_role("button", name=re.compile(r"^งบประมาณของชุดโฆษณา(?:\s|$)"))
+        sharing = self.page.get_by_role("checkbox", name="แบ่งงบประมาณบางส่วนไปยังชุดโฆษณาอื่นๆ", exact=True)
+        choice.or_(strategy).or_(old_button).first.wait_for(state="attached", timeout=15000)
+        if strategy.count() > 1 or choice.count() > 1:
+            raise EditorFieldsError("พบตัวเลือกงบประมาณของชุดโฆษณาซ้ำ")
+        if not choice.count() and strategy.count():
+            if strategy.get_attribute("aria-expanded") == "false":
+                strategy.click()
+            choice.wait_for(state="attached", timeout=8000)
+        if not choice.count():
+            if old_button.count() != 1:
+                raise EditorFieldsError("ระบุตัวเลือกงบประมาณของชุดโฆษณาไม่ได้")
+            old_button.click()
+            self.confirm_no_sharing()
+        has_radio = bool(choice.count())
+        if has_radio and not choice.is_checked():
+            choice.click()
+            self.confirm_no_sharing()
+            browser.expect(choice).to_be_checked(timeout=8000)
+        if sharing.count() > 1:
+            raise EditorFieldsError("พบตัวเลือกการแบ่งงบประมาณซ้ำ")
+        if sharing.count() and sharing.is_checked():
+            sharing.click()
+            self.confirm_no_sharing()
         self.saved()
+        if has_radio:
+            browser.expect(choice).to_be_checked(timeout=8000)
+        if sharing.count():
+            browser.expect(sharing).not_to_be_checked(timeout=8000)
 
     def facebook_only(self):
         self.reveal("กลุ่มเป้าหมาย",1200)
@@ -678,30 +891,34 @@ class Editor:
             self.page.get_by_role("radio", name="เว็บไซต์", exact=True).wait_for(state="attached",timeout=40000)
             browser.expect(self.page.get_by_role("radio", name="เว็บไซต์", exact=True)).to_be_checked()
             self.reveal("คอนเวอร์ชั่น",1000)
-            budget = self.page.get_by_role("textbox", name=BUDGET, exact=True)
-            budget.wait_for(timeout=40000)
-            if money(budget.input_value()) != money(product["budget"]):
-                raise ValueError("งบหลังบันทึกไม่ตรงกับแผน")
-            date=self.page.get_by_role("textbox",name="เลือกวันที่และเวลา ตัวเลือกวันที่",exact=True)
-            date.wait_for(timeout=40000)
-            browser.expect(self.page.locator("body")).to_contain_text("GMT+7",timeout=20000)
-            body = self.page.locator("body").inner_text()
-            if "คุณกำลังใช้การแชร์งบประมาณ" in body or "GMT+7" not in body or "THB" not in body:
-                raise ValueError("กลยุทธ์งบ สกุลเงิน หรือเขตเวลาไม่ตรงกับแผน")
-            day = calendar_date(date.input_value())
-            hour = int(self.page.get_by_role("spinbutton", name="ชั่วโมง", exact=True).get_attribute("aria-valuenow"))
-            minute = int(self.page.get_by_role("spinbutton", name="นาที", exact=True).get_attribute("aria-valuenow"))
-            start = datetime(day.year,day.month,day.day,hour,minute,tzinfo=BKK)
-            if self.plan["start_mode"] == "scheduled":
-                if start != datetime.fromisoformat(self.plan["start_at"]).astimezone(BKK):
-                    raise ValueError("เวลาเริ่มในแบบร่างไม่ตรงกับเวลาที่เลือก")
-            elif day != now().date() or start > now():
-                raise ValueError("แบบร่างยังไม่ใช่เวลาเริ่มทันทีของวันนี้")
+            if self.limit:
+                self.verify_lifetime()
+            else:
+                budget = self.page.get_by_role("textbox", name=BUDGET, exact=True)
+                budget.wait_for(timeout=40000)
+                if money(budget.input_value()) != money(product["budget"]):
+                    raise ValueError("งบหลังบันทึกไม่ตรงกับแผน")
+                date=self.page.get_by_role("textbox",name="เลือกวันที่และเวลา ตัวเลือกวันที่",exact=True)
+                date.wait_for(timeout=40000)
+                browser.expect(self.page.locator("body")).to_contain_text("GMT+7",timeout=20000)
+                body = self.page.locator("body").inner_text()
+                if "คุณกำลังใช้การแชร์งบประมาณ" in body or "GMT+7" not in body or "THB" not in body:
+                    raise ValueError("กลยุทธ์งบ สกุลเงิน หรือเขตเวลาไม่ตรงกับแผน")
+                day = calendar_date(date.input_value())
+                hour = int(self.page.get_by_role("spinbutton", name="ชั่วโมง", exact=True).get_attribute("aria-valuenow"))
+                minute = int(self.page.get_by_role("spinbutton", name="นาที", exact=True).get_attribute("aria-valuenow"))
+                start = datetime(day.year,day.month,day.day,hour,minute,tzinfo=BKK)
+                if self.plan["start_mode"] == "scheduled":
+                    if start != datetime.fromisoformat(self.plan["start_at"]).astimezone(BKK):
+                        raise ValueError("เวลาเริ่มในแบบร่างไม่ตรงกับเวลาที่เลือก")
+                elif day != now().date() or start > now():
+                    raise ValueError("แบบร่างยังไม่ใช่เวลาเริ่มทันทีของวันนี้")
             for ad in product["ads"]:
                 self.go("ads", item, item["ads"][ad["name"]]["id"])
                 browser.expect(self.page.get_by_placeholder("ป้อนชื่อโฆษณาของคุณที่นี่...", exact=True)).to_have_value(self.labels["ads"][ad["name"]])
                 picker = self.page.get_by_role("combobox", name="เลือกเพจ " + self.plan["page"], exact=True)
                 picker.wait_for(timeout=40000)
+                check_page(self.plan, picker)
                 self.reveal("การตั้งค่าโฆษณา",500)
                 browser.expect(self.page.get_by_role("radio", name="ภาพสไลด์" if ad["kind"]=="carousel" else "รูปภาพหรือวิดีโอเดียว", exact=True)).to_be_checked()
                 self.reveal("ปลายทาง",350)
@@ -721,13 +938,11 @@ class Editor:
                         region = card.get_by_role("region")
                         browser.expect(region.get_by_role("textbox",name="ข้อความพาดหัว",exact=True)).to_have_value(ad["headline"])
                         browser.expect(region.get_by_role("textbox",name="",exact=True)).to_have_value(ad["link"])
-                    caption = self.page.get_by_role("textbox",name="",exact=True).last
+                    if not self.text_matches(self.carousel_caption(), ad["caption"], caption=True):
+                        raise EditorFieldsError("ข้อความหลักของชุดภาพไม่ตรงกับโพสต์ที่อนุมัติ")
                 else:
                     self.page.get_by_role("button",name=re.compile("^สื่อที่อัพโหลด เลือกแล้ว 1 รายการ")).wait_for()
-                    fields=self.square_fields()
-                    caption = fields.first
-                    browser.expect(fields.nth(1)).to_have_value(ad["headline"])
-                browser.expect(caption).to_have_value(ad["caption"])
+                    self.check_square_text(ad)
                 self.saved()
                 errors = re.findall(r"[^\n]*\(#\d+\)[^\n]*", self.page.locator("body").inner_text())
                 if errors:
@@ -740,7 +955,7 @@ class Editor:
         self.page.get_by_role("link",name=str(len(evidence))+" โฆษณา",exact=True).wait_for()
         self.page.get_by_text("จำนวนผู้เข้าชม",exact=True).first.wait_for(timeout=40000)
         write(self.d/"ads-review.json",dict(time=now().isoformat(),fingerprint=fingerprint(self.plan),
-            campaign=self.record["campaign"],initial=self.plan["initial"],ads=evidence))
+            campaign=self.record["campaign"],initial=self.plan["initial"],ads=evidence,run_limit=self.limit))
         self.record["reviewed"] = fingerprint(self.plan)
         self.record.pop("error",None)
         self.record.pop("capture_error",None)
@@ -750,6 +965,11 @@ class Editor:
         if (self.d/"published.json").exists() or (self.d/"publishing.lock").exists():
             raise ValueError("มีคำขอเผยแพร่แล้ว ต้องตรวจผลจาก Ads Manager ก่อนทำซ้ำ")
         validate_record(self.record, self.plan)
+        if self.limit and (getattr(self,"verified_limit",None)!=fingerprint(self.limit)
+                           or limited_run(self.d,self.plan,self.record)!=self.limit
+                           or now().strftime("%H:%M")>=self.limit["end"]
+                           or "เป็นฉบับร่าง" not in self.page.locator("body").inner_text()):
+            raise ValueError("ยังยืนยันเพดานงบครั้งเดียวไม่ได้")
         if self.record.get("reviewed") != fingerprint(self.plan):
             raise ValueError("ยังตรวจแบบร่างก่อนเผยแพร่ไม่ครบ")
         if read(self.d/"job.json").get("review_required"):
@@ -781,7 +1001,7 @@ class Editor:
         receipt=self.page.get_by_text(re.compile(r"^(?:เผยแพร่สำเร็จ|เผยแพร่แล้ว|การเปลี่ยนแปลงของคุณได้รับการเผยแพร่แล้ว)"))
         receipt.first.wait_for(timeout=60000)
         write(self.d/"published.json",dict(campaign=self.plan["name"],id=self.record["campaign"],
-            account=self.plan["account"],driver="meta-ui",time=now().isoformat(),receipt=receipt.first.inner_text()))
+            account=self.plan["account"],driver="meta-ui",time=now().isoformat(),receipt=receipt.first.inner_text(),run_limit=self.limit))
 
     def diagnostic(self, error):
         self.record["error"] = str(error)[:600]
@@ -819,10 +1039,25 @@ def validate_record(record, plan):
         raise ValueError("รหัสแบบร่างซ้ำหรือไม่ถูกต้อง")
 
 
+def check_page(plan, picker=None):
+    page_id = plan.get("page_id")
+    if not page_id:
+        return
+    from connections import STATES
+    matches = [p for p in STATES.get("ads", {}).get("pages", []) if p["name"] == plan["page"]]
+    if len(matches) != 1 or matches[0]["id"] != page_id:
+        raise ValueError("ชื่อเพจซ้ำหรือรหัสเพจเปลี่ยน ตรวจเพจในหน้าบัญชีก่อนส่ง")
+    if picker is not None:
+        visible_id = picker.get_attribute("data-page-id")
+        if visible_id and visible_id != page_id:
+            raise ValueError("รหัสเพจใน Ads Manager ไม่ตรงกับเพจที่เลือก")
+
+
 def publish(folder, plan, *, prepare_only=False):
     """Resume one owned draft; commit once only after the complete UI review."""
     if (folder/"published.json").exists() or (folder/"publishing.lock").exists():
         raise ValueError("มีคำขอเผยแพร่แล้ว ต้องตรวจผลจาก Ads Manager ก่อนทำซ้ำ")
+    check_page(plan)
     if len(ad_naming.hierarchy(plan,read(folder/"job.json")))!=1:
         raise ValueError("ตัวขับ Meta ปัจจุบันรองรับหนึ่งแคมเปญต่อรอบ ต้องเพิ่มตัวขับตามสูตรก่อนเผยแพร่หลายแคมเปญ")
     with exclusive(), browser.sync_playwright() as pw:
@@ -858,11 +1093,19 @@ def publish(folder, plan, *, prepare_only=False):
             editor.diagnostic(error)
             body=""
             if not page.is_closed():
-                browser.foreground(page)
                 marker=browser.PROFILES/browser.SERVICES["ads"][0]/"studio-setup-ads.json"
                 write(marker,dict(target=browser.target_id(context,page),endpoint=browser.remote("ads"),keep_open=True))
                 body=page.locator("body").inner_text()
+                if (re.search(r"/(login|checkpoint)(/|\?|$)", urlsplit(page.url).path)
+                        or page.locator('input[type="password"]:visible').count()):
+                    browser.foreground(page)
+                    raise ValueError("กรุณาเข้าสู่ระบบ Facebook เพื่อใช้ Ads Manager") from error
+                if browser.has_challenge(page):
+                    browser.foreground(page)
+                    raise ValueError("Ads Manager ขอให้ยืนยัน CAPTCHA") from error
             errors=re.findall(r"[^\n]*\(#\d+\)[^\n]*",body)
+            if isinstance(error, EditorFieldsError) and not errors:
+                raise
             detail=errors[0][:220] if errors else (str(error)[:180] if isinstance(error,ValueError) else type(error).__name__)
             raise ValueError("Ads Manager ยังทำงานไม่สำเร็จ • "+detail) from error
         finally:

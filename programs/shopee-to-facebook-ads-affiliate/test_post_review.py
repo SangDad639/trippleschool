@@ -192,9 +192,13 @@ class PostReview(unittest.TestCase):
         def render(folder,row):
             frames.extend(row["frames"])
             Image.new("RGB",(1080,1080),"blue").save(folder/"2.jpg")
-        with patch("studio.triple") as generate,patch("media.render",side_effect=render):
+        import studio
+        held=[]
+        with patch("studio.triple",side_effect=lambda *_:held.append(studio.RENDER.locked())) as generate,patch("media.render",side_effect=render):
             post_regeneration.produce(self.d,self.job)
             generate.assert_called_once()
+        self.assertEqual(held,[True],"ตัวสร้างภาพต้องถือกุญแจ Meta ร่วมกับงานสร้างชิ้นงานและคลิป")
+        self.assertFalse(studio.RENDER.locked())
         self.assertEqual(frames,[2])
         self.assertEqual([(self.d/self.tag/f"{i}.jpg").read_bytes() for i in range(1,5)],before)
         self.assertFalse(post_review.snapshot(self.d)["can_publish"])

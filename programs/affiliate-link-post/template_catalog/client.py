@@ -127,6 +127,18 @@ class TemplateCatalog:
         # ตรวจ checksum ทุกครั้ง: ไฟล์ที่เสียหรือถูกแก้ในเครื่องไม่ถูกแสดง (ซิงก์รอบถัดไปโหลดใหม่)
         return self.store.asset_path(key, preview["sha256"]) if self.store.has_asset(key, preview["sha256"]) else None
 
+    def video_example(self, template_id):
+        item = self.item(template_id) if validate.TEMPLATE_ID.fullmatch(str(template_id)) else None
+        video = ((item or {}).get("payload") or {}).get("video")
+        creds = self.credentials() if self.credentials else None
+        if not video or not creds:
+            return None
+        path = CATALOG_PATH + self.program + "/assets/" + video["exampleAssetId"]
+        with self._request(path, creds, accept="video/mp4") as response:
+            if response.headers.get_content_type() != "video/mp4":
+                raise SyncError("ไฟล์ตัวอย่างไม่ใช่วิดีโอ")
+            return _read_limited(response, 24 * 1024 * 1024)
+
     def pin(self, template_id):
         """ตรึงรายการไว้กับงาน: revision, payload, checksum และภาพ (คัดลอกไว้ไม่ให้ถูกเก็บกวาด)"""
         snap = self.snapshot()

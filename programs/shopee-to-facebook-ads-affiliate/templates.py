@@ -14,6 +14,7 @@ from pathlib import Path
 from urllib.parse import urlsplit, urljoin, quote
 from PIL import Image, ImageStat
 from core import ROOT, read, write, LOCK
+import template_center
 
 LIB = ROOT / "library"
 MAX_BYTES = 24 * 1024 * 1024
@@ -74,7 +75,66 @@ def library():
         for i, (n, desc, a, b, angle) in enumerate(STYLES)
     ]
     custom = [read(f) for f in sorted(LIB.glob("*.json"))]
-    return [s for s in custom if s.get("example")] + built + [s for s in custom if not s.get("example")]
+    base = [s for s in custom if s.get("example")] + built + [s for s in custom if not s.get("example")]
+    return template_center.merge_library(base)
+
+
+def guidance(theme, kind):
+    """คำอธิบายภาพของแม่แบบสำหรับรูปแบบนี้ — แม่แบบกลางมีคำแนะนำแยก square/carousel/video"""
+    text = (theme or {}).get("description", "")
+    extra = ((theme or {}).get("directions") or {}).get(kind)
+    return f"{text} {extra}".strip() if extra else text
+
+
+def caption_text(choice):
+    """(title, text) ของแคปชันที่งานเลือก: เลขเดิม 0-9 = CAPTIONS (ตารางคงที่) · ก้อน dict = แคปชันกลางที่ตรึงไว้"""
+    if isinstance(choice, dict):
+        return choice["title"], choice["text"]
+    return CAPTIONS[choice]
+
+
+def resolve_captions(raw, previous=()):
+    """แปลงที่หน้าจอส่งมา (เลขเดิม / id แคปชันกลาง / ก้อนที่ตรึงไว้) เป็นรายการที่เก็บในงาน
+    แคปชันกลางที่ยังอยู่ในคลังใช้รุ่นล่าสุด · ที่ถูกถอนแล้วใช้ได้เฉพาะเมื่องานเดิมตรึงไว้ (ไม่เพิ่มใหม่)"""
+    if not isinstance(raw, list):
+        raise ValueError("ไม่พบสไตล์แคปชัน")
+    known = {c["id"]: c for c in template_center.hub_captions()}
+    frozen = {c["id"]: c for c in previous or [] if isinstance(c, dict) and isinstance(c.get("id"), str)}
+    out, seen = [], set()
+    for c in raw:
+        if type(c) is int and 0 <= c < len(CAPTIONS):
+            key, value = c, c
+        else:
+            cid = c.get("id") if isinstance(c, dict) else c
+            found = known.get(cid) or frozen.get(cid)
+            if not isinstance(cid, str) or not template_center.HUB_CAPTION.match(cid) or not found:
+                raise ValueError("ไม่พบสไตล์แคปชัน")
+            key, value = cid, {k: found[k] for k in ("id", "title", "text", "revision")}
+        if key not in seen:
+            seen.add(key)
+            out.append(value)
+    return out
+
+
+def still_available(job):
+    """งานซ้ำ/รายวัน: ตัดแม่แบบกลางและแคปชันกลางที่ถูกถอนออก (ไม่เลือกตัวอื่นแทน)
+    คืน (งานที่ใช้ได้, ข้อความเตือน) — ข้อความไม่ว่าง = รูปแบบใดไม่มีแม่แบบเหลือ หรือไม่มีแคปชันเหลือ ให้พักรอบนี้"""
+    live = {x["id"] for x in library()}
+    hub = {c["id"] for c in template_center.hub_captions()}
+    job = dict(job)
+    options = {k: [o for o in v if not (o.get("hub") and o.get("id") not in live)]
+               for k, v in (job.get("theme_options") or {}).items()}
+    empty = [k for k, v in options.items() if not v]
+    if empty:
+        return job, "เทมเพลตกลางที่เลือกไว้สำหรับ " + ", ".join(empty) + " ถูกถอนจากคลังแล้ว เลือกเทมเพลตใหม่แล้วบันทึกงานอีกครั้ง"
+    if options:
+        job["theme_options"] = options
+        job["theme"] = dict(job.get("theme") or {}, **{k: v[0] for k, v in options.items()})
+    captions = [c for c in job.get("captions") or [] if not (isinstance(c, dict) and c.get("id") not in hub)]
+    if not captions and not job.get("custom"):
+        return job, "แคปชันกลางที่เลือกไว้ถูกถอนจากคลังแล้ว เลือกแคปชันใหม่แล้วบันทึกงานอีกครั้ง"
+    job["captions"] = captions
+    return job, ""
 
 
 class Cover(HTMLParser):

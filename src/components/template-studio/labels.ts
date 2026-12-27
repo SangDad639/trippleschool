@@ -7,7 +7,7 @@ export const STATUS: Record<StudioSubmission['status'], { label: string; tone: s
   live: { label: 'ลูกค้าใช้อยู่', tone: 'border-emerald-500/50 bg-emerald-500/15 text-emerald-400' },
 };
 
-export const KIND_LABEL = { single: 'ภาพเดี่ยว', album: 'ชุด 4 ภาพ' } as const;
+export const KIND_LABEL = { single: 'ภาพเดี่ยว', album: 'ชุด 4 ภาพ', video: 'วิดีโอ' } as const;
 
 /** ลำดับภาพในชุด 4 ภาพ ตรงกับช่องในภาพที่ต่อ และฉากที่โปรแกรมสร้าง */
 export const ALBUM_SLOTS = [

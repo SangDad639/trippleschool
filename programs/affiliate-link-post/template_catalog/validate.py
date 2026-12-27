@@ -7,8 +7,8 @@ import hashlib
 import json
 import re
 
-SCHEMA_VERSION = 2          # รุ่นที่ client นี้ขอจาก Server (?schema=2)
-SUPPORTED = (1, 2)         # รุ่น 1 ยังรับ: Server ที่ยังไม่อัปเดต และ cache ที่ค้างในเครื่องหลังอัปเดตโปรแกรม
+SCHEMA_VERSION = 3          # รุ่นที่ client นี้ขอจาก Server (?schema=2)
+SUPPORTED = (1, 2, 3)         # รุ่น 1 ยังรับ: Server ที่ยังไม่อัปเดต และ cache ที่ค้างในเครื่องหลังอัปเดตโปรแกรม
 PROGRAMS = ("affiliate-link-post", "shopee-affiliate-auto", "shopee-to-facebook-ads-affiliate")
 MAX_ITEMS = 500
 MAX_ASSETS = 500
@@ -54,12 +54,21 @@ def _payload(program, payload, where, version):
     if not isinstance(payload, dict):
         raise InvalidCatalog(f"{where} ไม่ใช่ object")
     optional = {key for key, since in OPTIONAL.get(program, {}).items() if since <= version}
+    if version >= 3:
+        optional.add('video')
     allowed = set(TEXT[program]) | EXTRA.get(program, set()) | optional
     unknown = set(payload) - allowed
     if unknown:
         raise InvalidCatalog(f"{where} มีฟิลด์ที่โปรแกรมนี้ไม่รู้จัก: {sorted(unknown)}")
     for key, limit in TEXT[program].items():
         _text(payload.get(key), limit, f"{where}.{key}")
+    if "video" in payload:
+        video = payload["video"]
+        if (not isinstance(video, dict) or set(video) != {"seconds", "exampleAssetId", "systemPrompt", "titleStyle", "wordingStyle"}
+                or video["seconds"] != 30 or not ASSET_ID.fullmatch(str(video["exampleAssetId"]))):
+            raise InvalidCatalog(f"{where}.video ไม่ถูกต้อง")
+        for key, limit in (("systemPrompt", 24000), ("titleStyle", 2000), ("wordingStyle", 2000)):
+            _text(video[key], limit, f"{where}.video.{key}")
     if "albumScenes" in payload:
         scenes = payload["albumScenes"]
         if not isinstance(scenes, list) or len(scenes) != ALBUM_SCENE_COUNT:

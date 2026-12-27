@@ -11,6 +11,7 @@ import { randomUUID } from 'crypto';
 import { authenticate, type AuthRequest } from '../middleware/auth.js';
 import { rateLimit } from '../middleware/rateLimit.js';
 import { MAX_UPLOAD_BYTES, AssetError } from '../services/templateCatalog/assets.js';
+import { MAX_VIDEO_UPLOAD, uploadVideoExample } from '../services/templateCatalog/videoAssets.js';
 import { ASSET_ID_RE } from '../services/templateCatalog/schema.js';
 import { CatalogError, uploadAsset, disable, rollback } from '../services/templateCatalog/service.js';
 import {
@@ -85,6 +86,24 @@ export function templateStudioRouter(deps: TemplateStudioDeps) {
       await recordUpload(deps.db, me(req), out.preview.assetId);
       res.status(201);
       return { sourceAssetId: out.original.assetId, previewAssetId: out.preview.assetId };
+    }));
+
+  router.post('/videos', rateLimit({ windowMs: HOUR, max: 12, keyBy: (req) => 'tc-studio-video:' + String((req as AuthRequest).userId) }),
+    (req, res, next) => {
+      multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_VIDEO_UPLOAD, files: 1, fields: 0 } })
+        .single('video')(req, res, (err: unknown) => {
+          if (!err) return next();
+          return res.status((err as { code?: string }).code === 'LIMIT_FILE_SIZE' ? 413 : 400)
+            .json({ error: 'เลือกไฟล์ MP4 ขนาดไม่เกิน 48 MB', code: 'UPLOAD' });
+        });
+    },
+    wrap(async (req, res) => {
+      const file = (req as AuthRequest & { file?: Express.Multer.File }).file;
+      if (!file) throw new AssetError('EMPTY', 'เลือกวิดีโอก่อน');
+      const out = await uploadVideoExample(deps.db, deps.store, file.buffer, me(req).userId);
+      await recordUpload(deps.db, me(req), out.previewAssetId);
+      res.status(201);
+      return out;
     }));
 
   router.get('/images/:assetId', wrap(async (req, res) => {

@@ -111,6 +111,18 @@ def update(d, **fields):
         state.update(
             fields, updated=now().isoformat(timespec="seconds"), pid=os.getpid()
         )
+        if "state" in fields:
+            state.pop("repair_id", None)
+            state.pop("repair_chat", None)
+            if fields["state"] == "error" and not fields.get("daily_retry"):
+                import repair_chat
+                try:
+                    repair_chat.on_blocked(d, state)
+                except (OSError, ValueError, TypeError, AttributeError, KeyError, RuntimeError):
+                    # Reporting must never replace the original failure or cause a retry.
+                    state["repair_chat"] = "failed"
+            else:
+                state.pop("failure_type", None)
         write(d / "status.json", state)
         if fields.get("message"):
             path = d / "events.jsonl"
@@ -153,8 +165,8 @@ def offers(raw):
                 or not price
                 or not 0 < pct <= 100
                 or not 0 <= discount <= 100
-                or not (discount or flash or x.get("isCommXtra") is True)
                 or x.get("stock") not in (1, True)
+                or x.get("stockCount") == 0
                 or x.get("status") == "Inactive"
                 or not x["name"].strip()
             ):

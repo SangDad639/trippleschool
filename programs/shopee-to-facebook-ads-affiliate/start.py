@@ -23,6 +23,7 @@ import discovery
 import workflow
 import scaling
 import templates
+import template_center
 import accounts
 import connections
 import page_setup
@@ -35,6 +36,8 @@ import routine
 import cpc
 import ads_results
 import offer_store
+import link_reserve
+import clip10
 from core import LOCK, read, write, project, now, update, pending_verification, problem_service
 
 
@@ -45,7 +48,7 @@ def save_draft(payload):
     if (
         not isinstance(state, dict) or type(stamp) is not int
         or not 0 < stamp <= int(time.time() * 1000) + 60000
-        or len(json.dumps(state, ensure_ascii=False)) > 48000
+        or len(json.dumps(state, ensure_ascii=False)) > 420000
         or state.get("mode") not in ("agent", "codex")
         or type(state.get("n")) is not int or not 1 <= state["n"] <= 9
         or not isinstance(state.get("keyword"), str)
@@ -72,6 +75,21 @@ def listing():
         return _listing()
 
 
+def repair_progress(d, status):
+    """A tested fix applies to one incident only. It never advances the job."""
+    delivery = status.get("repair_chat")
+    if status.get("state") != "error" or not status.get("repair_id"):
+        return delivery
+    try:
+        receipt = read(d / "repair-chat.json")
+    except (OSError, ValueError):
+        return delivery
+    if (isinstance(receipt, dict) and receipt.get("id") == status["repair_id"]
+            and receipt.get("tested_version")):
+        return "tested"
+    return delivery
+
+
 def _listing():
     items = {}
     for path in s.jobs():
@@ -85,9 +103,17 @@ def _listing():
                 {k: job[k] for k in ("id", "keyword", "mode", "created")},
                 state=state["state"],
             )
-            if state.get("stage") in ("search", "extend"):
-                if pending_verification(path.parent) or state.get("partial_reason") == "captcha":
+            if state["state"] == "error" and state.get("repair_chat"):
+                items[job["id"]]["repair_chat"] = repair_progress(path.parent, state)
+            elif state["state"]=="waiting_links":
+                items[job["id"]]["search_notice"]="รอสร้างลิงก์ต่อ "+state["link_retry_at"][11:16]+" น."
+            elif state.get("stage") in ("search", "extend"):
+                if pending_verification(path.parent):
                     items[job["id"]]["search_notice"] = "รอยืนยัน CAPTCHA ใน Shopee"
+                elif state.get("selection_summary"):
+                    items[job["id"]]["search_notice"] = state["selection_summary"]
+                elif state.get("partial_reason") == "captcha":
+                    items[job["id"]]["search_notice"] = "Shopee ขอ CAPTCHA"
                 elif state.get("retry_at"):
                     items[job["id"]]["search_notice"] = "พักค้นหา · ลองต่อ " + state["retry_at"][11:16] + " น."
                 elif state.get("catalog_count"):
@@ -104,6 +130,9 @@ def _listing():
                                          created=draft["created"], mode=state["mode"], state="draft"))
         row.update(modified=draft["modified"], step=state["n"])
     routine.cards(items,connections.STATES.get("ads",{}).get("pages",[]))
+    for key,item in items.items():
+        if item.get("loop"):
+            item["reserve"]=link_reserve.summary(s.DATA/key,now())
     return sorted(items.values(), key=lambda item: item.get("modified", 0), reverse=True)
 
 
@@ -139,8 +168,23 @@ def view(key):
             result["publish_pending"] or result["published"]
             or saved.get("creating")
             or (saved.get("pending_duplicate") or {}).get("level") not in (None,"ads","adsets"))
+        status = result["status"]
+        if status.get("resume_identity") and status.get("state")=="error":
+            result["can_resume_draft"] = routine.resumable(d,result["job"],status)
+        # Only the exact former selector failure has a known fix in this build.
+        if (result["can_retry_publish"] and status["state"] == "error"
+                and status.get("stage") == "publish" and status.get("phase") == "draft"
+                and status.get("message") == "Ads Manager ยังทำงานไม่สำเร็จ • AssertionError"
+                and "Locator expected to have count '3'" in str(saved.get("error"))
+                and 'get_by_role("textbox", name="", exact=True)' in str(saved.get("error"))):
+            status["error_code"] = "ads_editor_legacy"
     if result["status"]["state"] == "error":
+        if result["status"].get("repair_chat"):
+            result["status"]["repair_chat"] = repair_progress(d, result["status"])
         result["status"]["service"] = problem_service(result["status"])
+        if (result["status"].get("stage")=="create" and
+                result["status"].get("message","").startswith("Shopee จำกัดการใช้งานชั่วคราว")):
+            result["status"]["error_code"]="shopee_traffic"
     if result["status"]["state"] == "running":
         result["status"]["verification"] = pending_verification(d)
     elif result["status"].get("stage") in ("search", "extend"):
@@ -168,14 +212,61 @@ def view(key):
     )
     result["days"] = ledger.reports(d)
     result["seriesInfo"]=routine.history(routine.parent(d))
+    result["reserve"]=link_reserve.summary(routine.parent(d),now())
     cfg = ROOT / "account.local.json"
     daily = read(cfg).get("daily", {}) if cfg.exists() else {}
     result["allowDaily"] = daily.get("enabled") is True and daily.get("source") == key
     return result
 
 
+def active_verification():
+    with LOCK:
+        for background,active in ((False,s.ACTIVE),(True,s.FILLING)):
+            for key in active:
+                folder = project(key)
+                if background:
+                    folder = folder/"reserve"
+                request = pending_verification(folder)
+                if request:
+                    return dict(request,owner=key,background=background)
+
+
 def action(payload):
     op = payload["op"]
+    if op=="clip10":
+        return clip10.dispatch(payload)
+    if op=="previewCatalog":
+        return s.preview_catalog(payload)
+    if op=="checkProductLinks":
+        return dict(items=s.product_queue.inputs(payload.get("text")))
+    if op=="editQueue":
+        with LOCK:
+            root=project(payload["id"])
+            cfg=routine.get(root,"routine")
+            if not (cfg.get("enabled") and cfg.get("queue") and cfg.get("links_only")):
+                raise ValueError("เปิดงานรายวันแบบเลือกสินค้าเองก่อน")
+            if "text" not in payload:
+                return dict(items=cfg["links"],version=cfg["token"],revision=cfg.get("revision",0))
+            if (payload.get("version")!=cfg["token"] or payload.get("revision")!=cfg.get("revision",0)
+                    or any(p.name in s.ACTIVE for p in routine.members(root))):
+                raise ValueError("คิวเปลี่ยนหรือกำลังส่งแอด กรุณาเปิดคิวอีกครั้ง")
+            links=s.product_queue.inputs(payload["text"])
+            if not links:
+                raise ValueError("เพิ่มลิงก์อย่างน้อย 1 รายการ หรือพักงานรายวัน")
+            previous={r["url"]:r for r in cfg["links"]}
+            cfg.update(links=[previous.get(r["url"],r) for r in links],revision=cfg.get("revision",0)+1)
+            work=root/"reserve"
+            stock=link_reserve.stock(root,now())
+            order=s.product_queue.order(work,links)
+            keys=[r["key"] for r in order if r["key"]]
+            retained={r["key"]:r for r in stock.get("queue",[]) if r.get("manual")}
+            stock["queue"]=[retained[key] for key in dict.fromkeys(keys) if key in retained]
+            stock["skips"]=[]
+            stock["items"]={k:v for k,v in stock["items"].items() if k in keys}
+            write(work/"stock.json",stock)
+            write(root/"routine.json",cfg)
+            write(work/"status.json",{})
+            return {"ok":True}
     if op=="manageAdSet":
         d=project(payload["id"])
         with s.ADS:
@@ -257,7 +348,9 @@ def action(payload):
         prior=discovery.settings(root).get("preview",{})
         error=""
         plan=None
-        if prior.get("text")==text and prior.get("day")==day:
+        if text == discovery.RECOMMENDED:
+            plan=discovery.recommended_plan(day)
+        elif prior.get("text")==text and prior.get("day")==day:
             plan=prior["plan"]
         else:
             try:
@@ -292,6 +385,7 @@ def action(payload):
             params = discovery.search_data(payload.get("text"), payload.get("count", 10), now(),
                                            filters=payload.get("filters"))
             params["catalog_only"] = payload.get("catalog_only") is True
+            params["round_search"] = payload.get("round_search") is True
             s.pending_search(s.DATA, params)
             d = s.create(params, payload.get("draftId"))
             source=payload.get("draftId") or payload.get("id")
@@ -347,6 +441,8 @@ def action(payload):
         return save_draft(payload)
     if op == "extract":
         return templates.extract(payload, s.agent)
+    if op == "syncTemplates":
+        return template_center.sync()
     if op == "scan":
         return accounts.scan(payload["service"])
     if op == "budget":
@@ -363,7 +459,7 @@ def action(payload):
         if payload.get("mode", "codex") not in ("codex", "agent"):
             raise ValueError("เลือก Shopee + Codex หรือเอเจนต์ภายนอก")
         payload = dict(payload, mode=payload.get("mode", "codex"))
-        pending = s.pending_search(s.DATA, payload)
+        pending = None if "product_links" in payload else s.pending_search(s.DATA, payload)
         if pending:
             return dict(id=pending.name, pending=True)
         with LOCK:
@@ -375,16 +471,22 @@ def action(payload):
         s.enqueue(d, "search")
         return dict(id=d.name)
     if op == "login":
-        connections.login(payload["service"])
-        if payload["service"] == "shopee":
+        if payload["service"]=="shopee":
             with LOCK:
+                if s.FILLING or s.daily_content.BUILDING or s.SHOP.locked():
+                    raise ValueError("มีงานกำลังใช้ Shopee อยู่ ยืนยันในหน้าต่างที่เปิดไว้")
+                link_reserve.rotate(s.DATA)
                 s.SEARCH_CACHE.clear()
+        connections.login(payload["service"])
         return {"ok": True}
     if op in ("disconnect","reloadPages"):
         with LOCK:
-            if s.ACTIVE:
+            if s.ACTIVE or s.FILLING or s.daily_content.BUILDING:
                 raise ValueError("รอให้งานที่กำลังทำอยู่เสร็จก่อนเปลี่ยนการเชื่อมต่อ")
             if op=="disconnect":
+                if payload.get("service")=="shopee":
+                    link_reserve.rotate(s.DATA)
+                    s.SEARCH_CACHE.clear()
                 return connections.disconnect(payload.get("service"))
             return connections.reload_pages()
     if op == "stopdaily":
@@ -397,6 +499,10 @@ def action(payload):
     if job["mode"] == "sample":
         raise ValueError("งานทดสอบไม่เปิดให้ดำเนินการผ่านหน้าจอ")
     status = read(d / "status.json")
+    if op=="reserveLinks":
+        with LOCK:
+            link_reserve.request(d,payload.get("keys"),payload.get("formats"))
+        return {"ok":True}
     if op == "attachCpc":
         with LOCK:
             if d.name in s.ACTIVE or not (d/"ads-draft.json").exists():
@@ -422,18 +528,37 @@ def action(payload):
             s.browser.login(service, keep_open=True)
         return {"ok": True, "service": service}
     if op == "focusShopee":
-        request = pending_verification(d)
-        if (status["state"] != "running" or not request or request["source"] not in ("links","offers")
+        background = payload.get("background") is True
+        folder = d/"reserve" if background else d
+        request = pending_verification(folder)
+        if ((d.name not in s.FILLING if background else status["state"] != "running")
+                or not request or request["source"] not in ("links","offers","search","products")
                 or request["id"] != payload.get("verification")):
             raise ValueError("การยืนยันรอบนี้จบแล้ว")
-        write(d / "shopee-focus.json", request["id"])
+        write(folder / "shopee-focus.json", request["id"])
         return {"ok": True}
     if op == "extend":
         s.prepare_extension(d, payload.get("keywords"))
         return {"ok": True}
-    if op == "create":
+    if op == "confirmSelection":
         with LOCK:
-            workflow.configure(d, payload)
+            routine.confirm_selection(d,payload.get("keys"),s.ACTIVE)
+            s.enqueue(d, "create")
+    elif op in ("create","createAndPublish"):
+        with LOCK:
+            if job.get("series") and job.get("auto_pick") is False:
+                raise ValueError("ใช้แผนรายวันที่บันทึกไว้เพื่อสร้างโพสต์")
+            if op=="createAndPublish":
+                if (not job.get("wizard") or job.get("series") or job.get("autobuild")
+                        or d.name in s.ACTIVE or payload.get("confirm_publish") is not True
+                        or any((d/name).exists() for name in ("campaign.json","ads-draft.json","published.json",
+                                                           "publishing.lock","post-approval.json"))):
+                    raise ValueError("อนุมัติล่วงหน้าได้เฉพาะงานใหม่ที่ยังไม่ได้สร้างโพสต์")
+                configured=workflow.configure(d,payload,preview=True)
+                configured["publish_when_ready"]=workflow.publish_scope(configured)
+                write(d/"job.json",configured)
+            else:
+                workflow.configure(d, payload)
             s.enqueue(d, "create")
     elif op == "savePost":
         with LOCK:
@@ -450,6 +575,14 @@ def action(payload):
             if not payload["use"]:
                 s.browser.finish_repair("meta")
             return result
+    elif op == "resumeDraft":
+        with LOCK:
+            status = read(d/"status.json")
+            job = read(d/"job.json")
+            if (status.get("state")!="error" or d.name in s.ACTIVE
+                    or not routine.resumable(d,job,status)):
+                raise ValueError("แบบร่างหรือคำอนุมัติเปลี่ยน กรุณาตรวจโพสต์อีกครั้ง")
+            s.enqueue(d,"publish")
     elif op == "backToReview":
         with LOCK:
             current = view(d.name)
@@ -465,7 +598,7 @@ def action(payload):
             job.pop("publish_request", None)
             write(d/"job.json",job)
             (d/"post-approval.json").unlink(missing_ok=True)
-            update(d, state="ready",stage="review",phase=None,error_code=None,
+            update(d, state="ready",stage="review",phase=None,error_code=None,resume_identity=None,daily_retry=None,
                    message="ตรวจโพสต์ก่อนอนุมัติส่งโฆษณาอีกครั้ง")
     elif op == "publish" and status["state"] == "ready":
         with LOCK:
@@ -477,10 +610,17 @@ def action(payload):
     elif (
         op == "pause"
         and status.get("stage") == "create"
-        and status["state"] in ("queued", "running")
+        and status["state"] in ("queued", "running","waiting_links")
     ):
-        (d / "pause").touch()
-        update(d, message="กำลังพักหลังจบสินค้าปัจจุบัน")
+        with LOCK:
+            current=read(d/"status.json")
+            if current.get("stage")!="create" or current["state"] not in ("queued","running","waiting_links"):
+                raise ValueError("ขั้นตอนนี้เสร็จแล้ว")
+            (d / "pause").touch()
+            if current["state"]=="waiting_links":
+                update(d,state="paused",link_retry_at=None,message="พักการสร้างลิงก์ไว้แล้ว")
+            else:
+                update(d, message="กำลังพักหลังจบสินค้าปัจจุบัน")
     elif op == "resume" and status["state"] == "paused":
         (d / "pause").unlink(missing_ok=True)
         s.enqueue(d, "create")
@@ -532,6 +672,8 @@ def action(payload):
         and status["stage"] not in ("publish", "preflight")
     ):
         service = problem_service(status)
+        if status.get("error_code")=="shopee_traffic":
+            update(d,link_attempts=0)
         if service in ("meta", "ads", "shopee"):
             s.browser.finish_repair(service)
         s.enqueue(d, status["stage"])
@@ -598,6 +740,8 @@ class Handler(BaseHTTPRequestHandler):
                 }[f.suffix]
                 + "; charset=utf-8",
             )
+        if path == clip10.FILE_ROUTE or path in clip10.STATIC:
+            return clip10.get(self, path)
         if path == "/jobs":
             daily = read(ROOT / "daily.json") if (ROOT / "daily.json").exists() else {}
             return self.send(
@@ -605,12 +749,16 @@ class Handler(BaseHTTPRequestHandler):
                     items=listing(),
                     daily=daily,
                     discovery=discovery.settings(ROOT),
+                    recommended_rule=discovery.RECOMMENDED,
                     catalog=offer_store.summary(s.DATA, now()),
                     search_loop=True,
                     styles=templates.library(),
                     recipes=workflow.recipe_list(),
                     scale_recipes=scaling.library(),
                     captions=templates.CAPTIONS,
+                    hub_captions=template_center.hub_captions(),
+                    template_center=template_center.status(),
+                    clip10=clip10.summary(),
                     version=2,
                     application="affiliate-studio",
                     program="Shopee to Facebook Ads Affiliate",
@@ -618,6 +766,8 @@ class Handler(BaseHTTPRequestHandler):
             )
         if path == "/connections":
             states = connections.status()
+            if "shopee" in states:
+                states["shopee"]["verification"]=active_verification()
             pages = []
             for item in states.get("ads", {}).get("pages", []):
                 item = dict(item)
@@ -642,6 +792,16 @@ class Handler(BaseHTTPRequestHandler):
             )
         if path == "/page-status":
             return self.send(dict(page_setup.STATUS))
+        example = re.fullmatch(r"/hub-video/(tpl_[a-f0-9]{12})\.mp4", path)
+        if example:
+            try:
+                raw = template_center.center().video_example(example[1])
+            except Exception:
+                raw = None
+            return self.send(raw, "video/mp4") if raw else self.send({}, code=404)
+        if path.startswith("/hub-preview/"):
+            file = template_center.preview_file(path)
+            return self.send(file.read_bytes(), "image/jpeg") if file else self.send({}, code=404)
         if re.fullmatch(r"/reference/[a-f0-9]{12}\.jpg", path):
             return self.send(
                 (templates.LIB / path.split("/")[-1]).read_bytes(), "image/jpeg"
@@ -725,6 +885,8 @@ def main():
             webbrowser.open(url)
         return
     threading.Thread(target=s.clock, daemon=True).start()
+    from template_catalog import start_background
+    start_background(template_center.center())     # คลัง Template กลาง: ตอนเปิด แล้วทุก ~5 นาที
     print(url, flush=True)
     if not args.quiet:
         webbrowser.open(url)

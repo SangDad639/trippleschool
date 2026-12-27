@@ -1,5 +1,7 @@
 """Studio's adapter for Meta result tiles whose CDN preview failed to load."""
 import asyncio
+import hashlib
+import json
 from io import BytesIO
 import re
 from urllib.parse import urlsplit
@@ -22,6 +24,37 @@ def validate_image(data):
         if min(image.size) < 256:
             raise ValueError("Meta AI ส่งภาพขนาดเล็กเกินไป")
         image.verify()
+
+
+def frame_identity(folder, row, index, prompt):
+    source = hashlib.sha256((folder/"reference.jpg").read_bytes()).hexdigest()
+    detail = [row["key"],index,prompt,source]
+    return hashlib.sha256(json.dumps(detail,ensure_ascii=False).encode()).hexdigest()
+
+
+def cached_frame(file, identity):
+    marker = file.with_suffix(".frame.json")
+    if not marker.exists() or not file.is_file():
+        return False
+    record = read(marker)
+    if record.get("identity") != identity:
+        return False
+    try:
+        data = file.read_bytes()
+        if record.get("image") != hashlib.sha256(data).hexdigest():
+            return False
+        validate_image(data)
+        return True
+    except (OSError,ValueError):
+        return False
+
+
+def save_frame(file, identity, data):
+    validate_image(data)
+    temporary = file.with_suffix(".part")
+    temporary.write_bytes(data)
+    temporary.replace(file)
+    write(file.with_suffix(".frame.json"),dict(identity=identity,image=hashlib.sha256(data).hexdigest()))
 
 
 def configure(provider):
@@ -70,6 +103,8 @@ def make_client(provider, *args):
                 parsed = urlsplit(state.get("url", ""))
                 if matches > baseline and re.fullmatch(r"/prompt/[a-f0-9-]{36}", parsed.path):
                     if confirmed_url == state["url"]:
+                        if getattr(self,"frame_file",None):
+                            write(self.frame_file,dict(identity=self.frame_identity,url=confirmed_url))
                         return
                     confirmed_url = state["url"]
                 else:
@@ -149,9 +184,12 @@ async def generate_once(client, provider, folder, *args, **kwargs):
 async def recover(client, provider, folder, prompt):
     """Read the same completed conversation before spending usage on a new turn."""
     debug_file = folder / "meta-page-debug.json"
-    if not debug_file.exists():
+    request = getattr(client,"frame_file",None)
+    receipt = read(request) if request and request.exists() else {}
+    confirmed = bool(receipt and receipt.get("identity")==client.frame_identity)
+    if not confirmed and (not debug_file.exists() or request):
         return None
-    debug = read(debug_file)
+    debug = receipt if confirmed else read(debug_file)
     url = str(debug.get("url", ""))
     parsed = urlsplit(url)
     if parsed.scheme != "https" or parsed.hostname not in ("meta.ai", "www.meta.ai"):
@@ -160,7 +198,7 @@ async def recover(client, provider, folder, prompt):
         return None
     text = provider.build_prompt(prompt, {"aspect": "1:1"}).strip()
     messages = debug.get("user", [])
-    if not messages or not str(messages[-1]).strip().startswith(text[:100]):
+    if not confirmed and (not messages or " ".join(str(messages[-1]).split())!=" ".join(text.split())):
         return None
     proc, endpoint = await client._launch_debuggable(client._persist_dir("studio"))
     try:
@@ -170,6 +208,12 @@ async def recover(client, provider, folder, prompt):
             await conn.cmd("Page.navigate", {"url": url}, session_id=session)
             await client._wait_composer(conn, session)
             for _ in range(20):
+                snapshot = await client._eval(conn, session, SUBMISSION_JS) or {}
+                current = snapshot.get("messages") or []
+                if (urlsplit(snapshot.get("url","")).path != parsed.path or not current
+                        or " ".join(text.split()) != " ".join(current[-1].split())):
+                    await asyncio.sleep(0.5)
+                    continue
                 sources = await client._eval(conn, session, RESULT_IMAGES_JS) or []
                 if sources:
                     data, mime = await client._download(conn, session, sources[-1])

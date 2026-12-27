@@ -109,6 +109,49 @@ class Rules(TestCase):
         with self.assertRaises(cpc.WaitForOpen):
             cpc.before_publish(dict(rules=R,start_mode="immediate"),when("21:00"))
 
+    def test_recover_missed_notice_only_for_complete_reviewed_ads(self):
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        from unittest.mock import patch
+        import facebook_ads,workflow
+        from core import read,write
+        with TemporaryDirectory() as root,patch("cpc_table.Table") as table:
+            d=Path(root)/"abc123"
+            job=dict(account="123",rules=R,start_mode="immediate")
+            job["publish_request"]=workflow.publish_scope(job)
+            plan=dict(name="AS-"+d.name,account="123",
+                      sets=[dict(tag="a",ads=[dict(name="one"),dict(name="two")])])
+            fp=facebook_ads.fingerprint(plan)
+            ads=dict(one=dict(id="10",prepared=True),two=dict(id="20",prepared=True))
+            record=dict(account="123",campaign="456",fingerprint=fp,reviewed=fp,
+                        sets=dict(a=dict(id="789",prepared=True,ads=ads)))
+            review=dict(campaign="456",fingerprint=fp,ads=[dict(id="10"),dict(id="20")])
+            for key,value in [("job",job),("campaign",plan),("ads-draft",record),("ads-review",review)]:
+                write(d/(key+".json"),value)
+            (d/"publishing.lock").write_text(when("06:28").isoformat())
+            ui=table.return_value.__enter__.return_value
+            ui.tags=["a"]
+            ui.row.return_value=(None,True,["฿0.00","—"])
+            pending="อยู่ระหว่างการตรวจสอบ"
+            for status in [{"10":pending},{"10":pending,"20":"เป็นฉบับร่าง"},
+                           {"10":pending,"20":"กำลังประมวลผล"},{"10":pending,"30":pending}]:
+                ui.delivery.return_value=status
+                with self.assertRaises(ValueError):
+                    cpc.attach(d,R,"456")
+                self.assertFalse((d/"published.json").exists())
+            ui.delivery.return_value={"10":pending,"20":"กำลังประมวลผล"}
+            cpc.reconcile(d,job)
+            self.assertEqual(read(d/"status.json")["state"],"ready")
+            self.assertFalse(read(d/"status.json")["watch"])
+            self.assertFalse((d/"published.json").exists())
+            ui.delivery.return_value={"10":pending,"20":pending}
+            cpc.attach(d,R,"456")
+            self.assertIsNone(read(d/"status.json").get("reconcile_at"))
+            self.assertTrue(read(d/"status.json")["watch"])
+            self.assertEqual(read(d/"published.json")["delivery"],ui.delivery.return_value)
+            self.assertTrue((d/"publishing.lock").exists())
+            ui.change.assert_not_called()
+
     def test_opt_in_existing_and_monitor(self):
         from tempfile import TemporaryDirectory
         from pathlib import Path

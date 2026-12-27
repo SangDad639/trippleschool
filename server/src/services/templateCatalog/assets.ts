@@ -140,7 +140,7 @@ const transcodeOnce: Transcode = (input) =>
 
 /** โฟลเดอร์ในเครื่องสำหรับระบบทดสอบ — key ถูกจำกัดรูปแบบเพื่อกัน path traversal */
 export function diskBlobStore(root: string): BlobStore {
-  const KEY_RE = /^template-center\/(original|preview)\/[a-f0-9]{64}\.(jpg|png|webp)$/;
+  const KEY_RE = /^template-center\/(?:original\/[a-f0-9]{64}\.(?:jpg|png|webp|mp4)|preview\/[a-f0-9]{64}\.(?:jpg|png|webp))$/;
   const resolve = (key: string) => {
     if (!KEY_RE.test(key)) throw new AssetError('KEY', 'object key ไม่ถูกต้อง', 500);
     return path.join(root, ...key.split('/'));

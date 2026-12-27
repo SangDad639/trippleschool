@@ -18,7 +18,7 @@ from template_center import is_album
 BKK = timezone(timedelta(hours=7))
 HUMAN = {"login", "captcha", "credit"}
 TERMINAL = {"done", "review", "cancelled"}
-FORMATS = ("single", "album")
+FORMATS = ("single", "album", "video")
 TEMPLATE_WAIT = 20  # วินาทีระหว่างรอคลังเทมเพลตซิงก์ครั้งแรก
 def uid():
     return uuid.uuid4().hex
@@ -43,11 +43,12 @@ def validate_formats(value):
     if not isinstance(value,list) or len(value)!=1 or value[0] not in FORMATS:
         raise ValueError("เลือกภาพเดี่ยวหรือชุด 4 ภาพ อย่างใดอย่างหนึ่ง")
     return list(value)
-def format_name(kind):return "ชุด 4 ภาพ" if kind=="album" else "ภาพเดี่ยว"
+def format_name(kind):return {"single":"ภาพเดี่ยว","album":"ชุด 4 ภาพ","video":"วิดีโอ"}[kind]
 def of_format(state,designs,kind):
     """เฉพาะเทมเพลตชนิดเดียวกับรูปแบบโพสต์ของ Row"""
     albums=set(state.get("album",[]))
-    return [x for x in designs if (x in albums)==(kind=="album")]
+    videos=set(state.get("video",[]))
+    return [x for x in designs if ("video" if x in videos else "album" if x in albums else "single")==kind]
 
 def validate_seen(value):
     if (not isinstance(value,list) or len(value)>1000
@@ -380,7 +381,8 @@ class Engine:
         try:state=self.provider.template_state()
         except (OSError,ValueError):return
         kind=row_format(r)
-        if state["synced"] and not of_format(state,[x for x in self.template_pool(r) if x in state["ids"]],kind):
+        synced=state.get("videoSynced",state["synced"]) if kind=="video" else state["synced"]
+        if synced and not of_format(state,[x for x in self.template_pool(r) if x in state["ids"]],kind):
             raise ValueError("เลือกเทมเพลต"+format_name(kind)+"อย่างน้อย 1 แบบ")
     def template_pool(self,r):
         """แบบที่เลือกไว้ + แบบใหม่จากคลังกลางที่เพิ่มหลังบันทึก Row (เมื่อเปิดใช้เทมเพลตใหม่อัตโนมัติ)
@@ -397,20 +399,21 @@ class Engine:
         design,kind=t["design"],row_format(r)
         queued=t.get("templatePin") or {}
         # ชุดที่ตรึงไว้เป็นคนละชนิดกับ Row ใช้ไม่ได้ มิฉะนั้นจำนวนภาพกับเทมเพลตจะไม่ตรงกัน
-        matching=is_album(queued)==(kind=="album")
+        matching=("video" if queued.get("video") else "album" if is_album(queued) else "single")==kind
         try:
             state=self.provider.template_state()
+            synced=state.get("videoSynced",state["synced"]) if kind=="video" else state["synced"]
             available=set(of_format(state,state["ids"],kind))
             # อ่านคลังกลางไม่ได้ชั่วคราว ไม่ใช่การถอนเทมเพลต: ใช้ชุดที่ตรึงไว้ตอนเข้าคิว
             # (แบบที่ผูกรหัสเดิมไว้ยังเห็นในคลัง แต่เป็นของที่มากับโปรแกรม ห้ามเอามาทับของกลาง)
             usable=bool(queued) and (not hasattr(self.provider,"pin_usable") or self.provider.pin_usable(queued))
-            if usable and matching and not state["synced"] and (design not in available or queued.get("source")=="template-center"):
+            if usable and matching and not synced and (design not in available or queued.get("source")=="template-center"):
                 t.update(format=kind,templateLocked=True)
                 return True
             if design not in available:
                 choices=([x for x in t["config"]["designs"] if x in available]
                          or [x for x in self.template_pool(r) if x in available])
-                if not choices and not state["synced"]:
+                if not choices and not synced:
                     # ยังไม่เคยได้คลังจาก Server (เช่น เพิ่งอัปเดตโปรแกรม): รอซิงก์ ไม่ใช่เทมเพลตถูกถอน
                     if not t["test"] and datetime.fromisoformat(t["at"])<=moment():
                         # เลยเวลาแล้วต้องข้าม ไม่สะสมไว้โพสต์รวดเดียวตอนคลังกลับมา

@@ -160,11 +160,12 @@ export async function catalogAsset(db: Db, deps: Pick<CatalogDeps, 'offPrograms'
   if (deps.offPrograms().includes(program)) return null;
   const r = await db.query(
     `SELECT a.object_key, a.mime, a.sha256 FROM template_center_assets a
-      WHERE a.id = $2 AND a.kind = 'preview' AND EXISTS (
+      WHERE a.id = $2 AND (a.kind = 'preview' OR a.mime = 'video/mp4') AND EXISTS (
         SELECT 1 FROM template_center_templates t
           JOIN template_center_revisions r ON r.template_id = t.id AND r.revision = t.live_revision
          WHERE t.enabled AND r.preview_cleared AND jsonb_exists(r.targets, $1)
-           AND COALESCE(r.variants -> $1 ->> 'previewAssetId', r.preview_asset_id) = a.id)`,
+           AND (COALESCE(r.variants -> $1 ->> 'previewAssetId', r.preview_asset_id) = a.id
+             OR (a.mime = 'video/mp4' AND r.variants -> $1 -> 'video' ->> 'exampleAssetId' = a.id)))`,
     [program, assetIdValue]);
   return (r.rows[0] as { object_key: string; mime: string; sha256: string } | undefined) ?? null;
 }

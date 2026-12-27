@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Loader2, Send, Save, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { api, type StudioInput, type StudioKind, type StudioLiveTemplate, type StudioSubmission } from '@/lib/api';
@@ -14,6 +14,7 @@ import {
 import { cn } from '@/lib/utils';
 import { ALBUM_SLOTS, DEFAULT_CAPTION, DEFAULT_SCENES, errorText, KIND_LABEL, LIMITS } from './labels';
 import { ImagePicker, type PickedImage } from './ImagePicker';
+import { VideoExample } from './VideoExample';
 import { CustomerTile } from './CustomerTile';
 
 interface Props {
@@ -35,6 +36,10 @@ function Counter({ value, max }: { value: string; max: number }) {
 export function TemplateForm({ initial, live, onDone, onCancel }: Props) {
   const start = live ?? initial;
   const [kind, setKind] = useState<StudioKind>(start?.kind ?? 'single');
+  const [video, setVideo] = useState(start?.video ?? { seconds: 30, titleStyle: '', wordingStyle: '' });
+  const [videoUrl, setVideoUrl] = useState<string | null>(null);
+  useEffect(() => () => { if (videoUrl) URL.revokeObjectURL(videoUrl); }, [videoUrl]);
+  const isVideo = kind === 'video';
   const [name, setName] = useState(start?.name ?? '');
   const [imagePrompt, setImagePrompt] = useState(start?.imagePrompt ?? '');
   const [scenes, setScenes] = useState<string[]>(start?.scenes?.length === 3 ? start.scenes : ['', '', '']);
@@ -57,20 +62,23 @@ export function TemplateForm({ initial, live, onDone, onCancel }: Props) {
     // ภาพเดิมยังเก็บไว้: สลับกลับมาแบบเดิมก็ได้ภาพคืน (ส่งไปเฉพาะเมื่อแบบตรงกัน ดู imageReady)
     setKind(next);
     setLocalPreview(null);
+    if (next === 'video' || kind === 'video') setRights(false);
   };
 
   const payload = (submit: boolean): StudioInput => ({
-    name, kind, imagePrompt, captionGuide, rightsConfirmed: rights, submit,
+    name, kind, imagePrompt, video: isVideo ? video : undefined, captionGuide, rightsConfirmed: rights, submit,
     scenes: kind === 'album' ? scenes : ['', '', ''],
     sourceAssetId: imageReady ? image.sourceAssetId : null,
     previewAssetId: imageReady ? image.previewAssetId : null,
   });
 
   const missing = [
-    !imageReady && (kind === 'album' ? 'ภาพครบ 4 ภาพ' : 'ภาพตัวอย่าง'),
+    !imageReady && (isVideo ? 'วิดีโอตัวอย่าง' : kind === 'album' ? 'ภาพครบ 4 ภาพ' : 'ภาพตัวอย่าง'),
     !name.trim() && 'ชื่อเทมเพลต',
     !imagePrompt.trim() && 'Prompt สร้างภาพ',
-    !rights && 'ยืนยันสิทธิ์ใช้ภาพ',
+    isVideo && !video.titleStyle.trim() && 'Prompt สไตล์ตัวหนังสือ',
+    isVideo && !video.wordingStyle.trim() && 'Prompt สไตล์คำพาดหัวและคำพูด',
+    !rights && (isVideo ? 'ยืนยันสิทธิ์ใช้วิดีโอ' : 'ยืนยันสิทธิ์ใช้ภาพ'),
   ].filter(Boolean) as string[];
 
   const askPublish = () => {
@@ -124,8 +132,8 @@ export function TemplateForm({ initial, live, onDone, onCancel }: Props) {
 
         <section className="space-y-3">
           <h2 className="text-base font-semibold">1. แบบโพสต์</h2>
-          <div className="grid grid-cols-2 gap-3 sm:max-w-md" role="radiogroup" aria-label="แบบโพสต์">
-            {(['single', 'album'] as const).map((k) => (
+          <div className="grid grid-cols-3 gap-3 sm:max-w-lg" role="radiogroup" aria-label="แบบโพสต์">
+            {(['single', 'album', 'video'] as const).map((k) => (
               <button
                 key={k}
                 type="button"
@@ -140,7 +148,7 @@ export function TemplateForm({ initial, live, onDone, onCancel }: Props) {
                 )}
               >
                 <span className="block font-semibold">{KIND_LABEL[k]}</span>
-                <span className="block text-xs text-muted-foreground">{k === 'single' ? 'โพสต์ละ 1 ภาพ' : 'โพสต์ละ 4 ภาพ ปก ใกล้ ใช้งาน กว้าง'}</span>
+                <span className="block text-xs text-muted-foreground">{k === 'video' ? 'วิดีโอ 30 วิ' : k === 'single' ? 'โพสต์ละ 1 ภาพ' : 'โพสต์ละ 4 ภาพ ปก ใกล้ ใช้งาน กว้าง'}</span>
               </button>
             ))}
           </div>
@@ -148,11 +156,34 @@ export function TemplateForm({ initial, live, onDone, onCancel }: Props) {
         </section>
 
         <section className="space-y-3">
-          <h2 className="text-base font-semibold">2. ภาพตัวอย่าง</h2>
-          <ImagePicker kind={kind} value={image} onChange={setImage} onBusy={setUploading} onLocalPreview={setLocalPreview} />
+          <h2 className="text-base font-semibold">2. {isVideo ? 'วิดีโอตัวอย่าง' : 'ภาพตัวอย่าง'}</h2>
+          {isVideo ? (
+            <>
+              <Input type="file" aria-label="เลือกวิดีโอตัวอย่าง" accept="video/mp4,.mp4" disabled={uploading}
+                onChange={async (event) => {
+                  const file = event.currentTarget.files?.[0];
+                  event.currentTarget.value = '';
+                  if (!file) return;
+                  if (file.size > 48 * 1024 * 1024) return toast.error('วิดีโอใหญ่เกิน 48 MB');
+                  setUploading(true);
+                  try {
+                    const saved = await api.studioUploadVideo(file);
+                    setImage({ ...saved, kind: 'video' });
+                    setVideoUrl(URL.createObjectURL(file));
+                    setRights(false);
+                    toast.success('อัปโหลดวิดีโอแล้ว');
+                  } catch (err) {
+                    toast.error(errorText(err));
+                  } finally {
+                    setUploading(false);
+                  }
+                }} />
+              <p className="text-xs text-muted-foreground">{uploading ? 'กำลังอัปโหลด…' : 'MP4 แนวตั้ง 9:16 · 30 วินาที · สูงสุด 48 MB'}</p>
+            </>
+          ) : <ImagePicker kind={kind} value={image} onChange={setImage} onBusy={setUploading} onLocalPreview={setLocalPreview} />}
           <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-border p-3">
             <Checkbox checked={rights} onCheckedChange={(v) => setRights(v === true)} className="mt-0.5" />
-            <span className="text-sm leading-snug">ฉันมีสิทธิ์ใช้ภาพนี้ และในภาพไม่มีโลโก้ ชื่อร้าน หรือหน้าคนที่ไม่ได้อนุญาต</span>
+            <span className="text-sm leading-snug">{isVideo ? 'ฉันมีสิทธิ์ใช้วิดีโอนี้' : 'ฉันมีสิทธิ์ใช้ภาพนี้ และในภาพไม่มีโลโก้ ชื่อร้าน หรือหน้าคนที่ไม่ได้อนุญาต'}</span>
           </label>
         </section>
 
@@ -169,8 +200,8 @@ export function TemplateForm({ initial, live, onDone, onCancel }: Props) {
 
           <div className="space-y-1.5">
             <div className="flex items-baseline justify-between">
-              <Label htmlFor="tc-prompt">Prompt สร้างภาพ{kind === 'album' ? ' (ภาพปก)' : ''}</Label>
-              <Counter value={imagePrompt} max={LIMITS.imagePrompt} />
+              <Label htmlFor="tc-prompt">{isVideo ? 'System Prompt วิดีโอ' : kind === 'album' ? 'Prompt สร้างภาพ (ภาพปก)' : 'Prompt สร้างภาพ'}</Label>
+              <Counter value={imagePrompt} max={isVideo ? 24000 : LIMITS.imagePrompt} />
             </div>
             <Textarea
               id="tc-prompt"
@@ -180,10 +211,24 @@ export function TemplateForm({ initial, live, onDone, onCancel }: Props) {
               placeholder="เช่น วางสินค้าอ้างอิงบนโต๊ะไม้สีอ่อนริมหน้าต่าง แสงเช้านุ่มจากด้านข้าง คงรูปทรง สี และรายละเอียดสินค้า"
             />
             <p className="text-xs text-muted-foreground">
-              โปรแกรมส่ง Prompt นี้พร้อมภาพสินค้าของลูกค้าไปสร้างภาพ เขียนว่าฉาก แสง มุมกล้องเป็นอย่างไร เรียกสินค้าว่า "สินค้าอ้างอิง" ห้ามใส่ลิงก์หรือเบอร์โทร
+              {isVideo ? 'วาง Prompt ฉบับเต็มได้ที่นี่ ระบบใช้ข้อมูลสินค้าของแต่ละงานและผลิตคลิป 30 วินาที' : 'ระบุฉาก แสง และมุมกล้อง โปรแกรมส่ง Prompt พร้อมภาพสินค้าของลูกค้า'}
             </p>
           </div>
 
+          {isVideo && (
+            <>
+              <div className="space-y-1.5">
+                <Label htmlFor="tc-title-style">Prompt สไตล์ตัวหนังสือ</Label>
+                <Textarea id="tc-title-style" value={video.titleStyle} maxLength={2000}
+                  onChange={(e) => setVideo({ ...video, titleStyle: e.target.value })} />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="tc-wording-style">Prompt สไตล์คำพาดหัวและคำพูด</Label>
+                <Textarea id="tc-wording-style" value={video.wordingStyle} maxLength={2000}
+                  onChange={(e) => setVideo({ ...video, wordingStyle: e.target.value })} />
+              </div>
+            </>
+          )}
           {kind === 'album' && (
             <div className="space-y-4 rounded-lg border border-border p-4">
               <p className="text-sm text-muted-foreground">Prompt ภาพที่ 2–4 เว้นว่างได้ โปรแกรมจะใช้ฉากมาตรฐานแทน</p>
@@ -243,7 +288,7 @@ export function TemplateForm({ initial, live, onDone, onCancel }: Props) {
             <AlertDialogDescription>
               {live
                 ? 'ลูกค้าที่ใช้เทมเพลตนี้อยู่จะได้ฉบับใหม่ภายในราว 5 นาที'
-                : `ลูกค้า Thaimart ทุกคนจะเห็นเทมเพลตนี้ภายในราว 5 นาที${kind === 'album' ? ' (แบบชุด 4 ภาพ เห็นเฉพาะโปรแกรมรุ่น 0.1.4 ขึ้นไป)' : ''} กลับมาแก้ภายหลังได้`}
+                : `${isVideo ? 'ลูกค้าโปรแกรมที่รองรับวิดีโอ' : 'ลูกค้า Thaimart ทุกคน'}จะเห็นเทมเพลตนี้ภายในราว 5 นาที${kind === 'album' ? ' (แบบชุด 4 ภาพ เห็นเฉพาะโปรแกรมรุ่น 0.1.4 ขึ้นไป)' : ''} กลับมาแก้ภายหลังได้`}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -264,6 +309,7 @@ export function TemplateForm({ initial, live, onDone, onCancel }: Props) {
       <aside className="max-w-[240px] lg:sticky lg:top-24 lg:max-w-none lg:self-start">
         <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">ลูกค้าจะเห็นแบบนี้</p>
         <CustomerTile name={name || 'ชื่อเทมเพลต'} kind={kind} assetId={imageReady ? image.previewAssetId : null} localUrl={localPreview} />
+        {isVideo && imageReady && <div className="mt-3"><VideoExample assetId={image.sourceAssetId} localUrl={videoUrl} /></div>}
       </aside>
     </div>
   );

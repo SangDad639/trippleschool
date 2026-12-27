@@ -3682,6 +3682,11 @@ class ApiClient {
     // ภาพเดียวกันได้ asset เดิม ส่งซ้ำได้
     return this.request('/api/template-center/studio/images', { method: 'POST', body: form }, 2, 90000);
   }
+  async studioUploadVideo(file: File): Promise<{ sourceAssetId: string; previewAssetId: string }> {
+    const body = new FormData();
+    body.append('video', file);
+    return this.request('/api/template-center/studio/videos', { method: 'POST', body }, 0, 110000);
+  }
   /** ภาพตัวอย่างต้องส่ง token ไปด้วย จึงคืนเป็น blob URL · ผู้เรียกต้อง revokeObjectURL เอง */
   async studioImageUrl(assetId: string): Promise<string> {
     const r = await fetch(`${this.apiUrl}/api/template-center/studio/images/${encodeURIComponent(assetId)}`, {
@@ -3723,8 +3728,10 @@ class ApiClient {
   }
 }
 
-export type StudioKind = 'single' | 'album';
+export type StudioKind = 'single' | 'album' | 'video';
+export interface StudioVideoSettings { seconds: number; titleStyle: string; wordingStyle: string }
 export interface StudioInput {
+  video?: StudioVideoSettings;
   name: string;
   kind: StudioKind;
   sourceAssetId: string | null;
@@ -3759,6 +3766,7 @@ export interface StudioTemplate {
   updatedAt: string;
 }
 export interface StudioLiveTemplate {
+  video?: StudioVideoSettings;
   templateId: string;
   liveRevision: number;
   name: string;

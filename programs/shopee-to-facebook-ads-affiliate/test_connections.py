@@ -56,6 +56,7 @@ class ConnectionTests(unittest.TestCase):
                     side_effect=[[], [dict(id="one", name="เพจที่โหลดช้า")]],
                 ),
             ):
+                session.return_value.__enter__.return_value.url = browser.SERVICES["ads"][1]
                 with self.assertRaises(StopObserver):
                     connections.observe("ads")
                 self.assertEqual(
@@ -96,6 +97,40 @@ class ConnectionTests(unittest.TestCase):
             connections.login("ads")
             login.assert_called_once_with("ads",reset=True)
             self.assertNotIn("disabled",states["ads"])
+
+    def test_a_notification_is_not_a_page(self):
+        page = MagicMock()
+        page.evaluate.return_value = '[{"id":"1","kind":"page","name":"ยังไม่ได้อ่าน ก และอีก 12 คน ติดตามคุณ5 ชั่วโมง"},{"id":"2","kind":"page","name":"Page"}]'
+        with patch.object(accounts, "discovery_script", return_value="script"):
+            self.assertEqual([p["id"] for p in accounts.read_pages(page)], ["2"])
+
+    def test_only_the_managed_list_is_a_source_of_pages(self):
+        for url, expected in (
+            (browser.SERVICES["ads"][1], True),
+            ("https://www.facebook.com/", False),
+            ("https://www.facebook.com/pages/?category=liked", False),
+            ("https://www.facebook.com/profile.php?id=1", False),
+        ):
+            self.assertEqual(accounts.on_page_list(MagicMock(url=url)), expected, url)
+
+    def test_load_more_button_is_pressed_until_every_page_is_listed(self):
+        html = """<div role=main><div id=list></div><div role=button id=more>โหลดเพิ่มเติม</div>
+            <div role=button onclick="window.wrong=1">ดูทั้งหมด</div><div role=button onclick="window.wrong=1">เพิ่มเติม</div></div>
+            <script>let n=0;const add=()=>{for(let i=0;i<10&&n<45;i++)list.insertAdjacentHTML('beforeend','<p>'+(++n)+'</p>');
+            if(n>=45)more.remove()};add();more.onclick=add</script>"""
+        found = "()=>JSON.stringify([...document.querySelectorAll('#list p')].map(e=>({id:e.innerText,kind:'page',name:'Page '+e.innerText})))"
+        with browser.session() as page:
+            page.set_content(html)
+            report = MagicMock(url="https://adsmanager.facebook.com/?act=1")
+            report.locator.return_value.evaluate_all.return_value = []
+            with (
+                patch.object(accounts, "discovery_script", return_value=found),
+                patch.object(accounts, "visit"),
+                patch.object(type(page.context), "new_page", return_value=report),
+            ):
+                result = accounts.facebook_assets(page)
+            self.assertEqual(len(result["pages"]), 45)
+            self.assertIsNone(page.evaluate("window.wrong ?? null"))
 
     def test_more_than_three_page_batches(self):
         page=MagicMock()

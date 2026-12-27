@@ -7,6 +7,8 @@ so the Google button shows on a customer's machine. It is read from this folder,
 import hashlib
 import json
 import re
+import sys
+import os
 from datetime import datetime, timezone
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
@@ -47,6 +49,8 @@ def require_request_receipts(source):
 def runtime_files():
     from facebook_pages import auto_dom
     from providers import TRIPLE, SHOPEE
+    if explicit := os.getenv("TRIPLE_BOT_APP"):
+        TRIPLE = Path(explicit)
     if not TRIPLE:
         raise FileNotFoundError("Triple-Bot/app is required on the build machine")
     meta = TRIPLE / "triple_bot_app"
@@ -69,11 +73,12 @@ def files():
     for path in sorted((ROOT / "feedback_original").glob("*.py")):
         yield path
     yield from catalog_client()
+    yield from catalog_client('meta_clip10')
 
 
-def catalog_client():
+def catalog_client(package='template_catalog'):
     """client คลัง Template กลาง (สำเนาจาก programs/shared/template_catalog) — ตรวจ checksum ก่อนบรรจุ"""
-    folder = ROOT / "template_catalog"
+    folder = ROOT / package
     source = json.loads((folder / "SOURCE.json").read_text(encoding="utf-8"))
     for name, digest in sorted(source["files"].items()):
         path = folder / name
@@ -84,7 +89,7 @@ def catalog_client():
 
 
 def public_client():
-    config_path = desktop_google.GOOGLE_CONFIG
+    config_path = Path(override) if (override := os.getenv("THAIMART_PUBLIC_OAUTH_CONFIG")) else desktop_google.GOOGLE_CONFIG
     if not config_path.exists():
         config_path = ROOT.parent / "vdo-eng-post" / config_path.name
     data = json.loads(config_path.read_text(encoding="utf-8-sig"))
@@ -110,6 +115,13 @@ def main():
     with ZipFile(temporary, "w", ZIP_DEFLATED) as archive:
         for path in files():
             archive.write(path, Path(SLUG) / path.relative_to(ROOT))
+        tool_source = ROOT.parent / "shopee-affiliate-auto"
+        if (tool_source / "tools" / "ffmpeg_bundle.py").is_file():
+            sys.path.append(str(tool_source))
+            from tools import ffmpeg_bundle
+            if ffmpeg_bundle.installed():
+                for filename in ffmpeg_bundle.names():
+                    archive.write(ffmpeg_bundle.DEST / filename, Path(SLUG) / "bin" / "ffmpeg" / filename)
         archive.writestr(f"{SLUG}/auth-config.local.json", client)
         for source, name in runtime_files():
             data = source.read_bytes()

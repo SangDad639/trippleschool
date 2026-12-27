@@ -1,0 +1,84 @@
+/* หน้าสินค้า Shopee: its tabs, the later rules, the blacklist and the history. Also the rules popup of a set.
+   Loaded by products.js after every other style. Every rule is scoped under #aff9. */
+#aff9 #productsPage .pp-sections{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 18px}
+#aff9 #productsPage .pp-sections button{display:inline-flex;align-items:center;gap:8px;min-height:42px;padding:9px 16px;border:1px solid var(--edge);border-radius:10px;background:var(--slab);color:var(--soft)}
+#aff9 #productsPage .pp-sections button:hover{border-color:#575a63;color:#eee}
+#aff9 #productsPage .pp-sections button[aria-pressed="true"]{border-color:var(--gold);background:#2c241c;color:var(--gold)}
+#aff9 #productsPage .pp-sections svg{width:16px;height:16px}
+#aff9 .pp-note{display:block;margin:0;font-size:12px;line-height:1.6;color:var(--soft)}
+#aff9 .pp-note[hidden],#aff9 #pp-problem[hidden]{display:none}
+#aff9 .pp-note button{display:inline;min-height:0;padding:0 4px;font-size:12px;color:var(--gold)}
+
+#aff9 #productsPage .tools+.pp-note{margin:-4px 0 14px}
+#aff9 #productsPage .tools .search{display:flex;align-items:center;gap:10px}
+#aff9 #productsPage .tools .search svg{flex:none}
+#aff9 #productsPage .pp-item.product-preview-head>span:not(:first-child){text-align:right}
+
+/* Rules added later */
+#aff9 .product-rule-two{grid-template-columns:repeat(2,minmax(0,1fr))}
+#aff9 .pp-checks{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 24px;align-items:start}
+#aff9 .pp-checks .rule-check{align-items:flex-start}
+#aff9 .pp-checks .rule-check input{flex:none;margin-top:1px}
+#aff9 .pp-checks small{display:block;font-size:12px;color:var(--soft)}
+#aff9 .pp-cats{min-width:0;margin:0;padding:0;border:0}
+#aff9 .pp-cats legend{padding:0;margin-bottom:8px;font-size:13px}
+#aff9 .pp-cats>div{display:flex;flex-wrap:wrap;gap:8px;max-height:168px;overflow-y:auto;padding:2px}
+#aff9 .pp-cats>small{display:block;margin-top:8px;font-size:12px;color:var(--soft)}
+#aff9 .pp-cat{display:inline-flex;align-items:center;gap:8px;max-width:100%;margin:0;padding:7px 12px;border:1px solid var(--edge);border-radius:8px;background:#15171b;font-size:13px;line-height:1.4;cursor:pointer}
+#aff9 .pp-cat:hover{border-color:#575a63}
+#aff9 .pp-cat:has(:checked){border-color:var(--gold);background:#2c241c;color:var(--gold)}
+#aff9 .pp-cat:has(:focus-visible){outline:2px solid var(--gold);outline-offset:2px}
+#aff9 .pp-cat input{flex:none;width:16px;height:16px;min-height:0;margin:0;accent-color:var(--gold)}
+#aff9 .pp-cat small{display:block;max-width:26ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;color:var(--soft)}
+
+/* Why products were left out */
+#aff9 .pp-removed{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;margin:4px 0 12px}
+#aff9 .pp-removed>small{font-size:12px;color:var(--soft)}
+#aff9 .pp-removed :is(span,button){display:inline-flex;align-items:center;gap:6px;min-height:28px;padding:3px 10px;border:1px solid #4a3f33;border-radius:7px;background:#231f1a;font-size:12px;color:#dfb995}
+#aff9 .pp-removed button:hover{border-color:var(--gold)}
+#aff9 .pp-removed button[aria-pressed="true"]{border-color:var(--gold);background:#30251a;color:#ffd9a3}
+#aff9 .pp-removed b{font-weight:500;font-variant-numeric:tabular-nums;color:#eee}
+#aff9 #productsPage .pp-item .product-preview-name .pp-used{margin-top:3px;line-height:1.5}
+#aff9 #productsPage .pp-ban{color:var(--soft)}
+#aff9 #productsPage .pp-ban:hover{color:#ffb0b4}
+#aff9 #productsPage .pp-ban svg{width:14px;height:14px}
+#aff9 .pp-block p{margin:0;font-size:13px;color:var(--soft)}
+#aff9 .pp-block .choice{display:flex;align-items:center;gap:12px;width:100%;padding:14px}
+#aff9 .pp-block .choice svg{flex:none;color:#ff9097}
+#aff9 .pp-block .choice b{font-weight:500}
+
+/* Pasted links, blacklist */
+#aff9 #productsPage textarea{width:100%;min-height:104px;resize:vertical;font:inherit;font-size:13px;line-height:1.6}
+#aff9 #productsPage .pt-form p{margin:0;font-size:13px;color:var(--soft)}
+#aff9 #productsPage :is(.pt-lines,.pt-list,.pt-places){list-style:none;margin:0;padding:0}
+#aff9 #productsPage .pt-lines{margin-bottom:8px}
+#aff9 #productsPage .pt-lines li{display:flex;gap:10px;padding:10px 0;border-bottom:1px solid var(--edge)}
+#aff9 #productsPage .pt-lines li>svg{flex:none;margin-top:2px;color:var(--good)}
+#aff9 #productsPage .pt-lines li.is-out>svg{color:var(--gold)}
+#aff9 #productsPage :is(.pt-lines,.pt-list,.pt-places,.pt-use) .grow{min-width:0;overflow-wrap:anywhere}
+#aff9 #productsPage :is(.pt-lines,.pt-list,.pt-places,.pt-use) b{font-size:13px;font-weight:500}
+#aff9 #productsPage :is(.pt-lines,.pt-list,.pt-places,.pt-use) small{display:block;font-size:12px}
+#aff9 #productsPage .pt-tools{display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px}
+#aff9 #productsPage .pt-tools label{flex:1 1 220px;font-size:13px}
+#aff9 #productsPage .pt-tools select{width:100%}
+#aff9 #productsPage .pp-status small{display:block;overflow-wrap:anywhere}
+#aff9 #productsPage .pt-lists{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;align-items:start}
+#aff9 #productsPage .pt-lists>.block{margin:0}
+#aff9 #productsPage .pt-lists>:is(.page-problem,.skeleton){grid-column:1/-1}
+#aff9 #productsPage .pt-list li{display:flex;align-items:center;gap:10px;padding:11px 0;border-bottom:1px solid var(--edge)}
+#aff9 #productsPage .pt-list li:last-child{border-bottom:0}
+#aff9 #productsPage .pt-list :is(a,button){flex:none;width:auto;min-height:32px;padding:5px 8px;font-size:12px}
+
+/* History */
+#aff9 #productsPage .pt-use{padding:16px 18px;margin-bottom:12px}
+#aff9 #productsPage .pt-use-head{display:flex;align-items:center;gap:14px}
+#aff9 #productsPage .pt-use-head .line{flex:none}
+#aff9 #productsPage .pt-use-head .task-external-link{width:auto;font-size:12px}
+#aff9 #productsPage .pt-places{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px 18px;margin-top:12px;padding-top:12px;border-top:1px solid var(--edge)}
+#aff9 #productsPage .pt-places li{display:flex;align-items:flex-start;gap:9px}
+#aff9 #productsPage .pt-places .task-external-link{flex:none;width:auto;font-size:12px}
+@media(max-width:1100px){#aff9 #productsPage .pt-lists{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:700px){
+ #aff9 .pp-checks{grid-template-columns:minmax(0,1fr)}
+ #aff9 #productsPage .pt-use-head{flex-wrap:wrap}
+}

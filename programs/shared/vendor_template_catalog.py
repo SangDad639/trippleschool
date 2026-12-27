@@ -63,7 +63,7 @@ def main():
         target.mkdir(parents=True)
         for p in files(SOURCE):
             shutil.copyfile(p, target / p.name)
-        (target / "SOURCE.json").write_text(json.dumps(manifest(), indent=1) + "\n", encoding="utf-8")
+        (target / "SOURCE.json").write_text(json.dumps(manifest(), indent=1) + "\n", encoding="utf-8", newline="\n")
         print(f"{name}: copied {len(files(SOURCE))} files")
     return 1 if bad else 0
 

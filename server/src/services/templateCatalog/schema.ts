@@ -11,7 +11,7 @@ import { createHash } from 'crypto';
 /** รุ่นของ "ร่าง" ที่ Agent เขียน — คนละเลขกับรุ่นข้อมูลที่ส่งให้โปรแกรมด้านล่าง */
 export const SCHEMA_VERSION = 1;
 /** รุ่นข้อมูลที่ส่งให้โปรแกรม — โปรแกรมขอด้วย ?schema=N · ไม่ส่งมา = 1 (Thaimart 0.1.2/0.1.3) */
-export const CATALOG_SCHEMA_MAX = 2;
+export const CATALOG_SCHEMA_MAX = 3;
 
 /** รหัสโปรแกรมปลายทาง — ตรงกับชื่อโฟลเดอร์ programs/<id> และ slug ฝั่ง server */
 export const PROGRAMS = ['affiliate-link-post', 'shopee-affiliate-auto', 'shopee-to-facebook-ads-affiliate'] as const;
@@ -74,10 +74,13 @@ const EXTRA_FIELDS: Record<Program, string[]> = {
  * ฟิลด์ที่เพิ่มหลังข้อมูลรุ่น 1 — โปรแกรมที่ขอรุ่นต่ำกว่านี้ไม่ได้รับฟิลด์นั้น
  * (ตัวตรวจของโปรแกรมรุ่นเก่าเจอฟิลด์ที่ไม่รู้จักแล้วทิ้งทั้งชุด) · เพิ่มฟิลด์ใหม่ทุกครั้งต้องลงตารางนี้
  */
+export const VIDEO_CATALOG_SCHEMA = 3;
+export const VIDEO_SYSTEM_LIMIT = 24000;
+
 const FIELD_SINCE: Record<Program, Record<string, number>> = {
-  'affiliate-link-post': { albumScenes: 2, photoFormat: 2 },
-  'shopee-affiliate-auto': {},
-  'shopee-to-facebook-ads-affiliate': {},
+  'affiliate-link-post': { albumScenes: 2, photoFormat: 2, video: VIDEO_CATALOG_SCHEMA },
+  'shopee-affiliate-auto': { video: VIDEO_CATALOG_SCHEMA },
+  'shopee-to-facebook-ads-affiliate': { video: VIDEO_CATALOG_SCHEMA },
 };
 /** ฉากของภาพที่ 2, 3 และ 4 ในโพสต์ชุด 4 ภาพ (ภาพที่ 1 ใช้ imagePrompt) */
 export const ALBUM_SCENE_COUNT = 3;
@@ -265,9 +268,23 @@ function checkVariant(issues: Issue[], program: Program, v: unknown, base: strin
     return;
   }
   const spec = TEXT_FIELDS[program];
-  const allowed = new Set([...Object.keys(spec.required), ...Object.keys(spec.optional), ...EXTRA_FIELDS[program]]);
+  const allowed = new Set([...Object.keys(spec.required), ...Object.keys(spec.optional), ...EXTRA_FIELDS[program], 'video']);
   for (const key of Object.keys(v)) {
     if (!allowed.has(key)) issues.push({ path: `${base}/${key}`, program, code: 'UNKNOWN_FIELD', message: `ไม่รู้จักฟิลด์ ${key}` });
+  }
+  if (v.video !== undefined) {
+    const cfg = v.video;
+    const field = base + '/video';
+    if (!isPlainObject(cfg) || cfg.seconds !== 30 || typeof cfg.exampleAssetId !== 'string'
+        || !ASSET_ID_RE.test(cfg.exampleAssetId)
+        || Object.keys(cfg).some((k) => !['seconds', 'exampleAssetId', 'systemPrompt', 'titleStyle', 'wordingStyle'].includes(k))) {
+      issues.push({ path: field, program, code: 'VIDEO', message: 'ข้อมูลเทมเพลตวิดีโอ 30 วิไม่ครบ' });
+      return;
+    }
+    checkText(issues, cfg.systemPrompt, field + '/systemPrompt', VIDEO_SYSTEM_LIMIT, program);
+    checkText(issues, cfg.titleStyle, field + '/titleStyle', LIMITS.longText, program);
+    checkText(issues, cfg.wordingStyle, field + '/wordingStyle', LIMITS.longText, program);
+    if (v.photoFormat || v.albumScenes) issues.push({ path: field, program, code: 'VIDEO', message: 'เลือกได้หนึ่งแบบโพสต์ต่อเทมเพลต' });
   }
   for (const [key, max] of Object.entries(spec.required)) {
     checkText(issues, v[key], `${base}/${key}`, max, program);
@@ -484,6 +501,7 @@ export function programPayload(content: RevisionContent, program: Program, catal
 
 /** แบบชุด 4 ภาพส่งให้เฉพาะโปรแกรมที่โพสต์ 4 ภาพได้ — รุ่นเก่าจะเอาภาพตัวอย่าง 4 ช่องไปทำเป็นภาพเดี่ยว */
 export function servedTo(content: RevisionContent, program: Program, catalogSchema: number): boolean {
+  if (content.variants[program]?.video && catalogSchema < VIDEO_CATALOG_SCHEMA) return false;
   return content.variants[program]?.photoFormat !== 'album' || catalogSchema >= FIELD_SINCE['affiliate-link-post'].photoFormat;
 }
 

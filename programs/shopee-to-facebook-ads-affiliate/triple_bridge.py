@@ -4,7 +4,7 @@ import asyncio
 import os
 import sys
 from pathlib import Path
-from core import APP_ROOT, ROOT, read, write, project, verification_request, clear_verification, update
+from core import APP_ROOT, ROOT, read, write, project, verification_request, clear_verification, pending_verification, update
 
 def bridge_path():
     configured = os.getenv("TRIPLE_APP")
@@ -33,6 +33,47 @@ def python_runtime():
     return current
 
 
+async def search_with_focus(provider, folder, *, scheduled=False, **kwargs):
+    """Route a focus click only to the search window already offered to the user."""
+    original = provider.offer_wall_to_operator
+    focus = folder / "shopee-focus.json"
+
+    async def watch(proc):
+        while proc.poll() is None:
+            await asyncio.sleep(0.4)
+            if not focus.is_file():
+                continue
+            try:
+                target = read(focus)
+                focus.unlink()
+            except FileNotFoundError:
+                continue
+            request = pending_verification(folder)
+            if (request and request["source"] == "search" and request["id"] == target
+                    and proc.poll() is None):
+                await asyncio.to_thread(provider.show_in_taskbar, proc)
+
+    async def offer(conn, session, proc, *args, **options):
+        if scheduled:
+            # Decline the interactive prompt. Triple Bot returns the verification
+            # error and closes its search session without retrying the request.
+            return False
+        watcher = asyncio.create_task(watch(proc))
+        try:
+            return await original(conn, session, proc, *args, **options)
+        finally:
+            watcher.cancel()
+            await asyncio.gather(watcher, return_exceptions=True)
+
+    # This interpreter runs one isolated bridge command. The provider's progress
+    # callback supplies only text, the offer hook owns the actual browser process.
+    provider.offer_wall_to_operator = offer
+    try:
+        return await provider.fetch_offer_feeds(**kwargs)
+    finally:
+        provider.offer_wall_to_operator = original
+
+
 async def run():
     sys.path.insert(0, str(APP))
     # Triple Bot also ships dependencies beside its source for the system Python.
@@ -42,7 +83,8 @@ async def run():
             sys.path.insert(0, str(deps))
     os.environ["TRIPLE_META_MODE"] = "browser"
     from triple_bot_app.cdp_meta_ai import CdpMetaAi
-    from triple_bot_app.cdp_shopee import ShopeeCdpError, fetch_offer_feeds
+    from triple_bot_app import cdp_shopee
+    from triple_bot_app.cdp_shopee import ShopeeCdpError
     from triple_bot_app.launcher import find_chrome
 
     action, folder = sys.argv[1:3]
@@ -57,6 +99,8 @@ async def run():
         from triple_bot_app.cdp_shopee import VERIFY_PROMPT
         job = read(d / "job.json")
         owner = project(job["id"])
+        if d.parent == owner / "reserve":
+            owner = d.parent
 
         async def progress(message):
             if message == VERIFY_PROMPT:
@@ -66,11 +110,13 @@ async def run():
 
         words = read(d / "keywords.json")
         products = {}
-        for word in words:
+        batches = [words] if job.get("single_batch") else [[word] for word in words]
+        for batch in batches:
             try:
-                raw = await fetch_offer_feeds(
+                raw = await search_with_focus(cdp_shopee, owner,
+                    scheduled=bool(job.get("scheduled_search") and job.get("single_batch")),
                     profile=PROFILES / "shopee",
-                    keywords=[word],
+                    keywords=batch,
                     count=min(job.get("pull_count") or 40, 40),
                     comm_xtra=job.get("extra", False),
                     want_tabs=False,
@@ -111,9 +157,12 @@ async def run():
             file = d / f"raw{i}.png"
             clip = d / f"scene{i}.mp4"
             animate = i > 0 and row.get("motion")
-            if file.exists() and (not animate or clip.exists()):
-                continue
             full_prompt = prompt + ". Preserve the exact product in the reference. Square 1:1."
+            identity = meta_media.frame_identity(d,row,i,full_prompt)
+            if meta_media.cached_frame(file,identity) and (not animate or clip.exists()):
+                continue
+            client.frame_file = d / f"raw{i}.request.json"
+            client.frame_identity = identity
             async def progress(message):
                 owner=project(row["owner"]) if row.get("owner") else d.parent
                 status_file = owner / "status.json"
@@ -126,6 +175,8 @@ async def run():
             await progress("กำลังเตรียมรับภาพจาก Meta AI")
             result = None if animate else await meta_media.recover(client, meta_provider, d, full_prompt)
             if result is None:
+                if not animate and client.frame_file.exists() and read(client.frame_file).get("identity")==identity:
+                    raise ValueError("ยังยืนยันภาพจากแชตเดิมไม่ได้ เก็บคำขอไว้โดยไม่หักโควตาซ้ำ")
                 result = await meta_media.generate(client, meta_provider, d,
                     "",
                     "studio",
@@ -147,10 +198,7 @@ async def run():
                 "video/" if animate else "image/"
             ):
                 raise RuntimeError("Meta AI did not return an image")
-            meta_media.validate_image(data)
-            temp = file.with_suffix(".part")
-            temp.write_bytes(data)
-            temp.replace(file)
+            meta_media.save_frame(file,identity,data)
             await progress("บันทึกไฟล์ภาพแล้ว")
             if animate:
                 temp = clip.with_suffix(".part")
@@ -173,6 +221,10 @@ async def main():
                 (Path(sys.argv[2]) / "meta-page-debug.png").write_bytes(error.screenshot)
         if isinstance(error, MetaAiQuotaExhausted) and sys.argv[1] == "render":
             write(Path(sys.argv[2]) / "service-error.json", dict(code="meta_quota_exhausted"))
+        elif type(error).__name__ == "MetaAiSessionExpired" or str(error) == "not_logged_in":
+            write(Path(sys.argv[2]) / "service-error.json", dict(code="login_required"))
+        elif str(error).lower() == "captcha":
+            write(Path(sys.argv[2]) / "service-error.json", dict(code="captcha"))
         raise
 
 

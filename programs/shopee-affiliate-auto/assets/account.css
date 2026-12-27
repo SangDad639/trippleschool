@@ -1,0 +1,60 @@
+/* Copied from MV Studio ui/index.html, with account-only selector prefixes. */
+.motion-account-ui {
+    --bg: #121212; --panel: #1a1a1a; --card: #222222; --card-2: #2a2a2a;
+    --line: #2f2f2f; --line-2: #3a3a3a;
+    --ink: #f1f1f1; --ink-2: #9b9b9b; --ink-3: #6f6f6f;
+    --accent: #ff9a1f; --accent-hover: #ffad47; --accent-ink: #1a1a1a; --accent-soft: rgba(255,154,31,.12);
+    --ok: #35c46a; --err: #ff5a4f;
+    --r-lg: 14px; --r-md: 10px;
+    --gutter: clamp(16px, 5vw, 96px);
+    --font: "Kanit", system-ui, sans-serif;
+   font-family:var(--font);font-size:13px;color:var(--ink);line-height:normal;}
+.motion-account-ui *{box-sizing:border-box}
+.motion-account-ui :is(button,input){font:inherit;color:inherit}
+.motion-account-ui a{color:inherit}
+.motion-account-ui .pill { display: flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 8px; background: var(--card); border: 1px solid var(--line); font-size: 12px; color: var(--ink-2); white-space: nowrap; }
+.motion-account-ui .pill b { color: var(--ink); font-weight: 500; }
+.motion-account-ui .hint { font-size: 11.5px; color: var(--ink-3); }
+.motion-account-ui .field { width: 100%; padding: 9px 11px; border-radius: 8px; border: 1px solid var(--line-2); background: var(--card); font-size: 13px; outline: none; transition: border-color .15s, box-shadow .15s; }
+.motion-account-ui .field::placeholder { color: var(--ink-3); }
+.motion-account-ui .field:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.motion-account-ui .btn { border: 1px solid var(--line-2); background: var(--card); border-radius: 8px; padding: 8px 14px; font-size: 13px; font-weight: 500; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 6px; transition: background .15s, border-color .15s, transform .1s; white-space: nowrap; text-decoration: none; }
+.motion-account-ui .btn:hover { background: var(--card-2); border-color: #4a4a4a; }
+.motion-account-ui .btn:active { transform: scale(.97); }
+.motion-account-ui .btn-y { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
+.motion-account-ui .btn-y:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+.motion-account-ui .btn-sm { padding: 5px 9px; font-size: 12px; }
+.motion-account-ui .btn:disabled { opacity: .35; cursor: not-allowed; }
+.motion-account-ui .link { color: var(--accent); text-decoration: none; }
+.motion-account-ui .link:hover { text-decoration: underline; }
+.motion-account-ui .modal { position: fixed; inset: 0; z-index: 50; background: rgba(0,0,0,.7); backdrop-filter: blur(4px); display: none; place-items: center; padding: 24px; }
+.motion-account-ui .modal.on { display: grid; }
+.motion-account-ui .sheet { width: min(860px, 100%); max-height: 86vh; background: var(--panel); border: 1px solid var(--line-2); border-radius: 16px; display: flex; flex-direction: column; overflow: hidden; }
+.motion-account-ui .sheet-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 14px 16px; border-bottom: 1px solid var(--line); }
+.motion-account-ui .sheet-head h3 { margin: 0; font-size: 15px; font-weight: 600; }
+.motion-account-ui .sheet-body { padding: 14px 16px; overflow: auto; }
+.motion-account-ui .pill { font-size: 11.5px; padding: 5px 9px; white-space: normal; }
+.motion-account-ui .pill.acct { cursor: pointer; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.motion-account-ui .login-sheet { width: min(400px, 100%); }
+.motion-account-ui .login-body { display: flex; flex-direction: column; gap: 10px; }
+.motion-account-ui .login-err { color: #ff7a7a; min-height: 1em; }
+.motion-account-ui .login-or { display: flex; align-items: center; gap: 10px; color: var(--ink-3, #777); font-size: 11.5px; }
+.motion-account-ui .login-or::before, .motion-account-ui .login-or::after { content: ""; flex: 1; height: 1px; background: var(--line-2); }
+.motion-account-ui .google-btn { background: #fff; border-color: #fff; color: #1f1f1f; }
+.motion-account-ui .google-btn:hover { background: #f1f1f1; }
+@media(max-width:640px){.motion-account-ui .modal{padding:12px}.motion-account-ui .sheet-head{flex-wrap:wrap}}
+body[data-account-locked="true"]{overflow:hidden} .motion-account-ui .modal{z-index:1000} #account-session{display:flex;justify-content:flex-end;gap:8px;margin:6px 0} #account-session[hidden]{display:none!important}
+
+#aff9[hidden],.motion-account-ui [hidden],.motion-account-ui .login-err:empty{display:none!important}
+#school .modal{background:radial-gradient(ellipse at top,#332312,#101010 65%)}
+#school .sheet{max-height:94dvh;overflow:auto}
+#school .sheet-body{overflow:visible}
+#school .hint:not(.login-err){color:#b3b3b3;font-size:12px}
+#school .login-err{font-size:13px}
+#school .sheet-body:last-child{padding-top:0}
+#school .sheet-body:last-child:has(.login-err:empty):has(#logout[hidden]):has(#recheck[hidden]){display:none}
+#school .sheet-head .hint{color:#ff9a1f}
+#accountEmail{overflow-wrap:anywhere}
+#aff9 .school-tools{display:flex;gap:6px;align-items:center}
+#aff9 #schoolAccount{max-width:clamp(80px,18vw,240px);white-space:nowrap;text-overflow:ellipsis;overflow:hidden;display:block}
+@media(max-width:600px){#aff9 .bar{flex-wrap:wrap;gap:6px}#aff9 .school-tools{margin-left:auto}}

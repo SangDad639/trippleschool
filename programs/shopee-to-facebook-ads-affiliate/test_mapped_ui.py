@@ -35,11 +35,17 @@ class LocalPages(unittest.TestCase):
                 <div></div>"""
 
             def route(req):
-                visits.append(req.request.url)
+                req.fulfill(content_type="text/html; charset=utf-8", body=form if req.request.url == browser.LINK_FORM else "hold")
+
+            # Intercept both navigations. A real 302 can send its second request
+            # outside Playwright's route handler and contact the live site.
+            navigate = page.goto
+            def visit(url, **kwargs):
+                visits.append(url)
                 if len(visits) == 1:
-                    req.fulfill(status=302, headers={"location":"https://shopee.co.th/verify/captcha"})
-                else:
-                    req.fulfill(content_type="text/html; charset=utf-8", body=form if req.request.url == browser.LINK_FORM else "hold")
+                    self.assertEqual(url, browser.LINK_FORM)
+                    url = "https://shopee.co.th/verify/captcha"
+                return navigate(url, **kwargs)
 
             def operator(_):
                 self.assertEqual(core.pending_verification(folder)["source"], "links")
@@ -47,7 +53,7 @@ class LocalPages(unittest.TestCase):
                 page.goto(browser.LINK_FORM)
 
             page.route("**/*", route)
-            with patch.object(page, "wait_for_timeout", side_effect=operator):
+            with patch.object(page, "goto", side_effect=visit), patch.object(page, "wait_for_timeout", side_effect=operator):
                 link = browser.custom_link(page, dict(key="12-34", tag="abc123"), folder)
             self.assertEqual(link, "https://s.shopee.co.th/result")
             self.assertEqual(page.locator("input").input_value(), "abc123")

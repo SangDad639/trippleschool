@@ -12,7 +12,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const SQL = join(here, '..', '..', '..', 'migrations', 'sql');
 export const MIGRATION = join(SQL, '089_template_center.sql');
 /** คลังกลาง + หน้าเพิ่มเทมเพลต ตามลำดับเดียวกับ production */
-export const MIGRATIONS = [MIGRATION, join(SQL, '090_template_submissions.sql')];
+export const MIGRATIONS = [MIGRATION, join(SQL, '090_template_submissions.sql'), join(SQL, '091_template_video.sql')];
 
 const BASE_SCHEMA = `
 CREATE TABLE users (

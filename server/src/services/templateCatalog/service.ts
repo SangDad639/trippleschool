@@ -125,19 +125,28 @@ export async function uploadAsset(db: Db, store: BlobStore, transcode: Transcode
 
 /** assetId ทุกตัวที่ร่างอ้างต้องมีอยู่จริงและชนิดถูก (ต้นฉบับ vs preview) */
 async function assetIssues(db: Db, c: RevisionContent): Promise<Issue[]> {
-  const wanted: { path: string; id: string; kind: 'original' | 'preview'; program?: Program }[] = [];
+  const wanted: { path: string; id: string; kind: 'original' | 'preview'; program?: Program; mime?: string }[] = [];
   if (c.sourceAssetId) wanted.push({ path: '/sourceAssetId', id: c.sourceAssetId, kind: 'original' });
   if (c.previewAssetId) wanted.push({ path: '/previewAssetId', id: c.previewAssetId, kind: 'preview' });
   for (const p of c.targets) {
+    const video = c.variants[p]?.video as { exampleAssetId?: string } | undefined;
+    if (video?.exampleAssetId) {
+      wanted.push({ path: '/variants/' + p + '/video/exampleAssetId', id: video.exampleAssetId,
+        kind: 'original', program: p, mime: 'video/mp4' });
+    }
     const own = c.variants[p]?.previewAssetId;
     if (typeof own === 'string') wanted.push({ path: `/variants/${p}/previewAssetId`, id: own, kind: 'preview', program: p });
   }
   if (!wanted.length) return [];
-  const r = await db.query(`SELECT id, kind FROM template_center_assets WHERE id = ANY($1::varchar[])`, [wanted.map((w) => w.id)]);
-  const kinds = new Map(r.rows.map((x: { id: string; kind: string }) => [x.id, x.kind]));
+  const r = await db.query(`SELECT id, kind, mime FROM template_center_assets WHERE id = ANY($1::varchar[])`, [wanted.map((w) => w.id)]);
+  const kinds = new Map(r.rows.map((x: { id: string; kind: string; mime: string }) => [x.id, x]));
   return wanted.flatMap((w) => {
-    const kind = kinds.get(w.id);
+    const asset = kinds.get(w.id);
+    const kind = asset?.kind;
     if (!kind) return [{ path: w.path, program: w.program, code: 'ASSET_MISSING', message: `ไม่พบภาพ ${w.id} บน Server` }];
+    if (w.mime && (w.mime !== asset?.mime || w.id !== c.sourceAssetId)) {
+      return [{ path: w.path, program: w.program, code: 'ASSET_KIND', message: 'วิดีโอตัวอย่างต้องเป็นไฟล์ MP4 ที่อัปโหลดกับเทมเพลต' }];
+    }
     if (kind !== w.kind) return [{ path: w.path, program: w.program, code: 'ASSET_KIND', message: `${w.id} เป็นภาพชนิด ${kind} ไม่ใช่ ${w.kind}` }];
     return [];
   });

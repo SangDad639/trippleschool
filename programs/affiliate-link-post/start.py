@@ -137,6 +137,17 @@ class Handler(SimpleHTTPRequestHandler):
             return
         if path.startswith(("/api/","/media/","/template-center/")) and not self.server.account.allowed():
             return self.account_required()
+        example=re.fullmatch(r"/template-center/video/(tpl_[a-f0-9]{12})\.mp4",path)
+        if example:
+            try:raw=self.server.engine.provider.center.video_example(example[1])
+            except (OSError,ValueError,template_center.SyncError):raw=None
+            if not raw:return self.reply({"error":"ไม่พบวิดีโอตัวอย่าง"},404)
+            self.send_response(200)
+            self.send_header("Content-Type","video/mp4")
+            self.send_header("Content-Length",str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+            return
         if path.startswith("/template-center/preview/"):
             file=template_center.preview_file(self.server.engine.provider.center,path)
             if not file:return self.reply({"error":"Not found"},404)
@@ -191,13 +202,13 @@ class Handler(SimpleHTTPRequestHandler):
                     continue
             return self.reply({"items":[],"updatedAt":None,"message":"ผลคัดสินค้าจะปรากฏเมื่อระบบค้นหาครั้งแรก"})
         if path.startswith("/media/"):
-            if not re.fullmatch(r"/media/[a-f0-9]{32}/(?:shot-[2-4]/)?image\.png",path):
+            if not re.fullmatch(r"/media/[a-f0-9]{32}/(?:(?:shot-[2-4]/)?image\.png|clip\.mp4|video-poster\.png)",path):
                 return self.reply({"error":"Not found"},404)
             file=(self.server.engine.root/"tasks").joinpath(*path.split("/")[2:])
             if not file.is_file():return self.reply({"error":"Not found"},404)
             raw=file.read_bytes()
             self.send_response(200)
-            self.send_header("Content-Type","image/png")
+            self.send_header("Content-Type","video/mp4" if path.endswith(".mp4") else "image/png")
             self.send_header("Content-Length",str(len(raw)))
             self.end_headers()
             self.wfile.write(raw)

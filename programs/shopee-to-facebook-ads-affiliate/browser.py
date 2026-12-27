@@ -329,33 +329,64 @@ def session(service=None, inspect=False, keep_setup=False):
 LINK_FORM = "https://affiliate.shopee.co.th/offer/custom_link"
 
 
-def shopee_screen(page):
+class ShopeeLimited(ValueError):
+    code = "shopee_traffic"
+
+    def __init__(self):
+        super().__init__("Shopee จำกัดการสร้างลิงก์ชั่วคราว ยังไม่มี CAPTCHA ให้กด")
+
+
+def has_challenge(page):
+    # Some redirects render a challenge before changing the address bar.
+    return page.locator(
+        '#captcha:visible, #captcha-container:visible, #shopee-captcha:visible, '
+        '[class*="captcha-slider" i]:visible, [class*="captcha__" i]:visible, '
+        'iframe[src*="captcha" i]:not([src*="size=invisible" i]):visible, '
+        'iframe[title*="captcha" i]:not([src*="size=invisible" i]):visible, '
+        '[role="dialog"]:visible:has-text("เลื่อนตัวเลื่อน"), '
+        '[role="dialog"]:visible:has-text("ยืนยันว่าคุณเป็นมนุษย์")'
+    ).count() > 0
+
+
+def shopee_screen(page, *, settle=True, product=False):
     if page.is_closed():
         raise ValueError("หน้าต่าง Shopee ถูกปิด กดทำต่อเพื่อเปิดใหม่")
-    url = urlsplit(page.url)
+    address = page.url
+    url = urlsplit(address)
     if url.scheme == "https" and (url.hostname == "shopee.co.th" or (url.hostname or "").endswith(".shopee.co.th")):
+        if has_challenge(page):
+            return "captcha"
         if url.path.startswith("/verify/traffic"):
-            raise ValueError("Shopee จำกัดการใช้งานชั่วคราว กรุณาพักแล้วกดทำต่อภายหลัง")
+            # Give the page a chance to finish rendering, without reloading it.
+            for _ in range(6 if settle else 0):
+                page.wait_for_timeout(250)
+                if page.url != address:
+                    return shopee_screen(page,settle=False,product=product)
+                if has_challenge(page):
+                    return "captcha"
+            raise ShopeeLimited()
         if url.path.startswith("/verify/"):
             return "captcha"
         if "/login" in url.path:
             raise ValueError("กรุณาเข้าสู่ระบบ Shopee Affiliate อีกครั้ง แล้วกดทำต่อ")
+        if product and url.hostname in ("shopee.co.th","www.shopee.co.th","m.shopee.co.th","s.shopee.co.th"):
+            return "product"
     guard(page, "shopee")
     return "affiliate"
 
 
 def wait_for_shopee(page, folder, source="links"):
     """Keep the same tab open for the operator. Do not interact with the challenge."""
-    if shopee_screen(page) != "captcha":
+    if shopee_screen(page,product=source=="products") != "captcha":
         return False
     if folder is None:
         raise ValueError("Shopee ขอให้ยืนยัน CAPTCHA")
     request = verification_request(folder, source)
     focus = folder / "shopee-focus.json"
     try:
-        update(folder, message="รอยืนยัน CAPTCHA ในหน้าต่าง Shopee")
+        update(folder, message="กรุณายืนยัน CAPTCHA ในหน้าต่าง Shopee แล้วระบบจะทำต่อเอง")
         foreground(page)
-        while shopee_screen(page) == "captcha":
+        while shopee_screen(page,product=source=="products") == "captcha":
             if (folder / "pause").exists():
                 raise LinkPaused()
             if focus.exists():
@@ -363,7 +394,7 @@ def wait_for_shopee(page, folder, source="links"):
                     foreground(page)
                 focus.unlink(missing_ok=True)
             page.wait_for_timeout(500)
-        update(folder, message="ยืนยันแล้ว กำลังตรวจสินค้า Shopee ต่อ" if source == "offers"
+        update(folder, message="ยืนยันแล้ว กำลังตรวจสินค้า Shopee ต่อ" if source in ("offers","products")
                else "กลับจากหน้ายืนยันแล้ว กำลังตรวจฟอร์ม Shopee")
         return True
     finally:
@@ -372,6 +403,10 @@ def wait_for_shopee(page, folder, source="links"):
 
 class LinkPaused(Exception):
     pass
+
+
+class MissingAffiliateLink(ValueError):
+    """The form was available, but no unique link was returned for this product."""
 
 
 def custom_link(page, p, folder=None):
@@ -425,7 +460,7 @@ def custom_link(page, p, folder=None):
             if len(new) == 1:
                 return new.pop()
             page.wait_for_timeout(500)
-        raise ValueError("Shopee ยังไม่แสดงลิงก์ใหม่พร้อม Sub ID กรุณาตรวจผลก่อนกดทำต่อ")
+        raise MissingAffiliateLink("Shopee ยังไม่แสดงลิงก์ใหม่พร้อม Sub ID กรุณาตรวจผลก่อนกดทำต่อ")
     except PlaywrightError as exc:
         if page.is_closed():
             raise ValueError("หน้าต่าง Shopee ถูกปิด กดทำต่อเพื่อเปิดใหม่") from exc

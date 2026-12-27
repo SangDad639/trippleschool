@@ -121,8 +121,14 @@ def _render_photos(folder, p, page, resources):
         if i not in p.get("frames", range(5)):
             continue
         file = folder / ("square.jpg" if i == 0 else f"{i}.jpg")
-        if file.exists():
-            continue
+        raw = folder / f"raw{i}.png"
+        if file.exists() and (page or not raw.exists() or raw.stat().st_mtime_ns < file.stat().st_mtime_ns):
+            try:
+                with Image.open(file) as current:
+                    current.load()
+                continue
+            except (OSError, ValueError):
+                pass
         kind = "square" if i == 0 else "carousel"
         if page:
             page.set_content(art(p, i))

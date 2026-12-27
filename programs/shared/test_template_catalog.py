@@ -239,7 +239,7 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(self.cat.items()[0]["payload"]["imagePrompt"], "รุ่นใหม่")
 
     def test_newer_schema_asks_for_program_update(self):
-        self.fake.manifest = dict(manifest(), schemaVersion=3)
+        self.fake.manifest = dict(manifest(), schemaVersion=validate.SCHEMA_VERSION + 1)
         r = self.cat.sync()
         self.assertIn("อัปเดตโปรแกรม", r["message"])
         self.assertTrue(self.cat.status()["usingFallback"])
@@ -261,10 +261,10 @@ class CatalogTests(unittest.TestCase):
         entry["checksum"] = validate.checksum(entry["payload"])
         return dict(manifest(items=[entry]), schemaVersion=version)
 
-    def test_client_asks_for_schema_2_and_keeps_scenes(self):
+    def test_client_asks_for_schema_3_and_keeps_scenes(self):
         self.fake.manifest = self.album()
         self.assertTrue(self.cat.sync()["ok"])
-        self.assertTrue(self.fake.catalog_calls()[0].endswith("?schema=2"))
+        self.assertTrue(self.fake.catalog_calls()[0].endswith("?schema=3"))
         template = adapters.thaimart_template(self.cat.items()[0], None, lambda i: "")
         self.assertEqual(template["albumScenes"], ["ใกล้", "ใช้งาน", "กว้าง"])
         self.assertEqual(self.cat.pin(self.cat.items()[0]["id"])["payload"]["albumScenes"], ["ใกล้", "ใช้งาน", "กว้าง"])

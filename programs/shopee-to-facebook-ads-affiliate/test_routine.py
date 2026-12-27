@@ -112,6 +112,12 @@ class DailyProject(TestCase):
             table.return_value.__enter__.return_value.row.side_effect=lambda tag:(None,int(tag[2:])<7,[])
             self.assertEqual(routine.inventory(self.d,cfg,None),(3,set(src["keys"]+[p["key"] for p in self.pool]),7))
             self.assertEqual(len(routine.inventory(self.d,dict(cfg,duplicates="allow"),None)[1]),7)
+            table.return_value.__enter__.return_value.metrics.return_value=(0,0)
+            with self.assertRaisesRegex(ValueError,"เกินแผน"):
+                routine.inventory(self.d,dict(cfg,count=7),None,reopen=(self.d.name,"1-9"))
+            with self.assertRaisesRegex(ValueError,"เกินแผน"):
+                routine.inventory(self.d,dict(cfg,budget=600),None,reopen=(self.d.name,"1-9"))
+            self.assertEqual(routine.inventory(self.d,cfg,None,reopen=(self.d.name,"1-9"))[2],8)
             table.return_value.__enter__.return_value.row.side_effect=ValueError("unavailable")
             with self.assertRaises(ValueError):
                 routine.inventory(self.d,cfg,None)
@@ -192,6 +198,86 @@ class DailyProject(TestCase):
         self.assertFalse(routine.authorize(child,job))
         self.assertFalse((child/"post-approval.json").exists())
         self.assertIn("ดูค่าส่ง",read(child/"status.json")["message"])
+
+    def manual_round(self):
+        self.enable(auto_pick=False, single_batch=True, unattended=True, publish=False)
+        child=self.tick()
+        with patch.object(routine,"inventory",return_value=(2,{"1-0"},8)), \
+             patch.object(studio,"wizard_candidates",return_value=([],self.pool)), \
+             patch.object(studio,"produce") as produce:
+            studio.search(child,read(child/"job.json"))
+            produce.assert_not_called()
+        self.assertEqual(read(child/"status.json")["state"],"choosing")
+        self.assertEqual(len(read(child/"candidates.json")),9)
+        return child
+
+    def test_manual_daily_selection_waits_and_keeps_saved_plan(self):
+        child=self.manual_round()
+        with patch.object(studio,"enqueue") as enqueue:
+            def confirm(keys):
+                start.action(dict(op="confirmSelection", id=child.name, keys=keys))
+            for bad in ([],["1-0"],["1-1","1-1"],["1-2","1-3","1-4"],["other"]):
+                with self.assertRaises(ValueError):
+                    confirm(bad)
+            enqueue.assert_not_called()
+            confirm(["1-7","1-2"])
+            with self.assertRaises(ValueError):
+                confirm(["1-7"])
+            enqueue.assert_called_once_with(child,"create")
+        job=read(child/"job.json")
+        self.assertEqual(job["keys"],["1-7","1-2"])
+        self.assertEqual(job["unit"],80)
+        self.assertEqual(job["formats"],self.template["formats"])
+        self.assertFalse(routine.authorize(child,job))
+        self.assertEqual(read(child/"status.json")["stage"],"review")
+        self.assertFalse((child/"post-approval.json").exists())
+
+    def test_stopped_schedule_rejects_old_manual_picks(self):
+        child=self.manual_round()
+        routine.configure(self.d,dict(enabled=False),self.t)
+        with self.assertRaises(ValueError):
+            routine.confirm_selection(child,["1-2"],set())
+
+    def test_auto_selection_can_stop_for_review(self):
+        self.enable(auto_pick=True, single_batch=True, publish=False)
+        child=self.tick()
+        job=read(child/"job.json")
+        with patch.object(routine,"inventory",return_value=(2,{"1-0"},8)), \
+             patch.object(studio,"wizard_candidates",return_value=([],self.pool)), \
+             patch.object(studio,"produce") as produce:
+            studio.search(child,job)
+            produce.assert_called_once()
+        self.assertEqual(job["keys"],["1-1","1-2"])
+        self.assertFalse(routine.authorize(child,job))
+        self.assertEqual(read(child/"status.json")["state"],"ready")
+
+    def test_one_off_review_default_and_explicit_permission(self):
+        with patch.object(studio,"enqueue"):
+            start.action(dict(self.template,op="create",id=self.d.name,autopublish=True))
+            self.assertNotIn("publish_when_ready",read(self.d/"job.json"))
+            with self.assertRaises(ValueError):
+                start.action(dict(self.template,op="createAndPublish",id=self.d.name))
+            start.action(dict(self.template,op="createAndPublish",id=self.d.name,confirm_publish=True))
+        job=read(self.d/"job.json")
+        self.assertFalse(job["autopublish"])
+        with patch("post_review.snapshot",return_value=dict(can_publish=True,digest="demo",posts=[{}])):
+            self.assertTrue(studio.authorize_new_posts(self.d,job))
+        self.assertEqual(job["publish_request"],workflow.publish_scope(job))
+        self.assertNotIn("publish_when_ready",read(self.d/"job.json"))
+
+    def test_preapproved_budget_change_or_invalid_post_requires_review(self):
+        for change in (True,False):
+            with patch.object(studio,"enqueue"):
+                start.action(dict(self.template,op="createAndPublish",id=self.d.name,confirm_publish=True))
+            job=read(self.d/"job.json")
+            if change:
+                job["budget"]+=1
+            with patch("post_review.snapshot",return_value=dict(can_publish=change,issues=["missing"])), \
+                 patch("post_review.approve") as approve:
+                self.assertFalse(studio.authorize_new_posts(self.d,job))
+                approve.assert_not_called()
+            self.assertNotIn("publish_request",read(self.d/"job.json"))
+            core.update(self.d,state="choosing")
 
     def test_budget_guard_after_change(self):
         self.enable()

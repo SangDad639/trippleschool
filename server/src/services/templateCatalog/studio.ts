@@ -6,6 +6,7 @@
  *   - เพิ่มใช้ saveDraft + publish ของคลังเดิม (service.ts) ใน transaction เดียวกับการบันทึก ล้มแล้วไม่มีอะไรค้าง
  *   - คนที่ไม่ใช่เจ้าของเพิ่มแล้ว แจ้งเจ้าของทางอีเมล เจ้าของปิดใช้ได้จากหน้าเดียวกัน
  */
+import { PROGRAMS, VIDEO_SYSTEM_LIMIT } from './schema.js';
 import { randomUUID } from 'crypto';
 import { SCHEMA_VERSION, validateDraft, ALBUM_SCENE_COUNT, LIMITS, ASSET_ID_RE, type Issue } from './schema.js';
 import { CatalogError, saveDraft, publish, loadRevision, contentOf, type Actor, type Db, type TxDb } from './service.js';
@@ -35,7 +36,8 @@ export interface SubmissionRow {
   status: 'draft' | 'wait' | 'fix' | 'live';
   version: number;
   name: string;
-  kind: 'single' | 'album';
+  kind: 'single' | 'album' | 'video';
+  video_settings: VideoSettings | null;
   source_asset_id: string | null;
   preview_asset_id: string | null;
   image_prompt: string;
@@ -52,7 +54,8 @@ export interface SubmissionRow {
 
 interface SubmissionInput {
   name: string;
-  kind: 'single' | 'album';
+  kind: 'single' | 'album' | 'video';
+  video?: VideoSettings;
   sourceAssetId: string | null;
   previewAssetId: string | null;
   imagePrompt: string;
@@ -92,15 +95,25 @@ function asset(value: unknown): string | null {
   return value;
 }
 
+interface VideoSettings { seconds: number; titleStyle: string; wordingStyle: string }
+
 function readInput(body: Record<string, unknown>): SubmissionInput {
-  if (body.kind !== 'single' && body.kind !== 'album') throw new CatalogError(400, 'KIND', 'เลือกภาพเดี่ยวหรือชุด 4 ภาพ');
+  if (body.kind !== 'single' && body.kind !== 'album' && body.kind !== 'video') throw new CatalogError(400, 'KIND', 'เลือกภาพเดี่ยวหรือชุด 4 ภาพ');
+  const video = body.kind === 'video' ? {
+    seconds: 30,
+    titleStyle: text((body.video as VideoSettings | undefined)?.titleStyle, 'สไตล์ตัวหนังสือ', LIMITS.longText),
+    wordingStyle: text((body.video as VideoSettings | undefined)?.wordingStyle, 'สไตล์คำพาดหัว', LIMITS.longText),
+  } : undefined;
+  if (video && (body.video as VideoSettings | undefined)?.seconds !== 30) {
+    throw new CatalogError(422, 'VIDEO_DURATION', 'รุ่นนี้รองรับวิดีโอ 30 วินาที');
+  }
   const raw = Array.isArray(body.scenes) ? body.scenes.slice(0, ALBUM_SCENE_COUNT) : [];
   return {
     name: text(body.name, 'ชื่อเทมเพลต', LIMITS.name),
-    kind: body.kind,
+    kind: body.kind, video,
     sourceAssetId: asset(body.sourceAssetId),
     previewAssetId: asset(body.previewAssetId),
-    imagePrompt: text(body.imagePrompt, 'Prompt สร้างภาพ', LIMITS.longText),
+    imagePrompt: text(body.imagePrompt, 'Prompt', video ? VIDEO_SYSTEM_LIMIT : LIMITS.longText),
     scenes: Array.from({ length: ALBUM_SCENE_COUNT }, (_, i) => text(raw[i], `Prompt ภาพที่ ${i + 2}`, LIMITS.shortText)),
     captionGuide: text(body.captionGuide, 'แนวแคปชัน', LIMITS.shortText),
     rightsConfirmed: body.rightsConfirmed === true,
@@ -111,6 +124,16 @@ function readInput(body: Record<string, unknown>): SubmissionInput {
 export function draftOf(s: SubmissionInput, id: number) {
   const album = s.kind === 'album'
     ? { photoFormat: 'album', albumScenes: s.scenes.map((scene, i) => scene || DEFAULT_SCENES[i]) } : {};
+  const captionGuide = s.captionGuide || DEFAULT_CAPTION;
+  const video = s.video && { ...s.video, systemPrompt: s.imagePrompt, exampleAssetId: s.sourceAssetId };
+  const basePrompt = 'ใช้สินค้าอ้างอิงตามรายละเอียดจริง';
+  const variants = video ? {
+    [PROGRAM]: { imagePrompt: basePrompt, captionGuide, video },
+    'shopee-affiliate-auto': { scene: basePrompt, presenter: 'ตามเทมเพลต', motion: 'ตามเทมเพลต',
+      hook: 'ตามเทมเพลต', videoPrompt: basePrompt, scriptGuide: 'ตามเทมเพลต', captionGuide, video },
+    'shopee-to-facebook-ads-affiliate': { description: basePrompt, captionPattern: captionGuide,
+      palette: ['#ff9a1f', '#211913'], angle: 0, formats: ['video'], directions: { video: basePrompt }, video },
+  } : { [PROGRAM]: { imagePrompt: s.imagePrompt, captionGuide, ...album } };
   return {
     schemaVersion: SCHEMA_VERSION,
     name: s.name,
@@ -121,8 +144,8 @@ export function draftOf(s: SubmissionInput, id: number) {
     previewKind: 'reference',
     previewCleared: s.rightsConfirmed,
     brief: 'เพิ่มจากหน้าเพิ่มเทมเพลต',
-    targets: [PROGRAM],
-    variants: { [PROGRAM]: { imagePrompt: s.imagePrompt, captionGuide: s.captionGuide || DEFAULT_CAPTION, ...album } },
+    targets: video ? [...PROGRAMS] : [PROGRAM],
+    variants,
     manualOverrides: [],
   };
 }
@@ -150,10 +173,12 @@ function requireComplete(input: SubmissionInput) {
 type ImagePair = { preview_asset_id: string | null; source_asset_id: string | null };
 async function requireOwnImage(q: Db, input: SubmissionInput, user: StudioUser, current?: ImagePair) {
   if (!input.previewAssetId && !input.sourceAssetId) return;
-  if (current && current.preview_asset_id === input.previewAssetId && current.source_asset_id === input.sourceAssetId) return;
+  const existing = current?.preview_asset_id === input.previewAssetId && current?.source_asset_id === input.sourceAssetId;
+  const ownership = existing ? '' : 'AND EXISTS (SELECT 1 FROM template_center_studio_uploads u WHERE u.preview_asset_id = p.id AND u.user_id = $4)';
   const r = await q.query(
-    `SELECT 1 FROM template_center_assets p JOIN template_center_studio_uploads u ON u.preview_asset_id = p.id
-      WHERE p.id = $1 AND p.derived_from = $2 AND u.user_id = $3`, [input.previewAssetId, input.sourceAssetId, user.userId]);
+    `SELECT 1 FROM template_center_assets p JOIN template_center_assets s ON s.id = p.derived_from
+      WHERE p.id = $1 AND s.id = $2 AND (s.mime = 'video/mp4') = $3 ${ownership}`,
+    [input.previewAssetId, input.sourceAssetId, input.kind === 'video', ...(!existing ? [user.userId] : [])]);
   if (!r.rows.length) throw new CatalogError(422, 'ASSET', 'ไม่พบภาพที่อัปโหลด เลือกภาพใหม่');
 }
 
@@ -166,7 +191,7 @@ export function shapeSubmission(s: SubmissionRow & { email?: string | null }, us
   return {
     id: s.id, status: s.status, version: s.version, name: s.name, kind: s.kind,
     sourceAssetId: s.source_asset_id, previewAssetId: s.preview_asset_id,
-    imagePrompt: s.image_prompt, scenes: s.scenes, captionGuide: s.caption_guide,
+    imagePrompt: s.image_prompt, video: s.video_settings ?? undefined, scenes: s.scenes, captionGuide: s.caption_guide,
     rightsConfirmed: s.rights_confirmed, reviewNote: s.review_note, templateId: s.template_id,
     mine: s.created_by === user.userId, by: s.email ?? null, updatedAt: s.updated_at,
   };
@@ -190,7 +215,7 @@ function requireEditable(row: SubmissionRow, user: StudioUser) {
 }
 
 const valuesOf = (s: SubmissionInput) =>
-  [s.name, s.kind, s.sourceAssetId, s.previewAssetId, s.imagePrompt, JSON.stringify(s.scenes), s.captionGuide, s.rightsConfirmed];
+  [s.name, s.kind, s.sourceAssetId, s.previewAssetId, s.imagePrompt, JSON.stringify(s.scenes), s.captionGuide, s.rightsConfirmed, s.video ? JSON.stringify(s.video) : null];
 
 /** แถวที่บันทึกแล้ว → ร่างในคลัง → เผยแพร่ · ทำใน transaction ของผู้เรียก (q) ล้มแล้วย้อนทั้งหมด */
 async function publishRow(q: Db, row: SubmissionRow, input: SubmissionInput, user: StudioUser) {
@@ -217,8 +242,8 @@ export async function createSubmission(db: TxDb, user: StudioUser, body: Record<
     await requireOwnImage(q, input, user);
     const r = await q.query(
       `INSERT INTO template_center_submissions (name, kind, source_asset_id, preview_asset_id, image_prompt, scenes, caption_guide,
-         rights_confirmed, status, draft_request_id, publish_request_id, created_by)
-       VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, 'draft', $9, $10, $11) RETURNING *`,
+         rights_confirmed, video_settings, status, draft_request_id, publish_request_id, created_by)
+       VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9::jsonb, 'draft', $10, $11, $12) RETURNING *`,
       [...valuesOf(input), randomUUID(), randomUUID(), user.userId]);
     const row = submit ? await publishRow(q, r.rows[0], input, user) : r.rows[0];
     return shapeSubmission(row, user);
@@ -237,8 +262,8 @@ export async function updateSubmission(db: TxDb, user: StudioUser, id: number, b
     // เนื้อหาเปลี่ยน = คำขอเข้าคลังชุดใหม่ (requestId เดิมใช้กับเนื้อหาอื่นไม่ได้)
     const r = await q.query(
       `UPDATE template_center_submissions SET name = $1, kind = $2, source_asset_id = $3, preview_asset_id = $4, image_prompt = $5,
-         scenes = $6::jsonb, caption_guide = $7, rights_confirmed = $8, draft_request_id = $9, publish_request_id = $10,
-         version = version + 1, updated_at = NOW() WHERE id = $11 RETURNING *`,
+         scenes = $6::jsonb, caption_guide = $7, rights_confirmed = $8, video_settings = $9::jsonb, draft_request_id = $10, publish_request_id = $11,
+         version = version + 1, updated_at = NOW() WHERE id = $12 RETURNING *`,
       [...valuesOf(input), randomUUID(), randomUUID(), id]);
     const saved = submit ? await publishRow(q, r.rows[0], input, user) : r.rows[0];
     return shapeSubmission(saved, user);
@@ -270,7 +295,7 @@ async function loadLiveForEdit(q: Db, user: StudioUser, templateId: string, lock
     const mine = await q.query(`SELECT 1 FROM template_center_submissions WHERE template_id = $1 AND created_by = $2`, [templateId, user.userId]);
     if (!mine.rows.length) throw new CatalogError(404, 'NOT_FOUND', 'ไม่พบเทมเพลตนี้');
   }
-  if (content.targets.some((p) => p !== PROGRAM)) {
+  if (!content.variants[PROGRAM]?.video && content.targets.some((p) => p !== PROGRAM)) {
     throw new CatalogError(409, 'SHARED', 'เทมเพลตนี้ใช้ร่วมกับโปรแกรมอื่น แก้จากหน้านี้ไม่ได้');
   }
   const variant = (content.variants as Record<string, Record<string, unknown>>)[PROGRAM] ?? {};
@@ -283,9 +308,10 @@ export async function getLiveTemplate(db: Db, user: StudioUser, templateId: stri
   const scenes = Array.isArray(variant.albumScenes) ? (variant.albumScenes as string[]) : ['', '', ''];
   return {
     templateId, liveRevision: t.live_revision, name: content.name,
-    kind: variant.photoFormat === 'album' ? 'album' : 'single',
+    video: variant.video,
+    kind: variant.video ? 'video' : variant.photoFormat === 'album' ? 'album' : 'single',
     sourceAssetId: content.sourceAssetId, previewAssetId,
-    imagePrompt: String(variant.imagePrompt ?? ''), scenes, captionGuide: String(variant.captionGuide ?? ''),
+    imagePrompt: String((variant.video as { systemPrompt?: string } | undefined)?.systemPrompt ?? variant.imagePrompt ?? ''), scenes, captionGuide: String(variant.captionGuide ?? ''),
   };
 }
 
@@ -299,7 +325,7 @@ export async function updateLiveTemplate(db: TxDb, user: StudioUser, templateId:
       throw new CatalogError(409, 'CHANGED', 'เทมเพลตนี้ถูกแก้จากที่อื่นแล้ว เปิดดูใหม่ก่อน');
     }
     // เปลี่ยนแบบโพสต์ไม่ได้: ลูกค้าที่เลือกแบบนี้ไว้ในแถวภาพเดี่ยวจะใช้ต่อไม่ได้ (และโปรแกรมรุ่นเก่าจะมองไม่เห็นแบบชุด 4 ภาพ)
-    if (input.kind !== (variant.photoFormat === 'album' ? 'album' : 'single')) {
+    if (input.kind !== (variant.video ? 'video' : variant.photoFormat === 'album' ? 'album' : 'single')) {
       throw new CatalogError(422, 'KIND', 'เปลี่ยนแบบโพสต์ของเทมเพลตที่ขึ้นแล้วไม่ได้ ให้เพิ่มเป็นเทมเพลตใหม่แทน');
     }
     const sameImage = input.previewAssetId === previewAssetId && input.sourceAssetId === content.sourceAssetId;
@@ -314,12 +340,12 @@ export async function updateLiveTemplate(db: TxDb, user: StudioUser, templateId:
       sourceAssetId: sameImage ? content.sourceAssetId : input.sourceAssetId,
       previewAssetId: sameImage ? content.previewAssetId : input.previewAssetId,
       previewCleared: true,
-      variants: { ...content.variants, [PROGRAM]: nextVariant },
+      variants: input.video ? draftOf(input, 1).variants : { ...content.variants, [PROGRAM]: nextVariant },
     };
     const actor: Actor = { userId: user.userId, canPublish: true };
     const inner: TxDb = { query: (text, v) => q.query(text, v), tx: (fn) => fn(q) };
     // คนแก้ตั้งใจเปลี่ยนฟิลด์เหล่านี้เอง จึงเขียนทับค่าที่เคยแก้มือไว้ได้
-    const changes = ['/name', '/sourceAssetId', '/previewAssetId', '/previewCleared', `/variants/${PROGRAM}`];
+    const changes = ['/name', '/sourceAssetId', '/previewAssetId', '/previewCleared', ...content.targets.map((p) => `/variants/${p}`)];
     const saved = await saveDraft(inner, actor, { requestId: randomUUID(), draft, changes }) as { revision: number; digest: string };
     await publish(inner, actor, templateId, {
       requestId: randomUUID(), revision: saved.revision, digest: saved.digest, expectedLiveRevision: t.live_revision,
@@ -346,10 +372,10 @@ export async function listStudio(db: Db, user: StudioUser) {
     submissions: waiting.rows.map((s) => shapeSubmission(s, user)),
     templates: live.rows.map((t) => ({
       templateId: t.id, name: t.name, enabled: t.enabled, liveRevision: t.live_revision,
-      kind: t.variants?.[PROGRAM]?.photoFormat === 'album' ? 'album' : 'single',
+      kind: t.variants?.[PROGRAM]?.video ? 'video' : t.variants?.[PROGRAM]?.photoFormat === 'album' ? 'album' : 'single',
       previewAssetId: t.variants?.[PROGRAM]?.previewAssetId ?? t.preview_asset_id,
       // แบบที่ใช้ร่วมกับโปรแกรมอื่น ปิดจากหน้านี้ไม่ได้ (ปิดแล้วหายจากทุกโปรแกรม)
-      shared: Array.isArray(t.targets) && t.targets.some((p: string) => p !== PROGRAM),
+      shared: !t.variants?.[PROGRAM]?.video && Array.isArray(t.targets) && t.targets.some((p: string) => p !== PROGRAM),
       mine: t.created_by === user.userId, by: user.role === 'owner' ? t.email ?? null : null, updatedAt: t.updated_at,
     })),
   };
@@ -359,13 +385,13 @@ export async function listStudio(db: Db, user: StudioUser) {
 export async function studioAsset(db: Db, user: StudioUser, assetId: string) {
   const r = await db.query(
     `SELECT a.object_key, a.mime FROM template_center_assets a
-      WHERE a.id = $1 AND a.kind = 'preview' AND ($3
-        OR EXISTS (SELECT 1 FROM template_center_studio_uploads p WHERE p.preview_asset_id = a.id AND p.user_id = $2)
+      WHERE a.id = $1 AND (a.kind = 'preview' OR a.mime = 'video/mp4') AND ($3
+        OR EXISTS (SELECT 1 FROM template_center_studio_uploads p WHERE (p.preview_asset_id = a.id OR p.preview_asset_id IN (SELECT id FROM template_center_assets WHERE derived_from = a.id)) AND p.user_id = $2)
         OR EXISTS (SELECT 1 FROM template_center_submissions s WHERE s.preview_asset_id = a.id AND s.created_by = $2)
         OR EXISTS (SELECT 1 FROM template_center_templates t
                      JOIN template_center_revisions v ON v.template_id = t.id AND v.revision = t.live_revision
                     WHERE t.enabled AND v.targets @> $4::jsonb
-                      AND (v.preview_asset_id = a.id OR v.variants -> $5 ->> 'previewAssetId' = a.id)))`,
+                      AND (v.preview_asset_id = a.id OR v.variants -> $5 ->> 'previewAssetId' = a.id OR (a.mime = 'video/mp4' AND v.preview_cleared AND v.source_asset_id = a.id))))`,
     [assetId, user.userId, user.role === 'owner', JSON.stringify([PROGRAM]), PROGRAM]);
   return (r.rows[0] as { object_key: string; mime: string } | undefined) ?? null;
 }
@@ -374,11 +400,11 @@ export async function studioAsset(db: Db, user: StudioUser, assetId: string) {
 export async function requireThaimartOnly(db: Db, user: StudioUser, templateId: string) {
   requireOwner(user);
   const r = await db.query(
-    `SELECT v.targets FROM template_center_templates t
+    `SELECT v.targets, v.variants FROM template_center_templates t
        JOIN template_center_revisions v ON v.template_id = t.id AND v.revision = t.live_revision WHERE t.id = $1`, [templateId]);
   const targets = r.rows[0]?.targets;
   if (!Array.isArray(targets) || !targets.includes(PROGRAM)) throw new CatalogError(404, 'NOT_FOUND', 'ไม่พบเทมเพลตนี้');
-  if (targets.some((p: string) => p !== PROGRAM)) {
+  if (!r.rows[0]?.variants?.[PROGRAM]?.video && targets.some((p: string) => p !== PROGRAM)) {
     throw new CatalogError(409, 'SHARED', 'เทมเพลตนี้ใช้ร่วมกับโปรแกรมอื่น ปิดจากหน้านี้ไม่ได้');
   }
 }

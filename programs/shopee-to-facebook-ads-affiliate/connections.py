@@ -73,7 +73,7 @@ def observe(service):
                     if browser.remote(service):
                         with browser.session(service, inspect=True) as page:
                             accounts.assert_connected(page, service)
-                            if service == "ads":
+                            if service == "ads" and accounts.on_page_list(page):
                                 pages = accounts.read_pages(page)
                                 if pages:
                                     with LOCK:

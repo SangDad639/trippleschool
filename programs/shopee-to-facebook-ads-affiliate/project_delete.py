@@ -15,7 +15,7 @@ def details(key):
     if not job and not draft:
         raise ValueError("ไม่พบงานนี้")
     status = core.read(d/"status.json") if (d/"status.json").exists() else {}
-    busy = key in studio.ACTIVE or status.get("state") in ("running","queued")
+    busy = key in studio.ACTIVE or key in studio.FILLING or key in studio.daily_content.BUILDING or status.get("state") in ("running","queued")
     if job.get("series"):
         raise ValueError("ลบจากการ์ดโปรเจกต์หลักพร้อมประวัติรายวัน")
     for child in list(studio.routine.members(d))[1:]:

@@ -1,8 +1,35 @@
 """Daily keyword or rule searches, independent of media and ad schedules."""
 import re
-from datetime import timedelta
+from datetime import date, timedelta
 
 from core import read, write, update
+
+
+TOPICS = {
+    "ของใช้ในบ้าน": ("ม็อบถูพื้น", "แปรงขัดร่อง", "ผ้าเช็ดครัว"),
+    "ของใช้สิ้นเปลือง": ("ทิชชู่", "ถุงขยะ", "ฟองน้ำ"),
+    "ของใช้ในครัว": ("กล่องเก็บอาหาร", "ที่สับกระเทียม", "ที่กรองเศษอาหาร"),
+    "สัตว์เลี้ยง": ("ทรายแมว", "อาหารสัตว์", "ที่เก็บขน"),
+    "แม่และเด็ก": ("ผ้าอ้อม", "ทิชชู่เปียก", "ผ้ากันเปื้อนเด็ก"),
+    "สินค้าเฉพาะทาง": ("อุปกรณ์ช่าง", "อุปกรณ์รถ", "ยางรถ"),
+}
+RECOMMENDED = (
+    "ราคา 59–799 บาท · ขายสะสมอย่างน้อย 100 ชิ้น · คะแนนตั้งแต่ 4.5 ดาว\n"
+    "คอมอย่างน้อย 5% หรือ 8 บาทต่อชิ้น\n"
+    "เน้นตามลำดับหมวด แล้วเลือกคอมต่อชิ้นสูงก่อน ถ้าเท่ากันให้เลือกสินค้าขายดี\n"
+    + "\n".join(f"{i}. {group} เช่น {' '.join(words)}" for i, (group, words) in enumerate(TOPICS.items(), 1))
+)
+
+
+def recommended_plan(day):
+    # Alternate the two sets of categories and rotate examples within each one.
+    offset = date.fromisoformat(day).toordinal()
+    groups = list(TOPICS)
+    order = groups[offset % 2::2] + groups[1 - offset % 2::2]
+    terms = [TOPICS[group][(offset // 2) % len(TOPICS[group])] for group in order]
+    return dict(groups=groups, terms=terms, min_price=59, max_price=799, sold_total=100,
+                sold_month=0, rating=4.5, rate=5, baht=8, commission="or",
+                extra=False, flash=False, manual=[])
 
 
 def settings(root):
@@ -178,9 +205,12 @@ def validate(plan):
 def prepare(d, job, agent):
     if "discovery_plan" in job:
         return
-    update(d, message="AI กำลังอ่านกฎและเลือกคำค้นสินค้า")
-    reply = agent(d, job, "discovery", dict(task=PROMPT, brief=job["discovery_text"],
-                                           date=job["created"][:10]))
+    day = job.get("run_date") or job["created"][:10]
+    if job["discovery_text"] == RECOMMENDED:
+        reply = recommended_plan(day)
+    else:
+        update(d, message="AI กำลังอ่านกฎและเลือกคำค้นสินค้า")
+        reply = agent(d, job, "discovery", dict(task=PROMPT, brief=job["discovery_text"], date=day))
     try:
         plan = validate(reply)
     except ValueError:

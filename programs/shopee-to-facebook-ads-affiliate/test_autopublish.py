@@ -40,6 +40,50 @@ class Publication(unittest.TestCase):
         with patch.object(studio, "ROOT", self.root):
             return studio.authority(self.d, job or self.authorize(), plan or self.plan)
 
+    def test_lifetime_waits_for_end_and_timezone(self):
+        import browser
+        moment=core.now().replace(hour=10,minute=30,second=0,microsecond=0)
+        fp=facebook_ads.fingerprint(self.plan)
+        core.write(self.d/"ads-draft.json",dict(account="12345",campaign="12",sets={self.tag:dict(id="34")},fingerprint=fp))
+        core.write(self.d/"run-limit.json",dict(account="12345",campaign="12",adset="34",total="80.00",net="74.76",
+            tax_percent="7",plan=fp,currency="THB",day=str(moment.date()),end="23:59"))
+        def date(hour,minute):
+            return (f'<input aria-label="เลือกวันที่และเวลา ตัวเลือกวันที่" value="{moment:%d/%m/%Y}">'
+                    f'<span role="spinbutton" aria-label="ชั่วโมง" aria-valuenow="{hour}"></span>'
+                    f'<span role="spinbutton" aria-label="นาที" aria-valuenow="{minute}"></span>')
+        with browser.session() as page, patch("facebook_ads.now",return_value=moment):
+            page.set_content('เป็นฉบับร่าง THB คุณจะต้องใช้จ่ายไม่เกิน ฿74.76 ตลอดอายุการใช้งานของชุดโฆษณาของคุณ'
+                '<span role="combobox" aria-label="งบประมาณตลอดอายุการใช้งาน โหมดงบประมาณ งบประมาณตลอดอายุการใช้งาน">งบรวม</span>'
+                '<input aria-label="งบประมาณตลอดอายุการใช้งาน daily" value="74.76">'+date(6,15)+
+                '<div id="end" hidden>GMT+7'+date(23,59)+'</div><script>setTimeout(()=>document.getElementById("end").hidden=false,300)</script>')
+            editor=facebook_ads.Editor(page,self.d,self.plan)
+            editor.verify_lifetime()
+            page.locator("#end [role=spinbutton]").last.evaluate("(e)=>e.setAttribute('aria-valuenow','58')")
+            with self.assertRaises(ValueError):
+                editor.verify_lifetime()
+
+    def test_lifetime_is_stricter_than_single_approved_set(self):
+        fp=facebook_ads.fingerprint(self.plan)
+        record=dict(account=self.plan["account"],campaign="12",sets={self.tag:dict(id="34")},fingerprint=fp)
+        cap=dict(account=record["account"],campaign="12",adset="34",total="80.00",net="74.76",
+                 tax_percent="7",plan=fp,currency="THB",day=str(core.now().date()),end="23:59")
+        core.write(self.d/"ads-draft.json",record)
+        for changes in (dict(day="2000-01-01"),dict(total=81),dict(net="74.77"),dict(adset="35"),
+                        dict(account="456"),dict(currency="USD"),dict(campaign="13")):
+            core.write(self.d/"run-limit.json",dict(cap,**changes))
+            with self.assertRaises(ValueError):
+                facebook_ads.Editor(None,self.d,self.plan)
+        core.write(self.d/"run-limit.json",cap)
+        editor=facebook_ads.Editor(None,self.d,self.plan)
+        editor.save()
+        self.assertEqual(editor.limit,cap)
+        core.write(self.d/"run-limit.json",dict(cap,net="74.00"))
+        with self.assertRaises(ValueError):
+            facebook_ads.Editor(None,self.d,self.plan)
+        (self.d/"run-limit.json").unlink()
+        with self.assertRaises(ValueError):
+            facebook_ads.Editor(None,self.d,self.plan)
+
     def test_exact_user_selection_authorizes_only_this_job(self):
         _, approval = self.authority()
         self.assertEqual((approval["account"], approval["initial"]), ("12345", 80))
@@ -150,10 +194,115 @@ class Publication(unittest.TestCase):
                 pass
 
     def test_thai_calendar_is_checked_including_buddhist_year(self):
-        for text in ("15 ธันวาคม 2026", "15 ธันวาคม 2569", "15/12/2026", "2026-12-15"):
+        for text in ("15 ธันวาคม 2026", "15 ธันวาคม 2569", "15/12/2026", "15/12/2569", "2026-12-15"):
             self.assertEqual(facebook_ads.calendar_date(text).isoformat(),"2026-12-15")
         with self.assertRaises(ValueError):
             facebook_ads.calendar_date("not a date")
+
+    def test_existing_campaign_budget_already_selected_needs_no_click(self):
+        with studio.browser.session() as page:
+            page.set_default_timeout(1200)
+            page.set_content("""
+                <button aria-expanded="true">กลยุทธ์ด้านงบประมาณ</button>
+                <div role="radiogroup" aria-label="กลยุทธ์ด้านงบประมาณ">
+                  <div role="radio" aria-label="งบประมาณแคมเปญ" aria-checked="false"></div>
+                  <div role="radio" aria-label="งบประมาณของชุดโฆษณา" aria-checked="true"></div>
+                </div>
+                <input type="checkbox" aria-label="แบ่งงบประมาณบางส่วนไปยังชุดโฆษณาอื่นๆ">
+                <button>ใช้เลย</button><button>ถัดไป</button>
+                <script>window.clicks=0;document.onclick=()=>window.clicks++</script>""")
+            editor = facebook_ads.Editor(page, self.d, self.plan)
+            with patch.object(editor, "go"), patch.object(editor, "reveal"), patch.object(editor, "saved"):
+                editor.campaign_budget()
+            self.assertEqual(page.evaluate("window.clicks"), 0)
+
+    def test_collapsed_strategy_and_sharing_confirmation_are_handled_once(self):
+        with studio.browser.session() as page:
+            page.set_content("""
+                <button aria-expanded="false" onclick="this.setAttribute('aria-expanded','true');group.hidden=false">กลยุทธ์ด้านงบประมาณ</button>
+                <div id="group" role="radiogroup" aria-label="กลยุทธ์ด้านงบประมาณ" hidden>
+                  <input type="radio" name="type" aria-label="งบประมาณแคมเปญ" checked>
+                  <input type="radio" name="type" aria-label="งบประมาณของชุดโฆษณา">
+                </div>
+                <input type="checkbox" checked aria-label="แบ่งงบประมาณบางส่วนไปยังชุดโฆษณาอื่นๆ"
+                    onclick="confirmPanel.hidden=false">
+                <div id="confirmPanel" role="dialog" hidden>
+                  <button onclick="confirmPanel.hidden=true">ปิดการแชร์งบประมาณ</button>
+                </div>""")
+            editor = facebook_ads.Editor(page, self.d, self.plan)
+            with patch.object(editor, "saved"):
+                editor.ensure_adset_budget()
+                editor.ensure_adset_budget()
+            self.assertTrue(page.get_by_label("งบประมาณของชุดโฆษณา").is_checked())
+            self.assertFalse(page.get_by_role("checkbox").is_checked())
+            self.assertFalse(page.get_by_role("dialog").count())
+
+    def test_legacy_budget_button_with_dialog(self):
+        with studio.browser.session() as page:
+            page.set_content("""
+                <button onclick="confirmPanel.hidden=false">งบประมาณของชุดโฆษณา เลือกแล้ว</button>
+                <div id="confirmPanel" role="dialog" hidden>
+                  <button onclick="confirmPanel.hidden=true;document.title='confirmed'">ปิดการแชร์งบประมาณ</button>
+                </div>""")
+            editor = facebook_ads.Editor(page, self.d, self.plan)
+            with patch.object(editor, "saved"):
+                editor.ensure_adset_budget()
+            self.assertEqual(page.title(), "confirmed")
+
+    def test_ambiguous_budget_does_not_change_any_option(self):
+        with studio.browser.session() as page:
+            page.set_content("""
+                <input type="radio" aria-label="งบประมาณของชุดโฆษณา">
+                <input type="radio" aria-label="งบประมาณของชุดโฆษณา">
+                <button>งบประมาณของชุดโฆษณาอื่นๆ</button>
+                <script>window.clicks=0;document.onclick=()=>window.clicks++</script>""")
+            editor = facebook_ads.Editor(page, self.d, self.plan)
+            with self.assertRaisesRegex(ValueError, "งบประมาณ"):
+                editor.ensure_adset_budget()
+            self.assertEqual(page.evaluate("window.clicks"), 0)
+
+    def test_immediate_draft_after_midnight_uses_today_but_keeps_explicit_schedule(self):
+        from datetime import datetime
+        morning = datetime(2026, 12, 17, 5, 2, tzinfo=core.BKK)
+        with studio.browser.session() as page:
+            page.set_content("""
+                <input aria-label="เลือกวันที่และเวลา ตัวเลือกวันที่" value="16/12/2026">
+                <input type="number" aria-label="ชั่วโมง" aria-valuenow="16" value="16">
+                <input type="number" aria-label="นาที" aria-valuenow="57" value="57">
+                <script>document.oninput=e=>e.target.setAttribute("aria-valuenow",e.target.value)</script>""")
+            editor = facebook_ads.Editor(page, self.d, self.plan)
+            with patch.object(facebook_ads, "now", return_value=morning), patch.object(editor, "saved"):
+                editor.set_start()
+                self.assertEqual(page.get_by_role("textbox").input_value(), "17/12/2026")
+                self.assertEqual(page.get_by_label("ชั่วโมง").input_value(), "5")
+                self.assertEqual(page.get_by_label("นาที").input_value(), "2")
+                self.plan.update(start_mode="scheduled",start_at="2026-12-18T07:15:00+07:00")
+                editor.set_start()
+                self.assertEqual(page.get_by_role("textbox").input_value(), "18/12/2026")
+                self.assertEqual(page.get_by_label("ชั่วโมง").input_value(), "7")
+                self.assertEqual(page.get_by_label("นาที").input_value(), "15")
+                self.plan.update(start_at="2026-12-16T07:15:00+07:00")
+                with self.assertRaisesRegex(ValueError, "พ้นเวลา"):
+                    editor.set_start()
+                self.assertEqual(page.get_by_role("textbox").input_value(), "18/12/2026")
+
+    def test_prepared_draft_crossing_midnight_refreshes_only_start_once(self):
+        editor = facebook_ads.Editor(Mock(), self.d, self.plan)
+        ad = self.plan["sets"][0]["ads"][0]
+        item = dict(id="444", prepared=True, prepared_on="2020-01-01",
+                    ads={ad["name"]:dict(id="555", prepared=True)})
+        editor.record.update(campaign="333", sets={self.tag:item},
+                             names_version=facebook_ads.fingerprint(editor.labels))
+        with patch.object(editor,"go") as go, patch.object(editor,"reveal"), \
+                patch.object(editor,"set_start") as set_start, patch.object(editor,"set_budget") as budget, \
+                patch.object(editor,"configure_ad") as configure:
+            editor.prepare()
+            editor.prepare()
+            set_start.assert_called_once()
+            go.assert_called_once_with("adsets",item)
+            budget.assert_not_called()
+            configure.assert_not_called()
+        self.assertEqual(item["prepared_on"],core.now().date().isoformat())
 
     def test_all_four_cards_survive_header_changes_and_keep_their_links(self):
         with studio.browser.session() as page:
@@ -248,6 +397,114 @@ class Publication(unittest.TestCase):
                 editor.square_text(dict(caption="caption",headline="โปรของขวัญปีใหม่"))
             self.assertEqual(page.locator('input').first.input_value(),"โปรของขวัญปีใหม่")
             self.assertEqual(page.locator('textarea').input_value(),"caption")
+
+    def test_named_meta_fields_dont_use_unrelated_unnamed_boxes(self):
+        with studio.browser.session() as page:
+            page.set_content("""
+              <h3>ชิ้นงานโฆษณา</h3>
+              <input value="do not change"><input><input>
+              <div role="combobox" aria-label="ข้อความหลัก" contenteditable="true">old</div>
+              <input aria-label="ข้อความพาดหัว" placeholder="เขียนหัวเรื่องสั้นๆ">
+              <input aria-label="คำอธิบาย" value="keep">
+            """)
+            editor=facebook_ads.Editor(page,self.d,self.plan)
+            ad=dict(caption="โปรพัดลม\n\nพิกัดสินค้า: https://s.shopee.co.th/test",headline="โปรรับปีใหม่")
+            with patch.object(editor,"saved"):
+                editor.square_text(ad)
+                editor.check_square_text(ad)
+                page.get_by_role("textbox",name="ข้อความพาดหัว").fill("หัวข้อที่ไม่ได้อนุมัติ")
+                with self.assertRaisesRegex(ValueError,"พาดหัว"):
+                    editor.check_square_text(ad)
+            self.assertEqual(page.get_by_role("combobox").inner_text(),ad["caption"])
+            self.assertEqual(page.locator("input").first.input_value(),"do not change")
+            self.assertEqual(page.get_by_label("คำอธิบาย").input_value(),"keep")
+
+    def test_duplicate_carousel_replaces_entire_rich_caption_and_checks_save(self):
+        with studio.browser.session() as page:
+            page.set_content("""
+              <div role="combobox" aria-label="ข้อความหลัก" contenteditable="true">
+              <div><span>ของเก่า</span></div><div><br></div><div>https://s.shopee.co.th/old</div></div>
+              <input value="keep">
+            """)
+            editor = facebook_ads.Editor(page,self.d,self.plan)
+            ad = dict(caption="โปรพัดลม\n\nพิกัดสินค้า: https://s.shopee.co.th/new")
+            cap = editor.carousel_caption()
+            with patch.object(editor, "saved"):
+                editor.write_carousel_caption(ad)
+            self.assertEqual(cap.inner_text().split(),ad["caption"].split())
+            self.assertEqual(page.locator("input").input_value(),"keep")
+            with patch.object(editor, "saved",side_effect=lambda:cap.fill("old")):
+                with self.assertRaises(facebook_ads.EditorFieldsError):
+                    editor.write_carousel_caption(ad)
+
+    def test_caption_paragraphs_round_trip_without_rewriting_the_post(self):
+        with studio.browser.session() as page:
+            page.set_content("""<div role="combobox" aria-label="ข้อความหลัก" contenteditable="true"><div>ชี้เป้า&nbsp;พัดลม</div><div><br></div><div>พิกัดสินค้า: https://s.shopee.co.th/test</div></div>
+              <input aria-label="ข้อความพาดหัว" value="โปรรับปีใหม่">""")
+            editor = facebook_ads.Editor(page, self.d, self.plan)
+            caption = page.get_by_role("combobox")
+            html = caption.inner_html()
+            ad = dict(caption="ชี้เป้า พัดลม\n\nพิกัดสินค้า: https://s.shopee.co.th/test", headline="โปรรับปีใหม่")
+            self.assertNotEqual(caption.inner_text(), ad["caption"])
+            editor.check_square_text(ad)
+            with patch.object(editor, "saved"):
+                editor.square_text(ad)
+            self.assertEqual(caption.inner_html(), html)
+            caption.fill(ad["caption"].replace("\n\n", " "))
+            editor.check_square_text(ad)
+
+    def test_caption_rejects_changed_words_numbers_and_links(self):
+        with studio.browser.session() as page:
+            page.set_content("""<textarea aria-label="ข้อความหลัก"></textarea>
+                <input aria-label="ข้อความพาดหัว" value="โปรรับปีใหม่">""")
+            editor = facebook_ads.Editor(page, self.d, self.plan)
+            url = "https://s.shopee.co.th/test"
+            expected = "แจก 10 ชิ้น\n\nพิกัดสินค้า: " + url
+            for bad in (expected.replace("แจก", "ขาย"), expected.replace("10", "1 0"),
+                        expected.replace("test", "Test"), expected.replace("test", "te st"),
+                        expected.replace(url, ""), expected + " " + url, expected + " เพิ่มเติม"):
+                with self.subTest(value=bad):
+                    page.get_by_label("ข้อความหลัก").fill(bad)
+                    with self.assertRaisesRegex(facebook_ads.EditorFieldsError, "ข้อความหลัก"):
+                        editor.check_square_text(dict(caption=expected, headline="โปรรับปีใหม่"))
+
+    def test_square_editor_handles_combobox_with_editable_child(self):
+        with studio.browser.session() as page:
+            page.set_content("""<div aria-label="ข้อความหลัก" role="combobox">
+                <div contenteditable="true">เก่า</div></div>
+                <input aria-label="ข้อความพาดหัว"><input aria-label="คำอธิบาย">""")
+            editor=facebook_ads.Editor(page,self.d,self.plan)
+            with patch.object(editor,"saved"):
+                editor.square_text(dict(caption="ใหม่\n\nลิงก์", headline="โปร"))
+            self.assertEqual(page.locator("[contenteditable]").inner_text(), "ใหม่\n\nลิงก์")
+
+    def test_square_editor_waits_for_both_named_fields_before_writing(self):
+        with studio.browser.session() as page:
+            page.set_content("""
+              <h3>ชิ้นงานโฆษณา</h3>
+              <textarea aria-label="ข้อความหลัก">caption</textarea>
+              <input aria-label="URL เว็บไซต์" value="keep">
+              <input><input><input>
+            """)
+            editor=facebook_ads.Editor(page,self.d,self.plan)
+            def reveal(*args):
+                page.evaluate("""()=>document.body.insertAdjacentHTML('beforeend',
+                    '<input aria-label="ข้อความพาดหัว">')""")
+            with patch.object(editor,"reveal",side_effect=reveal),patch.object(editor,"saved"):
+                editor.square_text(dict(caption="caption",headline="ดีลวันนี้"))
+            self.assertEqual(page.get_by_label("ข้อความพาดหัว").input_value(),"ดีลวันนี้")
+            self.assertEqual(page.get_by_label("URL เว็บไซต์").input_value(),"keep")
+
+    def test_ambiguous_field_mapping_stops_before_any_write(self):
+        with studio.browser.session() as page:
+            page.set_content("""<h3>ชิ้นงานโฆษณา</h3><input aria-label="ข้อความหลัก">
+                <input aria-label="ข้อความหลัก"><input aria-label="ข้อความพาดหัว">
+                <input><input><input>""")
+            editor=facebook_ads.Editor(page,self.d,self.plan)
+            with patch.object(editor,"reveal"),patch.object(page,"wait_for_timeout"),patch.object(page.mouse,"wheel"):
+                with self.assertRaises(facebook_ads.EditorFieldsError):
+                    editor.square_text(dict(caption="caption",headline="title"))
+            self.assertFalse(any(page.locator("input").evaluate_all("nodes=>nodes.map(n=>n.value)")))
 
     def test_connection_cache_keeps_verified_metadata_without_session_data(self):
         import connections

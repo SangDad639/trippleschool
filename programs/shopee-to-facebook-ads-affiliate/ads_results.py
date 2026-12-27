@@ -130,6 +130,8 @@ def channel(root, first, last, *, live=False):
                              confirmation=confirmation(record,tag)))
         campaigns.append(dict(id=folder.name, name=labels["campaign"], account=record["account"],
                               meta_id=record["campaign"], checked=report.get("checked") or state.get("checked"),
+                              last_success=state.get("last_success"), alert_since=state.get("alert_since"),
+                              read_count=state.get("read_count"), expected_count=state.get("expected_count"),
                               issue=issue, rows=rows))
     return campaigns
 

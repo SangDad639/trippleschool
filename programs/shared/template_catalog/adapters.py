@@ -36,6 +36,7 @@ def merge(base, items, convert, base_id="id"):
 def _meta(item, local_id):
     return {"centralId": item["id"], "revision": item["revision"], "checksum": item["checksum"],
             "source": SOURCE, "legacyId": local_id, "category": item["category"],
+            **({"video": item["payload"]["video"]} if item["payload"].get("video") else {}),
             "previewKind": (item.get("preview") or {}).get("kind")}
 
 
@@ -57,7 +58,8 @@ SHOPEE_STYLE_FIELDS = ("scene", "presenter", "motion", "hook", "videoPrompt", "s
 def shopee_style(item, local_id, preview_url):
     p = item["payload"]
     return {"id": local_id or item["id"], "name": item["name"], "preview": preview_url(item) or "",
-            **{k: p[k] for k in SHOPEE_STYLE_FIELDS}, **_meta(item, local_id)}
+            **{k: p[k] for k in SHOPEE_STYLE_FIELDS}, **_meta(item, local_id),
+            **({"lengths": [p["video"]["seconds"]]} if p.get("video") else {})}
 
 
 # ---------------------------------------------------------------- Shopee to Facebook Ads

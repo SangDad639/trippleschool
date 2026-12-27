@@ -8,6 +8,7 @@
 import re
 
 from template_catalog import TemplateCatalog, adapters
+from template_catalog.client import SyncError
 from template_catalog.validate import SCHEMA_VERSION
 
 PROGRAM = "affiliate-link-post"
@@ -64,7 +65,8 @@ def pin(catalog, center, design):
 
 
 def _scenes(source):
-    return {**({"albumScenes": list(source["albumScenes"])} if source.get("albumScenes") else {}),
+    return {**({"video": source["video"]} if source.get("video") else {}),
+            **({"albumScenes": list(source["albumScenes"])} if source.get("albumScenes") else {}),
             **({"photoFormat": "album"} if is_album(source) else {})}
 
 

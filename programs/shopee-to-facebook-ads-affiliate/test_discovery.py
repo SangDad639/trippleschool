@@ -101,6 +101,7 @@ class DiscoveryTests(TestCase):
         self.assertEqual(result["job"]["count"], 3)
         self.assertFalse(result["job"].get("autobuild") or result["job"].get("autopublish"))
         self.assertEqual([p["key"] for p in result["candidates"]], ["1-1", "1-2"])
+        self.assertEqual(result["job"]["suggested_keys"], ["1-1", "1-2"])
         self.assertEqual(result["candidates"][1]["group"], "ของสิ้นเปลือง")
         self.assertEqual(result["candidates"][0]["sold_total"], 1000)
         self.save(at="08:30")
@@ -112,11 +113,11 @@ class DiscoveryTests(TestCase):
         next_job, stage = self.enqueue.call_args.args
         self.assertNotEqual(next_job, d)
         studio.run(next_job, stage)
-        self.assertEqual(self.pull.call_count, 4)
+        self.assertEqual(self.pull.call_count, 2)
         for call in self.pull.call_args_list:
             folder = call.args[1]
-            self.assertEqual(len(core.read(folder/"keywords.json")), 1)
-            self.assertEqual(core.read(folder/"job.json")["pull_count"], 40)
+            self.assertEqual(core.read(folder/"keywords.json"), PLAN["terms"])
+            self.assertEqual(core.read(folder/"job.json")["pull_count"], 24)
         start.action(dict(op="stopDiscovery"))
         self.time.return_value += timedelta(days=1)
         studio.tick()
@@ -165,7 +166,7 @@ class DiscoveryTests(TestCase):
         self.enqueue.assert_called_once()
         self.assertEqual(core.read(self.enqueue.call_args.args[0]/"job.json")["keyword"], "ถุงขยะ")
 
-    def test_midnight_overlaps_saved_pause_and_resumes_after_restart(self):
+    def test_midnight_overlaps_saved_pause_and_uses_only_catalog_after_restart(self):
         self.time.return_value = self.instant.replace(hour=23, minute=55)
         self.save(at="00:00")
         d = studio.create(discovery.search_data(BRIEF, 3, self.time()))
@@ -180,19 +181,13 @@ class DiscoveryTests(TestCase):
         result = start.view(child.name)
         self.assertEqual(result["status"]["catalog_count"], 1)
         self.assertEqual(result["status"]["partial_reason"], "cooldown")
-        self.assertIn("00:15", result["status"]["retry_at"])
+        self.assertIsNone(result["status"].get("retry_at"))
         self.assertEqual([p["key"] for p in result["candidates"]], ["1-9"])
         self.time.return_value += timedelta(minutes=40)
         studio.tick()
-        self.assertEqual(self.enqueue.call_count, 2)
-        studio.run(*self.enqueue.call_args.args)
-        result = start.view(child.name)
-        self.assertEqual(self.pull.call_count, 2)
-        self.assertEqual(len(result["candidates"]), 3)
-        self.assertFalse(result["status"]["partial"])
-        self.assertIsNone(result["status"]["retry_at"])
-        studio.tick()
-        self.assertEqual(self.enqueue.call_count, 2)
+        self.enqueue.assert_called_once()
+        self.pull.assert_not_called()
+        self.assertEqual(len(start.view(child.name)["candidates"]), 1)
 
     def test_interrupted_search_skips_completed_term_across_midnight(self):
         self.time.return_value = self.instant.replace(hour=23, minute=55)
@@ -227,6 +222,76 @@ class DiscoveryTests(TestCase):
             self.assertEqual(rows[0]["catalog_at"], self.instant.isoformat())
         self.pull.assert_not_called()
 
+    def test_manual_rule_search_fills_empty_result_without_repeating_shopee(self):
+        params=dict(op="discoverNow",text=discovery.RECOMMENDED,count=1)
+        offer_store.record(core.DATA,[item(1,price=700),item(21,price=300),item(22,price=250),
+                                      item(23,rating=2),item(24,name="อื่น")],self.instant-timedelta(hours=1))
+        # One page, 14 below the minimum price, the other 6 below the sales threshold.
+        rows=[item(i,price=28) for i in range(1,15)]+[item(i,historicalSold=40) for i in range(15,21)]
+        self.pull.side_effect=lambda action,folder:core.write(folder/"feed.json",rows)
+        for _ in range(2):
+            run=start.action(params)
+            studio.run(*self.enqueue.call_args.args)
+            result=start.view(run["id"])
+            self.assertEqual(result["status"]["state"],"choosing")
+            self.assertEqual(result["status"]["found"],20)
+            self.assertEqual(result["status"]["catalog_count"],2)
+            self.assertEqual([p["key"] for p in result["candidates"]],["1-21","1-22"])
+            self.assertIn("catalog_at",result["candidates"][0])
+            self.assertNotIn("keys",result["job"])
+        self.pull.assert_called_once()
+
+    def test_updated_offer_competes_with_all_catalog_items_even_when_target_is_full(self):
+        offer_store.record(core.DATA,[item(1,price=500),item(2,price=600),item(3,price=400)],
+                           self.instant-timedelta(hours=1))
+        self.pull.side_effect=lambda action,folder:core.write(folder/"feed.json",[item(1,price=100)])
+        run=start.action(dict(op="discoverNow",text=discovery.RECOMMENDED,count=2))
+        studio.run(*self.enqueue.call_args.args)
+        result=start.view(run["id"])
+        self.assertEqual(result["status"]["catalog_count"],2)
+        products={p["key"]:p for p in result["candidates"]}
+        self.assertEqual(list(products),["1-2","1-3","1-1"])
+        self.assertEqual(products["1-1"]["price"],100)
+        self.assertNotIn("catalog_at",products["1-1"])
+        self.assertEqual(offer_store.recent(core.DATA,self.instant,set())["1-1"][1]["price"],100)
+        self.assertIn("catalog_at",products["1-2"])
+
+    def test_manual_rule_search_shows_ranked_catalog_independent_of_pick_limit(self):
+        offer_store.record(core.DATA, [item(i, price=100+i) for i in range(1,126)],
+                           self.instant-timedelta(hours=1))
+        self.pull.side_effect=lambda action,folder:core.write(folder/"feed.json",[item(126,price=220)])
+        for text in (discovery.RECOMMENDED, BRIEF):
+            with self.subTest(text=text[:10]):
+                run=start.action(dict(op="discoverNow",text=text,count=1,round_search=True))
+                studio.run(*self.enqueue.call_args.args)
+                result=start.view(run["id"])
+                rows=result["candidates"]
+                self.assertEqual(result["status"]["state"],"choosing")
+                self.assertEqual(result["job"]["selection_count"],1)
+                self.assertNotIn("keys",result["job"])
+                self.assertNotIn("suggested_keys",result["job"])
+                self.assertEqual(len(rows),100)
+                self.assertEqual(len({row["key"] for row in rows}),100)
+                self.assertEqual(rows[0]["key"],"1-125")
+                self.assertIn("1-126",[row["key"] for row in rows])
+                self.assertEqual(result["status"]["catalog_count"],99)
+        self.assertLessEqual(self.pull.call_count,2)
+
+    def test_relaxed_rule_enforces_boundaries_and_explicit_filters(self):
+        plan=discovery.recommended_plan("2026-12-17")
+        self.assertNotEqual(plan["terms"][:3],discovery.recommended_plan("2026-12-18")["terms"][:3])
+        job=dict(discovery_plan=plan,flash=False,min=0)
+        rows=[item(1,discountPct=0,rating=4.5,historicalSold=100,price=59,commissionRate="5%"),
+              item(2,price=200,commissionRate="4%",isFlashSale=True),
+              item(3,price=199,commissionRate="4%"),item(4,price=800),item(5,historicalSold=99),
+              item(6,price=799,isCommXtra=True),item(7,stockCount=0),item(8,stock=0),item(9,rating=4.49)]
+        def found(**filters):
+            return {p["key"] for p in studio.qualifying_products(rows,dict(job,**filters))}
+        self.assertEqual(found(),{"1-1","1-2","1-6"})
+        self.assertEqual(found(extra=True),{"1-6"})
+        self.assertEqual(found(flash=True),{"1-2"})
+        self.assertEqual(found(min_rate=6),{"1-6"})
+
     def test_scheduled_offline_falls_back_without_building(self):
         d = studio.create(discovery.search_data(BRIEF, 3, self.instant, scheduled=True))
         offer_store.record(d.parent, [item(1), item(2, price=900)], self.instant)
@@ -238,43 +303,36 @@ class DiscoveryTests(TestCase):
         self.assertEqual([p["key"] for p in result["candidates"]], ["1-1"])
         self.assertFalse((d/"campaign.json").exists())
 
-    def test_empty_antibot_page_retries_once_without_resetting_first_term(self):
+    def test_daily_partial_results_kept_without_retry_after_traffic_limit(self):
         d = studio.create(discovery.search_data(BRIEF, 3, self.instant, scheduled=True))
         offer_store.record(d.parent, [item(1, price=400), item(5), item(6, rating=4)], self.instant)
         def limited(action, folder):
-            if folder.name == "search-0":
-                core.write(folder/"feed.json", [item(1, price=115)])
-            else:
-                core.write(folder/"feed.json", [])
-                core.write(folder/"partial.json", "antibot")
+            core.write(folder/"feed.json", [item(1, price=115)])
+            core.write(folder/"partial.json", "antibot")
         self.pull.side_effect = limited
         studio.run(d,"search")
         self.time.return_value += timedelta(minutes=21)
         studio.tick()
-        self.enqueue.assert_called_once_with(d, "search")
-        studio.run(d,"search")
-        self.time.return_value += timedelta(hours=1)
-        studio.tick()
-        self.assertEqual(self.enqueue.call_count, 1)
-        self.assertEqual([core.read(c.args[1]/"keywords.json") for c in self.pull.call_args_list],
-                         [["ม็อบ"], ["ทิชชู่"], ["ทิชชู่"]])
+        self.enqueue.assert_not_called()
+        self.pull.assert_called_once()
+        self.assertEqual(core.read(self.pull.call_args.args[1]/"keywords.json"), PLAN["terms"])
         result = start.view(d.name)
         self.assertEqual(result["status"]["catalog_count"], 1)
         self.assertEqual([p["price"] for p in result["candidates"]], [115, 99])
         self.assertEqual(result["status"]["state"], "choosing")
-        self.assertIsNone(result["status"]["retry_at"])
+        self.assertIsNone(result["status"].get("retry_at"))
         self.assertFalse((d/"campaign.json").exists())
 
     def test_server_restart_resumes_saved_daily_search_without_refetch(self):
         d = studio.create(discovery.search_data(BRIEF, 3, self.instant, scheduled=True))
-        core.write(d/"search-0"/"keywords.json", ["ม็อบ"])
-        core.write(d/"search-0"/"feed.json", [item(1)])
+        core.write(d/"daily-search"/"keywords.json", PLAN["terms"])
+        core.write(d/"daily-search"/"feed.json", [item(1)])
         with patch.object(studio, "alive", return_value=False):
             studio.tick()
             self.enqueue.assert_called_once_with(d, "search")
         studio.run(d,"search")
-        self.pull.assert_called_once()
-        self.assertEqual(core.read(self.pull.call_args.args[1]/"keywords.json"), ["ทิชชู่"])
+        self.pull.assert_not_called()
+        self.assertEqual(core.read(d/"keywords.json"), PLAN["terms"])
         self.assertEqual(start.view(d.name)["status"]["state"], "choosing")
 
     def test_filters_and_missing_metrics(self):

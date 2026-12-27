@@ -1,0 +1,5 @@
+# Exact versions: a customer installs what was tested, not whatever came out since.
+# Playwright drives the Google Chrome already on the computer, so no `playwright install` is needed.
+playwright==1.66.1
+httpx==0.29.0
+Pillow==13.0.0

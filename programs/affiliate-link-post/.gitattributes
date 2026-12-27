@@ -4,3 +4,4 @@ assets/feedback* -text
 feedback_original/** -text
 feedback_service.py -text
 ORIGINAL.json -text
+meta_clip10/** -text
