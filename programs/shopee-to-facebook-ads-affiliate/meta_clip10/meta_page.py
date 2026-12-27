@@ -110,7 +110,7 @@ class ChromeMetaPage:
         return url if _CHAT.fullmatch(url) else None
 
     def history_chats(self):
-        hrefs = self.tab.locator('nav a[href]').evaluate_all("(links) => links.map(link => link.href)")
+        hrefs = self.tab.locator('a[href]').evaluate_all("(links) => links.map(link => link.href)")
         return list(dict.fromkeys(url.split("?", 1)[0] for url in hrefs
                                   if _CHAT.fullmatch(url.split("?", 1)[0])))[:20]
 
@@ -121,7 +121,12 @@ class ChromeMetaPage:
         expand = message.get_by_role("button", name=re.compile(r"^(Expand message|ขยายข้อความ)$", re.I))
         if expand.count() and expand.is_visible():
             expand.click(timeout=3000)
-        return " ".join(message.inner_text(timeout=3000).split()) == " ".join(prompt.split())
+        return message.evaluate(r"""(message, prompt) => {
+          const normalize = text => (text || '').replace(/\s+/g, ' ').trim();
+          const expected = normalize(prompt);
+          return [message, ...message.querySelectorAll('div,p,[dir=auto]')]
+            .some(node => normalize(node.innerText) === expected);
+        }""", prompt, timeout=3000)
 
     def recover_chat(self, prompt, before=()):
         """Find the exact sent text in recent Meta chats. Reading history never sends a new turn."""
@@ -130,7 +135,8 @@ class ChromeMetaPage:
         from playwright.sync_api import Error as BrowserError
         original = self.chat()
         matches = []
-        candidates = [url for url in self.history_chats() if url != original and url not in before][:4]
+        candidates = [url for url in self.history_chats() if url != original and url not in before][:6]
+        self.recovery_candidates = len(candidates)
         for url in candidates:
             try:
                 self.tab.goto(url, wait_until="domcontentloaded", timeout=12_000)

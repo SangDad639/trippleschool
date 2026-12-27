@@ -86,6 +86,8 @@ class Pipeline:
 
     def check_turn(self, job: dict, request: dict, prompt: str | None = None) -> bytes:
         """ดูผลของคำขอที่ค้างในแชทเดิมโดยไม่ส่งซ้ำ"""
+        if not request.get("chat") and not prompt:
+            raise NeedsConfirm("ยังยืนยันแชทของคำขอ Meta AI เดิมไม่ได้")
         with self.meta_lock, self.host.meta_page(job.get("rowId", "")) as page:
             if request.get("chat"):
                 page.open(request["chat"])
@@ -96,6 +98,10 @@ class Pipeline:
                 page.open(None)
                 chat = recover(prompt, request.get("beforeChats", ()))
                 if not chat:
+                    checked = getattr(page, "recovery_candidates", None)
+                    if type(checked) is int:
+                        request["historyChecked"] = checked
+                        self.store.save(job)
                     raise NeedsConfirm("ยังยืนยันแชทของคำขอ Meta AI เดิมไม่ได้")
                 request["chat"] = chat
             if page.look()["mine"] <= request["mineBefore"]:
