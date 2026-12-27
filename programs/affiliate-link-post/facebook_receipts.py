@@ -71,7 +71,7 @@ def profile_aliases(page, page_id):
     return sorted(aliases)
 
 
-def post_url(value, page_id=None, *, post_only=False):
+def post_url(value, page_id=None, *, post_only=False, video=False):
     if not isinstance(value, str):
         raise ValueError("ยังอ่านลิงก์โพสต์ไม่ได้")
     if value.startswith("/") and not value.startswith("//"):
@@ -82,6 +82,10 @@ def post_url(value, page_id=None, *, post_only=False):
         raise ValueError("ลิงก์โพสต์ไม่ถูกต้อง")
     query = parse_qs(parsed.query)
     match = re.fullmatch(r"/([^/]+)/(?:posts|permalink)/([A-Za-z0-9_]+)/?", parsed.path)
+    if video and re.fullmatch(r"/reels?/[0-9]+/?", parsed.path):
+        return "https://www.facebook.com/reel/" + parsed.path.rstrip("/").rsplit("/", 1)[-1]
+    if video and not match:
+        match = re.fullmatch(r"/([^/]+)/videos/([0-9]+)/?", parsed.path)
     if match:
         if page_id and match[1].isdigit() and match[1] != str(page_id):
             raise ValueError("ลิงก์โพสต์เป็นของเพจอื่น")
@@ -103,13 +107,14 @@ def post_url(value, page_id=None, *, post_only=False):
     return "https://www.facebook.com" + parsed.path + "?" + urlencode({key: query[key][0] for key in keep if key in query})
 
 
-def choose_candidate(items, page_id, marker, caption, *, post_only=False):
+def choose_candidate(items, page_id, marker, caption, *, post_only=False, video=False):
     """No match and ambiguous matches both fail closed."""
     if not isinstance(items, list):
         return None
     found = {}
+    evidence = "hasVideo" if video else "hasImage"
     for item in items:
-        if not isinstance(item, dict) or item.get("author") != str(page_id) or item.get("hasImage") is not True:
+        if not isinstance(item, dict) or item.get("author") != str(page_id) or item.get(evidence) is not True:
             continue
         text = normalize(item.get("text"))
         if not re.search(r"(?<![A-Za-z0-9_])" + re.escape(marker) + r"(?![A-Za-z0-9_])", text):
@@ -117,7 +122,7 @@ def choose_candidate(items, page_id, marker, caption, *, post_only=False):
         if normalize(caption) not in text:
             continue
         try:
-            url = post_url(item.get("url"), page_id, post_only=post_only)
+            url = post_url(item.get("url"), page_id, post_only=post_only, video=video)
         except ValueError:
             continue
         found.setdefault(url, {**item, "url": url})
@@ -142,7 +147,7 @@ _VISIBLE_TEXT_JS = r"""
  };
 """
 
-READ_POSTS = r"""({marker,pageId,aliases=[],postOnly=false}) => {
+READ_POSTS = r"""({marker,pageId,aliases=[],postOnly=false,video=false}) => {
  __VISIBLE_TEXT__
  const shown=e=>!!e&&e.getClientRects().length&&!e.closest('[role="navigation"],[role="banner"]');
  const idFrom=a=>{
@@ -166,8 +171,12 @@ READ_POSTS = r"""({marker,pageId,aliases=[],postOnly=false}) => {
    const author=links.find(a=>[pageId,...aliases].includes(idFrom(a)));
    const photos=[...root.querySelectorAll('img')].filter(img=>shown(img)&&!nested(img)&&img.naturalWidth>=100&&img.naturalHeight>=100&&img.getBoundingClientRect().width>=100);
    const storyLinks=links.filter(a=>/\/(posts|permalink)\/|[?&]story_fbid=/.test(a.href));
-   const urls=[...new Set((storyLinks.length||postOnly?storyLinks:links.filter(isPost)).map(a=>a.href))];
-   if(!author||!photos.length||!urls.length)continue;
+   const mediaLinks=video?links.filter(a=>!message.contains(a)&&/^https:\/\/(?:www\.|m\.)?facebook\.com\/(?:[A-Za-z0-9.]+\/)?(?:reels?|videos)\/\d+(?:[/?#]|$)/i.test(a.href)):[];
+   const hasVideo=video&&([...root.querySelectorAll('video')].some(v=>shown(v)&&!nested(v)&&v.getBoundingClientRect().width>=100)
+     ||mediaLinks.some(a=>[...a.querySelectorAll('img')].some(img=>shown(img)&&img.getBoundingClientRect().width>=100)));
+   const options=storyLinks.length||postOnly?storyLinks:video?mediaLinks:links.filter(isPost);
+   const urls=[...new Set(options.map(a=>a.href))];
+   if(!author||!(video?hasVideo:photos.length)||!urls.length)continue;
    const enclosing=root.closest('[role="article"],[role="dialog"]');
    if(enclosing&&!enclosing.querySelector('[role="navigation"],[role="banner"]'))root=enclosing;
    else if(!enclosing){
@@ -176,7 +185,7 @@ READ_POSTS = r"""({marker,pageId,aliases=[],postOnly=false}) => {
    }
    const tag=marker.replace('#','')+'-'+candidates.length;
    root.setAttribute('data-affiliate-receipt-root',tag);
-   for(const url of urls)candidates.push({url,text:messageText,author:pageId,hasImage:true,tag});
+   for(const url of urls)candidates.push({url,text:messageText,author:pageId,hasImage:!!photos.length,hasVideo:!!hasVideo,tag});
    break;
   }
  }
@@ -274,24 +283,29 @@ def record_scan(page, folder, task_id, marker, phase, actions=None, reason=None)
         return
 
 
-def _read(page, page_id, marker, caption, aliases, post_only=False):
+def _read(page, page_id, marker, caption, aliases, post_only=False, video=False):
     query = {"pageId": str(page_id), "marker": marker, "aliases": aliases}
     if post_only:
         query["postOnly"] = True
-    return choose_candidate(page.evaluate(READ_POSTS, query), page_id, marker, caption, post_only=post_only)
+    if video:
+        query["video"] = True
+    return choose_candidate(page.evaluate(READ_POSTS, query), page_id, marker, caption, post_only=post_only, video=video)
 
 
 def find_existing_post(page, page_id, marker, caption, check, hint=None, aliases=(),
-                       *, diagnostic_folder=None, task_id=None, post_only=False):
+                       *, diagnostic_folder=None, task_id=None, post_only=False, video=False):
     """Expand/scroll a bounded feed, then independently read its permalink."""
     if hint:
-        page.goto(post_url(hint, page_id, post_only=post_only), wait_until="domcontentloaded")
+        page.goto(post_url(hint, page_id, post_only=post_only, video=video), wait_until="domcontentloaded")
         page.wait_for_timeout(1500)
         check(page)
     record_scan(page, diagnostic_folder, task_id, marker, "start")
+    def read_current():
+        return _read(page, page_id, marker, caption, aliases, post_only, video)
+
     candidate = None
     for scan in range(4):
-        candidate = _read(page, page_id, marker, caption, aliases, post_only)
+        candidate = read_current()
         if candidate:
             break
         record_scan(page, diagnostic_folder, task_id, marker, "before-expand-" + str(scan + 1))
@@ -311,7 +325,7 @@ def find_existing_post(page, page_id, marker, caption, check, hint=None, aliases
                 break
         actions["remainingButtons"] = more.count()
         record_scan(page, diagnostic_folder, task_id, marker, "after-expand-" + str(scan + 1), actions)
-        candidate = _read(page, page_id, marker, caption, aliases, post_only)
+        candidate = read_current()
         if candidate:
             break
         page.evaluate("() => window.scrollBy(0, Math.min(window.innerHeight, 900))")
@@ -324,7 +338,7 @@ def find_existing_post(page, page_id, marker, caption, check, hint=None, aliases
     page.goto(candidate["url"], wait_until="domcontentloaded")
     page.wait_for_timeout(1500)
     check(page)
-    verified = _read(page, page_id, marker, caption, aliases, post_only)
+    verified = read_current()
     if not verified or verified["url"] != candidate["url"]:
         raise RuntimeError("พบโพสต์ในรายการแล้ว แต่ยังยืนยันเนื้อหาที่ลิงก์โพสต์ไม่ได้")
     root = page.locator('[data-affiliate-receipt-root="' + verified["tag"] + '"]')
@@ -362,7 +376,7 @@ def _write_hint(path, value):
     temporary.replace(path)
 
 
-def read_hint(folder, task_id, page_id, marker):
+def read_hint(folder, task_id, page_id, marker, *, video=False):
     path = Path(folder) / "publication-hint.json"
     if not path.is_file():
         return None
@@ -371,7 +385,7 @@ def read_hint(folder, task_id, page_id, marker):
         raise RuntimeError("ข้อมูลลิงก์โพสต์ที่รับจากบริการไม่ตรงกับงาน")
     if hint.get("ambiguous"):
         raise RuntimeError("บริการตอบลิงก์โพสต์มากกว่าหนึ่งรายการ จึงรอตรวจสอบก่อน")
-    return post_url(hint.get("post_url"), page_id)
+    return post_url(hint.get("post_url"), page_id, video=video)
 
 
 def create_response_url(body, page_id):

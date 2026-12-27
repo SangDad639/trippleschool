@@ -110,6 +110,57 @@ def attach_photos(page,dialog,file_input,files,timeout=120):
         if stable>=3:return
     raise RuntimeError(f"Facebook แสดงรูปที่แนบ {count} จาก {len(files)} รูป จึงยังไม่กดโพสต์")
 
+VIDEO_PICKER=re.compile(
+    r"^(?:Add photos?(?: or videos?|\/videos?)?|Add (?:a )?video|เพิ่มรูปภาพหรือวิดีโอ|เพิ่มรูปภาพ\/วิดีโอ)(?:\s|$)",re.I)
+REEL_CAPTION=re.compile(r"^(?:Describe your reel|อธิบายคลิป Reels ของคุณ)",re.I)
+VIDEO_PREVIEW=r"""dialog=>{
+ const visible=e=>e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden';
+ const videos=[...dialog.querySelectorAll('video')].filter(e=>visible(e)&&e.readyState>=2&&(e.currentSrc||e.src));
+ const controls=[...dialog.querySelectorAll('[aria-label]')].filter(visible)
+  .map(e=>e.getAttribute('aria-label')||'');
+ const busy=[...dialog.querySelectorAll('[role="progressbar"],[aria-busy="true"]')].some(visible);
+ const messages=[...dialog.querySelectorAll('[role="alert"],[role="status"]')].filter(visible)
+  .map(e=>e.innerText||'').join(' ');
+ return {ready:videos.length>0&&controls.filter(x=>/^(Remove video|ลบวิดีโอ(?:ออก)?)$/i.test(x)).length===1,
+   busy:busy||/uploading|processing video|กำลังอัปโหลด|กำลังอัพโหลด|กำลังประมวลผลวิดีโอ/i.test(messages),
+   failed:/could not upload|couldn.t upload|unsupported video|อัปโหลดไม่สำเร็จ|อัปโหลดวิดีโอไม่ได้|ไม่รองรับไฟล์/i.test(messages)};
+}"""
+
+
+def prepare_video_post(page,dialog,file,caption,timeout=120):
+    """Use the visible media control so the clip reaches its owning file picker."""
+    picker=dialog.get_by_role("button",name=VIDEO_PICKER)
+    if not picker.count():
+        dialog.get_by_role("button",name=re.compile(r"^(Photo\/video|รูปภาพ\/วิดีโอ)$",re.I)).click()
+        picker.first.wait_for(state="visible",timeout=10000)
+    if picker.count()!=1:
+        raise RuntimeError("ยังระบุปุ่มแนบวิดีโอของโพสต์ไม่ได้")
+    with page.expect_file_chooser(timeout=15000) as pending:
+        picker.click()
+    pending.value.set_files(str(file))
+    reel=page.get_by_role("dialog").filter(has=page.get_by_role("textbox",name=REEL_CAPTION))
+    reel.wait_for(state="visible",timeout=30000)
+    deadline,stable=time.monotonic()+timeout,0
+    while time.monotonic()<deadline:
+        state=reel.evaluate(VIDEO_PREVIEW)
+        if state["failed"]:
+            raise RuntimeError("Facebook แจ้งว่าแนบวิดีโอไม่สำเร็จ")
+        stable=stable+1 if state["ready"] and not state["busy"] else 0
+        if stable>=3:
+            break
+        page.wait_for_timeout(700)
+    else:
+        raise RuntimeError("Facebook ยังไม่แสดงวิดีโอที่แนบพร้อมโพสต์")
+    editor=reel.get_by_role("textbox",name=REEL_CAPTION)
+    editor.fill(caption)
+    displayed=editor.evaluate("node => node.isContentEditable ? node.innerText : node.value")
+    if " ".join(displayed.split())!=" ".join(caption.split()):
+        raise RuntimeError("แคปชันในหน้าสร้าง Reels ไม่ครบ จึงยังไม่โพสต์")
+    post=reel.get_by_role("button",name=re.compile(r"^(Post|โพสต์)$",re.I))
+    post.click(trial=True,timeout=15000)
+    return post
+
+
 def record_unsubmitted_publish(folder,task):
     """Retain proof of a pre-click locator failure without discarding the attempt."""
     if task.get("stage")!="publish":return
@@ -587,14 +638,15 @@ class Provider:
         placement=t["config"].get("linkPlacement","comment")
         is_album=album.is_album(t)
         is_video=t.get("format")=="video"
-        proof={}
+        video_proof={"video":True} if is_video else {}
+        proof={"format":"video"} if is_video else {}
         if placement not in {"comment","caption"}:raise RuntimeError("ตำแหน่งลิงก์ไม่ถูกต้อง")
         link=t["affiliate"]
         if not valid_affiliate_link(link):
             raise RuntimeError("ลิงก์ Affiliate ไม่ถูกต้อง")
         folder=Path(folder)
         def post_url(raw):
-            try:return receipt_url(raw,page_id,post_only=is_album)
+            try:return receipt_url(raw,page_id,post_only=is_album,**video_proof)
             except ValueError as exc:raise RuntimeError(str(exc)) from exc
         def affiliate_visible(article,comments=False):
             hrefs=article.evaluate("""(post,comments)=>{
@@ -642,9 +694,9 @@ class Provider:
             full=caption+"\n\n#ref"+marker
             if t["stage"]=="publish":
                 # Reconcile before every attempt, including a crash after the submit click.
-                hint=read_hint(folder,t["id"],page_id,"#ref"+marker)
+                hint=read_hint(folder,t["id"],page_id,"#ref"+marker,**video_proof)
                 found=find_existing_post(page,page_id,"#ref"+marker,original_caption,check,hint,aliases,
-                                         diagnostic_folder=folder,task_id=t["id"],post_only=is_album)
+                                         diagnostic_folder=folder,task_id=t["id"],post_only=is_album,**video_proof)
                 if found:
                     article,raw_url=found
                     url=post_url(raw_url)
@@ -686,21 +738,19 @@ class Provider:
                 page.get_by_text(re.compile("What's on your mind|คุณกำลังคิดอะไร",re.I)).first.click()
                 # Facebook nests a heading-only dialog inside the composer dialog.
                 dialog=facebook_composer_dialog(page)
-                dialog.get_by_role("textbox",name=re.compile("What's on your mind|คุณกำลังคิดอะไร",re.I)).fill(full)
-                file_input=dialog.locator('input[type="file"]').first
-                if not file_input.count():
-                    dialog.get_by_role("button",name=re.compile("Photo/video|รูปภาพ/วิดีโอ",re.I)).first.click()
-                    file_input=dialog.locator('input[type="file"]').first
                 if is_video:
-                    file_input.set_input_files(str(video_file))
-                    dialog.locator('video, [aria-label="Remove video"], [aria-label="ลบวิดีโอ"]').first.wait_for(state="visible",timeout=120000)
-                    busy=dialog.get_by_role("progressbar")
-                    if busy.count():busy.first.wait_for(state="hidden",timeout=120000)
-                elif is_album:attach_photos(page,dialog,file_input,photos)
+                    post_button=prepare_video_post(page,dialog,video_file,full)
                 else:
-                    file_input.set_input_files(str(folder/"image.png"))
-                    page.wait_for_timeout(2000)
-                post_button=facebook_publish_button(page,dialog)
+                    dialog.get_by_role("textbox",name=re.compile("What's on your mind|คุณกำลังคิดอะไร",re.I)).fill(full)
+                    file_input=dialog.locator('input[type="file"]').first
+                    if not file_input.count():
+                        dialog.get_by_role("button",name=re.compile("Photo/video|รูปภาพ/วิดีโอ",re.I)).first.click()
+                        file_input=dialog.locator('input[type="file"]').first
+                    if is_album:attach_photos(page,dialog,file_input,photos)
+                    else:
+                        file_input.set_input_files(str(folder/"image.png"))
+                        page.wait_for_timeout(2000)
+                    post_button=facebook_publish_button(page,dialog)
                 require_target()
                 if os.environ.get("AFFILIATE_STOP_BEFORE_POST")=="1":
                     # โหมดตรวจกับบัญชีจริง: แนบรูปและพร้อมกดโพสต์แล้ว แต่ไม่กดและไม่บันทึกว่าพยายามโพสต์
@@ -726,7 +776,7 @@ class Provider:
             page.wait_for_timeout(2500)
             check(page)
             found=find_existing_post(page,page_id,"#ref"+marker,original_caption,check,url,aliases,
-                                     diagnostic_folder=folder,task_id=t["id"],post_only=is_album)
+                                     diagnostic_folder=folder,task_id=t["id"],post_only=is_album,**video_proof)
             if not found:raise RuntimeError("ยังยืนยันโพสต์เดิมสำหรับแปะลิงก์ไม่ได้")
             article,verified_url=found
             if post_url(verified_url)!=url:raise RuntimeError("ลิงก์โพสต์สำหรับแปะลิงก์ไม่ตรงกับงาน")

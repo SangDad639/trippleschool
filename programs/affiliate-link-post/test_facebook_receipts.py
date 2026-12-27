@@ -11,6 +11,7 @@ from unittest.mock import MagicMock, patch
 from urllib.parse import urlencode
 
 from facebook_pages import switch_page
+from providers import prepare_video_post
 from facebook_receipts import (
     READ_POSTS, DIAGNOSTIC_JS, capture_publication_hint, choose_candidate, create_response_url,
     find_existing_post, post_url, read_hint, profile_aliases, record_scan, wait_for_create_response, comment_textbox,
@@ -26,6 +27,17 @@ class FacebookReceiptTests(unittest.TestCase):
         self.url = "https://www.facebook.com/" + self.page_id + "/posts/9876543210123"
         self.item = dict(text=self.caption + "\n\n" + self.marker, author=self.page_id,
                          url=self.url, hasImage=True, tag="fixture")
+
+    def test_reel_receipt_requires_video_identity_and_exact_marker(self):
+        reel="https://www.facebook.com/reel/9876543210123?ref=share"
+        footage={**self.item,"url":reel,"hasImage":False,"hasVideo":True}
+        self.assertEqual(choose_candidate([footage],self.page_id,self.marker,self.caption,
+                                          video=True)["url"],reel.split("?")[0])
+        self.assertIsNone(choose_candidate([footage],self.page_id,self.marker,self.caption))
+        self.assertIsNone(choose_candidate([{**footage,"hasVideo":False,"hasImage":True}],
+                                           self.page_id,self.marker,self.caption,video=True))
+        self.assertIsNone(choose_candidate([{**footage,"author":"222","hasVideo":True}],
+                                           self.page_id,self.marker,self.caption,video=True))
 
     def test_affiliate_readback_accepts_facebook_click_tracking_only(self):
         link = "https://app.thaimart.com/p/zRJXGW8r"
@@ -295,6 +307,51 @@ class FacebookReceiptDomTests(unittest.TestCase):
 
     def tearDown(self):
         self.page.close()
+
+    def test_video_uses_composers_button_instead_of_first_file_input(self):
+        self.page.set_content("""
+        <div role="dialog">
+          <input type="file" accept="image/*" id="wrong" hidden>
+          <input type="file" accept="video/*" id="clip" hidden>
+          <button onclick="document.querySelector('#clip').click()">เพิ่มรูปภาพหรือวิดีโอ หรือลากแล้ววาง</button>
+          <div id="reel"></div>
+        </div>
+        <script>
+          document.querySelector('#clip').onchange = () => {
+            setTimeout(() => {
+              const reel = document.querySelector('#reel');
+              reel.innerHTML = '<textarea aria-label="อธิบายคลิป Reels ของคุณ..."></textarea>' +
+                '<video src="data:video/mp4,fixture" width="300" height="500"></video>' +
+                '<button aria-label="ลบวิดีโอออก"></button>' +
+                '<button onclick="window.sent=true">โพสต์</button>';
+              Object.defineProperty(reel.querySelector('video'), 'readyState', {value: 4});
+            }, 500);
+          };
+        </script>""")
+        with TemporaryDirectory() as folder:
+            clip=Path(folder)/"clip.mp4"
+            clip.write_bytes(b"offline file chooser fixture")
+            button=prepare_video_post(self.page,self.page.get_by_role("dialog"),clip,self.caption+"\n\n"+self.marker,timeout=8)
+        self.assertTrue(button.is_enabled())
+        self.assertFalse(self.page.evaluate("!!window.sent"))
+        self.assertIn(self.marker,self.page.locator('#reel textarea').input_value())
+        self.assertEqual(self.page.locator("#wrong").evaluate("el=>el.files.length"),0)
+        self.assertEqual(self.page.locator("#clip").evaluate("el=>el.files[0].name"),"clip.mp4")
+
+    def test_video_post_keeps_evidence_in_the_matching_post(self):
+        html=f"""<main role="main"><article role="article">
+          <a href="https://www.facebook.com/profile.php?id={self.page_id}">Page</a>
+          <p data-testid="post_message">{self.caption} {self.marker}</p>
+          <a href="https://www.facebook.com/reel/9876543210123">Video</a>
+          <video width="320" height="240" controls></video>
+        </article></main>"""
+        self.page.set_content(html)
+        query={"pageId":self.page_id,"marker":self.marker,"video":True}
+        posts=self.page.evaluate(READ_POSTS,query)
+        self.assertIsNotNone(choose_candidate(posts,self.page_id,self.marker,self.caption,video=True))
+        self.page.locator("video").evaluate("v=>v.remove()")
+        posts=self.page.evaluate(READ_POSTS,query)
+        self.assertIsNone(choose_candidate(posts,self.page_id,self.marker,self.caption,video=True))
 
     def switch_fixture(self, html, extra_pages=()):
         url = "https://www.facebook.com/profile.php?id=" + self.page_id
