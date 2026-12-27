@@ -259,7 +259,8 @@ function flowView(){
  cell('rules',icon('ListFilter')+'<span>'+((r.productRules||r.rule)?'ตั้งกฎ':'+ กฎ')+'</span>',(r.productRules||r.rule)?'chosen':'',(r.productRules?.terms||r.rule||'').slice(0,300))+
  cell('format',icon(rowFormat(r)==='video'?'Video':'Image')+'<span>'+formatCount(r)+'</span><span class="format-link-mark" aria-hidden="true">'+placementIcon(linkPlacement(r))+'</span>','',formatLabel(r)+' · ลิงก์ใน'+placementName(linkPlacement(r)))+
  cell('templates',template,'',designs.map(id=>design(id)?.name||'กำลังโหลดเทมเพลต').join(', ')||'ยังไม่เลือก')+
- cell('styles','<span>'+esc(style||'เลือก')+'</span>'+icon('ChevronDown'),style?'chosen':'',r.custom.slice(0,300)||r.styles.join(', ')||'ยังไม่เลือก')+
+ (rowFormat(r)==='video'?'<td data-field="styles"><span title="ใช้สไตล์จากเทมเพลตวิดีโอ">ตามเทมเพลต</span></td>':
+ cell('styles','<span>'+esc(style||'เลือก')+'</span>'+icon('ChevronDown'),style?'chosen':'',r.custom.slice(0,300)||r.styles.join(', ')||'ยังไม่เลือก'))+
  cell('results','<span>'+resultCount+'</span>','',String(resultCount))+cell('activity',dot(color)+'<span>'+esc(s)+'</span>',color,s)+cell('play',icon(r.active?'Pause':'Play'),'run')+
  cell('delete',icon('Trash2'),'trash')+'</tr>';
  }).join('')+'</tbody></table></div><div class="pair bottom flow-bottom">'+button('add',icon('Plus')+' เพิ่ม Row','bare orange')+'<small>กดจำนวนโพสต์เพื่อเลือกหรือบันทึก Preset · กดสถานะเพื่อติดตามการทำงาน</small></div>';
@@ -648,8 +649,11 @@ function edit(action,r){
  if(action==='play'){
   const pending=jobs(r).find(t=>t.test&&!terminal(t))||jobs(r).find(t=>!terminal(t)),busy=jobs(r).some(t=>t.running);
   const notice=state.runtimeMode==='settings'?'<p class="modal-notice is-error" role="alert">ขณะนี้เปิดเฉพาะหน้าตั้งค่า ยังเริ่มงานไม่ได้</p>':pending?'<p class="modal-notice">มีคิวเดิมที่ขั้น '+esc(stage(pending))+' การเริ่มใหม่จะหยุดคิวค้างและค้นสินค้าใหม่ เก็บประวัติและโพสต์ที่ส่งแล้วไว้'+(busy?' โดยรอขั้นตอนปัจจุบันจบก่อน':'')+'</p>':'';
+  const needsRules=!r.productRules&&!r.rule;
+  const rulesLink=needsRules?button('rules:'+r.id,icon('ListFilter')+' ตั้งกฎสินค้าก่อนเริ่มงาน','choice'):'';
+  const previewLabel=rowFormat(r)==='video'?'ดูวิดีโอและแคปชัน':'ดูภาพและแคปชัน';
   launchRequestId=crypto.randomUUID();
-  return popup('เริ่มงาน · '+esc(name(r)),'<div class="stack">'+notice+button('run',icon('Play')+' เริ่ม Flow ใหม่ · ตามตาราง','choice')+button('test',icon('Eye')+' เริ่มใหม่ทันที 1 ครั้ง · ดูภาพและแคปชัน','choice')+button('testPublish',icon('Play')+' เริ่มใหม่ทันที 1 ครั้ง · โพสต์และแปะลิงก์จริง','choice')+(pending?button('resume',icon('Play')+' ทำงานเดิมต่อ · '+esc(stage(pending)),'choice',busy):'')+((r.active||busy)?button('pause','พัก Flow','choice'):'')+'<label>บัญชี Meta AI<select id="ai">'+opt('','เลือกบัญชี',r.ai)+state.accounts.filter(a=>a.service==='ai'&&a.connected).map(a=>opt(a.id,a.name,r.ai)).join('')+'</select></label></div>');
+  return popup('เริ่มงาน · '+esc(name(r)),'<div class="stack">'+notice+rulesLink+button('run',icon('Play')+' เริ่ม Flow ใหม่ · ตามตาราง','choice')+button('test',icon('Eye')+' เริ่มใหม่ทันที 1 ครั้ง · '+previewLabel,'choice')+button('testPublish',icon('Play')+' เริ่มใหม่ทันที 1 ครั้ง · โพสต์และแปะลิงก์จริง','choice')+(pending?button('resume',icon('Play')+' ทำงานเดิมต่อ · '+esc(stage(pending)),'choice',busy):'')+((r.active||busy)?button('pause','พัก Flow','choice'):'')+'<label>บัญชี Meta AI<select id="ai">'+opt('','เลือกบัญชี',r.ai)+state.accounts.filter(a=>a.service==='ai'&&a.connected).map(a=>opt(a.id,a.name,r.ai)).join('')+'</select></label></div>');
  }
  if(action==='delete')return act('challenge',{id:r.id}).then(({code})=>popup('ลบ Row · '+esc(name(r)),'<div class="stack"><p>ยกเลิกคิวที่เหลือ เก็บประวัติที่แปะลิงก์แล้ว</p>'+field('กรอกรหัส '+code+' เพื่อยืนยัน','code','','text','maxlength="4" inputmode="numeric" autocomplete="off" data-code="'+code+'"')+'</div>',button('close','ยกเลิก')+button('deleteConfirm','ยืนยันลบ Row','danger',true)));
 }

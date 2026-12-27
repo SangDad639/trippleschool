@@ -40,6 +40,20 @@ class QueueTests(unittest.TestCase):
     def tearDown(self):
         self.engine.close()
         self.temp.cleanup()
+    def test_video_uses_template_style_without_a_separate_style(self):
+        self.provider.template_state=lambda: dict(ids=["template"],central=[],video=["template"],
+                                                  album=[],synced=True,videoSynced=False)
+        self.engine.action({"action":"row","id":self.row["id"],"value":{"formats":["video"],"styles":[]}})
+        self.engine.action({"action":"test","id":self.row["id"],"publish":False})
+        task=self.engine.snapshot()["tasks"][0]
+        self.assertEqual((task["format"],task["design"],task["style"]),("video","template",None))
+
+    def test_video_reports_only_missing_product_rules_when_template_is_selected(self):
+        self.engine.action({"action":"row","id":self.row["id"],"value":{"formats":["video"],"styles":[],"rule":""}})
+        with self.assertRaisesRegex(ValueError,r"^ตั้งค่าก่อนเริ่มงาน · กฎสินค้า$"):
+            self.engine.action({"action":"test","id":self.row["id"],"publish":False})
+        self.assertEqual(self.engine.snapshot()["tasks"],[])
+
     def wait(self):
         deadline=time.time()+3
         while self.engine.busy and time.time()<deadline:time.sleep(.01)

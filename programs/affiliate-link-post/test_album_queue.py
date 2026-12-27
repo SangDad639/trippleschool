@@ -107,8 +107,8 @@ class AlbumQueueTests(Base):
         self.assertEqual(self.engine.snapshot()["rows"][0]["formats"], ["single"])
 
     def test_bad_formats_are_refused(self):
-        for value in ([], ["video"], ["single", "album"], "album", None):
-            with self.assertRaisesRegex(ValueError, "4 ภาพ"):
+        for value in ([], ["unknown"], ["single", "album"], "album", None):
+            with self.assertRaisesRegex(ValueError, "เลือกรูปแบบโพสต์"):
                 self.save(formats=value)
 
     def test_queued_task_takes_the_latest_revision_only_until_it_starts(self):

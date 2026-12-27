@@ -36,12 +36,12 @@ def validate_schedule(s):
     return {"times":sorted(times),"lead":s["lead"],"jitter":s["jitter"]}
 
 def row_format(row):
-    """หนึ่ง Row โพสต์แบบเดียว: ภาพเดี่ยว หรือ ชุด 4 ภาพ"""
+    """หนึ่ง Row ใช้รูปแบบโพสต์เดียว"""
     formats=row.get("formats") or ["single"]
     return formats[0] if formats[0] in FORMATS else "single"
 def validate_formats(value):
     if not isinstance(value,list) or len(value)!=1 or value[0] not in FORMATS:
-        raise ValueError("เลือกภาพเดี่ยวหรือชุด 4 ภาพ อย่างใดอย่างหนึ่ง")
+        raise ValueError("เลือกรูปแบบโพสต์อย่างใดอย่างหนึ่ง")
     return list(value)
 def format_name(kind):return {"single":"ภาพเดี่ยว","album":"ชุด 4 ภาพ","video":"วิดีโอ"}[kind]
 def of_format(state,designs,kind):
@@ -374,15 +374,18 @@ class Engine:
         for key in ("tm","fb","ai"):
             if not any(a["id"]==r[key] and a.get("connected") for a in s["accounts"]):
                 raise ValueError("เชื่อมบัญชี Thaimart, Facebook และ Meta AI ให้ครบ")
-        has_rule=isinstance(r.get("productRules"),dict) or bool(r["rule"])
-        if not r["page"] or not has_rule or not r["designs"] or not (r["styles"] or r["custom"]):
-            raise ValueError("เลือกเพจ กฎสินค้า เทมเพลต และสไตล์ให้ครบ")
+        kind=row_format(r)
+        missing=[]
+        if not r["page"]:missing.append("เพจ Facebook")
+        if not isinstance(r.get("productRules"),dict) and not r["rule"]:missing.append("กฎสินค้า")
+        if not r["designs"]:missing.append("เทมเพลต"+format_name(kind))
+        if kind!="video" and not (r["styles"] or r["custom"]):missing.append("สไตล์")
+        if missing:raise ValueError("ตั้งค่าก่อนเริ่มงาน · "+" · ".join(missing))
         if not hasattr(self.provider,"template_state"):return
         try:state=self.provider.template_state()
         except (OSError,ValueError):return
-        kind=row_format(r)
         synced=state.get("videoSynced",state["synced"]) if kind=="video" else state["synced"]
-        if synced and not of_format(state,[x for x in self.template_pool(r) if x in state["ids"]],kind):
+        if (synced or (kind=="video" and state.get("video"))) and not of_format(state,[x for x in self.template_pool(r) if x in state["ids"]],kind):
             raise ValueError("เลือกเทมเพลต"+format_name(kind)+"อย่างน้อย 1 แบบ")
     def template_pool(self,r):
         """แบบที่เลือกไว้ + แบบใหม่จากคลังกลางที่เพิ่มหลังบันทึก Row (เมื่อเปิดใช้เทมเพลตใหม่อัตโนมัติ)
@@ -451,7 +454,7 @@ class Engine:
         task=dict(id=uid(),key=key,row=r["id"],name=r["name"],at=at.isoformat(),
             start=(at-timedelta(minutes=r["schedule"]["lead"])).isoformat(),stage="search",
             test=test,publish=publish,config=copy.deepcopy(r),renderVersion=2,attempts=0,retryAt=0,running=False,
-            design=design,style=random.choice(r["styles"]) if r["styles"] else None)
+            design=design,style=random.choice(r["styles"]) if row_format(r)!="video" and r["styles"] else None)
         task["format"]=row_format(r)
         # ตรึงเทมเพลตไว้กับงาน: revision ใหม่ในคลังไม่เปลี่ยนงานที่สร้างแล้ว และ retry ได้ข้อมูลเดิม
         pin=self.provider.pin_template(design) if hasattr(self.provider,"pin_template") else None
