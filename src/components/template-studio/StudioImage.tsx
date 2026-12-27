@@ -22,9 +22,10 @@ interface Props {
   localUrl?: string | null;
   alt: string;
   className?: string;
+  vertical?: boolean;
 }
 
-export function StudioImage({ assetId, localUrl, alt, className }: Props) {
+export function StudioImage({ assetId, localUrl, alt, className, vertical = false }: Props) {
   const [url, setUrl] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
 
@@ -41,9 +42,9 @@ export function StudioImage({ assetId, localUrl, alt, className }: Props) {
 
   const src = localUrl || url;
   return (
-    <div className={cn('relative aspect-square overflow-hidden bg-muted', className)}>
+    <div className={cn('relative overflow-hidden bg-muted', vertical ? 'aspect-[9/16]' : 'aspect-square', className)}>
       {src ? (
-        <img src={src} alt={alt} className="h-full w-full object-cover" draggable={false} />
+        <img src={src} alt={alt} className={cn('h-full w-full', vertical ? 'object-contain' : 'object-cover')} draggable={false} />
       ) : (
         <div className="flex h-full w-full items-center justify-center text-muted-foreground">
           {failed || !assetId ? <ImageOff className="h-6 w-6" aria-hidden /> : <span className="text-xs">กำลังโหลดภาพ…</span>}

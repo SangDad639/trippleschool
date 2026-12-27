@@ -172,7 +172,7 @@ const AdminTemplates = () => {
             <h1 className="flex items-center gap-2 truncate text-lg font-semibold">
               <LayoutTemplate className="h-5 w-5 shrink-0 text-[#FFB300]" /> {title}
             </h1>
-            <p className="truncate text-xs text-muted-foreground">ใส่ภาพกับ Prompt แล้วกดเพิ่ม ลูกค้าเห็นภายในราว 5 นาที</p>
+            <p className="truncate text-xs text-muted-foreground">อัปโหลดสื่อตัวอย่างและกรอก Prompt ลูกค้าเห็นเทมเพลตภายในราว 5 นาที</p>
           </div>
           {view.name === 'list' && data && (
             <Button onClick={startNew} className="bg-[#FFB300] text-black hover:bg-[#FFB300]/90">

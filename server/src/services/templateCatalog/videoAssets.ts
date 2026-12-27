@@ -39,7 +39,7 @@ export async function uploadVideoExample(db: Db, store: BlobStore, bytes: Buffer
     if (Math.abs(seconds - 30) > .25 || !dimensions || Math.abs(+dimensions[1] / +dimensions[2] - 9 / 16) > .012) {
       throw new AssetError('VIDEO_FORMAT', 'ตัวอย่างต้องเป็นวิดีโอแนวตั้ง 9:16 ความยาว 30 วินาที');
     }
-    await run(binary, ['-nostdin', '-loglevel', 'error', '-protocol_whitelist', 'file', '-i', output,
+    await run(binary, ['-nostdin', '-loglevel', 'error', '-protocol_whitelist', 'file', '-ss', '1', '-i', output,
       '-map_metadata', '-1', '-frames:v', '1', '-q:v', '4', cover], options);
     const clip = await readFile(output);
     const hash = sha256Hex(clip);

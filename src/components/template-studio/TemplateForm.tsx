@@ -14,7 +14,6 @@ import {
 import { cn } from '@/lib/utils';
 import { ALBUM_SLOTS, DEFAULT_CAPTION, DEFAULT_SCENES, errorText, KIND_LABEL, LIMITS } from './labels';
 import { ImagePicker, type PickedImage } from './ImagePicker';
-import { VideoExample } from './VideoExample';
 import { CustomerTile } from './CustomerTile';
 
 interface Props {
@@ -75,7 +74,7 @@ export function TemplateForm({ initial, live, onDone, onCancel }: Props) {
   const missing = [
     !imageReady && (isVideo ? 'วิดีโอตัวอย่าง' : kind === 'album' ? 'ภาพครบ 4 ภาพ' : 'ภาพตัวอย่าง'),
     !name.trim() && 'ชื่อเทมเพลต',
-    !imagePrompt.trim() && 'Prompt สร้างภาพ',
+    !imagePrompt.trim() && (isVideo ? 'System Prompt วิดีโอ' : 'Prompt สร้างภาพ'),
     isVideo && !video.titleStyle.trim() && 'Prompt สไตล์ตัวหนังสือ',
     isVideo && !video.wordingStyle.trim() && 'Prompt สไตล์คำพาดหัวและคำพูด',
     !rights && (isVideo ? 'ยืนยันสิทธิ์ใช้วิดีโอ' : 'ยืนยันสิทธิ์ใช้ภาพ'),
@@ -308,8 +307,9 @@ export function TemplateForm({ initial, live, onDone, onCancel }: Props) {
 
       <aside className="max-w-[240px] lg:sticky lg:top-24 lg:max-w-none lg:self-start">
         <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">ลูกค้าจะเห็นแบบนี้</p>
-        <CustomerTile name={name || 'ชื่อเทมเพลต'} kind={kind} assetId={imageReady ? image.previewAssetId : null} localUrl={localPreview} />
-        {isVideo && imageReady && <div className="mt-3"><VideoExample assetId={image.sourceAssetId} localUrl={videoUrl} /></div>}
+        <CustomerTile name={name || 'ชื่อเทมเพลต'} kind={kind}
+          assetId={imageReady ? image.previewAssetId : null} localUrl={localPreview}
+          video={isVideo && imageReady ? { assetId: image.sourceAssetId, localUrl: videoUrl } : undefined} />
       </aside>
     </div>
   );
