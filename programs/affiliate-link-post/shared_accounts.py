@@ -13,8 +13,13 @@ def read(path):
         return value if isinstance(value,dict) else {}
     except (OSError,ValueError):return {}
 
-def discover(shopee=None,auto=None):
-    shopee=Path(shopee or APP.parent/"shopee-to-facebook-ads-affiliate")
+def discover(shopee=None,auto=None,*,data_root=None):
+    if shopee is None:
+        name="shopee-to-facebook-ads-affiliate"
+        # An updated executable may live elsewhere while still using an existing installation's data.
+        sibling=Path(data_root).resolve().parent.parent/name if data_root is not None else None
+        shopee=sibling if sibling is not None and sibling.is_dir() else APP.parent/name
+    shopee=Path(shopee)
     pointer=shopee/"data-root.local.txt"
     if pointer.exists():
         configured=Path(pointer.read_text("utf-8-sig").strip())
@@ -51,7 +56,7 @@ def discover(shopee=None,auto=None):
     return list(rows.values())
 
 def import_connections(engine):
-    found=discover()
+    found=discover(data_root=engine.root)
     count=0
     with engine.lock:
         state=engine.get("state")

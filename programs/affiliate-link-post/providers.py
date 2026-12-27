@@ -235,7 +235,7 @@ class Provider:
         if not re.fullmatch("[a-f0-9]{32}",account["id"]):raise ValueError("บัญชีไม่ถูกต้อง")
         if account.get("sharedProfile"):
             from shared_accounts import discover
-            verified=next((a for a in discover() if a["id"]==account["id"] and a["sharedProfile"]==account["sharedProfile"]),None)
+            verified=next((a for a in discover(data_root=self.root) if a["id"]==account["id"] and a["sharedProfile"]==account["sharedProfile"]),None)
             if not verified:raise ValueError("ไม่พบโปรไฟล์บัญชีเดิมในโปรแกรมต้นทาง")
             return Path(account["sharedProfile"])
         return self.root/"profiles"/account["id"]
@@ -310,10 +310,10 @@ class Provider:
         if re.search(r"ขอรหัสยืนยัน OTP|ลงชื่อเข้าใช้ / สมัครสมาชิก|เข้าสู่ระบบด้วยบัญชี Google",body):return False
         return bool(re.search(r"ออกจากระบบ|แก้ไขโปรไฟล์|บัญชีของฉัน|คำสั่งซื้อของฉัน|การซื้อของฉัน|รายได้ของฉัน|ค่าคอมมิชชันของฉัน|Affiliate Dashboard|บัญชี Affiliate|ถอนเงิน|Log out|My orders",body,re.I))
 
-    def connect(self,a,progress=lambda status: None,cancel=None):
+    def connect(self,a,progress=lambda status: None,cancel=None,*,interactive=False):
         try:
             if cancel and cancel.is_set():return
-            if a.get("sharedProfile"):
+            if a.get("sharedProfile") and not interactive:
                 progress("checking")
                 verified=self.verify_shared(a,progress,cancel)
             elif a["service"]=="tm":
@@ -374,6 +374,7 @@ class Provider:
     def connect_social(self,a,cancel=None,progress=lambda status:None):
         with self.browser(a) as (_,page):
             page.goto(URLS[a["service"]],wait_until="domcontentloaded",timeout=60000)
+            progress("login")
             deadline=time.monotonic()+600
             verified=None
             while time.monotonic()<deadline:

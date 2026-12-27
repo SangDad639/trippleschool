@@ -280,6 +280,18 @@ class ProviderTests(unittest.TestCase):
         self.assertEqual(len(data["templates"]),20)
         self.assertTrue(all(t["prompt"] and t["preview"] and t["source"]=="template-center" for t in data["templates"]))
         self.assertEqual(sum(t.get("photoFormat")=="album" for t in data["templates"]),10)
+    def test_shared_login_opens_visible_browser_and_refresh_stays_passive(self):
+        account=self.engine.action(dict(action="account",service="ai",name="Meta AI"))
+        account["sharedProfile"]=str(self.provider.root/"original-profile")
+        progress=MagicMock()
+        with patch.object(self.provider,"connect_social",return_value={}) as login, \
+             patch.object(self.provider,"verify_shared",return_value={}) as refresh:
+            self.provider.connect(account,progress,interactive=True)
+            login.assert_called_once_with(account,None,progress)
+            refresh.assert_not_called()
+            self.provider.connect(account,progress)
+            refresh.assert_called_once_with(account,progress,None)
+
     def test_shared_facebook_refresh_reads_pages_instead_of_only_cookies(self):
         page=MagicMock()
         page.context.cookies.return_value=[{"name":"c_user","value":"123"}]

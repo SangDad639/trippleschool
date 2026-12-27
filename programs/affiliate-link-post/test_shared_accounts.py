@@ -24,7 +24,7 @@ class SharedAccountsTests(unittest.TestCase):
             "pages":[{"id":"123","name":"Page A"},{"id":"789","name":"Page B"}]}}),encoding="utf8")
     def tearDown(self):
         self.engine.close();self.temp.cleanup()
-    def found(self):
+    def found(self,**kwargs):
         return discover(self.shopee,self.auto)
     def test_same_profile_is_deduplicated_and_pages_merged(self):
         rows=self.found()
@@ -34,6 +34,14 @@ class SharedAccountsTests(unittest.TestCase):
         self.assertEqual(facebook["owner"],"456")
         self.assertEqual(facebook["name"],"Owner")
         self.assertFalse(next(a for a in rows if a["service"]=="ai")["connected"])
+    def test_discovery_follows_existing_installation_when_executable_moves(self):
+        data=self.root/"affiliate-link-post"/"data"
+        shopee=self.root/"shopee-to-facebook-ads-affiliate"
+        self.shopee.rename(shopee)
+        discovered=discover(auto=self.auto,data_root=data)
+        meta=next(a for a in discovered if a["service"]=="ai")
+        self.assertEqual(Path(meta["sharedProfile"]),shopee/"profiles"/"persist-meta_ai-studio")
+
     def test_repeat_import_preserves_removed_accounts_and_local_login_evidence(self):
         with patch("shared_accounts.discover",side_effect=self.found):
             self.assertEqual(import_connections(self.engine)["added"],2)

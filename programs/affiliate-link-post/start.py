@@ -279,7 +279,7 @@ class Handler(SimpleHTTPRequestHandler):
                     self.server.engine.busy.update(resources)
                     progress("opening")
                 def connect():
-                    try:self.server.engine.provider.connect(account,progress,cancellation)
+                    try:self.server.engine.provider.connect(account,progress,cancellation,interactive=p["action"]=="connect")
                     finally:
                         with self.server.engine.lock:
                             self.server.login_status.pop(key,None)
