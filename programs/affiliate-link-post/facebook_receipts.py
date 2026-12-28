@@ -1,4 +1,4 @@
-"""Read back one image post and retain create-response hints without resubmitting."""
+"""Read back Facebook posts and retain create-response hints without resubmitting."""
 import base64
 from contextlib import contextmanager
 import json
@@ -192,6 +192,36 @@ READ_POSTS = r"""({marker,pageId,aliases=[],postOnly=false,video=false}) => {
  return candidates;
 }""".replace("__VISIBLE_TEXT__", _VISIBLE_TEXT_JS)
 
+# The selected Reel's id binds the video, its caption and its author on the permalink.
+READ_REEL = r"""({marker,pageId,aliases=[]})=>{
+ __VISIBLE_TEXT__
+ const id=location.pathname.match(/^\/reels?\/(\d+)\/?$/)?.[1];
+ if(!id)return [];
+ const shown=e=>e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden';
+ const reels=[...document.querySelectorAll('[data-video-id="'+id+'"]')].filter(e=>shown(e)&&
+   [...e.querySelectorAll('video')].filter(shown).length===1);
+ if(reels.length!==1)return [];
+ const reel=reels[0];
+ const own=e=>{
+   const excluded=e.closest('[role="article"],[role="textbox"],[role="navigation"],[role="banner"],[aria-label^="Comment by"],[aria-label^="ความคิดเห็นโดย"]');
+   return shown(e)&&(!excluded||!reel.contains(excluded));
+ };
+ const key=a=>{
+   const u=new URL(a.href);
+   if(u.protocol!=='https:'||!['facebook.com','www.facebook.com','m.facebook.com'].includes(u.hostname))return '';
+   if(u.pathname==='/profile.php')return u.searchParams.get('id');
+   return u.pathname.match(/^\/([a-z0-9.]+)\/?$/i)?.[1]||'';
+ };
+ const owners=[...reel.querySelectorAll('a[href]')].filter(a=>own(a)&&richText(a).trim()&&key(a));
+ if(!owners.length||![pageId,...aliases].includes(key(owners[0])))return [];
+ const text=[...reel.querySelectorAll('[dir="auto"]')].filter(e=>own(e)&&richText(e).includes(marker))
+   .map(richText).sort((a,b)=>b.length-a.length)[0]||'';
+ if(!text)return [];
+ const tag=marker.replace('#','')+'-reel';
+ reel.setAttribute('data-affiliate-receipt-root',tag);
+ return [{url:'https://www.facebook.com/reel/'+id,text,author:pageId,hasVideo:true,tag}];
+}""".replace("__VISIBLE_TEXT__", _VISIBLE_TEXT_JS)
+
 # One tile per photo: tiles link to distinct fbids. Avatars and nested comments are excluded.
 COUNT_PHOTOS = r"""root => {
  const own=e=>{const article=e.closest('[role="article"]');return !article||article===root||article.contains(root)};
@@ -289,7 +319,47 @@ def _read(page, page_id, marker, caption, aliases, post_only=False, video=False)
         query["postOnly"] = True
     if video:
         query["video"] = True
-    return choose_candidate(page.evaluate(READ_POSTS, query), page_id, marker, caption, post_only=post_only, video=video)
+    script = READ_REEL if video and re.fullmatch(r"/reels?/\d+/?", urlsplit(page.url).path) else READ_POSTS
+    return choose_candidate(page.evaluate(script, query), page_id, marker, caption, post_only=post_only, video=video)
+
+
+def _recent_reels(page, page_id, check, read_current):
+    page.goto(f"https://www.facebook.com/profile.php?id={page_id}&sk=reels_tab", wait_until="domcontentloaded")
+    page.wait_for_timeout(1500)
+    check(page)
+    location = urlsplit(page.url)
+    if location.hostname not in HOSTS or location.path != "/profile.php" or parse_qs(location.query).get("id") != [str(page_id)]:
+        return None
+    links = page.locator('[role="main"] a[href*="/reel/"]:visible').evaluate_all(
+        "(links) => [...new Set(links.map(a => a.href))].slice(0, 6)")
+    found = {}
+    for link in links:
+        try:
+            url = post_url(link, page_id, video=True)
+        except ValueError:
+            continue
+        if not url.startswith("https://www.facebook.com/reel/"):
+            continue
+        page.goto(url, wait_until="domcontentloaded")
+        page.wait_for_timeout(1200)
+        check(page)
+        _expand_reel_caption(page)
+        candidate = read_current()
+        if candidate and candidate["url"] == url:
+            found[url] = candidate
+    if len(found) > 1:
+        raise RuntimeError("พบโพสต์ที่ตรงกับงานมากกว่าหนึ่งรายการ จึงรอตรวจสอบก่อน")
+    return next(iter(found.values()), None)
+
+
+def _expand_reel_caption(page):
+    match = re.fullmatch(r"/reels?/(\d+)/?", urlsplit(page.url).path)
+    if not match:
+        return
+    reel = page.locator('[data-video-id="' + match[1] + '"]:visible')
+    more = reel.get_by_role("button", name=re.compile(r"^(?:…\s*)?(See more|ดูเพิ่มเติม)$", re.I))
+    if more.count() == 1:
+        more.click(timeout=2000)
 
 
 def find_existing_post(page, page_id, marker, caption, check, hint=None, aliases=(),
@@ -331,6 +401,12 @@ def find_existing_post(page, page_id, marker, caption, check, hint=None, aliases
         page.evaluate("() => window.scrollBy(0, Math.min(window.innerHeight, 900))")
         page.wait_for_timeout(700)
         check(page)
+    if not candidate and video and diagnostic_folder and (Path(diagnostic_folder) / "publish-attempt.json").is_file():
+        previous = page.url
+        candidate = _recent_reels(page, page_id, check, read_current)
+        if not candidate:
+            page.goto(previous, wait_until="domcontentloaded")
+            check(page)
     if not candidate:
         record_scan(page, diagnostic_folder, task_id, marker, "final",
                     reason="ยังอ่านโพสต์เดิมที่ยืนยันได้ไม่พบ")
@@ -338,6 +414,8 @@ def find_existing_post(page, page_id, marker, caption, check, hint=None, aliases
     page.goto(candidate["url"], wait_until="domcontentloaded")
     page.wait_for_timeout(1500)
     check(page)
+    if video:
+        _expand_reel_caption(page)
     verified = read_current()
     if not verified or verified["url"] != candidate["url"]:
         raise RuntimeError("พบโพสต์ในรายการแล้ว แต่ยังยืนยันเนื้อหาที่ลิงก์โพสต์ไม่ได้")

@@ -353,6 +353,26 @@ class FacebookReceiptDomTests(unittest.TestCase):
         posts=self.page.evaluate(READ_POSTS,query)
         self.assertIsNone(choose_candidate(posts,self.page_id,self.marker,self.caption,video=True))
 
+    def test_reel_permalink_requires_scoped_caption_and_owner(self):
+        from facebook_receipts import READ_REEL
+        url="https://www.facebook.com/reel/9876543210123"
+        html=f"""<div data-video-id="9876543210123">
+            <video width="320" height="240" controls></video>
+            <a href="https://www.facebook.com/profile.php?id={self.page_id}">Page</a>
+            <p dir="auto">{self.caption} {self.marker}</p>
+            <article role="article"><p dir="auto">Comment {self.marker}</p></article>
+        </div>"""
+        self.page.route(url, lambda route: route.fulfill(content_type="text/html", body=html))
+        self.page.goto(url)
+        query={"pageId":self.page_id,"marker":self.marker}
+        def candidate():
+            return choose_candidate(self.page.evaluate(READ_REEL,query),self.page_id,self.marker,self.caption,video=True)
+        self.assertEqual(candidate()["url"],url)
+        self.page.locator('div > p').evaluate("(p) => p.remove()")
+        self.assertIsNone(candidate())
+        self.page.locator('article').evaluate("(a,label) => a.innerText = label",self.caption+" "+self.marker)
+        self.assertIsNone(candidate())
+
     def switch_fixture(self, html, extra_pages=()):
         url = "https://www.facebook.com/profile.php?id=" + self.page_id
         self.page.route(url, lambda route: route.fulfill(content_type="text/html; charset=utf-8", body=html))
