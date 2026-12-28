@@ -40,8 +40,19 @@ def preview_url(item):
 
 def merged(base, center):
     """คลังที่หน้าจอและงานใหม่เห็น: รายการเดิม + รายการกลาง (รายการที่แทนของเดิมใช้ id เดิม)"""
-    templates = adapters.merge(base.get("templates", []), center.items(),
-                               lambda it, lid: adapters.thaimart_template(it, lid, preview_url))
+    items = center.items()
+    bundled = base.get("templates", [])
+    fallback_id = "local-agate-pov-30"
+    fallback = next((template for template in bundled if template.get("id") == fallback_id), None)
+
+    def convert(item, local_id):
+        if fallback and fallback_id in item.get("legacyIds", []):
+            local_id = fallback_id
+        return adapters.thaimart_template(item, local_id, preview_url)
+
+    templates = adapters.merge([template for template in bundled if template is not fallback], items, convert)
+    if fallback and not any(template["id"] == fallback_id for template in templates):
+        templates.append(fallback)
     return dict(base, templates=templates, center=center.status())
 
 

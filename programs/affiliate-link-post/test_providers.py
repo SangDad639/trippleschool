@@ -272,14 +272,16 @@ class ProviderTests(unittest.TestCase):
         with self.engine.lock:
             s=self.engine.get("state");s["settings"]["template_url"]="https://127.0.0.1/catalog";self.engine.commit(s)
         with self.assertRaisesRegex(ValueError,"สาธารณะ"):self.provider.sync_catalog()
-    def test_templates_come_from_server_only(self):
-        data=self.provider.catalog()
-        self.assertEqual((data["templates"],len(data["styles"])),([],10))
+    def test_image_templates_come_from_server_and_video_has_a_fallback(self):
+        data = self.provider.catalog()
+        self.assertEqual([t["id"] for t in data["templates"]], ["local-agate-pov-30"])
+        self.assertEqual(len(data["styles"]), 10)
         plant_library(self.provider.root)
-        data=self.provider.catalog()
-        self.assertEqual(len(data["templates"]),20)
-        self.assertTrue(all(t["prompt"] and t["preview"] and t["source"]=="template-center" for t in data["templates"]))
-        self.assertEqual(sum(t.get("photoFormat")=="album" for t in data["templates"]),10)
+        data = self.provider.catalog()
+        images = [t for t in data["templates"] if not t.get("video")]
+        self.assertEqual(len(images), 20)
+        self.assertTrue(all(t["prompt"] and t["preview"] and t["source"] == "template-center" for t in images))
+        self.assertEqual(sum(t.get("photoFormat") == "album" for t in images), 10)
     def test_shared_login_opens_visible_browser_and_refresh_stays_passive(self):
         account=self.engine.action(dict(action="account",service="ai",name="Meta AI"))
         account["sharedProfile"]=str(self.provider.root/"original-profile")

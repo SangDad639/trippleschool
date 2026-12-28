@@ -70,11 +70,11 @@ class TemplateCenterTests(unittest.TestCase):
         plant(self.root, 3, [central(LEGACY_ID, "ฉากซานต้ารุ่นใหม่", legacy=["c0aee1000004"]), central(NEW_ID, "จัดสินค้าบนเคาน์เตอร์ไม้ในครัว")])
         templates = self.provider.catalog()["templates"]
         ids = [t["id"] for t in templates]
-        self.assertEqual(ids, ["c0aee1000004", NEW_ID], "โปรแกรมไม่แถมเทมเพลตแล้ว เห็นเฉพาะที่ Server ส่งมา")
+        self.assertEqual(ids, ["c0aee1000004", NEW_ID, "local-agate-pov-30"])
         replaced = next(t for t in templates if t["id"] == "c0aee1000004")
         self.assertEqual((replaced["prompt"], replaced["centralId"]), ("ฉากซานต้ารุ่นใหม่", LEGACY_ID),
                          "รายการที่แทนของเดิมใช้ id เดิม — Flow ที่เลือกไว้ได้เนื้อหาใหม่โดยไม่ต้องย้ายข้อมูล")
-        new = templates[-1]
+        new = next(t for t in templates if t["id"] == NEW_ID)
         self.assertEqual(new["preview"], f"/template-center/preview/{NEW_ID}.jpg")
         self.assertEqual(template_center.preview_file(self.provider.center, new["preview"]).read_bytes(), JPEG)
         self.assertIsNone(template_center.preview_file(self.provider.center, "/template-center/preview/../x.jpg"))

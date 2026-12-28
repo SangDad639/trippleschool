@@ -607,6 +607,11 @@ function formatView(){
  popup('รูปแบบโพสต์','<div class="stack"><section><h3>แบบโพสต์</h3><div class="format-placements">'+Object.keys(formatNames).map(value=>'<button type="button" class="format-placement format-kind" data-action="formatKind:'+value+'">'+icon(value==='video'?'Video':value==='album'?'Images':'Image')+'<span><b>'+formatNames[value]+'</b><small>'+(value==='video'?'แนวตั้ง 30 วินาที':value==='album'?'ภาพปก 1 + ภาพสินค้า 3':'ภาพปกพร้อมหัวข้อ')+'</small></span><span class="format-radio" aria-hidden="true"></span></button>').join('')+'</div><small id="formatNote" role="status"></small></section><section><h3>วางลิงก์ Affiliate ที่ไหน</h3><div class="format-placements">'+['comment','caption'].map(value=>'<button type="button" class="format-placement" data-action="linkPlacement:'+value+'" aria-pressed="'+(draft.linkPlacement===value)+'">'+placementIcon(value)+'<span><b>'+placementName(value)+'</b><small>'+(value==='comment'?'ใต้โพสต์ของเพจ':'ท้ายข้อความในโพสต์')+'</small></span><span class="format-radio" aria-hidden="true"></span></button>').join('')+'</div></section><section><h3>ตัวอย่างบน Facebook</h3><small id="formatPreviewSource">'+esc(preview.source)+'</small><small id="formatAlbumSource">'+esc(album.source)+'</small><div class="format-post"><div class="format-post-content"><div class="line">'+pic(current)+'<div><b>'+esc(name(current))+'</b><small class="blockline">เมื่อสักครู่ · สาธารณะ</small></div></div><p class="format-caption">'+esc(preview.caption)+'</p><small>เพจอาจได้รับค่าคอมมิชชันเมื่อซื้อผ่านลิงก์นี้</small><div class="format-example-link" id="formatCaptionLink">ดูสินค้า → '+esc(link)+'</div>'+(preview.headline?'<b class="format-headline">'+esc(preview.headline)+'</b>':'')+'<div id="formatVideo" hidden></div><div class="format-album" id="formatAlbum" hidden>'+album.html+'</div><div class="format-photo" data-fallbacks="'+esc(JSON.stringify(preview.fallbacks))+'">'+(preview.image?'<img class="format-photo-image" src="'+esc(preview.image)+'" alt="'+esc(preview.headline||preview.source)+'" referrerpolicy="no-referrer">':icon('Image')+'<span>เลือกเทมเพลตเพื่อดูตัวอย่างภาพ</span>')+'</div></div><div class="format-comment" id="formatCommentLink">'+pic(current)+'<div><b>'+esc(name(current))+'</b><div class="format-example-link">ดูสินค้า → '+esc(link)+'</div></div></div></div></section><small>ใช้กับงานใหม่ของ Row นี้</small></div>',footer('saveFormat','บันทึกรูปแบบ'));
  drawFormat();
 }
+function videoExampleUrl(key){
+ if(/^tpl_[a-f0-9]{12}$/.test(key))return '/template-center/video/'+key+'.mp4';
+ if(/^local-[a-z0-9-]+$/.test(key))return '/assets/'+key+'.mp4';
+ return '';
+}
 function drawFormat(){
  $$('[data-action^="formatKind:"]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.action.split(':')[1]===rowFormat(draft))));
  const album=rowFormat(draft)==='album',video=rowFormat(draft)==='video';
@@ -616,9 +621,9 @@ function drawFormat(){
  if(heading)heading.hidden=video;
  videoPreview.hidden=!video;
  if(video&&!videoPreview.childNodes.length){
-  const chosen=rowDesigns(draft).map(design).find(t=>t?.video&&/^tpl_[a-f0-9]{12}$/.test(t.centralId));
+  const chosen=rowDesigns(draft).map(design).find(t=>t?.video&&videoExampleUrl(t.centralId||t.id));
   videoPreview.innerHTML=chosen?'<video controls playsinline preload="none" style="max-height:420px;max-width:100%" poster="'+
-    esc(chosen.preview)+'" src="/template-center/video/'+chosen.centralId+'.mp4"></video>':'<small>เลือกเทมเพลตวิดีโอเพื่อดูตัวอย่าง</small>';
+    esc(chosen.preview)+'" src="'+videoExampleUrl(chosen.centralId||chosen.id)+'"></video>':'<small>เลือกเทมเพลตวิดีโอเพื่อดูตัวอย่าง</small>';
  }
  if(!video)videoPreview.querySelector('video')?.pause();
  $('.format-photo').hidden=$('#formatPreviewSource').hidden=album||video;
@@ -673,7 +678,7 @@ async function loadTemplates(showing){
 }
 function videoTemplateCard(x,tile){
  const label='ดูวิดีโอ '+esc(x.video.seconds)+' วิ';
- const preview='<button type="button" class="template-play" data-action="videoExample:'+esc(x.centralId)+'" title="'+label+'" aria-haspopup="dialog" aria-label="'+label+' · '+esc(x.name)+'">'+icon('Play')+'</button>';
+ const preview='<button type="button" class="template-play" data-action="videoExample:'+esc(x.centralId||x.id)+'" title="'+label+'" aria-haspopup="dialog" aria-label="'+label+' · '+esc(x.name)+'">'+icon('Play')+'</button>';
  return '<div class="video-template-card">'+tile+'<div class="template-overlay">'+preview+'</div></div>';
 }
 function picker(key){
@@ -843,7 +848,7 @@ document.addEventListener('click',async event=>{
  }
  if(action==='productPreview'){productPreviewFilter=key;return drawProductPreview()}
  if(action==='linkPlacement'){draft.linkPlacement=key;return drawFormat()}
- if(action==='videoExample'&&/^tpl_[a-f0-9]{12}$/.test(key)){
+ if(action==='videoExample'&&videoExampleUrl(key)){
   const dialog=document.createElement('dialog');
   dialog.className='template-player';
   dialog.setAttribute('aria-label','วิดีโอตัวอย่าง');
@@ -861,7 +866,7 @@ document.addEventListener('click',async event=>{
   video.controls=true;
   video.playsInline=true;
   video.autoplay=true;
-  video.src='/template-center/video/'+key+'.mp4';
+  video.src=videoExampleUrl(key);
   dialog.append(toolbar,video);
   dialog.addEventListener('click',event=>{
    if(event.target!==dialog)return;
