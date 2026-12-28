@@ -91,15 +91,19 @@ test('version/app: รุ่น 2.x + มีสิทธิ์ → ได้ล�
   }
 });
 
-test('version/app and version/pro: an entitled 1.x install stays on 1.x at startup', async () => {
+test('an entitled 1.x install can update the app before downloading the 2.x Pro pack', async () => {
   const handlers = setup({ access: 'course', latest: '2.0.0' });
-  for (const version of [handlers.versionApp, handlers.versionPro]) {
-    const r = res();
-    await version(req(7), r.res);
-    assert.equal(r.state.statusCode, 200);
-    assert.deepEqual(r.state.body, { latest: null });
-    assert.equal(r.state.headers['Cache-Control'], 'no-store');
-  }
+  const app = res();
+  await handlers.versionApp(req(7), app.res);
+  assert.equal(app.state.statusCode, 200);
+  assert.equal(app.state.body.latest, '2.0.0');
+  assert.ok(app.state.body.url);
+
+  const pro = res();
+  await handlers.versionPro(req(7), pro.res);
+  assert.equal(pro.state.statusCode, 200);
+  assert.deepEqual(pro.state.body, { latest: null });
+  assert.equal(pro.state.headers['Cache-Control'], 'no-store');
 });
 
 test('version/pro: an entitled 2.x install can fetch the matching Pro pack', async () => {

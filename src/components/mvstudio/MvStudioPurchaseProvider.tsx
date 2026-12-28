@@ -81,13 +81,13 @@ function PurchaseSession({ children, program = 'mv-studio' }: PurchaseProps) {
     track(prefix + '_cta_click', { source, logged_in: !!user });
     if (!user) {
       track(prefix + '_login_redirect', { source });
-      navigate(`/login?redirect=${encodeURIComponent(location.pathname + location.hash)}`);
+      navigate(`/login?redirect=${encodeURIComponent(location.pathname)}`);
       return;
     }
     if (!product) return;
     track(prefix + '_dialog_open', { source }, { event: 'InitiateCheckout' });
     setDialogOpen(true);
-  }, [user, product, navigate, location.pathname, location.hash, prefix]);
+  }, [user, product, navigate, location.pathname, prefix]);
 
   const handlePurchased = async (result: PurchaseResult) => {
     track(prefix + '_slip_submit', { resubmit: result.wasResubmit }, { event: 'AddPaymentInfo' });

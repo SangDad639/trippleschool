@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import PublicHeader from '@/components/PublicHeader';
 import YearlySubscriptionCard from '@/components/programs/YearlySubscriptionCard';
 import { Button } from '@/components/ui/button';
@@ -10,7 +10,7 @@ import { toast } from 'sonner';
 import { MvStudioPurchaseProvider, useMvStudioPurchase } from '@/components/mvstudio/MvStudioPurchaseProvider';
 import {
   DEMO_CAPTION, DISCLAIMER, FAQ, FINAL, FULL_PLAN, GALLERY, HERO, INCLUDED, MVS, OLD_WAYS, OLD_WAYS_SOURCE,
-  KPOP_CAPTION, TUTORIALS, PROBLEMS, PROBLEMS_TITLE, REQUIREMENTS, RUNNING_COSTS, SOLUTION_HEAD, SOLUTION_NOTE, SOLUTIONS, STEPS,
+  KPOP_CAPTION, PROBLEMS, PROBLEMS_TITLE, REQUIREMENTS, RUNNING_COSTS, SOLUTION_HEAD, SOLUTION_NOTE, SOLUTIONS, STEPS,
 } from '@/components/mvstudio/mvStudioContent';
 import { track } from '@/lib/track';
 import { ArrowLeft, Check, CheckCircle2, Clock, Crown, Download, Play, Upload, X, XCircle } from 'lucide-react';
@@ -113,8 +113,7 @@ const DemoButton = ({ className = '' }: { className?: string }) => (
 );
 
 function Landing() {
-  const { price, state, loggedIn } = useMvStudioPurchase();
-  const { pathname, hash } = useLocation();
+  const { price, state } = useMvStudioPurchase();
   const hasAccess = state === 'owned' || state === 'approved';
   const heroRef = useRef<HTMLElement>(null);
   const pricingRef = useRef<HTMLElement>(null);
@@ -126,10 +125,6 @@ function Landing() {
     document.title = 'MV Studio 2.0 — ทำ MV และทีเซอร์ด้วย AI | Triple School';
     track('mvs_view', {}, { event: 'ViewContent' });
   }, []);
-
-  useEffect(() => {
-    if (hash === '#upgrade') scrollTo('upgrade');
-  }, [hash]);
 
   // แถบซื้อล่างจอ (มือถือ): โผล่เมื่อเลื่อนพ้น hero · ซ่อนเมื่อถึงส่วนราคา
   useEffect(() => {
@@ -174,10 +169,7 @@ function Landing() {
               </div>
               <div className="mb-3 empty:hidden"><BuyStatusNote /></div>
               <p className="text-xs text-gray-400">{HERO.facts.join(' · ')}</p>
-              <div className="mt-4 flex flex-wrap gap-x-4 gap-y-2 text-sm">
-                <a href="#demo" className="text-amber-300 underline underline-offset-4">ดู MV ตัวอย่าง</a>
-                <a href="#upgrade" className="text-amber-300 underline underline-offset-4">อัปเกรดจาก 1.x</a>
-              </div>
+              <a href="#demo" className="mt-4 inline-block text-sm text-amber-300 underline underline-offset-4">ดู MV ตัวอย่าง</a>
             </div>
             <img src={MVS.hero} alt="ตัวอย่างภาพจาก MV ที่ทำด้วย MV Studio" width={1920} height={1080} fetchPriority="high"
               className="w-full aspect-video object-cover object-right rounded-2xl border border-white/10 shadow-[0_0_60px_-10px_rgba(255,154,31,0.45)]" />
@@ -268,27 +260,6 @@ function Landing() {
         </div>
       </Section>
 
-      {/* คลิปสอนใช้ (YouTube) — โหลดเมื่อเลื่อนถึง */}
-      <Section eyebrow="ตัวอย่างการใช้งาน" title="ดูวิธีใช้ทีละขั้น">
-        <div className="grid md:grid-cols-2 gap-5">
-          {TUTORIALS.map((v) => (
-            <div key={v.id} className="min-w-0">
-              <div className="rounded-2xl overflow-hidden border border-white/10 bg-black aspect-video">
-                <iframe
-                  src={`https://www.youtube-nocookie.com/embed/${v.id}?rel=0`}
-                  title={v.title}
-                  loading="lazy"
-                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                  allowFullScreen
-                  className="h-full w-full"
-                />
-              </div>
-              <p className="text-sm text-white font-semibold mt-3">{v.title}</p>
-            </div>
-          ))}
-        </div>
-      </Section>
-
       {/* ทำงานยังไง */}
       <Section eyebrow="ใช้งานง่าย" title="3 ช่วงหลัก จากเพลงถึง MV">
         <div className="grid md:grid-cols-3 gap-6">
@@ -361,18 +332,6 @@ function Landing() {
           </div>
         </div>
       </section>
-
-      <Section id="upgrade" title="อัปเกรดเป็น MV Studio 2.0">
-        <p className="mb-3 max-w-2xl text-gray-300">ถ้าใช้รุ่น 1.x อยู่ คุณเปิดรุ่นที่ติดตั้งไว้ทำงานต่อได้ เมื่อพร้อมอัปเกรด ให้เข้าสู่ระบบ Triple School เพื่อตรวจสิทธิ์และรับตัวติดตั้ง 2.0</p>
-        {hasAccess ? <DownloadButton source="upgrade" /> : !loggedIn ? (
-          <Button asChild className={GOLD_BTN}><Link to={`/login?redirect=${encodeURIComponent(pathname + '#upgrade')}`}>เข้าสู่ระบบเพื่อตรวจสิทธิ์</Link></Button>
-        ) : state === 'buy' || state === 'rejected' || state === 'pending' ? (
-          <div className="rounded-xl border border-amber-400/30 bg-amber-400/10 p-5">
-            <p className="mb-3 font-semibold text-white">{state === 'pending' ? 'กำลังตรวจสอบสลิป' : 'บัญชีนี้ยังไม่มีสิทธิ์ใช้รุ่น 2.0'}</p>
-            <Button className={GOLD_BTN} onClick={() => scrollTo('pricing')}>ดูราคาและเลือกแพ็กเกจ</Button>
-          </div>
-        ) : <p className="text-gray-300">{state === 'loading' ? 'กำลังตรวจสอบสิทธิ์…' : 'โหลดข้อมูลสิทธิ์ไม่ได้ กรุณาลองใหม่'}</p>}
-      </Section>
 
       {/* สิ่งที่ต้องมี + FAQ */}
       <Section eyebrow="ก่อนเริ่ม" title="ต้องมีอะไรบ้าง">

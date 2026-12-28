@@ -287,13 +287,14 @@ export function mvstudioHandlers(db: Db, deps: MvStudioDeps) {
     });
   }
 
-  /** Keep app and Pro updates within the installed generation. A major upgrade starts at the website. */
+  /** A paid account can upgrade the app first. The Pro pack must match the installed app generation. */
   async function serveVersion(req: AuthRequest, res: Response, channel: typeof MVSTUDIO_APP_CHANNEL | typeof MVSTUDIO_PRO_CHANNEL) {
     try {
       const user = await loadUser(req, res);
       if (!user) return;
       const installedPaid = isPaidOnlyRelease(req.headers['x-app-version']);
-      const requiresAccess = installedPaid || channel === MVSTUDIO_PRO_CHANNEL;
+      const isProPack = channel === MVSTUDIO_PRO_CHANNEL;
+      const requiresAccess = installedPaid || isProPack;
       if (requiresAccess && (await mvstudioEdition(db, user)) !== 'full') {
         return refuseNotPurchased(res);
       }
@@ -304,7 +305,7 @@ export function mvstudioHandlers(db: Db, deps: MvStudioDeps) {
       if (releasePaid && !requiresAccess && (await mvstudioEdition(db, user)) !== 'full') {
         return refuseNotPurchased(res);
       }
-      const compatible = parsed.kind !== 'ok' || installedPaid === releasePaid;
+      const compatible = parsed.kind !== 'ok' || installedPaid === releasePaid || (releasePaid && !isProPack);
       return desktopVersionHandler(channel, { ...deps.version, readObject: async () => compatible ? raw : null })(req, res);
     } catch (error) {
       console.error(`[mvstudio] ${channel.app} version error:`, error);
