@@ -1,4 +1,5 @@
 """Shopee browser session scoped to one video channel per worker thread."""
+import sys
 from contextlib import contextmanager
 from contextvars import ContextVar
 from urllib.parse import urlsplit
@@ -33,9 +34,12 @@ def channel(folder, shared=False, publishing=False, profile_folder=None):
             args = ["--no-first-run"]
             if publishing:
                 args.append("--remote-debugging-port=0")
+            # Posting opens this profile without Playwright, which would lock a Mac's cookies with a made-up key.
+            # Both must use the Keychain's, or the posting Chrome finds the account signed out.
+            own = {"ignore_default_args": ["--use-mock-keychain"]} if sys.platform == "darwin" else {}
             ctx = pw.chromium.launch_persistent_context(
                 str(profile), executable_path=str(facebook_browser()),
-                headless=False, no_viewport=True, args=args)
+                headless=False, no_viewport=True, args=args, **own)
         owned = []
         root, token = ROOT.set(folder), CONTEXT.set(ctx)
         pages = OWNED.set(owned if borrowed else None)

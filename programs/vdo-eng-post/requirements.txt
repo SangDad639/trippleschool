@@ -9,3 +9,5 @@ numpy>=1.26,<3
 Pillow>=11,<13
 pydantic-settings>=2.7,<3
 playwright==1.66.0
+cryptography>=44,<47; sys_platform == "darwin"
+psutil>=6,<8; sys_platform == "darwin"

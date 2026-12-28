@@ -17,7 +17,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { VAT_RATE, perMonthOfYearly, yearlySavings } from '@/lib/pricing';
 import { ArrowLeft, ArrowRight, Check, Clapperboard, Clock, Crown, Download, Upload, XCircle } from 'lucide-react';
 
-// Clone of MvStudioLanding with a paid-only Windows download.
+// Clone of MvStudioLanding with a paid-only download: one zip for Windows and Mac.
 const program = getProgram('vdo-eng-post')!;
 
 // ปุ่มยาวต้องตัดบรรทัดได้ ไม่ล้นกรอบ (Button ค่าเริ่มต้นเป็น whitespace-nowrap + h-10)
@@ -42,7 +42,7 @@ function DownloadButton({ source, className }: { source: string; className: stri
   return (
     <Button className={`${ORANGE_BTN} ${className}`} disabled={busy || !product?.downloadReady} onClick={download}>
       <Download className="h-4 w-4 mr-2 shrink-0" />
-      {!product?.downloadReady ? 'มีสิทธิ์แล้ว · รอไฟล์ติดตั้ง' : busy ? 'กำลังเตรียมไฟล์…' : 'ดาวน์โหลดสำหรับ Windows'}
+      {!product?.downloadReady ? 'มีสิทธิ์แล้ว · รอไฟล์ติดตั้ง' : busy ? 'กำลังเตรียมไฟล์…' : 'ดาวน์โหลด (Windows / Mac)'}
     </Button>
   );
 }
@@ -251,7 +251,7 @@ function Landing() {
                 )}
                 <BuyButton source="hero" className="px-6 text-base" />
               </div>
-              <p className="text-xs text-gray-400">Windows · {program.comingSoon ? 'สมาชิกรายปีใช้ได้ทันทีที่เปิดตัว' : 'สมัครรายปี ใช้ได้ทุกโปรแกรม เรียนได้ทุกคอร์ส'}</p>
+              <p className="text-xs text-gray-400">Windows และ Mac · {program.comingSoon ? 'สมาชิกรายปีใช้ได้ทันทีที่เปิดตัว' : 'สมัครรายปี ใช้ได้ทุกโปรแกรม เรียนได้ทุกคอร์ส'}</p>
               <BuyStatusNote />
             </div>
           </div>
@@ -315,7 +315,7 @@ function Landing() {
           <div className="min-w-0 rounded-2xl border border-white/15 bg-white/[0.025] p-5 md:p-7 flex flex-col">
             <h3 className="text-xl font-bold text-white mt-3">Auto Motion Post</h3>
             <p className="text-4xl font-extrabold text-white mt-3">{baht(shownPrice)} <span className="text-base font-normal text-gray-300">บาท · ซื้อขาด</span></p>
-            <p className="text-sm text-gray-400 mt-1">รวม VAT {VAT_RATE}% เป็น {withVat(shownPrice)} บาท · สำหรับ Windows</p>
+            <p className="text-sm text-gray-400 mt-1">รวม VAT {VAT_RATE}% เป็น {withVat(shownPrice)} บาท · ใช้ได้ทั้ง Windows และ Mac</p>
             <ul className="space-y-3 text-sm text-gray-200 my-6 flex-1">
               {FULL_PLAN.map((f) => <li key={f} className="flex gap-2"><Check className="h-4 w-4 text-[#ff9a1f] mt-0.5 shrink-0" />{f}</li>)}
             </ul>

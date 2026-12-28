@@ -3,6 +3,7 @@ import asyncio
 import hashlib
 import json
 import re
+import sys
 import time
 import uuid
 import html
@@ -36,15 +37,22 @@ def saved():
     return core.read(path) if path.exists() else {}
 
 
+def machine_id():
+    if sys.platform == "darwin":
+        import mac_env
+        return mac_env.machine_id()
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Cryptography") as key:
+            return winreg.QueryValueEx(key, "MachineGuid")[0]
+    except (ImportError, OSError):
+        return None
+
+
 def device():
     path = directory() / "device.json"
     if not path.exists():
-        try:
-            import winreg
-            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Cryptography") as key:
-                identifier = winreg.QueryValueEx(key, "MachineGuid")[0]
-        except (ImportError, OSError):
-            identifier = str(uuid.uuid4())
+        identifier = machine_id() or uuid.uuid4()
         core.write(path, {"id":hashlib.sha256(str(identifier).encode()).hexdigest()})
     identifier = core.read(path).get("id", "")
     if not re.fullmatch("[a-f0-9]{64}", identifier):

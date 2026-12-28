@@ -1,4 +1,4 @@
-"""Local TikTok/YouTube accounts, with public metadata kept apart from DPAPI sessions."""
+"""Local TikTok/YouTube accounts, with public metadata kept apart from sealed sessions."""
 from __future__ import annotations
 
 import asyncio
@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 import re
+import sys
 import time
 import uuid
 import weakref
@@ -55,7 +56,13 @@ def _folder(root, account_id):
 
 
 def protect(value, decrypt=False):
-    """User-scoped Windows DPAPI; session plaintext is never written to disk."""
+    """User-scoped Windows DPAPI or Mac Keychain; session plaintext is never written to disk."""
+    if sys.platform == "darwin":
+        import mac_secrets
+        try:
+            return mac_secrets.decrypt(value) if decrypt else mac_secrets.encrypt(value)
+        except mac_secrets.SecretError as exc:
+            raise NeedsLogin(str(exc)) from exc
     class Blob(ctypes.Structure):
         _fields_ = [("size", ctypes.c_uint32), ("ptr", ctypes.c_void_p)]
 

@@ -1,4 +1,5 @@
-"""Build the Windows release zip + build/manifest.json for publish.py (in-app updates, like MV Studio).
+"""Build the release zip + build/manifest.json for publish.py (in-app updates, like MV Studio).
+One zip serves Windows and the Mac.
 
   py build.py      -> build/vdo-eng-post-<VERSION>.zip and build/manifest.json
 
@@ -17,7 +18,7 @@ import json
 import subprocess
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
-from zipfile import ZIP_DEFLATED, ZipFile
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 ROOT = Path(__file__).resolve().parent
 KIE_IMAGES = ("kie_g1_signup.jpg", "kie_g2_explore.jpg", "kie_g3_billing.jpg", "kie_g4_topup.jpg", "kie_g5a_apikeys.jpg", "kie_g5_newkey.jpg", "kie_g6_name.jpg", "kie_g7_days.jpg", "kie_g8_anyip.jpg", "kie_g9_create.jpg", "kie_g10_paste.jpg")
@@ -27,7 +28,7 @@ BASE_SHA256 = "71882b80e0df6f42e746db3561b4dae4f94915976e5bd0032ad84c6d9bf24e22"
 PREFIX = "vdo-eng-post/"
 DEMO = "VDO ENG Post Demo.html"
 # Tracked here but never shipped: build/release tooling, tests, developer tools, provenance notes.
-DEV_ONLY = {".gitignore", "build.py", "publish.py", "account-source.json"}
+DEV_ONLY = {".gitignore", ".gitattributes", "build.py", "publish.py", "account-source.json"}
 DEV_DIRS = {"tools"}
 S3_PREFIX = "vdo-eng-post"
 
@@ -44,6 +45,21 @@ def git(*args):
 
 # What a release ships (test_program.py reads this too).
 FILES = tuple(name for name in git("ls-files", "-z", "--", ".").split("\0") if name and shipped(name))
+
+
+def add(archive, name):
+    """Add a program file. A Mac opens a .command file only when the zip marks it as runnable."""
+    path = ROOT / name
+    if path.suffix != ".command":
+        archive.write(path, PREFIX + name)
+        return
+    data = path.read_bytes()
+    if b"\r" in data:
+        raise SystemExit(f"{name} has Windows line ends: a Mac cannot run it (see .gitattributes)")
+    info = ZipInfo.from_file(path, PREFIX + name)
+    info.create_system = 3  # Unix: without this the mode below is not read
+    info.external_attr = 0o100755 << 16
+    archive.writestr(info, data, ZIP_DEFLATED)
 
 
 def program_files():
@@ -147,7 +163,7 @@ def main():
             if name.startswith(PREFIX + "runtime/"):
                 archive.writestr(name, source.read(name))
         for name in files:
-            archive.write(ROOT / name, PREFIX + name)
+            add(archive, name)
         archive.writestr(PREFIX + "auth-config.local.json", config)
         if set(source.namelist()) - set(archive.namelist()):
             raise ValueError("Release is missing files from the previous version")

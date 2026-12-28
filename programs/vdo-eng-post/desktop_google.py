@@ -6,6 +6,7 @@ import os
 import re
 import secrets
 import subprocess
+import sys
 import urllib.parse
 from pathlib import Path
 
@@ -48,6 +49,13 @@ def chrome_command(url):
 
 
 def open_chrome(url):
+    if sys.platform == "darwin":
+        import mac_env
+        if not url.startswith(GOOGLE_AUTH_URL + "?"):
+            raise ValueError("ลิงก์ Google ไม่ถูกต้อง")
+        if not mac_env.open_in_chrome(url):
+            raise ValueError("เปิด Google Chrome ไม่สำเร็จ กรุณาติดตั้งหรือเปิด Chrome แล้วลองอีกครั้ง")
+        return
     try:
         subprocess.Popen(chrome_command(url), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                          stderr=subprocess.DEVNULL, shell=False)

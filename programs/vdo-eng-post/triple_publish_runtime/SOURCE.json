@@ -49,9 +49,9 @@
     "config.py": {
       "upstreamPath": "app/triple_bot_app/config.py",
       "upstreamSha256": "4e2f0c5a09d21ec1478778cc3716d5dec113795f79042b5d4db04c12c4417524",
-      "sha256": "613162ac56a4aa4e18ef623aaac4dbb86a2376c6d8ef8396164ce29d129875c4",
+      "sha256": "0d92f72784cf58038749d0781b27ddfbafa03ac01df9bebff0d399f9aa83a92b",
       "workingTreeModified": true,
-      "adaptation": "Use Auto Motion Post's data root for temporary public-check profiles."
+      "adaptation": "Use Auto Motion Post's data root (Windows and Mac) for temporary public-check profiles."
     },
     "facebook_cdp_dom.py": {
       "upstreamPath": "app/triple_bot_app/facebook_cdp_dom.py",

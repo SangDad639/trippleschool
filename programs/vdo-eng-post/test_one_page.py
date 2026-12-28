@@ -36,7 +36,7 @@ class OnePage(TestCase):
         self.assertFalse(start.page_open())
 
     def test_the_browser_opens_only_without_a_page(self):
-        with patch.object(start.webbrowser, "open") as browser:
+        with patch.object(launch_guard.webbrowser, "open") as browser:
             start.page_seen = time.monotonic()
             start.open_unless_page()
             browser.assert_not_called()
