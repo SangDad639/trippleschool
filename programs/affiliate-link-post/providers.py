@@ -129,9 +129,14 @@ VIDEO_PREVIEW=r"""dialog=>{
 
 def prepare_video_post(page,dialog,file,caption,timeout=120):
     """Use the visible media control so the clip reaches its owning file picker."""
+    from playwright.sync_api import TimeoutError as PlaywrightTimeout
+
     picker=dialog.get_by_role("button",name=VIDEO_PICKER)
-    if not picker.count():
-        dialog.get_by_role("button",name=re.compile(r"^(Photo\/video|รูปภาพ\/วิดีโอ)$",re.I)).click()
+    # The composer editor can render before its file control.
+    try:
+        picker.first.wait_for(state="visible",timeout=7000)
+    except PlaywrightTimeout:
+        dialog.get_by_role("button",name=re.compile(r"^(Photo\/video|รูปภาพ\/วิดีโอ)$",re.I)).click(timeout=10000)
         picker.first.wait_for(state="visible",timeout=10000)
     if picker.count()!=1:
         raise RuntimeError("ยังระบุปุ่มแนบวิดีโอของโพสต์ไม่ได้")

@@ -313,10 +313,11 @@ class FacebookReceiptDomTests(unittest.TestCase):
         <div role="dialog">
           <input type="file" accept="image/*" id="wrong" hidden>
           <input type="file" accept="video/*" id="clip" hidden>
-          <button onclick="document.querySelector('#clip').click()">เพิ่มรูปภาพหรือวิดีโอ หรือลากแล้ววาง</button>
+          <button id="add-clip" hidden onclick="document.querySelector('#clip').click()">เพิ่มรูปภาพหรือวิดีโอ หรือลากแล้ววาง</button>
           <div id="reel"></div>
         </div>
         <script>
+          setTimeout(() => { document.querySelector('#add-clip').hidden = false; }, 700);
           document.querySelector('#clip').onchange = () => {
             setTimeout(() => {
               const reel = document.querySelector('#reel');
