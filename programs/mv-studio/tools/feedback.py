@@ -227,9 +227,9 @@ class Chat:
         uploads = (ROOT / "library" / "uploads").resolve()
         images = []
         for img in raw:
-            p = Path(str((img or {}).get("path", "")))
+            p = uploads / Path(str((img or {}).get("path", ""))).name  # never look at a place the page names
             try:
-                ok = p.resolve().parent == uploads and p.suffix.lower() in IMAGE_EXT and p.is_file()
+                ok = p.suffix.lower() in IMAGE_EXT and p.is_file()
             except OSError:
                 ok = False
             if not ok:

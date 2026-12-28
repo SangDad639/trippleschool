@@ -15,7 +15,7 @@ const benefits = [
 ];
 const baht = (amount: number) => amount.toLocaleString('th-TH', { maximumFractionDigits: 2 });
 
-export default function YearlySubscriptionCard({ onCheckoutClick }: { onCheckoutClick: () => void }) {
+export default function YearlySubscriptionCard({ onCheckoutClick, showTotal = false }: { onCheckoutClick: () => void; showTotal?: boolean }) {
   const { user } = useAuth();
   const [plans, setPlans] = useState<Plan[]>([]);
 
@@ -63,6 +63,7 @@ export default function YearlySubscriptionCard({ onCheckoutClick }: { onCheckout
             <span className="rounded-md bg-red-500/20 px-2 py-1 text-sm font-medium text-red-400">-50%</span>
           </p>
           <p className="mt-1 text-sm text-gray-200">ชำระเป็นรายปี ฿{baht(yearly.subtotal)}</p>
+          {showTotal && <p className="mt-1 text-sm text-gray-200">รวม VAT ฿{baht(yearly.total)}</p>}
           {saving > 0 && <p className="mt-1 text-sm text-green-400">ประหยัด ฿{baht(saving)} ต่อปี เทียบจ่ายรายเดือน</p>}
         </div>
       ) : <p className="mt-3 text-gray-300">ดูราคาล่าสุดที่หน้าสมัครรายปี</p>}

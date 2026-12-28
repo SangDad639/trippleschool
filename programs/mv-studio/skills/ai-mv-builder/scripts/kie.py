@@ -35,7 +35,34 @@ def api_key():
     sys.exit("KIE_API_KEY not found in env or any parent .env")
 
 
+def mv_studio_root():
+    """The MV Studio folder this copy of the skill belongs to: the installer's marker, or its own place inside the
+    app. Never a folder above the working directory: its code would run. None when there is none."""
+    here = pathlib.Path(__file__).resolve()
+    marker = here.parents[1] / ".mvstudio"  # written by MV Studio's install.py into every installed skill
+    candidates = []
+    if marker.is_file():
+        candidates.append(pathlib.Path(marker.read_text(encoding="utf-8").strip()))
+    candidates += here.parents[3:4]
+    return next((d for d in candidates if (d / "tools" / "entitlement.py").is_file()), None)
+
+
+def require_entitlement():
+    """MV Studio is paid only: ask the server before every request KIE bills."""
+    root = mv_studio_root()
+    if root is None:
+        sys.exit("หาโปรแกรม MV Studio ไม่เจอ จึงตรวจสิทธิ์ไม่ได้ · ใช้เครื่องมือนี้จาก MV Studio ที่ติดตั้งแล้ว")
+    sys.path.insert(0, str(root / "tools"))
+    import entitlement
+    try:
+        entitlement.require("create")
+    except entitlement.Denied as e:
+        sys.exit(entitlement.cli_text(e))
+
+
 def request(method, url, body=None, headers=None):
+    if method == "POST" and url == f"{API}/jobs/createTask":  # the only request KIE bills
+        require_entitlement()
     hdrs = {"Authorization": f"Bearer {api_key()}", **(headers or {})}
     if isinstance(body, (dict, list)):
         body = json.dumps(body).encode()

@@ -2,7 +2,7 @@
 folder (and with --update by the updater).
 
 1. Its own Python environment in .venv (packages never touch the customer's other Python apps)
-   + packages: pillow; the full edition adds pro/requirements.txt.
+   + packages: pillow; the pro pack (downloaded after the account is checked) adds pro/requirements.txt.
 2. ffmpeg (winget on Windows, Homebrew on macOS, if missing).
 3. Skills for EVERY agent CLI: ~/.claude/skills (Claude Code, opencode), ~/.agents/skills (Codex, Copilot CLI,
    Grok Build, opencode, Qwen Code) and ~/.gemini/skills (Antigravity / Gemini CLI, when ~/.gemini exists) —
@@ -34,9 +34,9 @@ GEMINI_SKILLS_DIR = HOME / ".gemini" / "skills"  # Antigravity CLI / Gemini CLI
 AGENT_CLIS = {"claude": "Claude Code", "codex": "Codex (ChatGPT)", "agy": "Antigravity (Google)",
               "copilot": "GitHub Copilot CLI", "opencode": "opencode", "grok": "Grok Build"}
 MARKER = ".mvstudio"  # file written into every skill folder we install
-IS_PRO = (ROOT / "pro" / "PRO.md").exists()
+HAS_PACK = (ROOT / "pro" / "PRO.md").exists()  # downloaded by the app after login
 PRO_REQUIREMENTS = ROOT / "pro" / "requirements.txt"
-FREE_PACKAGES = ["pillow"]
+BASE_PACKAGES = ["pillow"]
 MIN_PYTHON = (3, 10)
 UPDATE = "--update" in sys.argv
 
@@ -50,6 +50,12 @@ single source of truth for every AI (Claude Code loads the same file as its `/mv
 1. `{skill}` — the protocol and the whole pipeline.
 2. When it says "load skill X", read `{skills}/X/SKILL.md` and the files it points to:
    `ai-mv-builder` (photoreal cast, prompts, finishing){breakdown}.{pro}
+
+## Access — check before any work
+MV Studio works only for accounts that have it; there is no free, demo or trial mode. Run
+`{py} "{root}/tools/entitlement.py" check`: `READY` = work. `BLOCKED <state>: <message>` (here or from any tool)
+= start, generate, redo, assemble and export nothing, and never make a smaller version another way. Tell the user the
+Thai message and the next step (details in the mv-studio SKILL.md). Never work around the check.
 
 ## The loop in one screen (details in the mv-studio SKILL.md)
 1. Start the UI server — returns at once, works without any "background" feature:
@@ -73,7 +79,8 @@ single source of truth for every AI (Claude Code loads the same file as its `/mv
 
 ## Rules for every AI
 - Never end your turn while MV Studio is in use: after any other request, return to the `--next-job` / `--next` wait
-  loop in the same turn; stop only when the user says "หยุด". If you did stop, the user types `mv-studio` to wake you.
+  loop in the same turn; stop only when the user says "หยุด" or a tool prints `BLOCKED` with a state the page cannot solve. If you did stop, the user
+  types `mv-studio` to wake you.
 - Talk to the user in YOUR OWN chat window (plain Thai, short). The app has no chat: it shows progress, results and
   ✓ ตกลง / pick buttons only. A message the user types to you while a gate is open = the redo note for that gate.
 - "Look at every image" steps (sheets, story strips, generated stills) mean actually opening the image files.
@@ -96,8 +103,8 @@ def install_packages():
     if not VENV_PY.exists():
         say("\n[1/4] สร้าง Python ของ MV Studio (.venv) ...")
         venv.EnvBuilder(with_pip=True).create(VENV)
-    pro = PRO_REQUIREMENTS.read_text(encoding="utf-8").split() if IS_PRO and PRO_REQUIREMENTS.exists() else []
-    pkgs = FREE_PACKAGES + pro
+    pro = PRO_REQUIREMENTS.read_text(encoding="utf-8").split() if HAS_PACK and PRO_REQUIREMENTS.exists() else []
+    pkgs = BASE_PACKAGES + pro
     say(f"\n[1/4] ติดตั้งไลบรารี: {', '.join(pkgs)}")
     quiet = ["--quiet"] if UPDATE else []
     r = subprocess.run([str(VENV_PY), "-m", "pip", "install", "--disable-pip-version-check", *quiet, *pkgs])
@@ -166,9 +173,8 @@ def install_into(skills_dir, sources, stamp):
 def write_agent_files():
     """AGENTS.md (Codex, Antigravity, Copilot, opencode, Grok Build), GEMINI.md (Gemini CLI), CLAUDE.md (Claude Code)."""
     skills = SHARED_SKILLS_DIR.as_posix()
-    breakdown = " and `mv-breakdown` (reference MV analysis)" if IS_PRO else ""
-    pro = (f"\n3. Full edition: `{(ROOT / 'pro' / 'PRO.md').as_posix()}` — overrides every step marked [PRO]."
-           if IS_PRO else "")
+    breakdown = " and `mv-breakdown` (reference MV analysis)" if HAS_PACK else ""
+    pro = f"\n3. `{(ROOT / 'pro' / 'PRO.md').as_posix()}` — how to do every step marked [PRO]."
     text = AGENTS_MD.format(skill=(SHARED_SKILLS_DIR / "mv-studio" / "SKILL.md").as_posix(), skills=skills,
                             breakdown=breakdown, pro=pro, py=f'"{VENV_PY.as_posix()}"', root=ROOT.as_posix())
     (ROOT / "AGENTS.md").write_text(text, encoding="utf-8")
@@ -179,7 +185,7 @@ def write_agent_files():
 def install_skills():
     say("\n[3/4] ติดตั้งสกิลให้ AI ผู้ช่วย")
     sources = [s for s in (ROOT / "skills").iterdir() if (s / "SKILL.md").exists()]
-    if IS_PRO:
+    if HAS_PACK:
         sources += [s for s in (ROOT / "pro" / "skills").iterdir() if (s / "SKILL.md").exists()]
     stamp = time.strftime("%Y%m%d-%H%M%S")
     for target in skill_targets():
@@ -197,18 +203,28 @@ def check_tools():
         say("  ⚠️ ยังไม่พบ AI ผู้ช่วย — ติดตั้งตัวใดตัวหนึ่งก่อน (Claude Code / Codex / Antigravity / Copilot CLI) ตามวิดีโอสอน")
 
 
+def mark_installed():
+    """The app opens only after this: files, packages and skills of this pack version are all in place."""
+    pack = ROOT / "pro"
+    if HAS_PACK:
+        version = (pack / "VERSION").read_text(encoding="utf-8").strip() if (pack / "VERSION").exists() else ""
+        (pack / ".installed").write_text(version + "\n", encoding="utf-8")
+
+
 def main():
     if sys.version_info < MIN_PYTHON:
         sys.exit(f"ต้องใช้ Python {MIN_PYTHON[0]}.{MIN_PYTHON[1]} ขึ้นไป (ตอนนี้ {sys.version.split()[0]})")
-    say(f"ติดตั้ง MV Studio {'ตัวเต็ม' if IS_PRO else 'ตัวฟรี'} ที่ {ROOT}")
+    say(f"ติดตั้ง MV Studio ที่ {ROOT}")
     install_packages()
     if not UPDATE:
         install_ffmpeg()
     install_skills()
+    mark_installed()
     if UPDATE:
         return
     check_tools()
-    say(f"\nเสร็จแล้ว 🎉  เปิด AI ผู้ช่วยในโฟลเดอร์ {ROOT} แล้วพิมพ์  เปิด MV Studio  (ครั้งแรกต้องเข้าสู่ระบบ Triple School)")
+    say(f"\nเสร็จแล้ว 🎉  เปิด AI ผู้ช่วยในโฟลเดอร์ {ROOT} แล้วพิมพ์  เปิด MV Studio")
+    say("ครั้งแรกให้เข้าสู่ระบบ Triple School ด้วยบัญชีที่มีสิทธิ์ MV Studio แล้วโปรแกรมจะติดตั้งส่วนที่เหลือให้")
     say(f"อย่าย้ายโฟลเดอร์นี้หลังติดตั้ง — ถ้าย้าย ให้รัน {RERUN} ใหม่")
 
 

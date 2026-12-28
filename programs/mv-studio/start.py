@@ -20,20 +20,26 @@ Endpoints
   POST /api/jobs        {...}     -> create project, returns {id}
   GET  /api/jobs/<id>             -> status.json
   POST /api/jobs/<id>/command     -> append {gate, action, note, ...} to commands.jsonl
+  GET  /api/jobs/<id>/timeline    -> the storyboard page's data (tools/editor_api.py); /reshoot?start=&end= -> prices
+  POST /api/jobs/<id>/timeline {rev, request, op} | /assemble | /reshoot | /reshoot/cancel | /reprice
   GET  /projects/<id>/<file>      -> project outputs (images, audio, video)
   POST /api/projects/trash {ids} | /api/trash/restore {ids} | /api/trash/delete {ids};  GET /api/trash
   POST /api/jobs/<id>/session     -> simple mode: {manual, command}; config.json auto_launch: opens a Claude window
-  GET  /api/edition               -> {pro, buyUrl}   (pro = pro/PRO.md present = full edition installed)
-  GET  /api/account               -> Triple School login state + edition + pro-pack install progress
+  GET  /api/account               -> Triple School login, access state (tools/entitlement.py) and install progress
   POST /api/account/login {email, password} | /api/account/logout | /api/account/recheck (after buying)
   GET  /api/account/google -> {url} Google sign-in; Google returns to GET /oauth/google/callback (PKCE, loopback;
                               a plain browser GET, so it passes the Host guard and needs no X-MV-Studio header)
   GET  /api/feedback              -> {messages, aiOnline, handled}   💬 chat (answered by the user's own AI)
   POST /api/feedback {kind, text, images[≤5 uploads]} | /api/feedback/send {n} (report -> school backend)
+  POST /api/feedback/image?name=x.png -> like /api/upload, images only: works without the purchase
   GET  /api/feedback/remote       -> what the team did with this account's reports
 On launch the app and (for buyers) the pro pack update themselves first — tools/cloud.py.
+
+MV Studio is paid only. Every button that makes or changes something asks the server first (tools/entitlement.py);
+opening finished work needs just a login and works offline.
 """
 import datetime
+import hashlib
 import html
 import http.server
 import json
@@ -61,6 +67,13 @@ sys.path.insert(0, str(ROOT / "tools"))
 import statusio  # noqa: E402  (tools/statusio.py: locked read-modify-write of status.json)
 import reviews
 import cloud  # noqa: E402  (tools/cloud.py: Triple School account + self-update)
+import entitlement  # noqa: E402  (tools/entitlement.py: may this account make something right now)
+import editor_api  # noqa: E402  (tools/editor_api.py: storyboard page)
+import artists  # noqa: E402  (tools/artists.py: singers and bands kept for the next song)
+import modes  # noqa: E402  (tools/modes.py: what a project makes)
+import studio_api  # noqa: E402  (tools/studio_api.py: project tools)
+import teaser  # noqa: E402  (tools/teaser.py: cut from a finished MV)
+import paths  # noqa: E402  (tools/paths.py: names from the page stay inside one folder)
 import feedback  # noqa: E402  (tools/feedback.py: 💬 แจ้งปัญหา / เสนอความคิดเห็น chat)
 
 UI_DIR = ROOT / "ui"
@@ -69,7 +82,6 @@ TRASH = PROJECTS / ".trash"  # deleted projects wait here until restored or dele
 LIBRARY = ROOT / "library"
 ENV_FILE = ROOT / ".env"
 CONFIG_FILE = ROOT / "config.json"
-PRO_FILE = ROOT / "pro" / "PRO.md"  # shipped only in the paid edition (ตัวเต็ม)
 BUY_URL = "https://www.triple-school.com/programs/mv-studio"
 REGISTER_URL = "https://www.triple-school.com/register"
 # Folder Claude windows open in (where the user's Claude Code permissions live). Saved in config.json
@@ -116,16 +128,16 @@ def open_unless_page(url):
 
 
 class HttpError(Exception):
-    def __init__(self, code, msg):
+    def __init__(self, code, msg, state=""):
         super().__init__(msg)
-        self.code = code
+        self.code, self.state = code, state
 
 
 class LaunchError(Exception):
     pass
 
 
-SYNC = {"busy": "", "error": "", "done": ""}  # pro-pack install started from the UI (login / recheck)
+SYNC = {"busy": "", "error": "", "done": ""}  # full-pack install started from the UI (login / recheck)
 SYNC_LOCK = threading.Lock()
 
 
@@ -133,16 +145,17 @@ def sync_pro_in_background():
     """After login or "ซื้อแล้ว ตรวจสิทธิ์": fetch + install the pro pack if the account owns it (can take minutes)."""
     if not SYNC_LOCK.acquire(blocking=False):
         return
-    SYNC.update(busy="กำลังตรวจสิทธิ์ตัวเต็ม...", error="", done="")
+    SYNC.update(busy="กำลังตรวจสิทธิ์...", error="", done="")
 
     def work():
         try:
             done = cloud.sync(include_app=False, log=lambda m: SYNC.update(busy=m))
-            SYNC["done"] = f"ติดตั้งตัวเต็มเวอร์ชัน {done['pro']} แล้ว" if done["pro"] else ""
+            SYNC["done"] = f"ติดตั้งโปรแกรมเวอร์ชัน {done['pro']} แล้ว" if done["pro"] else ""
         except Exception as e:  # shown in the UI; never crash the server
             SYNC["error"] = str(e)
         finally:
             SYNC["busy"] = ""
+            entitlement.forget()
             SYNC_LOCK.release()
     threading.Thread(target=work, daemon=True).start()
 
@@ -162,14 +175,35 @@ def google_done_page(ok, message):
             f"<script>setTimeout(() => window.close(), 1500)</script></body>").encode("utf-8")
 
 
-def account_state():
-    return {**cloud.status(), **SYNC, "buyUrl": BUY_URL, "registerUrl": REGISTER_URL}
+PAGE_CHECK_S = 60  # the page asks often; the server is asked again this often unless someone presses ตรวจสิทธิ์
+DENIED_CODE = {"signed_out": 401, "needs_install": 409, "unreachable": 503}  # every other refusal: 403
+OPEN_POSTS = {"/api/account/login", "/api/account/logout", "/api/account/recheck", "/api/shutdown", "/api/kie/reset",
+              "/api/feedback", "/api/feedback/send"}  # signing in, closing, removing the key, asking for help
+LOGIN_POSTS = re.compile(r"/api/jobs/[^/]+/open|/api/feedback/image")  # these need a login, not a purchase
+EDITOR_PATH = re.compile(r"/api/jobs/([^/]+)/(" + "|".join(sorted(map(re.escape, {*editor_api.GETS, *editor_api.POSTS}), key=len, reverse=True)) + ")")
+VIEW_APIS = {"/api/recent-media", "/api/library", "/api/projects", "/api/trash", "/api/artists"}  # plus /api/jobs/<id>
 
 
-FREE_SECONDS = 60
+def account_state(fresh=False):
+    access = entitlement.evaluate(max_age=0 if fresh else PAGE_CHECK_S)  # may end a dead session: read it first
+    return {**cloud.status(), **SYNC, "access": access, "buyUrl": BUY_URL, "registerUrl": REGISTER_URL}
 
 
-def validate_job(job, pro):
+def require_entitled():
+    """Refuse unless the server says, now, that this account may make things."""
+    try:
+        entitlement.require("app")
+    except entitlement.Denied as e:
+        raise HttpError(DENIED_CODE.get(e.state, 403), str(e), e.state) from e
+
+
+def require_login():
+    """Looking at finished work needs a login, not a purchase, and works offline."""
+    if not cloud.load_account():
+        raise HttpError(401, entitlement.MESSAGES["signed_out"], "signed_out")
+
+
+def validate_job(job):
     def reject(message):
         raise HttpError(400, message)
 
@@ -184,14 +218,17 @@ def validate_job(job, pro):
         reject("เลือก HappyWan และความละเอียดที่รองรับ")
     if style.get("aspect") not in ("16:9", "9:16", "1:1") or style.get("videoMode") not in ("parts45", "clips"):
         reject("ตรวจสัดส่วนภาพและวิธีสร้างคลิป")
-    if not pro and (song.get("mode") != "new" or song.get("seconds") != FREE_SECONDS
-                    or song.get("reference") or song.get("referenceFile") or song.get("genre") == "เหมือนเพลงอ้างอิง"
-                    or style.get("videoMode") != "clips" or style.get("grade") != "none" or style.get("cut") != "slow"):
-        reject("ตัวเลือกนี้ต้องใช้รุ่นเต็ม กรุณาโหลดหน้าใหม่เพื่อตรวจตัวเลือก")
-    if any(type(budget.get(k)) not in (int, float) or not budget[k] > 0
+    try:
+        mode = modes.check(style)
+    except reviews.Blocked as e:
+        reject(str(e))
+    if any(type(budget.get(k)) not in (int, float) or not (budget[k] > 0 or mode["kind"] == "pictures" and budget[k] == 0)
            or (isinstance(budget[k], float) and not math.isfinite(budget[k]))
            for k in ("capCredits", "estimate")) or budget["estimate"] > budget["capCredits"]:
         reject("ตรวจเพดานเครดิต ต้องมากกว่า 0 และไม่น้อยกว่าราคาประเมิน")
+    reserve = budget.get("reserveCredits", 0)
+    if type(reserve) not in (int, float) or not 0 <= reserve <= budget["capCredits"] - budget["estimate"]:
+        reject("เงินที่กันไว้แก้งานต้องไม่เกินส่วนที่เหลือจากราคาประเมิน")
     scenes = job["scenes"]
     if scenes.get("mode") == "custom" and not str(scenes.get("text") or "").strip():
         reject("กรอกฉากที่ต้องการ")
@@ -213,20 +250,6 @@ def validate_job(job, pro):
         reject("เลือกที่มาของเพลง")
     if link and (file or not isinstance(link, str) or not re.fullmatch(r"https?://[^/\s?#]+[^\s]*", link, re.I)):
         reject("เลือกไฟล์หรือลิงก์เพลงที่ถูกต้องอย่างใดอย่างหนึ่ง")
-
-
-def free_job(job):
-    """Free edition: drop full-edition options the UI should already have locked (old page, failed /api/edition)."""
-    song = dict(job["song"]) if isinstance(job.get("song"), dict) else {}
-    if song.get("mode") != "new":
-        song = {"mode": "new", "genre": "ป็อปพังก์", "story": "", "lyrics": "", "seconds": FREE_SECONDS}
-    if song.get("genre") == "เหมือนเพลงอ้างอิง":
-        song["genre"] = "ป็อปพังก์"
-    for k in ("reference", "referenceTitle", "referenceFile"):
-        song.pop(k, None)
-    song["seconds"] = FREE_SECONDS  # free edition: 1-minute songs only (2/3 min + custom are full edition)
-    style = {**(job["style"] if isinstance(job.get("style"), dict) else {}), "cut": "slow", "grade": "none", "videoMode": "clips"}
-    return {**job, "song": song, "style": style, "edition": "free"}
 
 
 def load_claude_cwd():
@@ -497,6 +520,7 @@ def summary(f):
     st["id"] = f.parent.name
     out = {k: st.get(k) for k in ("id", "title", "state", "progress", "preview", "updated", "meta", "message")}
     out["stale"] = is_stale(f.parent, st)
+    out["canTeaser"] = st.get("state") == "done" and teaser.available(f.parent)
     return out
 
 
@@ -671,6 +695,14 @@ FILE_GROUPS = [("final", "ผลงาน"), ("clips", "คลิป"), ("story"
 FILE_EXT = {".jpg", ".jpeg", ".png", ".webp", ".mp3", ".wav", ".m4a", ".mp4", ".mov", ".md", ".srt"}
 
 
+def job_mode(d):
+    """What this project makes, and whether its song is ready for the storyboard page."""
+    job = read_json(d / "job.json", {})
+    mode = modes.of(job if isinstance(job, dict) else {})
+    ready = (d / "clips/clips.json").exists() or ((d / "song/song.mp3").exists() and (d / "work/beatmap.json").exists())
+    return {**{k: mode[k] for k in ("id", "name", "kind")}, "ready": ready}
+
+
 def project_files(d):
     """Every viewable file the job made (images, audio, video, Thai notes), newest first per group — the files tab
     shows them all, not only the ones the agent remembered to register with `status.py output`."""
@@ -704,26 +736,28 @@ def versioned(st):
             it["url"] = bust(it.get("url"))
 
 
-def recent_same_job(job):
-    for f in PROJECTS.glob("*/job.json"):
+REQUEST = ".request"  # fingerprint of what the page sent: job.json itself may have more in it (the artist)
+
+
+def fingerprint(job):
+    return hashlib.sha256(json.dumps(job, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+
+
+def recent_same_job(sent):
+    for f in PROJECTS.glob(f"*/{REQUEST}"):
         try:
-            if time.time() - f.stat().st_mtime > DUP_WINDOW_S:
-                continue
+            if time.time() - f.stat().st_mtime <= DUP_WINDOW_S and f.read_text(encoding="utf-8") == sent:
+                return f.parent.name
         except OSError:
             continue
-        old = read_json(f, {})
-        if not isinstance(old, dict):
-            continue
-        if {k: v for k, v in old.items() if k not in ("id", "created")} == {k: v for k, v in job.items() if k not in ("id", "created")}:
-            return f.parent.name
     return None
 
 
 def create_job(job):
     """New project dir + job.json + status.json. Returns (id, status, duplicate_of)."""
-    title = job.get("title") or "mv"
+    title, sent = job.get("title") or "mv", fingerprint(job)
     with _job_lock:
-        dup = recent_same_job(job)
+        dup = recent_same_job(sent)
         if dup:
             return dup, None, True
         base = new_job_id(title)
@@ -737,8 +771,13 @@ def create_job(job):
         else:
             raise HttpError(500, "สร้างงานไม่ได้ ลองใหม่อีกครั้ง")
         d = PROJECTS / job_id
-        job = dict(job, id=job_id, created=now())
+        try:
+            job = artists.attach(LIBRARY, PROJECTS, d, dict(job, id=job_id, created=now()))
+        except reviews.Blocked as e:
+            shutil.rmtree(d, ignore_errors=True)  # the folder made a moment ago
+            raise HttpError(409, str(e)) from e
         (d / "job.json").write_text(json.dumps(job, ensure_ascii=False, indent=1), encoding="utf-8")
+        (d / REQUEST).write_text(sent, encoding="utf-8")
     status = {"id": job_id, "title": job.get("title") or "MV ใหม่", "state": "queued", "progress": 0,
               "message": "รอ AI รับงาน · หน้าต่าง AI ที่สั่ง 'เปิด MV Studio' ไว้จะรับงานนี้เอง",
               "tasks": [], "gate": None, "outputs": [], "creditsUsed": 0, "updated": job["created"],
@@ -786,7 +825,9 @@ def launch_session(d, title):
     return sid
 
 
-CMD_TEXT = {"approve": "✓ ผ่าน ไปต่อ", "redo": "↻ ทำใหม่", "open_folder": "📁 เปิดโฟลเดอร์", "redo_clip": "↻ ทำคลิปใหม่"}
+CMD_TEXT = {"approve": "✓ ผ่าน ไปต่อ", "redo": "↻ ทำใหม่", "open_folder": "📁 เปิดโฟลเดอร์", "redo_clip": "↻ ทำคลิปใหม่",
+            "assemble": "🎬 ใช้ลำดับภาพนี้ ประกอบ MV", "reshoot": "↻ สร้างช่วงนี้ใหม่", "stills": "🖼 ทำภาพนิ่ง",
+            "cover_ai": "🖼 ทำภาพปกใหม่", "captions": "✍️ เขียนข้อความโพสต์", "inspect": "🔍 ดูภาพทั้งเรื่องแล้วจดสิ่งที่ผิด"}
 
 
 def user_message(cmd):
@@ -1035,26 +1076,39 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     return
                 remaining -= len(chunk)
 
+    def discard_body(self):
+        """Read and drop a refused request's body, so the refusal reaches the page instead of a reset connection."""
+        try:
+            left = min(int(self.headers.get("Content-Length") or 0), MAX_UPLOAD)
+        except ValueError:
+            return
+        while left > 0:
+            chunk = self.rfile.read(min(CHUNK, left))
+            if not chunk:
+                return
+            left -= len(chunk)
+
     def data_file(self, path):
         """/projects/... or /library/... -> file Path, None if not such a URL. Raises FileNotFoundError."""
         for prefix, base in (("/projects/", PROJECTS), ("/library/", LIBRARY)):
             if path.startswith(prefix):
+                require_login()
                 rel = path[len(prefix):]
                 if any(p.startswith(".") for p in re.split(r"[\\/]", rel) if p):
                     raise FileNotFoundError(path)  # .trash, .claimed, .watch.lock ... stay private
-                f = (base / rel).resolve()
-                if base.resolve() not in f.parents or not f.is_file():
+                f = paths.inside(base, rel)
+                if not f or not f.is_file():
                     raise FileNotFoundError(path)
                 return f
         return None
 
-    def fail(self, code, msg):
+    def fail(self, code, msg, state=""):
         if self.command == "HEAD":
             self.send_response(code)
             self.send_header("Content-Length", "0")
             self.end_headers()
         else:
-            self.send_json({"error": msg}, code)
+            self.send_json({"error": msg, "state": state} if state else {"error": msg}, code)
 
     def dispatch(self, route):
         try:
@@ -1062,7 +1116,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         except FileNotFoundError:
             self.fail(404, "not found")
         except HttpError as e:
-            self.fail(e.code, str(e))
+            self.fail(e.code, str(e), e.state)
         except ValueError as e:
             self.fail(400, str(e))
         except (ConnectionResetError, BrokenPipeError, ConnectionAbortedError):
@@ -1127,6 +1181,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         else:
             try:
                 cloud.google_finish(q["code"][0], pending[0], pending[1])
+                entitlement.forget()
                 sync_pro_in_background()
                 page = google_done_page(True, "เข้าสู่ระบบแล้ว 🎉")
             except cloud.CloudError as e:
@@ -1138,10 +1193,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.wfile.write(page)
 
     def route_api_get(self, path):
+        if path in VIEW_APIS or path.startswith("/api/jobs/"):
+            require_login()
         if path == "/api/recent-media":
             return self.send_json(recent_media())
         if path == "/api/version":
-            ui = int((UI_DIR / "index.html").stat().st_mtime)  # UI edits alone must also reload open pages
+            ui = int(max(f.stat().st_mtime for f in UI_DIR.rglob("*") if f.suffix in (".html", ".js", ".css")))  # UI edits alone must also reload open pages
             return self.send_json({"version": VERSION, "ui": ui, "root": str(ROOT), "pageOpen": page_open(),
                                    "release": cloud.read_version(ROOT / "VERSION")})
         if path == "/api/feedback":
@@ -1155,8 +1212,6 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             global page_seen
             page_seen = time.monotonic()  # only an open page asks this
             return self.send_json(listener_info())
-        if path == "/api/edition":
-            return self.send_json({"pro": PRO_FILE.exists(), "buyUrl": BUY_URL})
         if path == "/api/account":
             return self.send_json(account_state())
         if path == "/api/account/google":
@@ -1173,6 +1228,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 return self.send_json({"connected": False, "error": "key ที่บันทึกไว้ใช้ไม่ได้แล้ว ใส่ key ใหม่"})
         if path == "/api/library":
             return self.send_json(read_json(LIBRARY / "library.json", {"face": [], "outfit": [], "char": []}))
+        if path == "/api/artists":
+            return self.send_json({"artists": artists.listing(LIBRARY, PROJECTS)})
+        if path == "/api/modes":
+            return self.send_json({"modes": modes.listing()})
         if path == "/api/projects":
             return self.send_json([summary(f) for f in sorted(PROJECTS.glob("*/status.json"), reverse=True)])
         if path == "/api/trash":
@@ -1196,16 +1255,40 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             st["chat"] = chat_log(d, st)
             versioned(st)
             st["allFiles"] = project_files(d)
+            st["mode"] = job_mode(d)
+            st["canTeaser"] = st.get("state") == "done" and teaser.available(d)
+            if st.get("state") == "done":
+                st["teaserFiles"] = studio_api.teaser_files(d)
             st["sessionAlive"] = worker_alive(d)
             st["stale"] = is_stale(d, st)
             if st.get("state") == "queued":
                 st["listenerAlive"] = listener_alive()
             st["waitingInWindow"] = waiting_in_window(d, d.name) if st["sessionAlive"] else None
             return self.send_json(st)
+        m = EDITOR_PATH.fullmatch(path)
+        if m and m.group(2) in editor_api.GETS:
+            query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            return self.editor(editor_api.GETS[m.group(2)], m.group(1), query)
         raise FileNotFoundError(path)
+
+    def editor(self, action, job_id, data):
+        try:
+            return self.send_json(action(self.job_dir(job_id), data))
+        except entitlement.Denied as e:
+            raise HttpError(DENIED_CODE.get(e.state, 403), str(e), e.state) from e
+        except editor_api.timeline.Stale as e:
+            raise HttpError(409, str(e), "stale") from e
+        except reviews.Blocked as e:
+            raise HttpError(409, str(e)) from e
 
     def route_post(self):
         path, _, query = self.path.partition("?")
+        if path not in OPEN_POSTS:
+            try:
+                require_login() if LOGIN_POSTS.fullmatch(path) else require_entitled()
+            except HttpError:
+                self.discard_body()
+                raise
         if path == "/api/kie/check":
             key = str(self.body_json().get("key", "")).strip()
             if not re.fullmatch(r"[A-Za-z0-9_-]{16,128}", key):
@@ -1231,16 +1314,22 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 msg = ("บัญชีนี้สมัครด้วย Google — ตั้งรหัสผ่านที่เว็บ Triple School ก่อน แล้วเข้าระบบด้วยอีเมล + รหัสผ่าน"
                        if e.code == "GOOGLE_ONLY" else str(e))
                 return self.send_json({"ok": False, "error": msg, "code": e.code}, 400)
+            entitlement.forget()
             sync_pro_in_background()
-            return self.send_json({"ok": True, **account_state()})
+            return self.send_json({"ok": True, **account_state(fresh=True)})
         if path == "/api/account/logout":
             cloud.logout()
+            entitlement.forget()
+            SYNC.update(error="", done="")
             return self.send_json({"ok": True, **account_state()})
         if path == "/api/account/recheck":
+            entitlement.forget()
             sync_pro_in_background()
-            return self.send_json({"ok": True, **account_state()})
+            return self.send_json({"ok": True, **account_state(fresh=True)})
         if path == "/api/upload":
             return self.upload(query)
+        if path == "/api/feedback/image":  # a locked account can still show its problem to support
+            return self.upload(query, feedback.IMAGE_EXT, feedback.MAX_IMAGE_BYTES)
         if path == "/api/feedback":
             chat = feedback.current()
             body = self.body_json()
@@ -1255,6 +1344,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             LIBRARY.mkdir(exist_ok=True)
             statusio.write(LIBRARY / "library.json", lib)
             return self.send_json({"ok": True})
+        if path in ("/api/artists", "/api/artists/remove"):
+            return self.artist(path.endswith("remove"), self.body_json())
         if path == "/api/jobs":
             return self.new_job()
         if path == "/api/projects/trash":
@@ -1263,6 +1354,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self.send_json(restore_projects(ids_of(self.body_json())))
         if path == "/api/trash/delete":  # permanent — the UI confirms first
             return self.send_json(purge_projects(ids_of(self.body_json())))
+        m = EDITOR_PATH.fullmatch(path)
+        if m and m.group(2) in editor_api.POSTS:
+            return self.editor(editor_api.POSTS[m.group(2)], m.group(1), self.body_json())
         m = re.match(r"^/api/jobs/([^/]+)/(session|open|command)$", path)
         if not m:
             raise FileNotFoundError(path)
@@ -1292,20 +1386,23 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             threading.Thread(target=dispatch_approval, args=(d,), daemon=True).start()
         return self.send_json(result)
 
+    def artist(self, removing, body):
+        try:
+            saved = artists.remove(LIBRARY, body.get("id")) if removing else artists.save(LIBRARY, body)
+        except reviews.Blocked as e:
+            raise HttpError(409, str(e)) from e
+        return self.send_json({"ok": True, "saved": saved, "artists": artists.listing(LIBRARY, PROJECTS)})
+
     def new_job(self):
-        if not cloud.load_account():
-            raise HttpError(401, "เข้าสู่ระบบ Triple School ก่อนเริ่มสร้าง MV")
         job = self.body_json()
-        pro = PRO_FILE.exists()
-        validate_job(job, pro)
+        job.pop("edition", None)  # the free edition no longer exists
+        validate_job(job)
         image = job["models"].get("imageId")
         if image in ("agent-gpt-image", "agent-nano-banana") and image != "agent-" + (listener_info()["imageTool"] or ""):
             raise HttpError(409, "AI สร้างภาพที่เลือกไม่พร้อม กรุณาเปิด AI เดิมหรือเลือกโมเดลใหม่")
         title = job.get("title")
         if title is not None and not isinstance(title, str):
             raise HttpError(400, "title must be text")
-        if not pro:
-            job = free_job(job)
         job_id, status, dup = create_job(job)
         if dup:  # double-click on ▶: same inputs a moment ago → same project, no second window
             return self.send_json({"id": job_id, "session": True})
@@ -1318,13 +1415,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self.send_json({"id": job_id, "session": False, "error": str(e) or NO_CLAUDE})
         return self.send_json({"id": job_id, "session": True})
 
-    def upload(self, query):
+    def upload(self, query, allowed=UPLOAD_EXT, limit=MAX_UPLOAD):
         """Raw body -> library/uploads/<stamp>_<name>, streamed to disk. The UI uses both url and path."""
         raw = urllib.parse.parse_qs(query).get("name", ["file"])[0]
         name = SAFE_NAME.sub("_", Path(raw.replace("\\", "/")).name).strip("._ ")[-60:] or "file"
-        if Path(name).suffix.lower() not in UPLOAD_EXT:
+        if Path(name).suffix.lower() not in allowed:
             raise HttpError(400, "ไฟล์ชนิดนี้อัปโหลดไม่ได้")
-        n = self.content_length(MAX_UPLOAD)
+        n = self.content_length(limit)
         up = LIBRARY / "uploads"
         up.mkdir(parents=True, exist_ok=True)
         dest = up / f"{datetime.datetime.now():%Y%m%d%H%M%S%f}_{name}"
@@ -1492,6 +1589,11 @@ def update_then_relaunch():
         sys.exit(subprocess.call([sys.executable, str(Path(__file__).resolve()), *sys.argv[1:], "--no-update"]))
 
 
+class Server(http.server.ThreadingHTTPServer):
+    # a page asks for about fifteen files at once; Python's own waiting line of 5 drops some when several pages open together
+    request_queue_size = 128
+
+
 def main():
     global CLAUDE_CWD
     if not (UI_DIR / "index.html").exists():
@@ -1518,7 +1620,7 @@ def main():
             return
         stop_server(p)
     port = free_port(preferred)
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    server = Server(("127.0.0.1", port), Handler)
     Handler.server_ref = server
     url = f"http://127.0.0.1:{port}/"
     if "--no-browser" not in sys.argv:

@@ -72,7 +72,7 @@ export type Program = {
   /**
    * แถบล่างของหน้ารายละเอียด: ไม่ใส่ = member→'member' (ชวนสมัครสมาชิก → /pricing), free→'course'
    * 'course' = ชวนดูคอร์ส (ข้อความ/ปุ่มจาก footerText/footerCta) · 'specs' = ชวนเช็กสเปก (ปุ่มเลื่อนไปส่วน #specs)
-   * 'purchase' = แถบซื้อตัวเต็มในหน้า (ตอนนี้มีเฉพาะ MV Studio · components/programs/MvStudioPurchaseCard.tsx)
+   * 'purchase' = แถบซื้อโปรแกรมในหน้า (ตอนนี้มีเฉพาะ MV Studio · components/programs/MvStudioPurchaseCard.tsx)
    */
   footer?: 'member' | 'course' | 'specs' | 'purchase';
   footerText?: string;
@@ -104,10 +104,6 @@ const TRIPLE_IDOL_MAC_URL = import.meta.env.VITE_TRIPLE_IDOL_MAC_URL || '';
 //   VITE_KLEIN_STUDIO_MAC_URL = ไฟล์ .dmg เมื่อมี build macOS → ตั้งค่าแล้วปุ่ม macOS + ชิปบนการ์ดโผล่เอง (ไม่ตั้ง = ไม่แสดงปุ่ม
 //                               เพราะสเปกปัจจุบันระบุว่าไม่รองรับ macOS — อย่าลืมแก้ข้อความ "ไม่รองรับ" ในสเปกด้วย)
 // Windows ไม่ตั้ง = ปุ่มกดไม่ได้ + โน้ตใต้ปุ่มบอกว่าลิงก์จะเปิดเร็ว ๆ นี้ (โน้ตหายเองเมื่อตั้งค่า)
-// ปลายทางสาธารณะเลือก ZIP รุ่นฟรีล่าสุดเมื่อกดดาวน์โหลด ใช้ Vite proxy เมื่อรัน API ในเครื่อง
-export const MVSTUDIO_DOWNLOAD_URL = import.meta.env.VITE_MVSTUDIO_DOWNLOAD_URL?.trim()
-  || `${(import.meta.env.VITE_API_URL || '').replace(/\/+$/, '')}/api/mvstudio/download`;
-
 const KLEIN_STUDIO_WIN_URL = import.meta.env.VITE_KLEIN_STUDIO_WIN_URL || '';
 const KLEIN_STUDIO_MAC_URL = import.meta.env.VITE_KLEIN_STUDIO_MAC_URL || '';
 
@@ -363,14 +359,14 @@ export const PROGRAMS: Program[] = [
   },
   {
     // MV Studio (programs/mv-studio) — แอป Windows/Mac ทำมิวสิกวิดีโอด้วย AI · เพิ่ม ธ.ค. 2026
-    // ตัวติดตั้งตัวเดียวแจกทุกคน (รุ่นฟรี) · ล็อกอินด้วยบัญชี Triple School · ตัวเต็มปลดล็อกเมื่อซื้อในหน้านี้ หรือเป็นสมาชิกรายปี
-    // (server/src/services/mvstudioAccess.ts) — แอปโหลดส่วนเสริมรุ่นเต็มเองหลังซื้อ ไม่ต้องติดตั้งใหม่
+    // ตั้งแต่รุ่น 2.0 ใช้ได้เฉพาะบัญชีที่ซื้อหรือเป็นสมาชิกรายปี (server/src/services/mvstudioAccess.ts) ไม่มีรุ่นฟรี
+    // ดาวน์โหลดในหน้านี้หลังมีสิทธิ์ (GET /api/mvstudio/download-url) · แอปติดตั้งส่วนที่เหลือเองหลังล็อกอิน
     slug: 'mv-studio',
     name: 'MV Studio',
     tagline: 'เพลงเดียว ได้ MV ทั้งเรื่องด้วย AI',
-    version: 'v1.0.0',
-    access: 'free',
-    // ซื้อตัวเต็มได้ในหน้านี้เลย (สินค้า = คอร์สชนิด 'program' ที่ไม่โผล่ในแคตตาล็อก · migration 081)
+    version: 'v2.0.0',
+    access: 'paid',
+    // ซื้อได้ในหน้านี้เลย (สินค้า = คอร์สชนิด 'program' ที่ไม่โผล่ในแคตตาล็อก · migration 081)
     footer: 'purchase',
     logo: '/programs/mv-studio-mark.svg',
     // ภาพการ์ด = key art ไม่มีตัวหนังสือ (การ์ดใส่ชื่อทับเอง) · ภาพมีชื่อ mv-studio-cover.jpg ใช้แชร์ลิงก์
@@ -383,17 +379,17 @@ export const PROGRAMS: Program[] = [
       { src: '/programs/mv-studio-result.jpg', alt: 'ผลงานมิวสิกวิดีโอที่ MV Studio ทำเสร็จแล้ว' },
     ],
     summary:
-      'โหลดฟรี ล็อกอินด้วยบัญชี Triple School แล้วให้ AI แต่งเพลง สร้างนักแสดง และทำ MV ทั้งเรื่อง ใช้คู่กับ AI ผู้ช่วยที่ติดตั้งในเครื่องคุณ · ค่า AI เริ่มต้นราว 150 บาท/MV ' +
-      'อยากได้ครบทุกฟีเจอร์ ซื้อตัวเต็มในหน้านี้ แอปปลดล็อกให้เองไม่ต้องติดตั้งใหม่ · สมาชิกรายปีใช้ตัวเต็มได้เลย',
+      'ให้ AI แต่งเพลงหรือใช้เพลงของคุณเอง สร้างนักแสดง วางเรื่อง และทำ MV ทั้งเรื่อง ใช้คู่กับ AI ผู้ช่วยที่ติดตั้งในเครื่องคุณ · ค่า AI เริ่มต้นราว 150 บาท/MV ' +
+      'ซื้อครั้งเดียวในหน้านี้แล้วดาวน์โหลดได้เลย · สมาชิกรายปีใช้ได้โดยไม่ต้องซื้อเพิ่ม',
     features: [
-      { icon: Music, text: 'AI แต่งเพลง วางเรื่อง สร้างนักแสดงและฉาก จนได้ MV ทั้งเรื่อง (ตัวเต็มใช้เพลงของคุณเองได้)' },
+      { icon: Music, text: 'AI แต่งเพลง วางเรื่อง สร้างนักแสดงและฉาก จนได้ MV ทั้งเรื่อง หรือใช้เพลงของคุณเอง' },
       { icon: Users, text: 'ล็อกอินด้วยบัญชี Triple School · ใช้ได้ทั้ง Windows และ Mac' },
-      { icon: Sparkles, text: 'ตัวเต็ม: ซื้อครั้งเดียว (หรือเป็นสมาชิกรายปี) แอปปลดล็อกให้เอง' },
+      { icon: Sparkles, text: 'ซื้อครั้งเดียว หรือเป็นสมาชิกรายปี แล้วดาวน์โหลดจากหน้านี้' },
     ],
     highlights: [
-      { label: 'ดาวน์โหลดฟรี', sub: 'ทุกบัญชี Triple School' },
-      { label: 'ตัวเต็ม', sub: 'ซื้อครั้งเดียว · สมาชิกรายปีใช้ได้เลย' },
-      { label: 'อัปเดตอัตโนมัติ', sub: 'ไม่ต้องโหลดใหม่' },
+      { label: 'ซื้อครั้งเดียว', sub: 'สมาชิกรายปีใช้ได้เลย' },
+      { label: 'ครบทุกฟีเจอร์', sub: 'MV ต้นแบบ · มุมกล้อง · เกรดสี' },
+      { label: 'ตัดทีเซอร์', sub: 'เลือกความยาว 5–30 วินาที' },
       { label: 'Windows และ Mac', sub: 'Windows 10/11 · macOS' },
     ],
     requirements: [
@@ -404,10 +400,11 @@ export const PROGRAMS: Program[] = [
     downloads: [
       {
         key: 'windows',
-        label: 'ดาวน์โหลดฟรี',
+        label: 'ดาวน์โหลดสำหรับ Windows / Mac',
         platform: 'Windows / Mac',
         icon: Monitor,
-        url: MVSTUDIO_DOWNLOAD_URL,
+        // The server checks access before issuing a download link (MvStudioLanding).
+        url: '',
       },
     ],
   },

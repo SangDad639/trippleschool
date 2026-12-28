@@ -1,7 +1,8 @@
 // สิทธิ์ใช้ MV Studio (โปรแกรม desktop · ตัวติดตั้งสาธารณะตัวเดียว = รุ่นฟรี) ของบัญชี Triple School
 //
 //   กติกา ธ.ค. 2026
-//     ฟรี  : บัญชี school ทุกคนล็อกอินเข้าแอปได้ · อัปเดตตัวแอปผ่าน GET /api/mvstudio/version/app
+//     ฟรี  : (แอปรุ่น 1.x เท่านั้น) บัญชี school ทุกคนล็อกอินเข้าแอปได้ · อัปเดตผ่าน GET /api/mvstudio/version/app
+//            ตั้งแต่รุ่น 2.x แอปใช้ได้เฉพาะ full: คนที่ไม่มีสิทธิ์ไม่ได้ไฟล์รุ่น 2.x (isPaidOnlyRelease) จึงใช้ 1.x ต่อได้
 //     full : (ก) ซื้อคอร์ส MV Studio (ขายเป็น "คอร์ส" 990 บาท · slug จาก MVSTUDIO_COURSE_SLUG ไม่ตั้ง = 'mv-studio')
 //                = มีแถว course_enrollments ของคอร์สนั้นที่ status 'approved'
 //            (ข) สมาชิกรายปีที่ยัง active (รายเดือนไม่ได้) — ตัดสินด้วย services/membership.getMembership().isYearly
@@ -24,6 +25,16 @@ export const MVSTUDIO_APP_KEY = 'mvstudio';
 export const MVSTUDIO_APP_CHANNEL = { app: 'mvstudio', manifestPrefix: 'mvstudio/app' } as const;
 export const MVSTUDIO_PRO_CHANNEL = { app: 'mvstudio-pro', manifestPrefix: 'mvstudio/pro' } as const;
 export const DEFAULT_MVSTUDIO_COURSE_SLUG = 'mv-studio';
+/** หน้าโปรแกรมบนเว็บ (ซื้อ / ดูสถานะ / ดาวน์โหลด) — ตรงกับ BUY_URL ในแอป (programs/mv-studio/start.py) */
+export const MVSTUDIO_PAGE_URL = 'https://www.triple-school.com/programs/mv-studio';
+/** ตั้งแต่รุ่นหลักนี้ แอปใช้ได้เฉพาะบัญชีที่มีสิทธิ์ (ไม่มีรุ่นฟรี) → ไฟล์รุ่นนี้ขึ้นไปแจกเฉพาะบัญชีนั้น */
+export const MVSTUDIO_PAID_ONLY_MAJOR = 2;
+
+/** รุ่นที่ปล่อยอยู่ใช้ได้เฉพาะบัญชีที่มีสิทธิ์ไหม — อ่านเลขรุ่นไม่ได้ = ถือว่าเป็นรุ่นเดิม */
+export function isPaidOnlyRelease(latest: unknown): boolean {
+  const major = /^v?(\d+)(?:\.|$)/i.exec(String(latest ?? '').trim())?.[1];
+  return major !== undefined && Number(major) >= MVSTUDIO_PAID_ONLY_MAJOR;
+}
 
 export type MvStudioEdition = 'free' | 'full';
 

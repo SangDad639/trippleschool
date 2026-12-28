@@ -10,8 +10,9 @@ result for them** (Windows: `explorer.exe "<folder>"`, `cmd.exe //c start "" "<f
 which file you opened and whether it is old/test material. Inside MV Studio, results show in the UI instead —
 talk through the UI chat as the mv-studio skill says.
 
-**Edition:** if `<MVS>/pro/PRO.md` exists (ตัวเต็ม), it adds and overrides craft below — follow it. In the free
-edition do only what this file says.
+**Access:** MV Studio works only for accounts that have it. Run `<PY> "<MVS>/tools/entitlement.py" check` before
+any production step. On `BLOCKED …` make nothing, not even a smaller or free version: tell the user the Thai
+message (see the mv-studio skill). `<MVS>/pro/PRO.md` adds and overrides craft below — follow it.
 
 ## Hard rules (learned the hard way)
 
@@ -26,7 +27,7 @@ edition do only what this file says.
    "sexier", make the character a clearly **adult (24+) non-student** (e.g. rock singer) and get the
    sexiness from styling/lighting/attitude — and keep her an adult (not a student) in the MV story.
 5. The MV is made as one SMALL clip per sung line (`<MVS>/tools/clips.py`), so a broken clip is redone
-   alone; each clip gets only its own cast sheets + its location (full edition: + 4-view grid + props), and
+   alone; each clip gets only its own cast sheets, its location (4-view grid) and its props, and
    every action shot locks left/right (see mv-studio skill).
 6. Prefer HappyWan **without** a storyboard image as reference (A/B-tested; looks more cinematic).
 7. Local Tela (MiniMax-H3) was judged "not good" for this — use HappyWan unless asked.
@@ -72,8 +73,8 @@ practical lights, no people, no text").
 - clips.py builds each request: `reference_task_type: "reference"`, the clip's reference images, the song slice
   as `reference_audio_urls`, `resolution`, `aspect_ratio`, `duration`, `audio: true`. Uploaded files are temp
   URLs (expire after 24 h — clips.py re-uploads per run).
-- Free edition prompt per clip: who is on screen (by name), where, what they do, the sung words, the mood —
-  one shot. Keep faces/outfits "identical to the reference photos".
+- Every clip prompt says who is on screen (by name), where, what they do, the sung words and the mood; PRO.md
+  "clips" gives the shot format. Keep faces/outfits "identical to the reference photos".
 
 ## Cost cheat-sheet (KIE)
 | Job | Credits |

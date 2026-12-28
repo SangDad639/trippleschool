@@ -24,6 +24,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import statusio  # noqa: E402
+import entitlement  # noqa: E402
 import feedback  # noqa: E402  (💬 chat messages for the AI: FEEDBACK <n> <json>)
 
 if __name__ == "__main__":
@@ -101,6 +102,8 @@ def one(pid):
     d = PROJECTS / pid
     if not d.is_dir():
         sys.exit(f"no such project: {d}")
+    if status(d).get("state") == "queued" and blocked("claim"):
+        return
     held = hold_lock(d / ".watch.lock")  # noqa: F841 - must stay open for the process lifetime
     if held is None:
         print(f"DUPLICATE {pid}", flush=True)
@@ -154,6 +157,38 @@ def completed_tasks(d, names):
         yield f"{'DONE' if code == 0 else 'FAILED'} {name} (exit {code})"
 
 
+ACCESS_RETRY_S = 5  # how often a waiting AI asks again while the user logs in, installs or gets back online
+
+
+def blocked(action):
+    """True (and say why) when the account may not start new work: the AI must stop and tell the user."""
+    try:
+        entitlement.require(action)
+    except entitlement.Denied as e:
+        print(entitlement.cli_text(e), flush=True)
+        return True
+    return False
+
+
+class AccessWait:
+    """A refused start. The user can solve some of them in the page: say so once and keep listening."""
+
+    def __init__(self):
+        self.noted, self.retry_at = "", 0.0
+
+    def due(self):
+        return time.monotonic() >= self.retry_at
+
+    def keep_waiting(self, refusal):
+        if refusal.state not in entitlement.WAITABLE:
+            print(entitlement.cli_text(refusal), flush=True)
+            return False
+        if refusal.state != self.noted:
+            print(f"NOTE {refusal.state}: {refusal}", flush=True)
+        self.noted, self.retry_at = refusal.state, time.monotonic() + ACCESS_RETRY_S
+        return True
+
+
 def dispatch_idle(d):
     """An automatic button can arrive between listener calls. Use the same lock and consumer."""
     held = hold_lock(d / ".watch.lock")
@@ -166,7 +201,11 @@ def dispatch_idle(d):
         if cursor < 0 or len(entries) != cursor + 1:
             return
         cmd = json.loads(entries[-1])
-        step = flow.consume(d, len(entries), cmd)
+        try:
+            step = flow.consume(d, len(entries), cmd)
+        except entitlement.Denied as e:
+            print(f"BLOCKED {e}", flush=True)
+            return
         if isinstance(step, str):
             statusio.write(d / ".auto_notice", dict(step=step, n=len(entries)))
 
@@ -213,6 +252,7 @@ def listen(d, wait, until_bg, review):
         else:
             notice.unlink(missing_ok=True)
     heartbeat = feedback_at = 0
+    access = AccessWait()
     while True:
         if time.monotonic() >= heartbeat:
             heartbeat = time.monotonic() + 2
@@ -223,7 +263,7 @@ def listen(d, wait, until_bg, review):
         acked = read_cursor(cursor, 0)
         ls = lines(d)
         new = [(n, ls[n - 1]) for n in range(acked + 1, len(ls) + 1) if ls[n - 1].strip()]
-        if new:
+        if new and access.due():
             # Wait for the status/command pair to commit, including failed-write rollback.
             with statusio.lock(d / "status.json"):
                 if lines(d) != ls:
@@ -235,7 +275,12 @@ def listen(d, wait, until_bg, review):
                     cmd = json.loads(line)
                 except ValueError:
                     cmd = None
-                step = flow.consume(d, n, cmd)
+                try:
+                    step = flow.consume(d, n, cmd)
+                except entitlement.Denied as e:  # the approval stays unanswered in the queue
+                    if not access.keep_waiting(e):
+                        return
+                    continue
                 if step is True:
                     return
                 if step:
@@ -311,6 +356,7 @@ def next_job(wait, image_tool="none", prepare=False):
     Meanwhile projects/.listener says which AI waits and whether it can make images itself (the UI offers it)."""
     deadline = time.time() + wait
     agent = detect_agent()
+    access = AccessWait()
     while True:
         try:
             (PROJECTS / ".listener").write_text(json.dumps({"t": time.time(), "agent": agent, "imageTool": image_tool}))
@@ -320,15 +366,20 @@ def next_job(wait, image_tool="none", prepare=False):
                   if not (f.parent / ".claimed").exists() and status(f.parent).get("state") == "queued"]
         if print_feedback():
             return
-        if queued:
+        if queued and access.due():
             pid = max(queued)
-            if prepare and agent != "claude":  # Claude transcript lookup needs a literal manual claim
-                import flow
-                if not flow.prepare(PROJECTS / pid):
-                    continue
-            else:
-                print(f"JOB {pid}", flush=True)
-            return
+            try:
+                if prepare and agent != "claude":  # Claude transcript lookup needs a literal manual claim
+                    import flow
+                    if not flow.prepare(PROJECTS / pid):
+                        continue
+                else:
+                    entitlement.require("claim")
+                    print(f"JOB {pid}", flush=True)
+                return
+            except entitlement.Denied as e:
+                if not access.keep_waiting(e):
+                    return
         if time.time() > deadline:
             print("WAIT", flush=True)
             return

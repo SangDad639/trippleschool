@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "tools")]
 import clips
 import flow
+import harness
 import kie
 import reviews
 import start
@@ -26,6 +27,7 @@ import watch
 
 class Decisions(unittest.TestCase):
     def setUp(self):
+        harness.entitled(self)  # these tests are about review decisions; access is covered by test_gates
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         root = Path(temp.name).resolve()

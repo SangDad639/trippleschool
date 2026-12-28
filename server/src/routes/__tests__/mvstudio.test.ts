@@ -444,7 +444,7 @@ test('logout: ปล่อยเครื่องของ app_key mvstudio ด
 
 // ---- version feeds ---------------------------------------------------------------------------
 
-test('version/app: บัญชีไหนก็ได้ → อ่าน mvstudio/app/manifest.json', async () => {
+test('version/app: รุ่น 1.x บัญชีไหนก็ได้ → อ่าน mvstudio/app/manifest.json ครั้งเดียว (รุ่น 2.x ดู mvstudioRelease.test.ts)', async () => {
   const { h, reads } = handlers({ user: user() });
   const r = res();
   await h.versionApp(req({}, {}, 42), r.res);
@@ -703,7 +703,7 @@ test('product: ไม่ล็อกอิน → ราคา + autoApprove · 
   assert.equal(r.state.statusCode, 200);
   assert.deepEqual(r.state.body, {
     courseId: 9, slug: SLUG, name: 'MV Studio ตัวเต็ม', price: 1290, discountPrice: 990, isFree: false,
-    autoApprove: true, loggedIn: false, owned: false, edition: null, enrollment: null,
+    autoApprove: true, loggedIn: false, owned: false, edition: null, enrollment: null, downloadReady: false,
   });
   assert.equal(r.state.headers['Cache-Control'], 'no-store');
   assert.ok(!calls.some((c) => /FROM users/.test(c.sql)), 'ไม่ล็อกอินไม่ต้องอ่านบัญชี');
@@ -775,28 +775,29 @@ test('programProducts: SQL กรองโปรแกรมออก · แถ�
   assert.equal(programPageSlugFor('other-program', {}), 'other-program');
 });
 
-// ---- /download (ปุ่มดาวน์โหลดฟรี) ------------------------------------------------------------
+// ---- /download (ลิงก์เดิม) -----------------------------------------------------------------
 
-test('download: มีรุ่นในช่อง app → redirect 302 ไปไฟล์รุ่นล่าสุดที่ presign แล้ว (อ่าน mvstudio/app/manifest.json)', async () => {
+test('download: ลิงก์เดิมพาไปหน้าขายโดยไม่อ่านหรือเซ็นลิงก์ไฟล์', async () => {
   const { h, reads } = handlers({ user: user() });
   let redirected: [number, string] | null = null;
   const r = res();
   (r.res as unknown as { redirect: (c: number, u: string) => void }).redirect = (c, u) => { redirected = [c, u]; };
   await h.download(req(), r.res);
-  assert.deepEqual(reads, ['mvstudio/app/manifest.json']);
-  assert.deepEqual(redirected, [302, 'https://signed.example/mvstudio/app/1.2.0/pack.zip']);
+  assert.deepEqual(reads, []);
+  assert.deepEqual(redirected, [302, 'https://www.triple-school.com/programs/mv-studio']);
 });
 
-test('download: ยังไม่มีรุ่น (ไม่มี manifest) → 404 NO_RELEASE ไม่ redirect', async () => {
+test('download: ยังไม่มีรุ่นก็เปิดหน้าขายได้', async () => {
   const { db } = fakeDb({ user: user() });
   const h = mvstudioHandlers(db, {
     version: { readObject: async () => null, signUrl: async (k: string) => k, db: null },
     verifyGoogle: GOOGLE_OK,
   });
   const r = res();
+  let redirected: [number, string] | null = null;
+  Object.assign(r.res, { redirect: (c: number, u: string) => { redirected = [c, u]; } });
   await h.download(req(), r.res);
-  assert.equal(r.state.statusCode, 404);
-  assert.equal((r.state.body as { code: string }).code, 'NO_RELEASE');
+  assert.deepEqual(redirected, [302, 'https://www.triple-school.com/programs/mv-studio']);
 });
 test('Auto Motion Post desktop auth uses its own entitlement and device binding', async () => {
   const state: State = {

@@ -6,6 +6,7 @@
       Refuses when the project budget (job.json budget.capCredits vs status.json creditsUsed, project =
       out_dir's parent) would be passed by this run (~12 credits) unless --over-cap (exit 2).
       Timeout / network error while waiting: exit 3, prints the resume command.
+      No answer to the request itself: it may be billed. Check the KIE log, then resume, or generate with --checked.
   py tools/suno.py resume <out_dir> <taskId>
       -> download a task that already finished (after a timeout / crash) without paying again
   py tools/suno.py lyrics <out_dir> <n>
@@ -32,6 +33,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).parent))
 import kie  # noqa: E402
 import statusio  # noqa: E402
 import reviews
+import entitlement
 
 POLL = 10
 TIMEOUT = 20 * 60
@@ -40,6 +42,7 @@ CUT_DB = -30           # last-second loudness above this = song stops mid-music
 DL_TIMEOUT = 300
 CHUNK = 1 << 16
 EXIT_OVER_CAP = 2      # budget refusal: ask the user, then --over-cap
+UNANSWERED = ".unanswered"  # a paid request whose answer never came: the next generate asks for a look first
 EXIT_PENDING = 3       # task created (paid) but not downloaded yet: use `resume`, never generate again
 
 
@@ -298,6 +301,12 @@ def resume_hint(out, task_id):
     return f'py tools/suno.py resume "{out}" {task_id}'
 
 
+def unanswered_text(out):
+    return ("KIE รับคำขอสร้างเพลงแล้วแต่ไม่ตอบกลับ อาจคิดเครดิตไปแล้ว อย่าเพิ่งสั่งใหม่\n"
+            f"Look at https://kie.ai/logs with the user first. The task is there: {resume_hint(out, '<taskId>')}\n"
+            "It is not there: run the same generate again with --checked")
+
+
 def target_seconds(project, requested):
     song = (_read_json(project / "job.json") or {}).get("song") or {}
     if song.get("mode") != "new":
@@ -314,11 +323,30 @@ def target_seconds(project, requested):
     return target
 
 
+def create_task(out, inp):
+    """Send the one paid request. The mark is there before it leaves, so a closed program or a lost answer is never
+    paid twice; only a clear no takes it away."""
+    mark = out / UNANSWERED
+    mark.write_text(str(int(time.time())), encoding="utf-8")
+    try:
+        return kie.task_id(call("POST", f"{kie.API}/jobs/createTask", {"model": "ai-music-api/generate", "input": inp}))
+    except kie.Unsure:
+        sys.exit(unanswered_text(out))
+    except reviews.Blocked:
+        mark.unlink(missing_ok=True)
+        raise
+    except RuntimeError as e:
+        mark.unlink(missing_ok=True)
+        sys.exit(f"createTask failed: {e}")
+
+
 def generate(a):
     out = pathlib.Path(a.out_dir)
     reviews.check_project(out.resolve().parent, "song")
     out.mkdir(parents=True, exist_ok=True)
     budget_check(out, a.over_cap)
+    if (out / UNANSWERED).exists() and not getattr(a, "checked", False):
+        sys.exit(unanswered_text(out))
     inp = {"custom_mode": True, "instrumental": False, "model": a.model, "title": a.title[:80], "style": a.style[:1000]}
     if a.lyrics_file:
         lyrics = pathlib.Path(a.lyrics_file).read_text(encoding="utf-8-sig").strip()
@@ -341,14 +369,9 @@ def generate(a):
         inp["negative_tags"] = a.negative
     if a.style_weight is not None:
         inp["style_weight"] = a.style_weight
-    try:
-        res = call("POST", f"{kie.API}/jobs/createTask", {"model": "ai-music-api/generate", "input": inp})
-    except RuntimeError as e:
-        sys.exit(f"createTask failed: {e}")
-    if res.get("code") != 200 or not (res.get("data") or {}).get("taskId"):
-        sys.exit(f"createTask failed: {res}")
-    tid = res["data"]["taskId"]
+    tid = create_task(out, inp)
     save_run(out, tid, status="pending", style=a.style, title=a.title, created=int(time.time()))
+    (out / UNANSWERED).unlink(missing_ok=True)
     print(f"suno task {tid}", flush=True)
     try:
         d = wait(tid)
@@ -381,6 +404,8 @@ def resume(a):
         d = record(tid)
     except (RuntimeError, KeyError, TypeError) as e:
         sys.exit(f"could not read task {tid}: {e}")
+    if not run:
+        (out / UNANSWERED).unlink(missing_ok=True)  # the lost request was found; a song of this list is another one
     state = d.get("state")
     if state == "fail":
         save_run(out, tid, status="failed", error=f"{d.get('failCode')} {d.get('failMsg')}")
@@ -459,6 +484,7 @@ def main(argv=None):
     g.add_argument("--duration", type=int); g.add_argument("--negative"); g.add_argument("--style-weight", type=float)
     g.add_argument("--show-picks", action="store_true", help="open the first song pick gate immediately if enabled")
     g.add_argument("--over-cap", action="store_true", help="run even if it passes the project's credit cap")
+    g.add_argument("--checked", action="store_true", help="the user looked at the KIE log: the unanswered request made no task")
     r = sub.add_parser("resume")
     r.add_argument("out_dir"); r.add_argument("task_id")
     l = sub.add_parser("lyrics")
@@ -471,4 +497,4 @@ if __name__ == "__main__":
     try:
         main()
     except reviews.Blocked as e:
-        sys.exit(str(e))
+        sys.exit(entitlement.cli_text(e))

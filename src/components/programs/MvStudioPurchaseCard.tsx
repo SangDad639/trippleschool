@@ -1,14 +1,14 @@
-import { CheckCircle2, Clock, Crown, Loader2, LogIn, ShoppingCart, Upload, XCircle } from 'lucide-react';
+import { CheckCircle2, Clock, Crown, Loader2, LogIn, ShoppingCart, XCircle } from 'lucide-react';
 import CoursePrice from '@/components/CoursePrice';
 import { Button } from '@/components/ui/button';
 import { MvStudioPurchaseProvider, useMvStudioPurchase } from '@/components/mvstudio/MvStudioPurchaseProvider';
 
-// แถบซื้อ "MV Studio ตัวเต็ม" แบบแถบเดียว (pages/ProgramDetail.tsx · footer: 'purchase')
+// แถบซื้อ MV Studio แบบแถบเดียว (pages/ProgramDetail.tsx · footer: 'purchase')
 //   หน้า /programs/mv-studio จริงใช้หน้าขาย pages/MvStudioLanding.tsx แล้ว — แถบนี้เหลือไว้สำหรับแม่แบบโปรแกรม
 //   สถานะ/กล่องซื้ออยู่ใน MvStudioPurchaseProvider (ใช้ร่วมกับหน้าขาย)
 
 const band = 'border-t border-gray-800 bg-[#FFB300]/5 px-6 py-4 flex flex-col sm:flex-row items-center gap-3';
-const YEARLY_NOTE = 'สมาชิกรายปีใช้ตัวเต็มได้เลย ไม่ต้องซื้อเพิ่ม';
+const YEARLY_NOTE = 'สมาชิกรายปีใช้ได้เลย ไม่ต้องซื้อเพิ่ม';
 
 function Band() {
   const { state, product, price, loggedIn, openBuy } = useMvStudioPurchase();
@@ -20,7 +20,7 @@ function Band() {
     return (
       <div className={band} data-testid="program-footer-purchase">
         <p className="flex-1 text-sm text-yellow-200/90 text-center sm:text-left">
-          <Crown className="inline h-4 w-4 mr-1.5 text-[#FFB300]" />ตัวเต็มเปิดขายเร็ว ๆ นี้ · {YEARLY_NOTE}
+          <Crown className="inline h-4 w-4 mr-1.5 text-[#FFB300]" />เปิดขายเร็ว ๆ นี้ · {YEARLY_NOTE}
         </p>
       </div>
     );
@@ -29,7 +29,7 @@ function Band() {
     return (
       <div className={band} data-testid="program-footer-purchase">
         <p className="flex-1 text-sm text-green-300 text-center sm:text-left">
-          <CheckCircle2 className="inline h-4 w-4 mr-1.5" />คุณมีตัวเต็มแล้ว — เปิด MV Studio แล้วกด “↻ ซื้อแล้ว? ตรวจสิทธิ์”
+          <CheckCircle2 className="inline h-4 w-4 mr-1.5" />คุณมีสิทธิ์แล้ว — ดาวน์โหลดแล้วเข้าสู่ระบบในโปรแกรมด้วยบัญชีนี้
         </p>
       </div>
     );
@@ -38,11 +38,8 @@ function Band() {
     return (
       <div className={band} data-testid="program-footer-purchase">
         <p className="flex-1 text-sm text-yellow-200/90 text-center sm:text-left">
-          <Clock className="inline h-4 w-4 mr-1.5 text-[#FFB300]" />ส่งสลิปแล้ว รอแอดมินตรวจสอบ — อนุมัติแล้วเปิด MV Studio กด “↻ ซื้อแล้ว? ตรวจสิทธิ์”
+          <Clock className="inline h-4 w-4 mr-1.5 text-[#FFB300]" />ส่งสลิปแล้ว รอแอดมินตรวจสอบ — อนุมัติแล้วดาวน์โหลดได้เลย
         </p>
-        <Button size="sm" variant="outline" onClick={() => openBuy('band')} className="shrink-0 border-yellow-500/40 text-yellow-400 hover:bg-yellow-500/10">
-          <Upload className="h-4 w-4 mr-1.5" />ส่งสลิปใหม่
-        </Button>
       </div>
     );
   }
@@ -57,7 +54,7 @@ function Band() {
         )}
         <p className="text-sm text-yellow-200/90">
           <Crown className="inline h-4 w-4 mr-1.5 text-[#FFB300]" />
-          ปลดล็อกตัวเต็ม {price?.toLocaleString()} บาท จ่ายครั้งเดียว{product.autoApprove ? ' · ตรวจสลิปอัตโนมัติ ใช้ได้ทันที' : ''}
+          MV Studio {price?.toLocaleString()} บาท จ่ายครั้งเดียว{product.autoApprove ? ' · ตรวจสลิปอัตโนมัติ ใช้ได้ทันที' : ''}
         </p>
         <p className="text-xs text-gray-400">{YEARLY_NOTE}</p>
       </div>
@@ -65,7 +62,7 @@ function Band() {
         <CoursePrice price={product.price} discountPrice={product.discountPrice} isFree={false} size="sm" />
         <Button size="sm" onClick={() => openBuy('band')} className="bg-purple-600 hover:bg-purple-700">
           {loggedIn ? <ShoppingCart className="h-4 w-4 mr-1.5" /> : <LogIn className="h-4 w-4 mr-1.5" />}
-          {loggedIn ? (state === 'rejected' ? 'ส่งสลิปใหม่' : 'ซื้อตัวเต็ม') : 'เข้าสู่ระบบเพื่อซื้อ'}
+          {loggedIn ? (state === 'rejected' ? 'ส่งสลิปใหม่' : 'ซื้อ MV Studio') : 'เข้าสู่ระบบเพื่อซื้อ'}
         </Button>
       </div>
     </div>

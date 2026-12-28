@@ -1,17 +1,19 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import PublicHeader from '@/components/PublicHeader';
 import YearlySubscriptionCard from '@/components/programs/YearlySubscriptionCard';
 import { Button } from '@/components/ui/button';
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion';
-import { MVSTUDIO_DOWNLOAD_URL } from '@/components/programs/programsData';
+import { api } from '@/lib/api';
+import { VAT_RATE } from '@/lib/pricing';
+import { toast } from 'sonner';
 import { MvStudioPurchaseProvider, useMvStudioPurchase } from '@/components/mvstudio/MvStudioPurchaseProvider';
 import {
-  COMPARE, DEMO_CAPTION, DISCLAIMER, FAQ, FINAL, FREE_PLAN, FULL_PLAN, GALLERY, HERO, MVS, OLD_WAYS, OLD_WAYS_SOURCE,
-  CLICK_LINE, HIGHLIGHTS, KPOP_CAPTION, TUTORIALS, PROBLEMS, PROBLEMS_TITLE, REQUIREMENTS, RUNNING_COSTS, SOLUTION_HEAD, SOLUTION_NOTE, SOLUTIONS, STEPS,
+  DEMO_CAPTION, DISCLAIMER, FAQ, FINAL, FULL_PLAN, GALLERY, HERO, INCLUDED, MVS, OLD_WAYS, OLD_WAYS_SOURCE,
+  KPOP_CAPTION, TUTORIALS, PROBLEMS, PROBLEMS_TITLE, REQUIREMENTS, RUNNING_COSTS, SOLUTION_HEAD, SOLUTION_NOTE, SOLUTIONS, STEPS,
 } from '@/components/mvstudio/mvStudioContent';
 import { track } from '@/lib/track';
-import { ArrowLeft, Check, CheckCircle2, Clock, Crown, Download, Minus, Upload, X, XCircle } from 'lucide-react';
+import { ArrowLeft, Check, CheckCircle2, Clock, Crown, Download, Play, Upload, X, XCircle } from 'lucide-react';
 
 // หน้าขาย MV Studio (/programs/mv-studio) — ปัญหา → ขยี้ → ทางแก้ → พิสูจน์ → ราคา
 // สีในหน้า = ส้มของ MV Studio · รายปีใช้การ์ดแพ็กเกจ Triple School
@@ -21,34 +23,55 @@ const ORANGE_BTN = 'bg-[#ff9a1f] hover:bg-[#ffad4a] text-black font-semibold whi
 
 const scrollTo = (id: string) => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 
+/** เฉพาะบัญชีที่มีสิทธิ์ — server ตรวจอีกครั้งแล้วส่งลิงก์ไฟล์อายุสั้นมาให้ */
 function DownloadButton({ source, className = '' }: { source: string; className?: string }) {
+  const { product } = useMvStudioPurchase();
+  const [busy, setBusy] = useState(false);
+  const isReady = !!product?.downloadReady;
+
+  const download = async () => {
+    setBusy(true);
+    try {
+      const { url } = await api.getMvStudioDownload();
+      track('mvs_download_click', { source });
+      window.location.assign(url);
+    } catch (error) {
+      toast.error(error instanceof Error && error.message ? error.message : 'ดาวน์โหลดไม่สำเร็จ ลองใหม่อีกครั้ง');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
-    <Button asChild className={`${ORANGE_BTN} ${className}`}>
-      <a href={MVSTUDIO_DOWNLOAD_URL} onClick={() => track('mvs_download_click', { source })}>
-        <Download className="h-4 w-4 mr-2 shrink-0" />ดาวน์โหลดฟรี
-      </a>
+    <Button disabled={busy || !isReady} onClick={download} className={`${ORANGE_BTN} ${className}`}>
+      <Download className="h-4 w-4 mr-2 shrink-0" />
+      {!isReady ? 'มีสิทธิ์แล้ว · รอไฟล์ติดตั้ง 2.0' : busy ? 'กำลังเตรียมไฟล์…' : 'ดาวน์โหลด 2.0 (Windows / Mac)'}
     </Button>
   );
 }
 
-/** ปุ่มซื้อที่รู้สถานะ — ทุกจุดในหน้าเปิดกล่องซื้อกล่องเดียวกัน (ยังไม่ล็อกอิน → ไปหน้าเข้าสู่ระบบก่อน) */
-const RED_BTN = 'min-h-12 h-auto whitespace-normal bg-gradient-to-r from-red-600 via-red-500 to-red-600 hover:opacity-90 text-white font-extrabold shadow-[0_0_30px_-4px_rgba(239,68,68,0.8)] ring-2 ring-red-400/60';
+const GOLD_BTN = 'min-h-12 h-auto whitespace-normal bg-gradient-to-r from-[#ffda50] to-[#ff9a1f] text-black font-extrabold hover:brightness-110';
 
-function BuyButton({ source, className = '', red = false }: { source: string; className?: string; red?: boolean }) {
+function BuyButton({ source, className = '' }: { source: string; className?: string }) {
   const { state, price, openBuy } = useMvStudioPurchase();
   if (state === 'owned' || state === 'approved') {
     return (
-      <p className={`text-sm text-green-300 ${className}`}>
-        <CheckCircle2 className="inline h-4 w-4 mr-1.5" />มีตัวเต็มแล้ว — เปิด MV Studio กด “↻ ซื้อแล้ว? ตรวจสิทธิ์”
-      </p>
+      <div className="min-w-0">
+        <DownloadButton source={source} className={`w-full ${className}`} />
+        <p className="mt-2 text-xs text-green-300">
+          <CheckCircle2 className="inline h-3.5 w-3.5 mr-1" />มีสิทธิ์แล้ว · เข้าสู่ระบบในโปรแกรมด้วยบัญชีนี้
+        </p>
+      </div>
     );
   }
-  if (state === 'unavailable') return <Button disabled variant="outline" className={className}>ตัวเต็มเปิดขายเร็ว ๆ นี้</Button>;
-  const resend = state === 'pending' || state === 'rejected';
+  if (state === 'pending') return <Button disabled variant="outline" className={className}><Clock className="mr-2 h-4 w-4" />กำลังตรวจสอบสลิป</Button>;
+  if (state === 'unavailable') return <Button disabled variant="outline" className={className}>เปิดขายเร็ว ๆ นี้</Button>;
+  const resend = state === 'rejected';
   return (
-    <Button disabled={state === 'loading'} onClick={() => openBuy(source)} className={`${red ? RED_BTN : ORANGE_BTN} ${className}`}>
-      {resend ? <Upload className="h-4 w-4 mr-2 shrink-0" /> : <Crown className="h-4 w-4 mr-2 shrink-0" />}
-      {resend ? 'ส่งสลิปใหม่' : `ปลดล็อกตัวเต็ม${price != null ? ` ${price.toLocaleString()} บาท` : ''}`}
+    <Button variant="outline" disabled={state === 'loading'} onClick={() => openBuy(source)}
+      className={`min-h-12 h-auto whitespace-normal border-white/30 bg-black/30 text-white hover:bg-white/10 hover:text-white ${className}`}>
+      {resend && <Upload className="h-4 w-4 mr-2 shrink-0" />}
+      {state === 'loading' ? 'กำลังตรวจสอบสิทธิ์…' : resend ? 'ส่งสลิปใหม่' : `ซื้อขาด${price != null ? ` ${price.toLocaleString()} บาท` : ''}`}
     </Button>
   );
 }
@@ -81,13 +104,18 @@ function Section({ id, eyebrow, title, children, className = '' }: { id?: string
   );
 }
 
-const Cell = ({ v }: { v: boolean | string }) =>
-  v === true ? <Check className="h-5 w-5 text-[#ff9a1f] mx-auto" aria-label="มี" />
-    : v === false ? <Minus className="h-5 w-5 text-gray-600 mx-auto" aria-label="ไม่มี" />
-    : <span className="text-xs md:text-sm text-gray-300">{v}</span>;
+/** MV ตัวอย่าง: ใครก็ดูได้ ไม่ต้องเข้าสู่ระบบ */
+const DemoButton = ({ className = '' }: { className?: string }) => (
+  <Button variant="outline" onClick={() => scrollTo('demo')}
+    className={`min-h-11 h-auto px-6 text-base border-white/30 bg-black/30 text-white hover:bg-white/10 ${className}`}>
+    <Play className="h-4 w-4 mr-2 shrink-0" />ดู MV ตัวอย่าง
+  </Button>
+);
 
 function Landing() {
-  const { price, state } = useMvStudioPurchase();
+  const { price, state, loggedIn } = useMvStudioPurchase();
+  const { pathname, hash } = useLocation();
+  const hasAccess = state === 'owned' || state === 'approved';
   const heroRef = useRef<HTMLElement>(null);
   const pricingRef = useRef<HTMLElement>(null);
   const [heroVisible, setHeroVisible] = useState(true);
@@ -95,9 +123,13 @@ function Landing() {
 
   useEffect(() => {
     window.scrollTo(0, 0);
-    document.title = 'MV Studio — ทำ MV ด้วย AI | Triple School';
+    document.title = 'MV Studio 2.0 — ทำ MV และทีเซอร์ด้วย AI | Triple School';
     track('mvs_view', {}, { event: 'ViewContent' });
   }, []);
+
+  useEffect(() => {
+    if (hash === '#upgrade') scrollTo('upgrade');
+  }, [hash]);
 
   // แถบซื้อล่างจอ (มือถือ): โผล่เมื่อเลื่อนพ้น hero · ซ่อนเมื่อถึงส่วนราคา
   useEffect(() => {
@@ -129,38 +161,44 @@ function Landing() {
             <div className="min-w-0">
               <div className="flex items-center gap-3 mb-4">
                 <img src="/programs/mv-studio-mark.svg" alt="" className="h-10 w-10" />
-                <span className="text-lg font-bold text-white">MV Studio</span>
+                <span className="text-lg font-bold text-white">MV Studio 2.0</span>
               </div>
               <h1 className="text-[32px] md:text-[46px] font-extrabold text-white leading-[1.15] mb-4">
                 <span className="block"><Words text={HERO.title} /></span>
                 <span className="block text-[#ff9a1f]"><Words text={HERO.titleAccent} /></span>
               </h1>
-              <p className="inline-block rounded-xl bg-white text-black font-extrabold text-xl md:text-3xl px-4 py-2 mb-5 -rotate-1 shadow-[0_0_30px_-5px_rgba(255,154,31,0.6)]">
-                👆 <Words text={CLICK_LINE} />
-              </p>
               <p className="text-gray-200 text-base md:text-lg leading-relaxed mb-5"><Words text={HERO.sub} /></p>
-              <ul className="flex flex-wrap gap-2 mb-6">
-                {HIGHLIGHTS.map((h) => (
-                  <li key={h} className="inline-flex items-center gap-1.5 rounded-full border border-[#ff9a1f]/50 bg-[#ff9a1f]/10 px-3 py-1.5 text-sm font-semibold text-white">
-                    <Check className="h-4 w-4 text-[#ff9a1f]" />{h}
-                  </li>
-                ))}
-              </ul>
               <div className="flex flex-col sm:flex-row sm:flex-wrap gap-3 mb-4">
-                <BuyButton source="hero" red className="px-7 text-lg" />
-                <DownloadButton source="hero" className="px-6 text-base" />
-                <Button variant="outline" onClick={() => scrollTo('compare')}
-                  className="min-h-11 h-auto px-6 text-base border-white/30 bg-black/30 text-white hover:bg-white/10">
-                  ตัวฟรี vs ตัวเต็ม
-                </Button>
+                {!hasAccess && <Button onClick={() => scrollTo('pricing')} className={GOLD_BTN}><Crown className="mr-2 h-4 w-4" />รายปี ใช้ได้ทุกโปรแกรม</Button>}
+                <BuyButton source="hero" />
               </div>
+              <div className="mb-3 empty:hidden"><BuyStatusNote /></div>
               <p className="text-xs text-gray-400">{HERO.facts.join(' · ')}</p>
+              <div className="mt-4 flex flex-wrap gap-x-4 gap-y-2 text-sm">
+                <a href="#demo" className="text-amber-300 underline underline-offset-4">ดู MV ตัวอย่าง</a>
+                <a href="#upgrade" className="text-amber-300 underline underline-offset-4">อัปเกรดจาก 1.x</a>
+              </div>
             </div>
             <img src={MVS.hero} alt="ตัวอย่างภาพจาก MV ที่ทำด้วย MV Studio" width={1920} height={1080} fetchPriority="high"
               className="w-full aspect-video object-cover object-right rounded-2xl border border-white/10 shadow-[0_0_60px_-10px_rgba(255,154,31,0.45)]" />
           </div>
         </div>
       </section>
+
+      <Section eyebrow="ใหม่ใน 2.0" title="ตัดทีเซอร์จาก MV ที่ทำเสร็จแล้ว">
+        <div className="grid gap-4 sm:grid-cols-3">
+          {[
+            ['เลือกความยาว 5–30 วินาที', 'เปิด MV ที่เสร็จแล้ว กดตัดทีเซอร์ แล้วเลือกความยาวที่ต้องการ'],
+            ['คัดหลายช็อตให้โดยอัตโนมัติ', 'ปรับช่วงเพลงและล็อกช็อตที่ชอบไว้ได้ก่อนส่งออก'],
+            ['เลือกภาษาไตเติล', 'ใช้ชื่อภาษาไทย อังกฤษ ทั้งสองภาษา หรือใส่ข้อความเอง'],
+          ].map(([title, detail]) => (
+            <div key={title} className="rounded-xl border border-white/15 bg-white/[0.035] p-5">
+              <h3 className="mb-2 text-lg font-bold text-white">{title}</h3>
+              <p className="text-sm leading-relaxed text-gray-300">{detail}</p>
+            </div>
+          ))}
+        </div>
+      </Section>
 
       {/* ปัญหา — ทำเองแล้วดูสมัครเล่น (หัวใหญ่ สั้น บรรทัดเดียว) */}
       <Section eyebrow="ถ้าเคยลองทำเอง น่าจะเจอแบบนี้" title={PROBLEMS_TITLE}>
@@ -187,15 +225,12 @@ function Landing() {
         <p className="text-[11px] text-gray-500 mt-2">{OLD_WAYS_SOURCE}</p>
       </Section>
 
-      {/* ทางแก้ — ผู้กำกับ AI ของคุณ: 4 ขั้นต่อกัน (ป้าย "ตัวเต็ม" ตรงฟีเจอร์ตัวเต็ม) */}
+      {/* ทางแก้ — ผู้กำกับ AI ของคุณ: 4 ขั้นต่อกัน */}
       <Section eyebrow={SOLUTION_HEAD.eyebrow} title={SOLUTION_HEAD.title}>
         <ol className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
           {SOLUTIONS.map((s, i) => (
             <li key={s.title} className="relative min-w-0 rounded-2xl border border-[#ff9a1f]/30 bg-[#ff9a1f]/[0.05] p-5">
-              <div className="flex items-center justify-between mb-3">
-                <span className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-[#ff9a1f] text-black font-bold">{i + 1}</span>
-                {s.full && <span className="rounded-full border border-[#ff9a1f]/60 px-2 py-0.5 text-[11px] font-semibold text-[#ff9a1f]">ตัวเต็ม</span>}
-              </div>
+              <span className="mb-3 inline-flex h-8 w-8 items-center justify-center rounded-full bg-[#ff9a1f] text-black font-bold">{i + 1}</span>
               <p className="text-white font-bold text-lg leading-snug mb-1"><Words text={s.title} /></p>
               <p className="text-gray-300 text-sm"><Words text={s.text} /></p>
             </li>
@@ -205,7 +240,7 @@ function Landing() {
       </Section>
 
       {/* พิสูจน์ — MV จริง + เฟรม */}
-      <Section eyebrow="ผลงานจริง" title="ดูของจริงก่อนตัดสินใจ">
+      <Section id="demo" eyebrow="ผลงานจริง" title="ดูของจริงก่อนตัดสินใจ">
         <div className="grid md:grid-cols-2 gap-5">
           <div className="min-w-0">
             <div className="relative rounded-2xl overflow-hidden border border-[#ff9a1f]/50 bg-black aspect-video">
@@ -271,57 +306,41 @@ function Landing() {
         </div>
       </Section>
 
-      {/* ตัวฟรี vs ตัวเต็ม */}
-      <Section id="compare" eyebrow="เลือกให้ตรงกับงาน" title="ตัวฟรี vs ตัวเต็ม">
-        <div className="overflow-hidden rounded-2xl border border-white/10">
-          <table className="w-full text-left">
-            <thead>
-              <tr className="bg-white/[0.04]">
-                <th className="p-3 md:p-4 text-sm font-semibold text-gray-300"> </th>
-                <th className="p-3 md:p-4 text-sm font-semibold text-gray-300 text-center w-[26%]">ตัวฟรี</th>
-                <th className="p-3 md:p-4 text-sm font-semibold text-[#ff9a1f] text-center w-[30%] bg-[#ff9a1f]/[0.07]">ตัวเต็ม</th>
-              </tr>
-            </thead>
-            <tbody>
-              {COMPARE.map((r) => (
-                <tr key={r.label} className="border-t border-white/5">
-                  <td className="p-3 md:p-4 text-sm text-gray-200">{r.label}</td>
-                  <td className="p-3 md:p-4 text-center"><Cell v={r.free} /></td>
-                  <td className="p-3 md:p-4 text-center bg-[#ff9a1f]/[0.07]"><Cell v={r.full} /></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+      {/* ได้ครบทุกอย่างในราคาเดียว */}
+      <Section eyebrow="ราคาเดียว ได้ครบ" title="ทุกอย่างที่ได้ใน MV Studio">
+        <ul className="grid sm:grid-cols-2 gap-x-8 divide-y divide-white/10 sm:divide-y-0 border-y border-white/10">
+          {INCLUDED.map((r) => (
+            <li key={r.label} className="flex min-w-0 gap-3 py-4 sm:border-b sm:border-white/10 sm:last:border-b-0">
+              <Check className="mt-0.5 h-5 w-5 shrink-0 text-[#ff9a1f]" />
+              <div className="min-w-0">
+                <p className="font-bold text-white">{r.label}</p>
+                <p className="text-sm text-gray-300">{r.text}</p>
+              </div>
+            </li>
+          ))}
+        </ul>
       </Section>
 
       {/* ราคา */}
       <section id="pricing" ref={pricingRef} className="max-w-6xl mx-auto px-4 py-9 md:py-12 scroll-mt-20">
         <p className="text-[#ffb827] text-sm font-semibold mb-2">แพ็กเกจ Triple School</p>
-        <h2 className="text-2xl md:text-4xl font-bold text-white mb-10"><Words text="สมัครรายปีครั้งเดียว ใช้ได้ทุกโปรแกรมแบบบุฟเฟต์" /></h2>
-        <div className="grid md:grid-cols-2 lg:grid-cols-[1.35fr_1fr_1fr] gap-6 items-stretch">
-          <YearlySubscriptionCard onCheckoutClick={() => track('mvs_yearly_click', { source: 'pricing' })} />
+        <h2 className="text-2xl md:text-4xl font-bold text-white mb-10">เลือกวิธีใช้ MV Studio 2.0</h2>
+        <div className="grid lg:grid-cols-[1.35fr_1fr] gap-6 items-stretch">
+          <YearlySubscriptionCard showTotal onCheckoutClick={() => track('mvs_yearly_click', { source: 'pricing' })} />
 
           <div className="min-w-0 rounded-2xl border border-white/15 bg-white/[0.025] p-5 md:p-6 flex flex-col">
-            <h3 className="text-xl font-bold text-white mt-3">MV Studio ตัวเต็ม</h3>
+            <h3 className="text-xl font-bold text-white mt-3">MV Studio</h3>
             <p className="text-4xl font-extrabold text-white my-3">
               {price != null ? price.toLocaleString() : '—'} <span className="text-base font-normal text-gray-300">บาท · ซื้อขาด</span>
-              <span className="block text-xs font-normal text-gray-400 mt-1">ราคายังไม่รวม VAT 7%</span>
+              {price != null && <span className="block text-sm font-normal text-gray-300 mt-1">
+                ชำระครั้งเดียว · รวม VAT {VAT_RATE}% เป็น {(price + Math.round(price * VAT_RATE) / 100).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} บาท
+              </span>}
             </p>
             <ul className="space-y-2 text-sm text-gray-200 mb-6 flex-1">
               {FULL_PLAN.map((f) => <li key={f} className="flex gap-2"><Check className="h-4 w-4 text-[#ff9a1f] mt-0.5 shrink-0" />{f}</li>)}
             </ul>
             <BuyButton source="pricing" className="w-full" />
             <div className="mt-2"><BuyStatusNote /></div>
-          </div>
-
-          <div className="min-w-0 rounded-2xl border border-white/10 bg-white/[0.02] p-5 md:p-6 flex flex-col">
-            <h3 className="text-xl font-bold text-white mt-3">ตัวฟรี</h3>
-            <p className="text-4xl font-extrabold text-white my-3">0 <span className="text-base font-normal text-gray-400">บาท</span></p>
-            <ul className="space-y-2 text-sm text-gray-300 mb-6 flex-1">
-              {FREE_PLAN.map((f) => <li key={f} className="flex gap-2"><Check className="h-4 w-4 text-gray-400 mt-0.5 shrink-0" />{f}</li>)}
-            </ul>
-            <DownloadButton source="pricing_free" className="w-full" />
           </div>
         </div>
 
@@ -342,6 +361,18 @@ function Landing() {
           </div>
         </div>
       </section>
+
+      <Section id="upgrade" title="อัปเกรดเป็น MV Studio 2.0">
+        <p className="mb-3 max-w-2xl text-gray-300">ถ้าใช้รุ่น 1.x อยู่ คุณเปิดรุ่นที่ติดตั้งไว้ทำงานต่อได้ เมื่อพร้อมอัปเกรด ให้เข้าสู่ระบบ Triple School เพื่อตรวจสิทธิ์และรับตัวติดตั้ง 2.0</p>
+        {hasAccess ? <DownloadButton source="upgrade" /> : !loggedIn ? (
+          <Button asChild className={GOLD_BTN}><Link to={`/login?redirect=${encodeURIComponent(pathname + '#upgrade')}`}>เข้าสู่ระบบเพื่อตรวจสิทธิ์</Link></Button>
+        ) : state === 'buy' || state === 'rejected' || state === 'pending' ? (
+          <div className="rounded-xl border border-amber-400/30 bg-amber-400/10 p-5">
+            <p className="mb-3 font-semibold text-white">{state === 'pending' ? 'กำลังตรวจสอบสลิป' : 'บัญชีนี้ยังไม่มีสิทธิ์ใช้รุ่น 2.0'}</p>
+            <Button className={GOLD_BTN} onClick={() => scrollTo('pricing')}>ดูราคาและเลือกแพ็กเกจ</Button>
+          </div>
+        ) : <p className="text-gray-300">{state === 'loading' ? 'กำลังตรวจสอบสิทธิ์…' : 'โหลดข้อมูลสิทธิ์ไม่ได้ กรุณาลองใหม่'}</p>}
+      </Section>
 
       {/* สิ่งที่ต้องมี + FAQ */}
       <Section eyebrow="ก่อนเริ่ม" title="ต้องมีอะไรบ้าง">
@@ -371,8 +402,8 @@ function Landing() {
           <h2 className="text-3xl md:text-5xl font-extrabold text-white mb-4">{FINAL.title}</h2>
           <p className="text-gray-300 mb-8">{FINAL.sub}</p>
           <div className="flex flex-col sm:flex-row gap-3 justify-center items-stretch sm:items-center max-w-md sm:max-w-none mx-auto">
-            <DownloadButton source="final" className="px-6" />
             <BuyButton source="final" className="px-6" />
+            <DemoButton />
           </div>
         </div>
       </section>
@@ -385,9 +416,9 @@ function Landing() {
           <img src="/programs/mv-studio-mark.svg" alt="" className="h-9 w-9" />
           <div className="flex-1 min-w-0">
             <p className="text-white text-sm font-semibold leading-tight">MV Studio</p>
-            <p className="text-gray-400 text-xs">ลองฟรี · ตัวเต็ม{price != null ? ` ${price.toLocaleString()} บาท` : ''}</p>
+            <p className="text-gray-400 text-xs">{price != null ? `ซื้อขาด ${price.toLocaleString()} บาท` : 'ซื้อครั้งเดียว'} · รายปีใช้ได้เลย</p>
           </div>
-          <Button size="sm" onClick={() => scrollTo('pricing')} className="bg-[#ff9a1f] hover:bg-[#ffad4a] text-black font-semibold">ดูราคา</Button>
+          <Button size="sm" onClick={() => scrollTo('pricing')} className={GOLD_BTN}>ดูแพ็กรายปี</Button>
         </div>
       </div>
     </div>

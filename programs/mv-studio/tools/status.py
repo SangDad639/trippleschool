@@ -21,6 +21,7 @@ File paths are relative to the project folder; the UI loads them from /projects/
 import argparse
 import datetime
 import os
+import shutil
 import time
 import processutil as subprocess
 import sys
@@ -28,6 +29,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import statusio  # noqa: E402
+import entitlement
 import reviews
 
 for _s in (sys.stdout, sys.stderr):  # Thai usage / messages must not crash a cp874/cp1252 console
@@ -111,11 +113,32 @@ def listener_alive(d):
         return False
 
 
-def claim(pid, fresh_only=False):
+def upgrade_free_job(d):
+    """An old free-edition project continued by a paying account: keep a copy of job.json, then drop the free mark."""
+    path = d / "job.json"
+    job = statusio.read(path, {}) if path.is_file() else {}
+    if job.get("edition") != "free":
+        return False
+    backup = d / "job.before-upgrade.json"
+    if not backup.exists():
+        shutil.copy2(path, backup)
+    statusio.write(path, {k: v for k, v in job.items() if k != "edition"})
+    return True
+
+
+def admit(d):
+    """Before a project is worked on: the account must be entitled, and an old free project is converted."""
+    entitlement.require("claim")
+    upgrade_free_job(d)
+
+
+def claim(pid, fresh_only=False, admitted=False):
     """Atomic: only one Claude session may work a job. Per-project session mode may resume its own claim."""
     d = PROJECTS / pid
     if not d.is_dir():
         sys.exit(f"{pid}: no such project")
+    if not admitted:
+        admit(d)
     session = statusio.read(d / "status.json", {}).get("session") or ""
     # 3rd field: the session id (server-launched window) or this Claude Code transcript path (simple mode) -
     # start.py mirrors that window's Thai text into the UI chat and spots permission prompts from it
@@ -189,6 +212,8 @@ def parse(cmd, rest):
 
 def verify_delivery(pid, st):
     import clips
+    import modes
+    import timeline
     d = PROJECTS / pid
     mains = [x["url"] for x in st.get("outputs", []) if x.get("main")]
     prefix = url(pid, "")
@@ -197,16 +222,19 @@ def verify_delivery(pid, st):
     path = (d / mains[0][len(prefix):]).resolve()
     if not path.is_relative_to(d.resolve()) or not path.is_file():
         raise ValueError("ไม่พบไฟล์ MV หลักในโปรเจกต์")
-    timeline = d / "clips" / "clips.json"
-    if timeline.exists():
-        cj = clips.load(timeline)
-        clips.check_timeline(d, cj)
-        if any((d / "clips" / f"{c['id']}.mp4").stat().st_mtime > path.stat().st_mtime for c in cj["clips"]):
+    plan = d / "clips" / "clips.json"
+    if plan.exists():
+        cj = clips.load(plan)
+        edited = timeline.exists(d)
+        clips.check_timeline(d, cj, require_done=not edited)
+        if edited and timeline.delivery_problem(d, path):
+            raise ValueError(timeline.delivery_problem(d, path))
+        if not edited and any((d / "clips" / f"{c['id']}.mp4").stat().st_mtime > path.stat().st_mtime for c in cj["clips"]):
             raise ValueError("มีคลิปใหม่กว่า MV กรุณาประกอบใหม่")
     seconds = clips.duration(d / "song" / "song.mp3")
     if seconds <= 0:
         raise ValueError("อ่านความยาวเพลงไม่ได้")
-    clips.check_output(d, path, seconds)
+    clips.check_output(d, path, seconds, modes.size_of(d))
 
 
 def apply(pid, cmd, o, st):
@@ -251,6 +279,8 @@ def apply(pid, cmd, o, st):
                                 for i, x in enumerate(o.files)]}
         if o.key == "video" and any(t["key"] == "video" and t["state"] == "done" for t in st["tasks"]):
             gate["stage"] = "assemble"
+        elif getattr(o, "price", None) is not None:
+            gate["credits"] = o.price  # the yes is only for this price (spend.check_price)
         reviews.open_gate(st, gate)
         if o.files and not o.pick:
             st["preview"] = url(pid, o.files[0])  # pick gates: preview follows the user's choice
@@ -296,7 +326,10 @@ def main():
         sys.exit(__doc__)
     pid, cmd, rest = a[0], a[1], a[2:]
     if cmd == "claim":
-        return claim(pid)
+        try:
+            return claim(pid)
+        except entitlement.Denied as e:
+            sys.exit(entitlement.cli_text(e))
     if cmd == "ack":
         return ack(pid, rest)
     try:
@@ -305,11 +338,16 @@ def main():
         sys.exit(f"{e}\n{__doc__}")
     if cmd == "gate":
         o.text = (PROJECTS / pid / o.text_file).read_text(encoding="utf-8") if o.text_file else ""
+        if o.key == "video":
+            import clips
+            o.price = clips.first_takes_price(PROJECTS / pid)
     sf = PROJECTS / pid / "status.json"
     if not sf.exists():
         sys.exit(f"{pid}: no status.json at {sf}")
     try:
         st = statusio.update(sf, lambda s: apply(pid, cmd, o, s))
+    except entitlement.Denied as e:
+        sys.exit(entitlement.cli_text(e))
     except (Usage, reviews.Blocked) as e:
         sys.exit(f"{pid}: {e}")
     if cmd == "done" and st.get("state") != "done":

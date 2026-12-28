@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "pro/tools")]
 import clips
 import flow
+import harness
 import sheet
 import songform
 import vocal_sync
@@ -20,6 +21,7 @@ import vocal_sync
 
 class Production(unittest.TestCase):
     def setUp(self):
+        harness.entitled(self)  # these tests are about production output; access is covered by test_gates
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.d = Path(tmp.name).resolve() / "test-job"

@@ -1,7 +1,7 @@
 import { useNavigate } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { Download, Info } from 'lucide-react';
+import { Info, Play } from 'lucide-react';
 import { track } from '@/lib/track';
 
 // Billboard ของโปรแกรม (MV Studio) — ขนาด/เลย์เอาต์เดียวกับ HeroBillboard ของคอร์ส
@@ -16,7 +16,7 @@ const ProgramBillboard = () => {
   const navigate = useNavigate();
   const open = (source: string) => {
     track('mvs_home_billboard_click', { source });
-    navigate(PROGRAM_BILLBOARD.url);
+    navigate(source === 'demo' ? `${PROGRAM_BILLBOARD.url}#demo` : PROGRAM_BILLBOARD.url);
   };
 
   return (
@@ -40,22 +40,22 @@ const ProgramBillboard = () => {
         </div>
         <div className="flex items-center gap-3 mb-2">
           <img src="/programs/mv-studio-mark.svg" alt="" className="h-10 w-10 md:h-12 md:w-12" />
-          <h1 className="text-white text-3xl md:text-5xl lg:text-6xl font-extrabold leading-tight drop-shadow-lg">MV Studio</h1>
+          <h1 className="text-white text-3xl md:text-5xl lg:text-6xl font-extrabold leading-tight drop-shadow-lg">MV Studio 2.0</h1>
         </div>
         <p lang="th" className="text-[#ff9a1f] text-lg md:text-2xl lg:text-3xl font-bold mb-3 drop-shadow text-balance">
-          โปรแกรมทำ MV ด้วย AI เหมือนมีผู้กำกับระดับโลกเป็นผู้ช่วย
+          ทำ MV เต็มเพลง พร้อมทีเซอร์เปิดตัว
         </p>
         <p className="text-gray-200 text-sm md:text-base max-w-xl mb-5 drop-shadow">
-          กดไม่ถึง 10 คลิก ได้ MV เต็มเพลง · ไม่ต้องตัดต่อเอง · ใช้ได้ทั้ง Windows และ Mac
+          ใช้เพลงของคุณหรือให้ AI ช่วยแต่งเพลงใหม่ · ซื้อขาดหรือใช้สิทธิ์สมาชิกรายปี
         </p>
         <div className="flex flex-wrap items-center gap-3">
           <Button
             size="lg"
-            onClick={() => open('download')}
+            onClick={() => open('demo')}
             className="bg-[#ff9a1f] bg-none hover:bg-[#ffad4a] text-black font-bold h-11 px-6"
           >
-            <Download className="h-5 w-5 mr-2" />
-            ดาวน์โหลดฟรี
+            <Play className="h-5 w-5 mr-2" />
+            ดู MV ตัวอย่าง
           </Button>
           <Button
             size="lg"
@@ -78,7 +78,7 @@ export const ProgramNewestTile = ({ compact = false }: { compact?: boolean }) =>
   const navigate = useNavigate();
   const open = (source: string) => {
     track('mvs_home_newest_click', { source });
-    navigate(PROGRAM_BILLBOARD.url);
+    navigate(source === 'demo' ? `${PROGRAM_BILLBOARD.url}#demo` : PROGRAM_BILLBOARD.url);
   };
   return (
     <div
@@ -107,10 +107,10 @@ export const ProgramNewestTile = ({ compact = false }: { compact?: boolean }) =>
         <div className="flex flex-wrap gap-2 pt-1">
           <Button
             size="sm"
-            onClick={(e) => { e.stopPropagation(); open('download'); }}
+            onClick={(e) => { e.stopPropagation(); open('demo'); }}
             className={`bg-[#ff9a1f] bg-none hover:bg-[#ffad4a] text-black font-bold ${compact ? 'h-6 px-2 text-[9px] gap-0' : 'h-9 px-4'}`}
           >
-            <Download className={compact ? 'size-3 mr-1' : 'h-4 w-4 mr-1.5'} />ดาวน์โหลดฟรี
+            <Play className={compact ? 'size-3 mr-1' : 'h-4 w-4 mr-1.5'} />ดู MV ตัวอย่าง
           </Button>
           <Button
             size="sm"
