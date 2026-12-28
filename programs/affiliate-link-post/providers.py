@@ -504,7 +504,7 @@ class Provider:
                     with self.browser(accounts["ai"]) as (_, page):
                         yield page
                 target=folder/"clip.mp4"
-                host=QueueHost(open_page,CHROME,APP/"bin"/"ffmpeg")
+                host=QueueHost(open_page,CHROME,APP/"bin"/"ffmpeg",review_titles=cli_json)
                 generate(host,folder,{"id":t["creative"]["video"]},folder/"reference.jpg",target)
                 if not (folder/"video-poster.png").exists():
                     export=folder/"video-poster.part.png"

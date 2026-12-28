@@ -59,7 +59,8 @@ def perform(provider, task, state, step):
                 reference=folder/"reference.jpg"
                 if not reference.is_file():
                     (getattr(provider,"fetch_reference",None) or meta_render.fetch_reference)(task["product"]["image"],reference)
-                host=QueueHost(pages(profile),bundled_ffmpeg=media_tools.BUNDLED)
+                from .creative import ai_for
+                host=QueueHost(pages(profile),bundled_ffmpeg=media_tools.BUNDLED,review_titles=ai_for(provider))
                 host.errors=meta_render
                 try:
                     clip=generate(host,folder,{"id":task["creative"]["videoJob"]},reference,folder/"clip.mp4")

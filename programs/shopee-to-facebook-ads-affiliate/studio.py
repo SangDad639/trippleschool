@@ -1246,8 +1246,14 @@ def produce(d, job):
                                 json.dumps(request,sort_keys=True).encode()).hexdigest()[:12],request,[home/"reference.jpg"]), "ads")
                         with RENDER:
                             try:
-                                generate(QueueHost(meta_tab,bundled_ffmpeg=Path(__file__).parent/"bin"/"ffmpeg"),
-                                         folder,saved,folder/"reference.jpg",folder/"video.mp4")
+                                def review_titles(request, home, images):
+                                    name = "catalog-title-" + request["reviewId"][:16]
+                                    request = dict(request, images=[p.relative_to(folder).as_posix() for p in images])
+                                    return agent(folder, job, name, request, images)
+
+                                host = QueueHost(meta_tab, bundled_ffmpeg=Path(__file__).parent/"bin"/"ffmpeg",
+                                                 review_titles=review_titles)
+                                generate(host, folder, saved, folder/"reference.jpg", folder/"video.mp4")
                             except (meta_page.MetaPending, NeedsConfirm) as exc:
                                 raise ValueError("Meta ยังยืนยันคลิปเดิมไม่ได้ กดทำต่อเพื่อตรวจแชทเดิม") from exc
                     if p.get("frames") or not any(ad["kind"]=="video" for ad in p["ads"]):

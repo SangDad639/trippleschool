@@ -15,12 +15,13 @@
   "overlay.py": "c70e9f9f41e960b5366c27b84ab5897af0d7e578bad409dbc5c12c126c281d66",
   "pipeline.py": "c933a67d5b5e1f77bbd0b9523310a69861cc7dff3b442cb3b1a9e80322d63a10",
   "prompts.py": "4e45f19fc71d96e54147125a3310a1347fac5d7aea0db5dcaedf0a6ad45bb90e",
-  "rules.py": "353dd680da25e6a96bff48b97708ed4f6d5e289aa8fe1a01a479bf109b539944",
+  "rules.py": "7d9170ed98eed8adda27cd8c70efc771ba8853b15d5d6a594595b8fe3ec785fb",
   "store.py": "1ccd93a0942883c0b930f95725ce83d7865429474939db95248c17b0d8cfb9bc",
   "studio.py": "c5fd2c4fcb77ba90ba7d5bb5fccaa7e5181c72dd31555b4ab332ed62c7eef532",
+  "titles.py": "fe4846b8ff73bced3a8f7fef512e0e30157ea6f16a0934aca619cbf288bfb152",
   "ui.css": "881b7e0b4d0f1e5d5ab58b96a7b63d6ad52e0f2f23aa4f3714fad0bc4e3f12d4",
   "ui.js": "eeebd12466e12fcd5c7289e16a74bd8cd635c48af0f56837462c862a416eb228",
-  "video.py": "5e47a81c3eb433157440f68ac93daa90539a15fedf07809ed64e5a841bd699ce",
+  "video.py": "b0f1d6f6b1f2e042c66e6c5fbcf3951b4c5cab560c5f109f231e40bdf2be0517",
   "web.py": "5ef141096c0840c572ce2fd68deae3fe65ecc2f3d97c66e2e22129f6124ee81e"
  }
 }

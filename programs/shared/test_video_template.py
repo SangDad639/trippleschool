@@ -6,9 +6,9 @@ import threading
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from meta_clip10 import media, meta_page, overlay
+from meta_clip10 import media, meta_page, overlay, rules, titles, video
 from meta_clip10.pipeline import NeedsConfirm, Pipeline
-from meta_clip10.store import Store
+from meta_clip10.store import ClipError, Store
 from meta_clip10.video import _result_of, compose, prepare
 from template_catalog import validate
 
@@ -32,6 +32,119 @@ class VideoTemplateTest(unittest.TestCase):
             saved = prepare(temp, template, {"name": "กระดาษรอง"}, lambda *_: self.fail("requested twice"))
             self.assertEqual(job, saved)
             self.assertEqual(len(saved["plan"]["scenes"]), 3)
+
+    def test_only_fixed_copy_goes_into_title_direction(self):
+        plan = dict(image="Product", continuity="same table", scenes=[dict(action="pan")],
+                    headline="ชุดไหว้เจ้าที่", subline="จัดโต๊ะให้เป็นระเบียบ")
+        titles.validate_directions(plan)
+        first = titles.instruction(plan, True, None)
+        self.assertIn(plan["headline"], first)
+        self.assertIn(plan["subline"], first)
+        self.assertIn("first frame already has this title", titles.instruction(plan, False, "meta"))
+        self.assertNotIn(plan["headline"], titles.instruction(plan, False, "local"))
+        plan["continuity"] += " วางพาดหัวสองบรรทัดในขั้นตอนตัดต่อ"
+        with self.assertRaises(ClipError):
+            titles.validate_directions(plan)
+        self.assertTrue(rules.claim_problems("ชุดไหว้เจ้าที่ 6 ถ้วย", {"name": "ถาดไหว้ 5 ใบ/ชุด"}))
+
+    def test_blind_title_readback_is_cached_and_must_match_every_word(self):
+        with tempfile.TemporaryDirectory() as temp:
+            store = Store(Path(temp))
+            job = {"id": "1"*32, "plan": {"headline": "ชุดไหว้เจ้าที่", "subline": "จัดโต๊ะง่าย"}}
+            clip = Path(temp) / "raw.mp4"
+            clip.write_bytes(b"first")
+            host = Mock()
+            host.review_titles.return_value = {"state": "title", "lines": ["ชุดไหว้เจ้าที่", "จัดโต๊ะง่าย"]}
+            with patch.object(titles, "_sheets", return_value=[clip]):
+                def read(index, source):
+                    return titles.inspect_clip(host, None, job, store, clip, index, source)
+                self.assertEqual(read(0, None), "meta")
+                self.assertNotIn("จัดโต๊ะง่าย", str(host.review_titles.call_args.args[0]))
+                self.assertEqual(read(0, None), "meta")
+                host.review_titles.assert_called_once()
+                clip.write_bytes(b"incorrect")
+                host.review_titles.return_value = {"state": "title", "lines": ["ชุดไหว้เจ้าที่", "จัดโต๊ะงาย"]}
+                self.assertEqual(read(1, "meta"), "invalid")
+                clip.write_bytes(b"absent")
+                host.review_titles.return_value = {"state": "clear", "lines": []}
+                self.assertEqual(read(1, "meta"), "invalid")
+                self.assertEqual(read(1, "local"), "local")
+                host.review_titles.return_value = {}
+                with self.assertRaises(ClipError):
+                    read(2, "meta")
+                host.review_titles.return_value = {"state": "invalid", "lines": []}
+                self.assertEqual(read(2, "meta"), "invalid")
+
+    def test_generate_resumes_review_without_another_meta_turn(self):
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp)
+            store = Store(folder / "video-state")
+            plan = dict(image="demo", continuity="same table", headline="ถาดแดง", subline="จัดโต๊ะง่าย",
+                        scenes=[dict(action="show", speech="จัดโต๊ะไหว้ด้วยถาดสีแดง")])
+            job = dict(id="b"*32, plan=plan, titleVersion=1, ledger=[])
+            store.save(job)
+            reference = folder / "reference.jpg"
+            reference.write_bytes(b"demo")
+            host = Mock()
+            host.review_titles.side_effect = [RuntimeError("offline"), {"state":"title", "lines":["ถาดแดง","จัดโต๊ะง่าย"]}]
+
+            def turn(job, kind, key, prompt, files):
+                request = dict(key=key, kind=kind, state="sent")
+                job["ledger"].append(request)
+                return (b"\xff\xd8\xffreference" if kind=="image" else b"video"), request
+
+            def compose(tools, clips, title, output):
+                self.assertIsNone(title)
+                output.write_bytes(b"only Meta")
+
+            with patch.object(Pipeline, "meta_turn", side_effect=turn) as send, \
+                 patch.object(media, "probe", return_value={"width":720, "height":1280}), \
+                 patch.object(media, "raw_review", return_value=(None, [], [])), \
+                 patch.object(titles, "_sheets", return_value=[reference]), \
+                 patch.object(overlay, "render") as render, patch.object(video, "compose", side_effect=compose):
+                with self.assertRaisesRegex(RuntimeError, "offline"):
+                    video.generate(host, folder, job, reference, folder / "clip.mp4")
+                result = video.generate(host, folder, job, reference, folder / "clip.mp4")
+                self.assertEqual(result.read_bytes(), b"only Meta")
+                self.assertEqual(send.call_count, 2)
+                self.assertEqual(store.load(job["id"])["titleSource"], "meta")
+                render.assert_not_called()
+
+    def test_disappearing_title_retries_only_that_scene_and_never_composes_mixed_clip(self):
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp)
+            store = Store(folder / "video-state")
+            plan = dict(image="demo", continuity="same table", headline="ถาดแดง", subline="จัดโต๊ะง่าย",
+                        scenes=[dict(action=action, speech="ดูถาด") for action in ("lift", "lower")])
+            job = dict(id="a"*32, plan=plan, titleVersion=1, ledger=[])
+            store.save(job)
+            reference = folder / "reference.jpg"
+            reference.write_bytes(b"demo")
+            host = Mock()
+            host.review_titles.side_effect = [{"state":"title", "lines":["ถาดแดง","จัดโต๊ะง่าย"]},
+                                              {"state":"clear", "lines":[]}, {"state":"invalid", "lines":[]}]
+
+            def turn(job, kind, key, prompt, files):
+                request = dict(key=key, kind=kind, state="sent")
+                job["ledger"].append(request)
+                data = b"\xff\xd8\xffimage" if kind == "image" else str(len(job["ledger"])).encode()
+                return data, request
+
+            def fake_frame(tools, *args):
+                Path(args[-1]).write_bytes(b"last frame")
+
+            with patch.object(Pipeline, "meta_turn", side_effect=turn) as send, \
+                 patch.object(media, "probe", return_value={"width":720, "height":1280}), \
+                 patch.object(media, "raw_review", return_value=(None, [], [])), \
+                 patch.object(titles, "_sheets", return_value=[reference]), \
+                 patch.object(video, "_run", side_effect=fake_frame), patch.object(video, "compose") as combine:
+                for _ in range(2):
+                    with self.assertRaisesRegex(ClipError, "ฉาก 2"):
+                        video.generate(host, folder, job, reference, folder / "clip.mp4")
+                self.assertEqual(send.call_count, 4)
+                self.assertEqual(send.call_args_list[2].args[2], send.call_args_list[3].args[2])
+                combine.assert_not_called()
+                self.assertFalse((folder / "clip.mp4").exists())
 
     def test_schema_and_overlay_reject_untrusted_style(self):
         config = dict(seconds=30, exampleAssetId="ast_"+"0"*24, systemPrompt="วิดีโอ",
@@ -62,6 +175,12 @@ class VideoTemplateTest(unittest.TestCase):
             compose(tools, [clip]*3, poster, final)
             info = media.probe(tools, final)
             self.assertEqual((info["width"], info["height"], info["duration"], info["audio"]), (1080, 1920, 30, True))
+            sample = folder / "without-extra-title.mp4"
+            compose(tools, [clip], None, sample)
+            self.assertEqual(media.probe(tools, sample)["duration"], 10)
+            pixels = media._run(tools.ffmpeg, ["-v", "error", "-i", sample,
+                "-frames:v", 1, "-vf", "crop=2:2:20:20", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"])
+            self.assertLess(max(pixels.stdout[:3])-min(pixels.stdout[:3]), 5)
             for at in (0, 15, 29.9):
                 pixels = media._run(tools.ffmpeg, ["-v", "error", "-ss", at, "-i", final,
                     "-frames:v", 1, "-vf", "crop=2:2:20:20", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"])

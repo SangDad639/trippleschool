@@ -22,7 +22,7 @@ NO_AI = "SHOPEE_AUTO_NO_AI"
 STYLES_WAIT = 60
 
 
-def _refuse(request, folder):
+def _refuse(request, folder, images=()):
     raise ServiceError("technical", "ปิดการเรียก Codex ไว้ (SHOPEE_AUTO_NO_AI)", nothing_sent=True)
 
 
