@@ -41,7 +41,10 @@ class Blob(ct.Structure):
 
 
 def secret(value, decrypt=False):
-    """Windows DPAPI, scoped to the signed-in user."""
+    """Only the signed-in user can open it: Windows DPAPI, or the Mac's Keychain (mac_secrets.py)."""
+    if sys.platform == "darwin":
+        import mac_secrets
+        return mac_secrets.decrypt(value) if decrypt else mac_secrets.encrypt(value)
     raw = base64.b64decode(value) if decrypt else value.encode()
     buf = ct.create_string_buffer(raw)
     src, dst = Blob(len(raw), ct.addressof(buf)), Blob()
@@ -275,11 +278,16 @@ async def analyze(api_key, url, video, field="template", reference="", refresh=F
                 raise ValueError("ใช้ลิงก์ HTTPS ของวิดีโอที่เปิดดูได้")
             # Use the site's extractor only. The generic extractor can follow arbitrary URLs.
             sites = ("facebook.com", "fb.watch", "instagram.com", "tiktok.com", "youtube.com", "youtu.be")
-            downloader = which("yt-dlp", path=str(Path(sys.executable).parent)) or which("yt-dlp")
+            if sys.platform == "darwin":
+                # The yt-dlp script pip makes names this folder, so it breaks when the customer moves the program.
+                downloader = [sys.executable, "-m", "yt_dlp"]
+            else:
+                found = which("yt-dlp", path=str(Path(sys.executable).parent)) or which("yt-dlp")
+                downloader = [found] if found else None
             if link.path.lower().endswith(".mp4"):
                 source = await direct_mp4(url, folder / "reference.mp4", limit)
             elif downloader and any(link.hostname == site or link.hostname.endswith("." + site) for site in sites):
-                await reference_command(downloader, "--ignore-config", "--use-extractors",
+                await reference_command(*downloader, "--ignore-config", "--use-extractors",
                     "Facebook.*,Instagram.*,TikTok.*,Youtube.*", "--no-playlist", "--no-cache-dir",
                     "--max-filesize", "80M", "-f", "b[ext=mp4][height<=720]/b[ext=mp4]",
                     "-o", str(folder / "reference.mp4"), "--", url)

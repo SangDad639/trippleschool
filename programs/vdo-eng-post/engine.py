@@ -4,6 +4,7 @@ import json
 import logging
 import os
 import random
+import sys
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -17,8 +18,19 @@ import voice_jobs
 import native_publishing
 import render_recovery
 
-ROOT = (Path(os.environ["VDO_ENG_DATA_DIR"]) if os.getenv("VDO_ENG_DATA_DIR")
-        else Path(os.getenv("LOCALAPPDATA", Path.home())) / "TripleSchool" / "VdoEngPost")
+
+
+def data_root():
+    """Customer data. launch.py and launch_guard.py find the same folder without importing this file."""
+    if os.getenv("VDO_ENG_DATA_DIR"):
+        return Path(os.environ["VDO_ENG_DATA_DIR"])
+    if sys.platform == "darwin":
+        import mac_env
+        return mac_env.DATA_ROOT
+    return Path(os.getenv("LOCALAPPDATA", Path.home())) / "TripleSchool" / "VdoEngPost"
+
+
+ROOT = data_root()
 GUIDE_SOURCE = None
 BKK = timezone(timedelta(hours=7))
 LEAD = 7200

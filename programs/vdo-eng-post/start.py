@@ -12,11 +12,16 @@ if __name__ == "__main__" and os.environ.get("VDO_ENG_LAUNCHED") != "1":
         runpy.run_path(str(_launcher), run_name="__main__")
         sys.exit(0)
 
+if sys.platform == "darwin":
+    # Before the imports below: the clip renderer looks for FFmpeg as it loads.
+    import mac_env
+    mac_env.extend_path()
+    mac_env.allow_more_files()
+
 import math
 import asyncio
 import re
 import time
-import webbrowser
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
@@ -129,7 +134,7 @@ def page_open():
 
 def open_unless_page():
     if not page_open():
-        webbrowser.open(URL)
+        open_page(URL)
 
 
 def current_version():
@@ -172,7 +177,7 @@ app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None
 app.include_router(support_chat.router)
 
 # This describes the files loaded by this process, not the latest server release.
-from launch_guard import build_info
+from launch_guard import build_info, open_page
 LOADED_BUILD = build_info(api.HERE)
 
 
@@ -1437,8 +1442,12 @@ async def update_restart():
     env["VDO_ENG_RESTART"] = "1"
     # Outside any AI app's job, so closing that AI does not stop the update half-way.
     import outside_job
+    log = None
+    if sys.platform == "darwin":  # the only trace when the app does not come back
+        log = api.HERE / "build" / "update.log"
+        log.parent.mkdir(exist_ok=True)
     outside_job.start([windowless if windowless.is_file() else exe, api.HERE / "launch.py", "--open"],
-                      cwd=api.HERE, env=env)
+                      cwd=api.HERE, env=env, log=log)
     server = getattr(app.state, "server", None)
     if server is not None:
         asyncio.get_running_loop().call_later(RESTART_EXIT_DELAY_S, setattr, server, "should_exit", True)
@@ -1476,6 +1485,10 @@ if __name__ == "__main__":
     with socket.socket() as listener:
         if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
             listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        elif sys.platform == "darwin":
+            # Pages the old server closed hold the port for half a minute after an update. A program
+            # already listening on this address still stops us; launch_guard looks at the port first.
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
             listener.bind(("127.0.0.1", 8863))
         except OSError:

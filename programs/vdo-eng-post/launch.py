@@ -25,10 +25,16 @@ Two ways 0.3.6 installs kept customers off updates, both repaired here on every 
     fix_shortcuts() repoints Auto Motion shortcuts that open an older copy elsewhere.
 "In-app" updates: start.py offers a restart; it launches this file with VDO_ENG_RESTART=1, which
 waits for the old server to let go of the port before updating.
+
+A Mac gets the same zip and the same steps. "VDO ENG Post.command" opens it, and mac_env.py and
+mac_secrets.py hold what differs (the data folder, the saved login). A release made without the Mac
+files is not installed there. That opener checks the program between the update and the opening, so
+it runs this file twice: --update, then --open --no-update.
 """
 import base64
 import ctypes as ct
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -56,15 +62,27 @@ SHA256_HEX = 64
 RESTART_WAIT_S = 60  # an in-app restart: how long the old server may take to free the port
 SHORTCUT_TIMEOUT = 30
 APP_FILES = ("VERSION", "start.py", CMD)  # a folder holding these is an Auto Motion Post copy
+RUNNABLE = {".command", ".sh"}  # a Mac opens these only with the right to run
+NOT_FOR_MAC = "not-for-mac.txt"  # in build/: sha256 of the release this Mac found to have no Mac files
 
 
 class UpdateError(Exception):
     pass
 
 
+def beside(name):
+    """A helper of this folder, not kept in sys.modules: after an update the new release loads its own."""
+    spec = importlib.util.spec_from_file_location("launch_" + name, HERE / (name + ".py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def data_root():
     if os.getenv("VDO_ENG_DATA_DIR"):
         return Path(os.environ["VDO_ENG_DATA_DIR"])
+    if sys.platform == "darwin":
+        return beside("mac_env").DATA_ROOT
     return Path(os.getenv("LOCALAPPDATA", Path.home())) / "TripleSchool" / "VdoEngPost"
 
 
@@ -94,6 +112,16 @@ def dpapi_decrypt(value):
         ct.windll.kernel32.LocalFree(ct.c_void_p(dst.ptr))
 
 
+def open_login(value):
+    """The saved token, sealed by providers.secret(): with DPAPI on Windows, the Keychain on a Mac."""
+    if sys.platform != "darwin":
+        return dpapi_decrypt(value)
+    try:
+        return beside("mac_secrets").decrypt(value)
+    except ValueError as exc:
+        raise UpdateError(str(exc)) from None
+
+
 def account():
     """(token, device id) of the signed-in Triple School account, or None before the first sign-in."""
     folder = data_root() / "desktop-account"
@@ -107,11 +135,12 @@ def account():
         device = json.loads((folder / "device.json").read_text(encoding="utf-8-sig")).get("id", "")
     except (OSError, ValueError):
         device = ""
-    return dpapi_decrypt(saved["token"]), device
+    return open_login(saved["token"]), device
 
 
 def check(token, device, current):
     """Release info, or None when this account gets no update (not signed in / not bought / none published)."""
+    # One zip serves Windows and the Mac, and Triple School lists it under Windows' name.
     req = urllib.request.Request(API, headers={
         "Authorization": "Bearer " + token, "X-App-Version": current,
         "X-App-Platform": "win-x64", "X-Device-Id": device})
@@ -122,7 +151,17 @@ def check(token, device, current):
         if e.code in (401, 403):
             return None
         raise UpdateError(f"Triple School ตอบรหัส {e.code}") from None
-    return info if isinstance(info, dict) and info.get("latest") else None
+    if not isinstance(info, dict) or not info.get("latest") or not_for_mac(info.get("sha256")):
+        return None
+    return info
+
+
+def not_for_mac(sha256):
+    """True once this Mac has refused that very file: it is neither offered nor downloaded again."""
+    try:
+        return (HERE / "build" / NOT_FOR_MAC).read_text(encoding="utf-8") == sha256
+    except OSError:
+        return False
 
 
 def download(info, target):
@@ -184,6 +223,8 @@ def stage(zip_path, staging, latest):
                 raise UpdateError("ไฟล์รุ่นใหม่ผิดรูปแบบ")
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(z.read(m))
+            if sys.platform == "darwin" and target.suffix in RUNNABLE:
+                target.chmod(0o755)
     if (staging / "VERSION").read_text(encoding="utf-8-sig").strip() != latest:
         raise UpdateError("รุ่นในไฟล์ไม่ตรงกับที่ประกาศ")
 
@@ -191,8 +232,10 @@ def stage(zip_path, staging, latest):
 def install_requirements(requirements):
     """New packages go in BEFORE the new code does: a failure here leaves the installed version untouched."""
     try:
+        # A Mac: only ready-made packages, as in mac_setup.py.
+        ready_made = ["--only-binary=:all:"] if sys.platform == "darwin" else []
         r = subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "--disable-pip-version-check",
-                            "-r", str(requirements)], cwd=HERE, stdin=subprocess.DEVNULL,
+                            *ready_made, "-r", str(requirements)], cwd=HERE, stdin=subprocess.DEVNULL,
                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), timeout=PIP_TIMEOUT)
     except subprocess.TimeoutExpired:
         raise UpdateError("ติดตั้งส่วนเสริมของรุ่นใหม่นานเกินไป") from None
@@ -207,7 +250,7 @@ def swap(staging, dest):
     for src in files:
         rel = src.relative_to(staging)
         target = dest / rel
-        if str(rel.as_posix()) == CMD:
+        if str(rel.as_posix()) == CMD and sys.platform != "darwin":
             target = target.with_name(CMD + ".next")
         target.parent.mkdir(parents=True, exist_ok=True)
         os.replace(src, target)
@@ -438,6 +481,9 @@ def _update():
     try:
         download(info, zip_path)
         stage(zip_path, staging, info["latest"])
+        if sys.platform == "darwin" and not (staging / "mac_setup.py").is_file():
+            (HERE / "build" / NOT_FOR_MAC).write_text(info["sha256"], encoding="utf-8")
+            raise UpdateError(f"รุ่น {info['latest']} ยังใช้บน Mac ไม่ได้")
         install_requirements(staging / "requirements.txt")
         swap(staging, HERE)
     finally:
@@ -448,12 +494,20 @@ def _update():
 
 
 def main():
+    if sys.platform == "darwin":
+        mac = beside("mac_env")
+        if mac.sandboxed():
+            print(mac.SANDBOX_NOTE)
+            return mac.SANDBOX_EXIT
     if os.environ.pop("VDO_ENG_RESTART", None) == "1" and not wait_for_port():
         print("เวอร์ชั่นเดิมยังไม่ปิด จึงยังอัปเดตไม่ได้ ปิดโปรแกรมแล้วเปิดใหม่อีกครั้ง")
-    try:
-        update()
-    except Exception as e:  # never block opening the installed version
-        print(f"ตรวจรุ่นใหม่ไม่สำเร็จ ({e}) จะเปิดรุ่นเดิมก่อน")
+    if "--no-update" not in sys.argv:
+        try:
+            update()
+        except Exception as e:  # never block opening the installed version
+            print(f"ตรวจรุ่นใหม่ไม่สำเร็จ ({e}) จะเปิดรุ่นเดิมก่อน")
+    if "--update" in sys.argv:
+        return 0
     try:
         fix_shortcuts()
     except Exception as e:  # icons are a convenience: never block opening

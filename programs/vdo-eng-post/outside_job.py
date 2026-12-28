@@ -11,11 +11,14 @@ Never from inside a sandbox (customer 2026-12-25, Codex's Windows sandbox = an A
 starts runs outside it, with the sandbox's own LOCALAPPDATA (a folder that does not exist outside, so the data
 folder was gone) and where the AI's browser inside the sandbox cannot reach it (ERR_CONNECTION_TIMED_OUT).
 There the server starts as our child, inside the sandbox, like before 0.3.9.
+
+A Mac has no such job: a session of its own is enough for the server to outlive the AI and the Terminal window.
 """
 import json
 import logging
 import os
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -68,6 +71,8 @@ def in_sandbox(env=None):
 def start(args, *, cwd, env=None, log=None):
     """Start args hidden and on its own; return its process id. Output goes to log when given."""
     env = dict(os.environ if env is None else env)
+    if sys.platform == "darwin":
+        return _start_as_child(args, cwd, env, log, start_new_session=True)
     if in_sandbox(env):
         logging.info("Inside a sandbox: starting the server as a child, inside it")
     else:
@@ -75,12 +80,16 @@ def start(args, *, cwd, env=None, log=None):
             return _start_by_wmi(args, cwd, env, log)
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
             logging.warning("Starting outside the job failed, starting as a child: %s", exc)
+    return _start_as_child(args, cwd, env, log,
+                           creationflags=subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP)
+
+
+def _start_as_child(args, cwd, env, log, **own):
     output = open(log, "ab") if log else subprocess.DEVNULL
     try:
         return subprocess.Popen(
             [str(a) for a in args], cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=output,
-            stderr=subprocess.STDOUT if log else subprocess.DEVNULL, close_fds=True,
-            creationflags=subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP).pid
+            stderr=subprocess.STDOUT if log else subprocess.DEVNULL, close_fds=True, **own).pid
     finally:
         if log:
             output.close()

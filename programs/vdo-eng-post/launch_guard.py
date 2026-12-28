@@ -15,7 +15,8 @@ import webbrowser
 
 import outside_job
 
-URL = "http://127.0.0.1:8863"
+PORT = 8863
+URL = f"http://127.0.0.1:{PORT}"
 LEGACY = {
     "62904bc5d849f28711523998b6564f4092ac71600113a9992df95b73c5a0e34f": "0.3.7",
     "85c3edff857c638304b0235b742af7515461a40d3d95c00a6e8b4eb35a4e31f3": "0.3.7",
@@ -23,6 +24,16 @@ LEGACY = {
     "1bfe82e68eb0d4700f24394534003410d7460841c7ce097d15a11bae20d0d91f": "0.3.6",
     "25fc645567d4ce6333353e8517344a3321d4705620e8e54f3cf20cb8c7d43602": "0.3.7",
 }
+
+
+def data_root():
+    """engine.py's folder, found without loading the program."""
+    if os.getenv("VDO_ENG_DATA_DIR"):
+        return Path(os.environ["VDO_ENG_DATA_DIR"])
+    if sys.platform == "darwin":
+        import mac_env
+        return mac_env.DATA_ROOT
+    return Path(os.getenv("LOCALAPPDATA", Path.home())) / "TripleSchool" / "VdoEngPost"
 
 
 def digest(data):
@@ -64,6 +75,9 @@ def powershell(script):
 
 
 def listener():
+    if sys.platform == "darwin":
+        import mac_guard
+        return mac_guard.listener(PORT)
     return powershell(r'''
 $ErrorActionPreference='Stop'
 [Console]::OutputEncoding=New-Object System.Text.UTF8Encoding($false)
@@ -80,6 +94,8 @@ if(-not $p){throw 'Missing process'}
 
 
 def trusted_process(process):
+    if sys.platform == "darwin":
+        return re.fullmatch(r"python[0-9.]*", process["name"], re.I) is not None and runs_the_app(process["args"])
     if process["name"].lower() not in ("python.exe", "pythonw.exe"):
         return False
     # Parse Windows quoting instead of matching script names inside -c strings.
@@ -99,6 +115,11 @@ def trusted_process(process):
         args = [pointer[i] for i in range(count.value)]
     finally:
         kernel.LocalFree(pointer)
+    return runs_the_app(args)
+
+
+def runs_the_app(args):
+    """True when the arguments after python's own options are this app's script, not text that names it."""
     index = 1
     while index < len(args):
         if args[index] in ("-B", "-u", "-E", "-I", "-s"):
@@ -154,6 +175,9 @@ def assert_idle(data_root):
 
 def stop_verified(process):
     # Pin creation time and command line to prevent stopping a reused PID.
+    if sys.platform == "darwin":
+        import mac_guard
+        return mac_guard.stop(process, PORT)
     token = json.dumps(process, ensure_ascii=True).encode().hex()
     powershell(r'''
 $ErrorActionPreference='Stop'
@@ -170,6 +194,15 @@ if(-not $p -or $owners.Count -ne 1 -or $owners[0] -ne $p.ProcessId -or
 Stop-Process -Id $p.ProcessId -ErrorAction Stop
 'true'
 '''.replace("TOKEN", token))
+
+
+def open_page(url):
+    """The customer's usual browser. On a Mac that is their Chrome, which the app needs there anyway."""
+    if sys.platform == "darwin":
+        import mac_env
+        if mac_env.open_in_chrome(url):
+            return
+    webbrowser.open(url)
 
 
 def prepare(root, data_root, *, open_browser=True):
@@ -192,7 +225,7 @@ def prepare(root, data_root, *, open_browser=True):
             raise RuntimeError("ยืนยันตัวโปรแกรมที่กำลังทำงานไม่ได้")
         if actual.get("build") == expected["build"]:
             if open_browser and not page_open():
-                webbrowser.open(URL + "/?build=" + expected["build"])
+                open_page(URL + "/?build=" + expected["build"])
             return True
         old_version = actual["version"]
     else:
@@ -223,8 +256,17 @@ def prepare(root, data_root, *, open_browser=True):
 
 @contextmanager
 def launch_lock():
-    import msvcrt
     path = Path(tempfile.gettempdir()) / "AutoMotionPost-8863-launch.lock"
+    if sys.platform == "darwin":
+        import fcntl
+        with path.open("a+b") as stream:  # closing the file lets go of the lock
+            try:
+                fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError as exc:
+                raise RuntimeError("กำลังเปิดโปรแกรมอยู่ กรุณารอสักครู่") from exc
+            yield
+        return
+    import msvcrt
     with path.open("a+b") as stream:
         stream.seek(0, 2)
         if not stream.tell():
@@ -250,28 +292,33 @@ def start_outside_job(root, args):
     log = root / "build" / "server.log"
     log.parent.mkdir(exist_ok=True)
     log.write_bytes(b"")
-    outside_job.start(args, cwd=root, log=log)
-    for _ in range(60):
+    pid = outside_job.start(args, cwd=root, log=log)
+    # A Mac checks every new library the first time it loads, which can take minutes. A server that
+    # ended there is noticed at once.
+    mac = sys.platform == "darwin"
+    for _ in range(360 if mac else 60):
         current = listener()
         if current and trusted_process(current):
             return 0
+        if mac:
+            import mac_guard
+            if mac_guard.ended(pid):
+                break
         time.sleep(0.5)
     raise RuntimeError("เปิดโปรแกรมยังไม่สำเร็จ ดูรายละเอียดใน build/server.log")
 
 
 def main(*, open_browser=True):
     root = Path(__file__).resolve().parent
-    data_root = (Path(os.environ["VDO_ENG_DATA_DIR"]) if os.getenv("VDO_ENG_DATA_DIR") else
-                 Path(os.getenv("LOCALAPPDATA", Path.home())) / "TripleSchool" / "VdoEngPost")
     try:
         with launch_lock():
-            if prepare(root, data_root, open_browser=open_browser):
+            if prepare(root, data_root(), open_browser=open_browser):
                 return 0
             # A concurrent old launcher must never make this process reuse its UI.
             args = [sys.executable, "-X", "utf8", str(root / "start.py"), "--require-current"]
             if open_browser:
                 args.append("--open")
-            if os.name == "nt":
+            if os.name == "nt" or sys.platform == "darwin":
                 return start_outside_job(root, args)
             child = subprocess.Popen(args, cwd=root)
             # Release the launch lock only after startup owns the port.

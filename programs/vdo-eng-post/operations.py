@@ -8,6 +8,8 @@ import logging
 import os
 import re
 import shutil
+import subprocess
+import sys
 import time
 import zipfile
 from datetime import datetime
@@ -22,10 +24,25 @@ import engine as db
 import video_library
 
 VERSION = (Path(__file__).resolve().parent / "VERSION").read_text(encoding="utf-8-sig").strip()
-DEST = (db.ROOT / 'exports' if os.getenv('VDO_ENG_DATA_DIR') else
-        Path.home() / 'Desktop' / 'ผลลัพธ์ Auto Motion Post')
+
+
+def results_folder():
+    if os.getenv('VDO_ENG_DATA_DIR'):
+        return db.ROOT / 'exports'
+    # A Mac asks before a program may use the Desktop, and a denied question would stop every export.
+    return Path.home() / ('Movies' if sys.platform == 'darwin' else 'Desktop') / 'ผลลัพธ์ Auto Motion Post'
+
+
+DEST = results_folder()
 status = {'exported': 0, 'error': '', 'backup': ''}
 lock = asyncio.Lock()
+
+
+def open_folder(path):
+    if sys.platform == 'darwin':
+        subprocess.run(['/usr/bin/open', str(path)], stdin=subprocess.DEVNULL, timeout=20)
+    else:
+        os.startfile(path)
 
 
 def now():
@@ -316,7 +333,7 @@ def install(app,verify_page,verified_kie):
                 return dashboard()
             if action=='open':
                 DEST.mkdir(parents=True,exist_ok=True)
-                os.startfile(DEST)
+                open_folder(DEST)
                 return {'ok':True}
             if action=='report':
                 return record(body,c,t)
