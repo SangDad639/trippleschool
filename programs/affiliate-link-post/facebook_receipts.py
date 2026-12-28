@@ -448,6 +448,62 @@ def comment_textbox(post):
     return boxes.first
 
 
+REEL_COMMENT_BOX = re.compile(r"^(Write a comment|Comment as|เขียนความคิดเห็น|แสดงความคิดเห็น)", re.I)
+REEL_COMMENT_TOGGLE = r"""reel=>{
+ const shown=e=>e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden';
+ const label=/^(?:Comment|ความคิดเห็น|แสดงความคิดเห็น)(?:,.*)?$/i;
+ for(let n=reel.parentElement;n&&n!==document.body;n=n.parentElement){
+  const reels=[...n.querySelectorAll('[data-video-id]')];
+  if(reels.length!==1||reels[0]!==reel)break;
+  const buttons=[...n.querySelectorAll('[data-pagelet="ReelsUFIBar"] [role="button"],[data-pagelet="ReelsUFIBar"] button')]
+    .filter(e=>shown(e)&&label.test((e.getAttribute('aria-label')||e.innerText||'').trim()));
+  if(buttons.length===1){
+   buttons[0].setAttribute('data-affiliate-reel-comments',reel.getAttribute('data-video-id'));
+   return true;
+  }
+  if(buttons.length>1)break;
+ }
+ return false;
+}"""
+
+
+def reel_comment_panel(page, reel):
+    """Open the comment panel using the control belonging to the verified Reel."""
+    video_id = reel.get_attribute("data-video-id")
+    if not video_id or not video_id.isdigit() or urlsplit(page.url).path.rstrip("/") != "/reel/" + video_id:
+        raise RuntimeError("เปิดความคิดเห็นของ Reel ไม่ตรงกับงาน")
+    if not reel.evaluate(REEL_COMMENT_TOGGLE):
+        raise RuntimeError("ยังระบุปุ่มความคิดเห็นของ Reel ที่ยืนยันแล้วไม่ได้")
+    toggle = page.locator('[data-affiliate-reel-comments="' + video_id + '"]')
+    panel = page.locator('[role="complementary"] [data-pagelet="ReelsCommentSection"]:visible')
+    if panel.count():
+        toggle.click(timeout=5000)
+        panel.wait_for(state="hidden", timeout=5000)
+    toggle.click(timeout=5000)
+    box = panel.get_by_role("textbox", name=REEL_COMMENT_BOX)
+    box.wait_for(state="visible", timeout=10000)
+    if urlsplit(page.url).path.rstrip("/") != "/reel/" + video_id:
+        raise RuntimeError("Facebook เปลี่ยน Reel ระหว่างเปิดความคิดเห็น จึงยังไม่ส่งข้อความ")
+    return panel, box
+
+
+def reel_comment_links(panel, aliases):
+    """Read links from visible comments by the guarded Page, excluding pending items."""
+    return panel.evaluate(r"""(panel,aliases)=>{
+      const owner=a=>{
+        const u=new URL(a.href);
+        if(u.protocol!=='https:'||!['facebook.com','www.facebook.com','m.facebook.com'].includes(u.hostname))return false;
+        return aliases.includes(u.pathname==='/profile.php'?u.searchParams.get('id'):u.pathname.replace(/^\/|\/$/g,''));
+      };
+      return [...panel.querySelectorAll('[role="article"]')].filter(e=>e.getClientRects().length).flatMap(e=>{
+        const links=[...e.querySelectorAll('a[href]')].filter(a=>a.closest('[role="article"]')===e&&a.getClientRects().length);
+        const author=links.find(a=>a.innerText.trim());
+        if(!author||!owner(author)||links.some(a=>/comment_id=client(:|%3a)/i.test(a.href)))return [];
+        return links.map(a=>a.href);
+      });
+    }""", aliases)
+
+
 def _write_hint(path, value):
     temporary = path.with_suffix(".tmp")
     temporary.write_text(json.dumps(value), encoding="utf-8")

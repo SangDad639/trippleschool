@@ -374,6 +374,40 @@ class FacebookReceiptDomTests(unittest.TestCase):
         self.page.locator('article').evaluate("(a,label) => a.innerText = label",self.caption+" "+self.marker)
         self.assertIsNone(candidate())
 
+    def test_reel_comments_open_only_from_the_verified_reel_button(self):
+        from facebook_receipts import reel_comment_links, reel_comment_panel
+        url="https://www.facebook.com/reel/9876543210123"
+        html=f"""<main>
+          <div><div id="verified" data-video-id="9876543210123"></div>
+            <div data-pagelet="ReelsUFIBar"><button onclick="openPanel()">แสดงความคิดเห็น</button></div>
+          </div>
+          <div><div data-video-id="9876543210124"></div>
+            <div data-pagelet="ReelsUFIBar"><button onclick="window.wrong=true">แสดงความคิดเห็น</button></div>
+          </div>
+          <aside role="complementary"><div data-pagelet="ReelsCommentSection" hidden>
+            <textarea aria-label="แสดงความคิดเห็นในชื่อ เพจ"></textarea>
+            <article role="article"><a href="https://www.facebook.com/profile.php?id={self.page_id}">Page</a>
+                <a href="{self.affiliate}">Link</a></article>
+            <article role="article"><a href="https://www.facebook.com/profile.php?id={self.page_id}">Page</a>
+                <a href="{url}?comment_id=client%3A123">Sending</a><a href="https://example.com/pending">Pending</a></article>
+            <article role="article"><a href="https://www.facebook.com/profile.php?id=99">Someone else</a>
+                <a href="https://example.com/other">Other link</a></article>
+          </div></aside>
+          <script>function openPanel(){{
+            const panel=document.querySelector('[data-pagelet=ReelsCommentSection]');
+            panel.hidden=!panel.hidden;
+          }}</script>
+        </main>"""
+        self.page.route(url,lambda route:route.fulfill(content_type="text/html; charset=utf-8",body=html))
+        self.page.goto(url)
+        panel,box=reel_comment_panel(self.page,self.page.locator('#verified'))
+        self.assertTrue(box.is_visible())
+        self.assertFalse(self.page.evaluate("!!window.wrong"))
+        links=reel_comment_links(panel,[self.page_id])
+        self.assertIn(self.affiliate,links)
+        self.assertNotIn("https://example.com/pending",links)
+        self.assertNotIn("https://example.com/other",links)
+
     def switch_fixture(self, html, extra_pages=()):
         url = "https://www.facebook.com/profile.php?id=" + self.page_id
         self.page.route(url, lambda route: route.fulfill(content_type="text/html; charset=utf-8", body=html))

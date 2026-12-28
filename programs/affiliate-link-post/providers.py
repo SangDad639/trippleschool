@@ -637,7 +637,7 @@ class Provider:
         from facebook_receipts import (post_url as receipt_url, find_existing_post,
                                        read_hint, capture_publication_hint, save_diagnostic, profile_aliases,
                                        record_scan, wait_for_create_response, comment_textbox, affiliate_link_matches,
-                                       require_post_photos)
+                                       require_post_photos, reel_comment_panel, reel_comment_links)
         page_id=str(t["config"]["page"])
         if not page_id.isdigit():raise RuntimeError("รหัสเพจไม่ถูกต้อง")
         placement=t["config"].get("linkPlacement","comment")
@@ -785,7 +785,12 @@ class Provider:
             if not found:raise RuntimeError("ยังยืนยันโพสต์เดิมสำหรับแปะลิงก์ไม่ได้")
             article,verified_url=found
             if post_url(verified_url)!=url:raise RuntimeError("ลิงก์โพสต์สำหรับแปะลิงก์ไม่ตรงกับงาน")
+            reel_panel=reel_box=None
+            if is_video and urlsplit(url).path.startswith("/reel/"):
+                reel_panel,reel_box=reel_comment_panel(page,article)
             def comment_visible():
+                if reel_panel is not None:
+                    return any(affiliate_link_matches(href,link) for href in reel_comment_links(reel_panel,aliases))
                 return affiliate_visible(article,True)
             if comment_visible():
                 confirm("comment",url)
@@ -793,11 +798,15 @@ class Provider:
             if (folder/"comment-attempt.json").exists() or (folder/"comment-receipt.json").exists():
                 raise RuntimeError("กำลังยืนยันคอมเมนต์เดิม")
             require_target()
-            box=comment_textbox(article)
+            box=reel_box if reel_box is not None else comment_textbox(article)
             box.fill("พิกัดสินค้า (ลิงก์ Affiliate) "+link)
+            if reel_panel is not None:
+                send=reel_panel.get_by_role("button",name=re.compile(r"^(Post comment|โพสต์ความคิดเห็น)$",re.I))
+                send.click(trial=True,timeout=10000)
             require_target()
             write(folder/"comment-attempt.json",dict(at=time.time()))
-            box.press("Enter")
+            if reel_panel is not None:send.click()
+            else:box.press("Enter")
             page.wait_for_timeout(3500)
             if not comment_visible():return dict(stage="comment",retryAt=time.time()+20)
             confirm("comment",url)
