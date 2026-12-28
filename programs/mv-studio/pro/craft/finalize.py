@@ -18,6 +18,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
+import entitlement
 import processutil as subprocess
 
 FPS = 24
@@ -119,6 +120,10 @@ def main():
     ap.add_argument("--durations"); ap.add_argument("--size"); ap.add_argument("--lyrics")
     ap.add_argument("--thai", action="store_true"); ap.add_argument("--grade")
     a = ap.parse_args()
+    try:
+        entitlement.require("assemble")
+    except entitlement.Denied as e:
+        sys.exit(entitlement.cli_text(e))
     out = Path(a.out_dir); tmp = out / "final_parts"
     tmp.mkdir(parents=True, exist_ok=True)
     w, h = (int(v) for v in a.size.lower().split("x")) if a.size else probe_size(a.parts[0])

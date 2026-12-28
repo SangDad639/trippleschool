@@ -1,10 +1,10 @@
 """Triple School account + self-update for MV Studio.
 
-Everyone installs the same free app. The user logs in with their Triple School account (POST /api/mvstudio/auth/login);
-the server says whether the account owns the full edition (the "mv-studio" course). Two update channels, both served by
-the school backend as {latest, url (presigned S3, 1 h), sha256, size}:
-  /version/app  the app itself (any logged-in account)   zip entries "MV Studio/..."  -> this folder
-  /version/pro  the full-edition pack (buyers only, 403)  zip entries "pro/..."        -> this folder/pro
+Everyone installs the same app. The user logs in with their Triple School account (POST /api/mvstudio/auth/login);
+the server says whether that account may use MV Studio ("edition": "full", from the "mv-studio" course or a yearly
+membership). Two update channels, both served by the school backend as {latest, url (presigned S3, 1 h), sha256, size}:
+  /version/app  the app itself                          zip entries "MV Studio/..."  -> this folder
+  /version/pro  the pro pack (accounts with access, 403) zip entries "pro/..."        -> this folder/pro
 User data is never touched by an update: .env (KIE key), .account.json, .venv, projects/, library/, bin/.
 
   py tools/cloud.py status | login <email> <password> | logout | sync
@@ -12,12 +12,14 @@ User data is never touched by an update: .env (KIE key), .account.json, .venv, p
 import base64
 import datetime
 import hashlib
+import http.client
 import json
 import os
 import re
 import secrets
 import shutil
 import processutil as subprocess
+import statusio
 import sys
 import tempfile
 import urllib.error
@@ -28,7 +30,17 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-API = os.environ.get("MVSTUDIO_API", "https://be-production-0eef4.up.railway.app").rstrip("/") + "/api/mvstudio"
+PRODUCTION = "https://be-production-0eef4.up.railway.app"
+IS_DEV_COPY = (ROOT / "tests" / "harness.py").is_file()  # a repo checkout: releases never contain the tests (build.py)
+
+
+def api_base(is_dev=IS_DEV_COPY):
+    """MVSTUDIO_API picks another server (local test, staging) in a repo checkout only: installed copies always ask Triple School."""
+    chosen = os.environ.get("MVSTUDIO_API") if is_dev else ""
+    return (chosen or PRODUCTION).rstrip("/") + "/api/mvstudio"
+
+
+API = api_base()
 ACCOUNT_FILE = ROOT / ".account.json"
 APP_VERSION_FILE = ROOT / "VERSION"
 PRO_DIR = ROOT / "pro"
@@ -37,6 +49,7 @@ APP_TOP = "MV Studio/"  # top folder inside the app zip
 KEEP_IN_ROOT = {".env", ".account.json", ".venv", "projects", "library", "bin", "pro", "build", "config.json", ".device_id",
                 "feedback"}
 KEEP_IN_PRO = {"bin"}  # yt-dlp download cache of pro/tools/fetch_ref.py
+INSTALLED_MARK = ".installed"  # pro/.installed: the pack version whose packages and skills install.py finished
 TIMEOUT = 20
 DOWNLOAD_TIMEOUT = 120
 
@@ -69,14 +82,30 @@ def is_newer(latest, current):
 
 def load_account():
     try:
-        acc = json.loads(ACCOUNT_FILE.read_text(encoding="utf-8"))
-        return acc if acc.get("token") else None
+        acc = statusio.read(ACCOUNT_FILE, default={})  # retries while another process replaces the file
     except (OSError, ValueError):
         return None
+    return acc if isinstance(acc, dict) and acc.get("token") else None
 
 
 def save_account(acc):
-    ACCOUNT_FILE.write_text(json.dumps(acc, ensure_ascii=False, indent=1), encoding="utf-8")
+    statusio.write(ACCOUNT_FILE, acc)  # atomic: the server and the tools read it at the same time
+
+
+def forget_account(token):
+    """Drop the saved login, but only while it is still this session (a newer login must survive)."""
+    with statusio.lock(ACCOUNT_FILE):
+        current = load_account()
+        if current and current["token"] == token:
+            ACCOUNT_FILE.unlink(missing_ok=True)
+
+
+def note_edition(token, edition):
+    with statusio.lock(ACCOUNT_FILE):
+        current = load_account()
+        if current and current["token"] == token and current.get("edition") != edition:
+            save_account({**current, "edition": edition,
+                          "checked": datetime.datetime.now().isoformat(timespec="seconds")})
 
 
 DEVICE_FILE = ROOT / ".device_id"  # fallback id, kept so the same machine always sends the same id
@@ -118,8 +147,37 @@ def device_id():
     return new
 
 
+# What every full pack must contain when it ships no FILES.json of its own (packs built before 2.0).
+PACK_LIST = "FILES.json"
+PACK_MINIMUM = ("PRO.md", "craft/beatmap.py", "craft/finalize.py", "craft/transcribe.py", "tools/shotmap.py",
+                "tools/stems.py", "tools/sheet.py", "skills/mv-breakdown/SKILL.md", "requirements.txt")
+
+
+def pack_problem(folder=None):
+    """'' when the full pack is complete, else the first file that is missing."""
+    folder = PRO_DIR if folder is None else Path(folder)
+    try:
+        listed = json.loads((folder / PACK_LIST).read_text(encoding="utf-8"))
+        if not isinstance(listed, list):
+            return PACK_LIST
+        names = ["PRO.md", *[name for name in listed if isinstance(name, str)]]
+    except FileNotFoundError:
+        names = PACK_MINIMUM
+    except (OSError, ValueError):
+        return PACK_LIST
+    return next((name for name in names if not (folder / name).is_file()), "")
+
+
 def has_pro():
-    return (PRO_DIR / "PRO.md").exists()
+    return not pack_problem()
+
+
+def install_finished():
+    """The installer ran to the end for the pack on disk. An interrupted or failed one is run again by sync()."""
+    try:
+        return (PRO_DIR / INSTALLED_MARK).read_text(encoding="utf-8").strip() == read_version(PRO_VERSION_FILE)
+    except OSError:
+        return False
 
 
 # ---------- HTTP ----------
@@ -134,27 +192,38 @@ def request(method, path, body=None, token=None):
     req = urllib.request.Request(API + path, data=data, headers=headers, method=method)
     try:
         with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
-            return json.loads(r.read() or b"{}")
+            answer = json.loads(r.read() or b"{}")
     except urllib.error.HTTPError as e:
         try:
             err = json.loads(e.read() or b"{}")
         except ValueError:
             err = {}
+        err = err if isinstance(err, dict) else {}
         raise CloudError(err.get("error") or f"เซิร์ฟเวอร์ตอบ {e.code}", err.get("code", ""), e.code) from e
-    except (urllib.error.URLError, TimeoutError, OSError) as e:
+    except (urllib.error.URLError, http.client.HTTPException, OSError) as e:
         raise CloudError("ต่ออินเทอร์เน็ต/เซิร์ฟเวอร์ Triple School ไม่ได้", "OFFLINE") from e
+    except ValueError as e:  # a wifi login page or a proxy answered instead of the server
+        raise CloudError("อินเทอร์เน็ตนี้ยังไม่ให้ผ่าน เปิดเว็บเบราว์เซอร์เพื่อเข้าสู่ระบบ wifi ก่อน", "OFFLINE") from e
+    if not isinstance(answer, dict):
+        raise CloudError("เซิร์ฟเวอร์ Triple School ตอบผิดรูปแบบ ลองใหม่อีกครั้ง", "OFFLINE")
+    return answer
 
 
-def _remember(token, user):
+def _store(token, user):
     acc = {"token": token, "email": user.get("email", ""), "edition": user.get("edition", "free"),
            "device_id": device_id(), "checked": datetime.datetime.now().isoformat(timespec="seconds")}
     save_account(acc)
     return acc
 
 
+def remember(token, user):
+    with statusio.lock(ACCOUNT_FILE):
+        return _store(token, user)
+
+
 def login(email, password):
     res = request("POST", "/auth/login", {"email": email.strip(), "password": password, "device_id": device_id()})
-    return _remember(res["token"], res.get("user") or {})
+    return remember(res["token"], res.get("user") or {})
 
 
 # ---------- Google sign-in (desktop OAuth client shared with Triple Idol: PKCE + loopback callback) ----------
@@ -209,17 +278,18 @@ def google_finish(code, verifier, redirect_uri):
     if not id_token:
         raise CloudError("Google ไม่ส่งข้อมูลบัญชีกลับมา ลองใหม่อีกครั้ง", "GOOGLE_FAILED")
     res = request("POST", "/auth/google", {"credential": id_token, "device_id": device_id()})
-    return _remember(res["token"], res.get("user") or {})
+    return remember(res["token"], res.get("user") or {})
 
 
 def logout():
     acc = load_account()
+    with statusio.lock(ACCOUNT_FILE):  # local first: a login made while the server answers must survive
+        ACCOUNT_FILE.unlink(missing_ok=True)
     if acc:
         try:
             request("POST", "/auth/logout", {}, acc["token"])
         except CloudError:
             pass  # logging out locally must always work
-    ACCOUNT_FILE.unlink(missing_ok=True)
 
 
 def refresh():
@@ -232,10 +302,14 @@ def refresh():
         res = request("POST", "/auth/refresh", {}, acc["token"])
     except CloudError as e:
         if e.status == 401:  # expired, or DEVICE_CHANGED (logged in on another machine)
-            ACCOUNT_FILE.unlink(missing_ok=True)
-            return None
+            forget_account(acc["token"])
+            return load_account()
         return acc
-    return _remember(res.get("token") or acc["token"], res.get("user") or {})
+    with statusio.lock(ACCOUNT_FILE):
+        current = load_account()
+        if not current or current["token"] != acc["token"]:
+            return current  # logged out or switched while we asked: leave that alone
+        return _store(res.get("token") or acc["token"], res.get("user") or {})
 
 
 # ---------- updates ----------
@@ -295,14 +369,38 @@ def apply_app(zip_path):
 
 
 def apply_pro(zip_path):
-    """Replace pro/ with the new pack (old files removed, pro/bin kept)."""
-    if PRO_DIR.exists():
-        for child in PRO_DIR.iterdir():
-            if child.name in KEEP_IN_PRO:
-                continue
-            shutil.rmtree(child) if child.is_dir() else child.unlink()
-    PRO_DIR.mkdir(exist_ok=True)
-    extract(zip_path, "pro/", PRO_DIR, KEEP_IN_PRO)
+    """Build the new pack beside the old one, check it, then swap folders: a bad download never damages the old one."""
+    staging, previous = PRO_DIR.with_name(PRO_DIR.name + ".new"), PRO_DIR.with_name(PRO_DIR.name + ".old")
+    for folder in (staging, previous):
+        shutil.rmtree(folder, ignore_errors=True)
+    staging.mkdir(parents=True)
+    try:
+        extract(zip_path, "pro/", staging, KEEP_IN_PRO)
+        missing = pack_problem(staging)
+        if missing:
+            raise CloudError(f"ไฟล์ตัวโปรแกรมไม่ครบ ({missing}) ลองติดตั้งใหม่อีกครั้ง", "BAD_PACK")
+        swap_pack(staging, previous)
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+
+
+def swap_pack(staging, previous):
+    try:
+        if PRO_DIR.exists():
+            os.replace(PRO_DIR, previous)
+        try:
+            os.replace(staging, PRO_DIR)
+        except OSError:
+            if previous.exists():
+                os.replace(previous, PRO_DIR)
+            raise
+    except OSError as e:
+        raise CloudError("ติดตั้งไม่ได้เพราะมีโปรแกรมเปิดไฟล์อยู่ ปิดโปรแกรมที่ใช้ MV Studio แล้วลองใหม่", "PACK_BUSY") from e
+    for name in KEEP_IN_PRO:
+        if (previous / name).exists():
+            shutil.rmtree(PRO_DIR / name, ignore_errors=True)
+            os.replace(previous / name, PRO_DIR / name)
+    shutil.rmtree(previous, ignore_errors=True)
 
 
 def run_installer():
@@ -312,34 +410,52 @@ def run_installer():
         raise CloudError("ติดตั้งอัปเดตไม่สำเร็จ ลองรันตัวติดตั้งใหม่ (install.bat / install.command)", "INSTALL_FAILED")
 
 
+def _still_wanted(acc, edition=None):
+    """Nothing downloaded for a logged-out or different account gets installed."""
+    now = load_account()
+    return bool(now) and now.get("email") == acc.get("email") and edition in (None, now.get("edition"))
+
+
+def _fetch(info, acc, apply, edition=None):
+    """Download, then install unless the account changed meanwhile. The installed version, or None."""
+    z = download(info)
+    try:
+        if not _still_wanted(acc, edition):
+            return None
+        apply(z)
+    finally:
+        z.unlink(missing_ok=True)
+    return info["latest"]
+
+
 def sync(include_app=True, log=print):
     """Bring the app (and the pro pack, for buyers) up to date. Returns {"app": ver|None, "pro": ver|None}."""
     acc = refresh()
-    done = {"app": None, "pro": None}
     if not acc:
-        return done
-    token = acc["token"]
+        return {"app": None, "pro": None}
+    try:
+        with statusio.lock(PRO_DIR):  # one install at a time on this computer
+            return _sync(acc, include_app, log)
+    except TimeoutError as e:
+        raise CloudError("กำลังติดตั้งอยู่แล้วในอีกหน้าต่าง รอให้เสร็จแล้วลองใหม่", "PACK_BUSY") from e
+
+
+def _sync(acc, include_app, log):
+    done = {"app": None, "pro": None}
     if include_app:
-        info = channel("app", token)
+        info = channel("app", acc["token"])
         if info and is_newer(info["latest"], read_version(APP_VERSION_FILE)):
             log(f"กำลังอัปเดต MV Studio เป็นเวอร์ชัน {info['latest']} ...")
-            z = download(info)
-            try:
-                apply_app(z)
-            finally:
-                z.unlink(missing_ok=True)
-            done["app"] = info["latest"]
+            done["app"] = _fetch(info, acc, apply_app)
     if acc.get("edition") == "full":
-        info = channel("pro", token)
+        if has_pro() and not install_finished():  # the last installer stopped half way
+            log("กำลังติดตั้งส่วนที่ค้างไว้ให้เสร็จ ...")
+        info = channel("pro", acc["token"])
         if info and (not has_pro() or is_newer(info["latest"], read_version(PRO_VERSION_FILE))):
-            log(f"กำลังติดตั้งตัวเต็ม เวอร์ชัน {info['latest']} ...")
-            z = download(info)
-            try:
-                apply_pro(z)
-            finally:
-                z.unlink(missing_ok=True)
-            done["pro"] = info["latest"]
-    if done["app"] or done["pro"]:
+            log(f"กำลังติดตั้งส่วนเสริม เวอร์ชัน {info['latest']} ...")
+            done["pro"] = _fetch(info, acc, apply_pro, edition="full")
+    pack_waiting = acc.get("edition") == "full" and has_pro() and not install_finished()
+    if done["app"] or done["pro"] or (pack_waiting and _still_wanted(acc)):
         run_installer()
     return done
 

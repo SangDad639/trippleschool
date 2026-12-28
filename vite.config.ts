@@ -103,8 +103,8 @@ function courseOgTags(apiBase: string) {
         if (req.method === 'GET' && /^\/programs\/mv-studio\/?$/.test(url)) {
           try {
             return await sendWithOg(res, url, {
-              title: 'MV Studio — ทำมิวสิกวิดีโอทั้งเรื่องด้วย AI',
-              description: 'AI แต่งเพลง สร้างนักแสดงหน้าเดิมทุกช็อต ถ่ายฉากทีละท่อน ตัดต่อใส่ซับให้ครบ · ดาวน์โหลดแอปฟรี ลองทำ MV แรกได้เลย',
+              title: 'MV Studio 2.0 — ทำ MV และทีเซอร์ด้วย AI',
+              description: 'ทำ MV จากเพลงของคุณ แล้วตัดทีเซอร์ 5–30 วินาทีจากงานที่เสร็จแล้ว ใช้ได้ด้วยการซื้อขาดหรือสมาชิกรายปี Triple School',
               image: `${siteUrl}/programs/mv-studio-cover.jpg`,
             });
           } catch {

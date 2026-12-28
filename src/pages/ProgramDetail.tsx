@@ -30,7 +30,7 @@ const ProgramDetail = () => {
     window.scrollTo(0, 0);
   }, [slug, hash]);
 
-  // MV Studio ขายตัวเต็ม → ใช้หน้าขายของตัวเอง (pages/MvStudioLanding.tsx) แทนแม่แบบโปรแกรมแจกฟรี
+  // MV Studio ขายขาด → ใช้หน้าขายของตัวเอง (pages/MvStudioLanding.tsx) แทนแม่แบบโปรแกรมแจกฟรี
   if (slug === 'mv-studio') return <MvStudioLanding />;
   if (slug === 'affiliate-link-post') return <AffiliateLinkPostLanding />;
   if (slug === 'vdo-eng-post') return <AutoMotionPostLanding />;
@@ -202,9 +202,9 @@ const ProgramDetail = () => {
             </div>
           </div>
 
-          {/* แถบล่าง: สมาชิก = ชวนสมัคร · course = ชวนดูคอร์ส (โปรแกรมฟรี) · specs = ชวนเช็กสเปกก่อนโหลด · purchase = ซื้อตัวเต็ม */}
+          {/* แถบล่าง: สมาชิก = ชวนสมัคร · course = ชวนดูคอร์ส (โปรแกรมฟรี) · specs = ชวนเช็กสเปกก่อนโหลด · purchase = ซื้อโปรแกรมในหน้านี้ */}
           {footer === 'purchase' ? (
-            // ซื้อตัวเต็มในหน้านี้ (ตอนนี้มีเฉพาะ MV Studio — สินค้าคือคอร์สชนิด 'program' ที่ไม่โผล่ในแคตตาล็อก)
+            // ซื้อโปรแกรมในหน้านี้ (ตอนนี้มีเฉพาะ MV Studio — สินค้าคือคอร์สชนิด 'program' ที่ไม่โผล่ในแคตตาล็อก)
             <MvStudioPurchaseCard />
           ) : footer === 'member' ? (
             <div className="border-t border-gray-800 bg-[#FFB300]/5 px-6 py-4 flex flex-col sm:flex-row items-center gap-3" data-testid="program-footer-member">

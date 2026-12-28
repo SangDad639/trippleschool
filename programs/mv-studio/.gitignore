@@ -16,5 +16,10 @@ tools/auth-config.json
 .device_id
 config.json
 config.json.lock
+.account.json.lock
+pro.lock
+pro.new/
+pro.old/
+pro/.installed
 server.log
 feedback/

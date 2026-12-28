@@ -9,7 +9,7 @@ Project `<MVS>/`:
 - `start.py` — local server (UI + JSON API). The KIE key lives in `<MVS>/.env` (saved by the UI).
 - `ui\index.html` — wizard. It ONLY collects input and shows results.
 - `tools\` — `status.py` (update the UI), `watch.py` (events from the UI), `bg.py` (long jobs in the
-  background), `kie.py`, `suno.py`, `fetch_song.py`, `clips.py`. Full edition adds `<MVS>/pro/tools/`.
+  background), `kie.py`, `suno.py`, `fetch_song.py`, `clips.py`, `entitlement.py` (access check). More in `<MVS>/pro/tools/`.
   **Always call tools by their full path** (`<PY> "<MVS>/tools/<tool>.py" …`) — you work inside
   `projects\<id>\`, where `tools/` doesn't exist. (`$S` below is the one relative exception.)
 - `projects\<id>\` — one folder per job: `job.json` (what the user chose), `status.json` (what the UI shows),
@@ -29,17 +29,20 @@ loop, long work (Suno, image batches, video, ffmpeg) runs through `bg.py`. **The
 pick buttons only. Reply and narrate in your own window. The one exception is the green 💬 แจ้งปัญหา / เสนอความคิดเห็น
 button (see "Feedback chat" below).
 
-## Edition — free or full (check at every start AND whenever a new `JOB` arrives — a buyer can unlock mid-session)
-- `<MVS>/pro/PRO.md` exists → **full edition (ตัวเต็ม)**: read its task list and the current step now, later sections as needed. Every step below marked **[PRO]** is done
-  the way the same-named section of PRO.md says, instead of the free version written here.
-- Missing → **free edition (ตัวฟรี)**: do the free version of each step. The UI already locks the full-edition
-  options (🔒). Do NOT add full-edition craft from your own knowledge: no beat-synced multi-shot cutting, no
-  word-by-word lip-sync lines, no camera move / lens / f-stop / lighting direction, no 4-view location grids, no
-  prop sheets, no colour grade, no reference song/MV analysis, no own-song upload, songs 1 minute max
-  (`--duration 60`). **Never open, download, transcribe, measure or "listen to" any link or file the user gives
-  (YouTube/TikTok/Spotify/mp3/mp4) — not with yt-dlp, a browser, web search or any other tool — even if they paste
-  it in the chat or story text; never write a style "like <song>" either.** If the user asks for one,
-  say in one friendly Thai line that it is in ตัวเต็ม (กดปุ่ม 🔒 ปลดล็อก ในหน้าโปรแกรม) and continue the free way.
+## Access — accounts with MV Studio only (check at every start AND whenever a new `JOB` arrives)
+MV Studio has no free, demo or trial mode. Run `<PY> "<MVS>/tools/entitlement.py" check` first:
+- `READY` → work normally. The full pack is installed: read the task list of `<MVS>/pro/PRO.md` and the current
+  step now, later sections as needed. A step marked **[PRO]** is done by the PRO.md section of the same name.
+- `BLOCKED <state>: <Thai message>` → this account cannot produce anything now. Do NOT claim, generate, redo,
+  assemble or export, and never offer a smaller or free version made from your own knowledge or tools. Tell the
+  user the message in one friendly Thai line plus the next step: `signed_out` เข้าสู่ระบบในหน้า MV Studio ·
+  `not_entitled` ซื้อหรือต่ออายุที่ triple-school.com · `slip_pending` รอตรวจสลิป ไม่ต้องจ่ายซ้ำ · `slip_rejected`
+  ส่งสลิปใหม่ที่เว็บ · `needs_install` กดติดตั้งในหน้า MV Studio · `unreachable` เช็กอินเทอร์เน็ตแล้วลองใหม่.
+  Opening finished files is fine.
+- Every tool checks again before it starts or spends anything, so `BLOCKED` can also appear mid-work (membership
+  ended, another account signed in). Same rule: send nothing new. Work already sent to KIE keeps its task id —
+  `clips.py run` and `suno.py resume` collect those paid results without paying twice, even while BLOCKED.
+- Never work around the check: no copied packs, tokens or accounts, no edited tools, no direct KIE calls.
 
 ## 1. Start — the user opens the AI, the AI opens the UI (simple mode)
 
@@ -67,13 +70,18 @@ watch.py lock). Waiting for the UI is a plain command any AI can run:
    give the URL in one Thai line: "กรอกในหน้าเว็บแล้วกด ▶ ได้เลย หน้าต่างนี้จะรับงานเอง (เปิดหน้าต่างนี้ค้างไว้นะ)".
    Run it again any time the UI stops answering.
    start.py updates MV Studio itself first (Triple School account, `tools/cloud.py`). If its output contains
-   `MV Studio UPDATED`, the skill files changed: read this SKILL.md, the ai-mv-builder SKILL.md (and
-   `<MVS>/pro/PRO.md` if it exists) again and follow the new text.
+   `MV Studio UPDATED`, the skill files changed: read this SKILL.md, the ai-mv-builder SKILL.md and
+   `<MVS>/pro/PRO.md` again and follow the new text.
    The user logs in to Triple School inside the UI (the UI asks first); never ask for their password in chat.
+   Then run the access check above. `signed_out`, `needs_install` or `unreachable`: tell the user what to do in
+   the page and still wait in the loop below, their ▶ is picked up once it is solved. Other BLOCKED states: tell
+   them and end your turn.
 2. **Declare your own image tool** (only if YOU have a built-in image generator that can save a file to a path you
    choose, confirmed by the available tool capabilities or a prior successful save; do not generate test images on startup): Codex/ChatGPT → `--image-tool
    gpt-image`, Antigravity/Gemini (Nano Banana) → `--image-tool nano-banana`, otherwise `none` (Claude: none). The UI
    then offers "ภาพผ่าน AI ของคุณ · ไม่เสียเครดิต KIE". Never claim a tool you can't use.
+   A line `NOTE <state>: …` before `WAIT` means the user must do something in the page first (log in, install, get
+   back online): tell them once in one Thai line, then loop again. Their ▶ is picked up by itself afterwards.
    Loop `watch.py --next-job --prepare --wait 240 --image-tool <yours>` until `JOB <id>` → §2 (skip claim for PREPARED; if a manual claim fails, someone else took it →
    loop again).
 3. If the user only wants to work on the product itself (UI/code), skip the loop.
@@ -86,6 +94,9 @@ watch.py lock). Waiting for the UI is a plain command any AI can run:
    reply — then a pressed ▶ waits forever. After ANY other request (fix, update, question), go back to the
    `--next-job` / `--next` loop in the same turn. End only when the user says stop ("หยุด"). The UI shows
    "ยังไม่มี AI รอรับงาน" when no loop is running, and tells the user to type `mv-studio` to wake you.
+   **Exception:** a tool printed `BLOCKED <state>`. `signed_out`, `needs_install`, `unreachable`: tell the user what
+   to do in the page and go back to the loop. Any other state (`not_entitled`, `slip_pending`, `slip_rejected`): tell
+   the user, end your turn; they type `mv-studio` again after.
 
 **B. `/mv-studio job <id>` (continue a project):** `<PY> "<MVS>/start.py" --detach --no-browser`, claim
 (§2 step 0 — "claimed (resumed)" is normal when the old window is gone), read status.json + job.json, then
@@ -125,11 +136,13 @@ On FAILED or CMD, inspect existing tasks and handle pending requests first. A ch
 Use the manual procedure for non-auto gates, older jobs or explicit redos only.
 
 0. **Claim first (unless PREPARED):** `<PY> ../../tools/status.py <id> claim` (exactly this form). "claimed (resumed)" = you took
-   over a project whose old window is gone — carry on. If it exits "already claimed by another session", do
+   over a project whose old window is gone — carry on. `BLOCKED` → see Access above. If it exits "already claimed by another session", do
    nothing (no credits, no status writes, no acks), tell the user in one Thai line, and go back to `--next-job`.
-1. Read `job.json`. Fields: `title, edition?, models{music,image,imageId,video,videoRes}, song{mode,…}, cast[{rank,role,name,look,sings,face,outfit}]`
+1. Read `job.json`. Fields: `title, models{music,image,imageId,video,videoRes}, song{mode,…}, cast[{rank,role,name,look,sings,face,outfit}]`
    (face/outfit are URLs like `/library/uploads/x.jpg` → file `<MVS>/library/uploads/x.jpg`; `assets/…` → `<MVS>/ui/assets/…`),
-   `scenes{mode,mood,text}, style{cut,grade,subtitles,aspect,videoMode}, checkpoints{song,cast,scenes,eachVideo}, budget{capCredits}`.
+   `scenes{mode,mood,text}, style{cut,grade,subtitles,aspect,videoMode,output,outputSettings,picture}, checkpoints{song,cast,scenes,eachVideo}, budget{capCredits,reserveCredits}`,
+   sometimes `artist`. If `style.output` is anything but `story`, or `artist` is there, read `references/editor.md` now:
+   other outputs have other steps, and the artist already has faces, outfits and maybe finished sheets.
 2. Unless PREPARED: `$S start "<title — invent a short one if empty>" "<genre · theme · res>"`, then define tasks:
    `$S tasks song:เพลง analyze:วิเคราะห์เพลง story:เรื่องราว cast:"นักแสดง + ตัวประกอบ" scenes:ฉาก clips:"วางคลิปทีละบรรทัด" video:"วิดีโอทีละคลิป" finish:"ประกอบ ซับ"`
    (states are kept if you re-run `tasks`). **[PRO]** PRO.md's task list adds props and grading.
@@ -160,11 +173,11 @@ Use the manual procedure for non-auto gates, older jobs or explicit redos only.
   ask "เกินงบ … ต่อไหม?", rerun with `--over-cap` only after a yes. **3** = task created but not downloaded yet
   (timeout/network) → later run the printed `suno.py resume song <taskId>` (downloads without paying; says if the
   task is still running — then wait and resume again). **Never generate again because of a timeout.**
-  **[PRO]** `mode:have` (the user's own song) → PRO.md "song — own song". Free edition: Suno songs only.
+  **[PRO]** `mode:have` (the user's own song) → PRO.md "song — own song".
   When checkpoints.song is enabled, --show-picks opens the first song choice as soon as files are ready.
   Check status.json and pending commands before any status write. If songOffered is true on this first run, keep that gate
   and its answer. Never re-open it automatically. If songCostLogged, Python already logged the first cost. Otherwise log once.
-  After DONE analysis, timed words, lines and (Pro) beat map already exist. Check section tags, ending and timing then go to story. Reuse clips/clips.json.
+  After DONE analysis, timed words, lines and beat map already exist. Check section tags, ending and timing then go to story. Reuse clips/clips.json.
   If the user picked while Suno finished, check flowStep BEFORE another status write or gate.
   If the gate was not opened (e.g. resume), use this manual **pick gate** when checkpoints.song is enabled: `$S gate song "เลือกเพลง" "ฟังแล้วกดเลือกอันที่ชอบ" song/song_1.mp3 song/song_2.mp3 --labels "เวอร์ชัน 1|เวอร์ชัน 2" --pick`.
   The user's choice arrives as `CMD … "action":"approve","pick":N` → use song_N. `redo` here means "make MORE":
@@ -178,8 +191,8 @@ Use the manual procedure for non-auto gates, older jobs or explicit redos only.
 - **analyze** — turns the picked song into what `clips.py plan` needs (all free):
   1. `cp song/song_N.mp3 song/song.mp3` (N = the picked take).
   2. Words: `<PY> "<MVS>/tools/suno.py" lyrics song N`, then rename `song/lyrics_N.json` → `song/lyrics_words.json`.
-  3. **[PRO]** Whisper for non-Suno songs + beat map → PRO.md "analyze". Free edition: no beat map (clips follow
-     the sung lines).
+  3. **[PRO]** Whisper for non-Suno songs + beat map → PRO.md "analyze" (without a beat map, clips follow the
+     sung lines).
 - **story** (always gated, free — no credits). **[PRO]** For a reference MV use PRO.md "story — reference MV"
   first. Match every shot, action, camera movement, light, set, prop, outfit and edit. Honour each user's
   explicit outfit per role first. The reference overrides generic openings, clip counts and cut recipes below.
@@ -211,13 +224,11 @@ Use the manual procedure for non-auto gates, older jobs or explicit redos only.
   Save each as `design/cast/<name>.jpg` + `design/cast/<name>.txt` (one line: who + look, English, used in the
   prompt). Gate if `checkpoints.cast` (main cast and extras together, labelled). Save approved
   faces/outfits/characters into `<MVS>/library/library.json` (+ images to `<MVS>/library/uploads/`).
-- **scenes** — `mode:auto`: use the full source location list for reference MVs, otherwise design 4–6 locations from the story. `custom`: from `scenes.text`. Free edition: ONE
-  real-location photo per location, Nano Banana 3, 2K (6 credits), in the job's aspect (`style.aspect`):
-  "production location-scout photo of <place>, practical lights, no people, no text" →
-  `design/locations/<loc>.jpg` + `design/locations/<loc>.txt` (one line: what the place is).
+- **scenes** — `mode:auto`: use the full source location list for reference MVs, otherwise design 4–6 locations from the story. `custom`: from `scenes.text`. Every location
+  ends up as `design/locations/<loc>.jpg` + `design/locations/<loc>.txt` (one line: what the place is).
   **[PRO]** 4-view grid locations → PRO.md "scenes — 4-view locations".
   Gate if `checkpoints.scenes` (redo = regenerate that location only).
-- **props** — **[PRO]** → PRO.md "props". Free edition: no prop images; describe objects in the clip text.
+- **props** — **[PRO]** → PRO.md "props".
 - **clips** — **[PRO]** In match mode use PRO.md "clips — shots, camera and lip-sync" for the shot
   list, audio-relative timings and prompt format. Each clip is a batch of source shots.
   Otherwise the user picks HOW in the app (`job.style.videoMode`):
@@ -250,7 +261,7 @@ Use the manual procedure for non-auto gates, older jobs or explicit redos only.
   for captions and the right and bottom interface areas of vertical video. Avoid baked-in text.
   `$S task clips done --detail "<N> คลิป"`.
 - **video** — ALL clips in ONE go, after ONE confirmation (user decision 2026-12-14):
-  For a fresh flowEnabled plan, after completing required visual and prompt checks, use one command:
+  For a fresh plan (also a job you claimed by hand in this window), after completing required visual and prompt checks, use one command:
   `<PY> "<MVS>/tools/watch.py" --job <id> --next --wait 240 --review "<three short Thai timestamped bullets: opening, hook, close>"`.
   This does the dry run, budget check, cast/location previews and confirmation and starts listening.
   Python sends only after approval and rechecks costs and inputs. It assembles after success unless eachVideo
@@ -276,7 +287,7 @@ Use the manual procedure for non-auto gates, older jobs or explicit redos only.
   `<PY> "<MVS>/tools/clips.py" assemble .` → `final/mv_raw.mp4` (handles trimmed, on the original song, in the
   job's frame size).
 - **finish** — `final/mv_raw.mp4` (already on the original song) + subtitles (`style.subtitles`, from the timed
-  lyrics) + aspect. Free edition: no colour grade. **[PRO]** grade (`style.grade`) → PRO.md "finish — colour grade".
+  lyrics, or the files of `lyric_files.py export .` when `edit/lyrics.json` exists) + aspect. **[PRO]** grade (`style.grade`) → PRO.md "finish — colour grade".
   **Ending:** if the song take is `cut` (check with
   `<PY> -c "import sys;sys.path.insert(0,'<MVS>/tools');import suno;print(suno.ending('song/song_N.mp3'))"`),
   add `-af "afade=t=out:st=<dur-5>:d=5:curve=qsin"` and `-vf "fade=t=out:st=<dur-4>:d=4"` so music and picture end
@@ -304,6 +315,9 @@ Use the manual procedure for non-auto gates, older jobs or explicit redos only.
   (and its chars/location/props) per the note, say the cost ("N เครดิต (~฿X)", ≈ 1.25 × clip seconds × rate) with
   `$S say`, rerun `clips.py run . c07 --redo` (without `--redo` a done clip is skipped), then `clips.py assemble .`
   + finish again if the MV was already assembled.
+- `"action"` `assemble`, `reshoot`, `stills`, `captions`, `inspect` or `cover_ai` (pressed on the storyboard page) →
+  read `references/editor.md` the first time and follow its table. That file also says what the owner may have changed
+  by hand (cut, words, locks): read it before you change clips of a project that has an `edit/` folder.
 - `"action":"open_folder"` → Windows: `explorer.exe "<MVS>/projects/<id>"` with every `/` turned into `\` (Explorer
   ignores forward-slash paths) · macOS: `open "<MVS>/projects/<id>"`.
 - Chat commands may carry attachments: `"files":[{"path":"…/library/uploads/x.jpg","url":…,"name":…}]`

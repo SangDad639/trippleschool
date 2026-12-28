@@ -1,7 +1,7 @@
-# MV Studio — full edition (ตัวเต็ม)
+# MV Studio — pro pack
 
-This file exists only in the paid edition. The free skills (`mv-studio`, `ai-mv-builder`) mark steps
-**[PRO]**; for each one, do the section of the same name below INSTEAD of the free version.
+Installed only for accounts with MV Studio. The skills (`mv-studio`, `ai-mv-builder`) mark steps **[PRO]**; do
+each one by the section of the same name below. If a tool prints `BLOCKED`, follow "Access" in the mv-studio skill.
 **Placeholders in this folder** (not filled in by the installer): `<MVS>` = the MV Studio folder that contains
 this `pro/` folder; `<PY>` = its Python, `"<MVS>/.venv/Scripts/python.exe"` on Windows or
 `"<MVS>/.venv/bin/python"` on macOS; `<SKILLS>` = the skills folder the mv-studio skill was loaded from.
@@ -10,13 +10,13 @@ measurements. STARTED own-audio covers the user's song and analysis. DONE analys
 take, timed lyrics and beat map. Reuse them, verify sections, correct missing tags/lines as needed.
 Reuse a precomputed clips/clips.json unless timings changed. Respect auto gates in the main skill. Don't duplicate charges, downloads, analysis, or assembly.
 
-Task list (replaces the free one): `$S tasks song:เพลง analyze:วิเคราะห์เพลง story:เรื่องราว cast:"นักแสดง + ตัวประกอบ" scenes:"ฉาก 4 มุม" props:พร็อพ clips:"วางคลิปทีละบรรทัด" video:"วิดีโอทีละคลิป" finish:"ประกอบ เกรดสี ซับ"`.
+Task list: `$S tasks song:เพลง analyze:วิเคราะห์เพลง story:เรื่องราว cast:"นักแสดง + ตัวประกอบ" scenes:"ฉาก 4 มุม" props:พร็อพ clips:"วางคลิปทีละบรรทัด" video:"วิดีโอทีละคลิป" finish:"ประกอบ เกรดสี ซับ"`.
 Paths: pro tools `<MVS>/pro/tools/` (`song_analysis.py`, `stems.py`, `sheet.py`, `fetch_ref.py`), craft scripts +
 templates `<MVS>/pro/craft/` (`beatmap.py`, `transcribe.py`, `finalize.py`, `compose_locations.py`,
 `beat_parts.py`, `lipsync_prompts.py`, `song-style-recipes.md`, `templates/`), skill `mv-breakdown`.
 Every script prints its arguments with `-h`. Long runs (stems, Whisper, demucs, Suno, ffmpeg) go through
-`<PY> "<MVS>/tools/bg.py" start <name> -- …` like in the free skill.
-Extra Python packages (installed by the installer for the full edition): librosa, numpy, opencv-python,
+`<PY> "<MVS>/tools/bg.py" start <name> -- …` like in the mv-studio skill.
+Extra Python packages (installed with this pack): librosa, numpy, opencv-python,
 faster-whisper, demucs, soundfile.
 
 ## Reference defaults for new jobs
@@ -65,7 +65,7 @@ Energy sections describe instrumentation and may span several verses.
    If duration is unavailable or outside 30–480 seconds, obtain a manual target or a usable file first.
    With audio only, analyse music and explain that visual matching needs the MV. Never infer unseen shots.
 4. Generate (`suno.py generate song --style "…" --title "…" --lyrics-file lyrics.txt --gender f|m --model V6
-   --duration <s> --negative "…" --style-weight 0.8 --show-picks`, through `bg.py`; exit 2/3 as in the free skill).
+   --duration <s> --negative "…" --style-weight 0.8 --show-picks`, through `bg.py`; exit 2/3 as in the mv-studio skill).
    Offer playback immediately per the main skill. Run comparison in the background during listening. Continue
    with the user's choice immediately, even when scoring is still running. For a requested revision follow
    **THE METHOD** in `song-style-recipes.md` (side-by-side `table` of the reference and every take → ask the user
@@ -261,6 +261,6 @@ skin/orange pop, saturation 0.68, lowered highlights, vignette, Lanczos scaling 
 grain); `grade_teal_orange.txt` is the less muted 480p version; none/warm/bw otherwise.
 The template includes a fixed 1280:720 scale. Keep the assembled size for all ratios including 1080P.
 `F=$(tr -d '\n' < <grade file> | sed 's/scale=1280:720/scale=iw:ih/g'); ffmpeg -i final/mv_raw.mp4 -vf "$F" -c:v libx264 -crf 18 -c:a copy final/mv_graded.mp4`
-(through `bg.py`), then burn subs on the graded file (the ending fade from the free skill still applies). Always
+(through `bg.py`), then burn subs on the graded file (the ending fade from the mv-studio skill still applies). Always
 A/B a few frames side by side first (`split[a][b];[b]$F[g];[a][g]hstack`); keep faces readable. Grain + crf 15
 ≈ 750 MB for 3 min; use crf 18–20.

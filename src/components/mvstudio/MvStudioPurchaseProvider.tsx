@@ -7,10 +7,10 @@ import { getProgram } from '@/components/programs/programsData';
 import { track } from '@/lib/track';
 import CoursePurchaseDialog, { type PurchaseResult } from '@/components/CoursePurchaseDialog';
 
-// สถานะการซื้อ MV Studio ตัวเต็ม ใช้ร่วมกันทั้งหน้า — ปุ่มซื้อหลายจุด (hero / การ์ดราคา / แถบล่างมือถือ)
+// สถานะการซื้อ MV Studio ใช้ร่วมกันทั้งหน้า — ปุ่มซื้อหลายจุด (hero / การ์ดราคา / แถบล่างมือถือ)
 // เปิดกล่องซื้อกล่องเดียวกัน (CoursePurchaseDialog) ที่ render ไว้ที่นี่ที่เดียว
 //   สินค้า = แถว courses ชนิด 'program' (081) · GET /api/mvstudio/product คืนราคา/สถานะ/owned
-//   owned = ซื้อแล้ว / สมาชิกรายปี / แอดมิน (กติกาเดียวกับแอป) · หลังซื้อ ผู้ใช้กด "↻ ซื้อแล้ว? ตรวจสิทธิ์" ในแอป
+//   owned = ซื้อแล้ว / สมาชิกรายปี / แอดมิน (กติกาเดียวกับแอป) · หลังซื้อ ปุ่มซื้อกลายเป็นปุ่มดาวน์โหลด
 
 export type MvStudioBuyState = 'loading' | 'unavailable' | 'owned' | 'approved' | 'pending' | 'rejected' | 'buy';
 
@@ -40,7 +40,7 @@ export function MvStudioPurchaseProvider({ children, program = 'mv-studio' }: Pu
 }
 
 function PurchaseSession({ children, program = 'mv-studio' }: PurchaseProps) {
-  const productName = program === 'mv-studio' ? 'MV Studio ตัวเต็ม' : getProgram(program)!.name;
+  const productName = getProgram(program)!.name;
   const prefix = { 'mv-studio': 'mvs', 'vdo-eng-post': 'amp', 'affiliate-link-post': 'alp' }[program];
   const navigate = useNavigate();
   const location = useLocation();
@@ -68,6 +68,13 @@ function PurchaseSession({ children, program = 'mv-studio' }: PurchaseProps) {
     void load();
   }, [load, user?.id]);
 
+  useEffect(() => {
+    if (program !== 'mv-studio' || !user) return;
+    const recheck = () => { void load(); };
+    window.addEventListener('focus', recheck);
+    return () => window.removeEventListener('focus', recheck);
+  }, [load, program, user]);
+
   const price = product ? Number(product.discountPrice ?? product.price) : null;
 
   const openBuy = useCallback((source: string) => {
@@ -87,7 +94,7 @@ function PurchaseSession({ children, program = 'mv-studio' }: PurchaseProps) {
     if (result.status === 'approved') {
       setJustApproved(true);
       track(prefix + '_auto_approved', { value: price ?? 0, currency: 'THB' }, { event: 'Purchase' });
-      toast.success('ชำระเงินสำเร็จ ปลดล็อกตัวเต็มแล้ว');
+      toast.success('ชำระเงินสำเร็จ ดาวน์โหลดได้เลย');
     } else {
       toast.success('ส่งสลิปแล้ว รอแอดมินตรวจสอบ');
     }
@@ -113,7 +120,7 @@ function PurchaseSession({ children, program = 'mv-studio' }: PurchaseProps) {
         <CoursePurchaseDialog
           open={dialogOpen}
           onOpenChange={setDialogOpen}
-          title={'ปลดล็อก ' + productName}
+          title={'ซื้อ ' + productName}
           course={{
             id: product.courseId,
             name: product.name,

@@ -4,7 +4,7 @@ import { body, validationResult } from 'express-validator';
 import pool from '../db.js';
 import { authenticate, AuthRequest, JWT_SECRET, optionalAuth } from '../middleware/auth.js';
 import { rateLimit } from '../middleware/rateLimit.js';
-import { getObjectBuffer, getSignedFileUrl } from '../utils/s3.js';
+import { getFileSize, getObjectBuffer, getSignedFileUrl } from '../utils/s3.js';
 import {
   artifactKeyOf,
   desktopVersionHandler,
@@ -28,9 +28,11 @@ import {
 import {
   MVSTUDIO_APP_CHANNEL,
   MVSTUDIO_APP_KEY,
+  MVSTUDIO_PAGE_URL,
   MVSTUDIO_PRO_CHANNEL,
   MVSTUDIO_USER_COLUMNS,
   buildMvStudioUser,
+  isPaidOnlyRelease,
   loadMvStudioEnrollment,
   loadMvStudioProduct,
   shapeMvStudioProduct,
@@ -45,8 +47,9 @@ import {
 } from '../services/desktopGoogleAuth.js';
 
 // MV Studio (โปรแกรม desktop · programs/mv-studio) — mount ที่ /api/mvstudio
-//   ทุกคนโหลดตัวติดตั้งสาธารณะตัวเดียว (รุ่นฟรี) แล้วล็อกอินในแอปด้วยบัญชี Triple School (ตาราง users)
-//   รุ่น full = ซื้อคอร์ส MV Studio (services/mvstudioAccess.ts) → แอปโหลด pro pack เองจาก /version/pro
+//   ล็อกอินในแอปด้วยบัญชี Triple School (ตาราง users) · สิทธิ์ (edition full) = ซื้อคอร์ส MV Studio / รายปี / แอดมิน
+//   (services/mvstudioAccess.ts) → แอปโหลด pro pack เองจาก /version/pro
+//   รุ่น 1.x: ตัวติดตั้งสาธารณะ ทุกบัญชีใช้ได้ · รุ่น 2.x: ไฟล์แอปแจกเฉพาะบัญชีที่มีสิทธิ์ (isPaidOnlyRelease)
 //   เซสชันผูกกับเครื่อง (desktop_app_access app_key 'mvstudio' · หนึ่งเครื่องต่อบัญชี เครื่องล่าสุดชนะ)
 //
 //   POST /auth/login   {email, password, device_id}  → {token, user}   · user = {id, email, edition: 'free'|'full'}
@@ -55,16 +58,20 @@ import {
 //   GET  /auth/me      Bearer + X-Device-Id          → {user}          · 401 DEVICE_CHANGED เมื่อเครื่องอื่นล็อกอินทับ
 //   POST /auth/refresh Bearer + X-Device-Id          → {token, user}   · ต่ออายุ token ที่ยังไม่หมด
 //   POST /auth/logout  Bearer + X-Device-Id          → {ok: true}      · ปล่อยเครื่อง
-//   GET  /version/app  Bearer                        → feed อัปเดตตัวแอป · S3 mvstudio/app/manifest.json (ทุกบัญชี)
+//   GET  /version/app  Bearer                        → feed อัปเดตตัวแอป · S3 mvstudio/app/manifest.json
+//                                                      · รุ่นที่ปล่อยเป็น 2.x แต่บัญชีไม่มีสิทธิ์ → 403 NOT_PURCHASED
 //   GET  /version/pro  Bearer                        → feed pro pack · S3 mvstudio/pro/manifest.json
 //                                                      · ยังไม่ซื้อ → 403 NOT_PURCHASED
-//   GET  /product      (ล็อกอินหรือไม่ก็ได้)          → ราคา/สถานะซื้อ MV Studio ตัวเต็ม ให้การ์ดซื้อในหน้า /programs/mv-studio
+//   GET  /product      (ล็อกอินหรือไม่ก็ได้)          → ราคา/สถานะซื้อ MV Studio + downloadReady ให้หน้า /programs/mv-studio
+//   GET  /download     ลิงก์เดิม                     → redirect ไปหน้าขาย
+//   GET  /download-url Bearer (เว็บ)                 → {url, latest, size} ลิงก์อายุ 10 นาที · ไม่มีสิทธิ์ → 403
 //   รูปแบบ manifest / การ presign ดู routes/desktopVersion.ts
 //
 //   ไม่มี register/forgot ที่นี่ — สมัครที่เว็บ school (/register) หรือกดปุ่ม Google ในแอป
 //   บัญชีที่สมัครด้วย Google ไม่มีรหัสผ่าน → login ตอบ 401 GOOGLE_ONLY ให้แอปชี้ไปปุ่ม Google
 //   (หรือให้ไปตั้งรหัสผ่านที่หน้าโปรไฟล์เว็บ · POST /api/auth/password)
 
+const RELEASE_CHECK_MS = 60_000;
 const USER_BY_EMAIL = `SELECT ${MVSTUDIO_USER_COLUMNS} FROM users WHERE email = $1`;
 const USER_BY_ID = `SELECT ${MVSTUDIO_USER_COLUMNS} FROM users WHERE id = $1`;
 
@@ -84,12 +91,12 @@ export interface MvStudioDeps {
   version: DesktopVersionDeps;
   /** ตัวตรวจ Google ID token (prod: verifyGoogleIdToken) — ไม่ส่ง = ของจริง */
   verifyGoogle?: VerifyGoogle;
+  /** ขนาดไฟล์บน S3 (prod: utils/s3 getFileSize) — null = ไฟล์ไม่มี · ไม่ส่ง = ไม่ตรวจ */
+  fileSize?: (key: string) => Promise<number | null>;
 }
 
 /** handler ทั้งชุด รับ db (+ S3 ของ feed อัปเดต) เพื่อให้เทสต์ยัดของปลอมได้ — router ด้านล่างใช้ของจริง */
 export function mvstudioHandlers(db: Db, deps: MvStudioDeps) {
-  const appFeed = desktopVersionHandler({ ...MVSTUDIO_APP_CHANNEL }, deps.version);
-  const proFeed = desktopVersionHandler({ ...MVSTUDIO_PRO_CHANNEL }, deps.version);
   const verifyGoogle = deps.verifyGoogle ?? verifyGoogleIdToken;
 
   async function login(req: Request, res: Response) {
@@ -216,8 +223,34 @@ export function mvstudioHandlers(db: Db, deps: MvStudioDeps) {
     }
   }
 
+  /** รุ่นที่ปล่อยอยู่ในช่อง app พร้อมไฟล์ — null = ยังไม่มีรุ่น หรือไฟล์บน S3 หาย */
+  async function liveApp(): Promise<{ latest: string; key: string; size: number | null } | null> {
+    const parsed = parseManifest(await deps.version.readObject(manifestKeyFor(MVSTUDIO_APP_CHANNEL.manifestPrefix, 'win-x64')));
+    const key = parsed.kind === 'ok' ? artifactKeyOf(parsed.manifest) : null;
+    if (parsed.kind !== 'ok' || !key || !parsed.manifest.latest || !isPaidOnlyRelease(parsed.manifest.latest)) return null;
+    const size = deps.fileSize ? await deps.fileSize(key) : (parsed.manifest.size ?? null);
+    return deps.fileSize && !size ? null : { latest: parsed.manifest.latest, key, size };
+  }
+
+  /** อ่านไม่ได้ก็ห้ามทำให้หน้าขายล่ม */
+  async function checkRelease(): Promise<boolean> {
+    try {
+      return (await liveApp()) !== null;
+    } catch (error) {
+      console.error('[mvstudio] release check error:', error);
+      return false;
+    }
+  }
+
+  /** ปุ่มดาวน์โหลดบนเว็บพร้อมใช้ไหม — หน้านี้เปิดได้โดยไม่ล็อกอิน จึงถาม S3 ไม่เกินนาทีละครั้ง */
+  let release: { until: number; ready: Promise<boolean> } | null = null;
+  function downloadReady(): Promise<boolean> {
+    if (!release || Date.now() >= release.until) release = { until: Date.now() + RELEASE_CHECK_MS, ready: checkRelease() };
+    return release.ready;
+  }
+
   /**
-   * การ์ด "ปลดล็อกตัวเต็ม" ในหน้า /programs/mv-studio — ราคา + สถานะของคนที่ดูอยู่ (ไม่ล็อกอินก็เรียกได้)
+   * หน้า /programs/mv-studio — ราคา + สถานะของคนที่ดูอยู่ (ไม่ล็อกอินก็เรียกได้) + ไฟล์ติดตั้งพร้อมหรือยัง
    * owned ใช้กติกาเดียวกับแอป (mvstudioEdition: แอดมิน / ซื้อแล้ว / สมาชิกรายปี) · token ตาย/บัญชีหาย = มองเป็นคนไม่ล็อกอิน
    */
   async function product(req: AuthRequest, res: Response) {
@@ -238,63 +271,81 @@ export function mvstudioHandlers(db: Db, deps: MvStudioDeps) {
         }
       }
       res.set('Cache-Control', 'no-store');
-      return res.json(shapeMvStudioProduct(item, viewer));
+      return res.json({ ...shapeMvStudioProduct(item, viewer), downloadReady: await downloadReady() });
     } catch (error) {
       console.error('[mvstudio] product error:', error);
       return res.status(500).json({ error: 'Server error' });
     }
   }
 
-  /** ตัวแอป: บัญชีไหนก็อัปเดตได้ (ตัวติดตั้งเป็นของสาธารณะอยู่แล้ว) */
-  async function versionApp(req: AuthRequest, res: Response) {
-    return appFeed(req, res);
+  /** ข้อความเดียวกันทุกที่ที่ปฏิเสธเพราะไม่มีสิทธิ์ (แอป 1.x และ 2.x ถือว่า "ไม่มีอัปเดต") */
+  function refuseNotPurchased(res: Response) {
+    res.set('Cache-Control', 'no-store');
+    return res.status(403).json({
+      error: 'บัญชีนี้ยังไม่มีสิทธิ์ใช้ MV Studio — ซื้อ MV Studio หรือสมัครสมาชิกรายปีที่เว็บ Triple School',
+      code: 'NOT_PURCHASED',
+    });
   }
 
-  /** pro pack: เฉพาะรุ่น full — ตรวจสิทธิ์จาก DB ทุกครั้ง (ซื้อแล้วปลดล็อกทันที · ถูกเพิกถอนก็ปิดทันที) */
-  async function versionPro(req: AuthRequest, res: Response) {
+  /** A paid account can upgrade the app first. The Pro pack must match the installed app generation. */
+  async function serveVersion(req: AuthRequest, res: Response, channel: typeof MVSTUDIO_APP_CHANNEL | typeof MVSTUDIO_PRO_CHANNEL) {
     try {
       const user = await loadUser(req, res);
       if (!user) return;
-      if ((await mvstudioEdition(db, user)) !== 'full') {
-        return res.status(403).json({
-          error: 'บัญชีนี้ยังไม่มีสิทธิ์ MV Studio รุ่นเต็ม — ซื้อคอร์ส MV Studio หรือสมัครสมาชิกรายปีที่เว็บ Triple School เพื่อปลดล็อก',
-          code: 'NOT_PURCHASED',
-        });
+      const installedPaid = isPaidOnlyRelease(req.headers['x-app-version']);
+      const isProPack = channel === MVSTUDIO_PRO_CHANNEL;
+      const requiresAccess = installedPaid || isProPack;
+      if (requiresAccess && (await mvstudioEdition(db, user)) !== 'full') {
+        return refuseNotPurchased(res);
       }
-      return proFeed(req, res);
+      const platform = String(req.headers['x-app-platform'] ?? '');
+      const raw = await deps.version.readObject(manifestKeyFor(channel.manifestPrefix, platform));
+      const parsed = parseManifest(raw);
+      const releasePaid = parsed.kind === 'ok' && isPaidOnlyRelease(parsed.manifest.latest);
+      if (releasePaid && !requiresAccess && (await mvstudioEdition(db, user)) !== 'full') {
+        return refuseNotPurchased(res);
+      }
+      const compatible = parsed.kind !== 'ok' || installedPaid === releasePaid || (releasePaid && !isProPack);
+      return desktopVersionHandler(channel, { ...deps.version, readObject: async () => compatible ? raw : null })(req, res);
     } catch (error) {
-      console.error('[mvstudio] version/pro error:', error);
+      console.error(`[mvstudio] ${channel.app} version error:`, error);
       return res.status(500).json({ error: 'Server error' });
     }
   }
 
-  /**
-   * ลิงก์ดาวน์โหลดตัวติดตั้งถาวร (ปุ่ม "ดาวน์โหลดฟรี" · VITE_MVSTUDIO_DOWNLOAD_URL ชี้มาที่นี่)
-   * อ่าน manifest ของช่อง app → presign ไฟล์รุ่นล่าสุด 10 นาที → redirect · ออกรุ่นใหม่ไม่ต้องแก้ลิงก์
-   * ไม่ต้องล็อกอิน: ตัวติดตั้ง = รุ่นฟรี (ไม่มี pro/) ล็อกอินบังคับอยู่ในแอปอยู่แล้ว
-   */
-  async function download(_req: Request, res: Response) {
+  const versionApp = (req: AuthRequest, res: Response) => serveVersion(req, res, MVSTUDIO_APP_CHANNEL);
+  const versionPro = (req: AuthRequest, res: Response) => serveVersion(req, res, MVSTUDIO_PRO_CHANNEL);
+
+  function download(_req: Request, res: Response) {
+    res.set('Cache-Control', 'no-store');
+    return res.redirect(302, MVSTUDIO_PAGE_URL);
+  }
+
+  /** ปุ่มดาวน์โหลดในหน้าโปรแกรม: บัญชีที่มีสิทธิ์เท่านั้น → ลิงก์ไฟล์ติดตั้งรุ่นล่าสุดอายุ 10 นาที */
+  async function downloadUrl(req: AuthRequest, res: Response) {
     try {
-      const manifestKey = manifestKeyFor(MVSTUDIO_APP_CHANNEL.manifestPrefix, 'win-x64');
-      const parsed = parseManifest(await deps.version.readObject(manifestKey));
-      const key = parsed.kind === 'ok' ? artifactKeyOf(parsed.manifest) : null;
-      if (!key) {
-        return res.status(404).json({ error: 'ยังไม่มีไฟล์ให้ดาวน์โหลด — ลองใหม่ภายหลัง', code: 'NO_RELEASE' });
+      const user = await loadUser(req, res);
+      if (!user) return;
+      if ((await mvstudioEdition(db, user)) !== 'full') return refuseNotPurchased(res);
+      const live = await liveApp();
+      if (!live) {
+        return res.status(404).json({ error: 'ไฟล์ติดตั้งยังไม่พร้อม — ลองใหม่ภายหลัง', code: 'NO_RELEASE' });
       }
       res.set('Cache-Control', 'no-store');
-      return res.redirect(302, await deps.version.signUrl(key, DOWNLOAD_URL_TTL_S));
+      return res.json({ url: await deps.version.signUrl(live.key, DOWNLOAD_URL_TTL_S), latest: live.latest, size: live.size });
     } catch (error) {
-      console.error('[mvstudio] download error:', error);
+      console.error('[mvstudio] download-url error:', error);
       return res.status(500).json({ error: 'Server error' });
     }
   }
 
-  return { login, google, me, refresh, logout, versionApp, versionPro, product, download };
+  return { login, google, me, refresh, logout, versionApp, versionPro, product, download, downloadUrl };
 }
 
 const router = express.Router();
 const handlers = mvstudioHandlers(pool, {
   version: { readObject: (key) => readLiveManifest(pool, getObjectBuffer, key), signUrl: getSignedFileUrl, db: pool },
+  fileSize: getFileSize,
 });
 
 // กันเดารหัสผ่าน: นับต่อ "อีเมล + IP" แบบเดียวกับ routes/tripleidol.ts (req.ip บน Railway อาจเป็น IP ของ proxy)
@@ -329,9 +380,17 @@ router.get('/version/app', authenticate, handlers.versionApp);
 // หน้าเว็บ /programs/mv-studio: ราคา + สถานะซื้อของคนที่ดูอยู่ (ไม่ล็อกอินก็ได้)
 router.get('/product', optionalAuth, handlers.product);
 router.get('/version/pro', authenticate, handlers.versionPro);
-// ปุ่ม "ดาวน์โหลดฟรี" — สาธารณะ จำกัดต่อ IP กันยิงรัว (ไฟล์วิ่งตรงจาก S3 ไม่ผ่าน backend)
+// ลิงก์ดาวน์โหลด — จำกัดต่อ IP กันยิงรัว (ไฟล์วิ่งตรงจาก S3 ไม่ผ่าน backend)
 const downloadLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 30, message: 'ดาวน์โหลดถี่เกินไป กรุณารอสักครู่' });
 router.get('/download', downloadLimiter, handlers.download);
+// ปุ่มดาวน์โหลดของคนที่มีสิทธิ์: นับต่อบัญชี — req.ip อาจเป็น IP ของ proxy ที่ทุกคนใช้ร่วมกัน (ไม่ได้ตั้ง trust proxy)
+const downloadUrlLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 30,
+  keyBy: (req) => (req.userId ? `mvstudio-download:${req.userId}` : undefined),
+  message: 'ดาวน์โหลดถี่เกินไป กรุณารอสักครู่',
+});
+router.get('/download-url', authenticate, downloadUrlLimiter, handlers.downloadUrl);
 // ปุ่ม 💬 แจ้งปัญหา / เสนอความคิดเห็นในแอป — routes/mvstudioFeedback.ts
 router.use('/feedback', feedbackRouter);
 

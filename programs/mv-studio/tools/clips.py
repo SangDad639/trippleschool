@@ -3,25 +3,32 @@
   py tools/clips.py plan <project_dir> [--min 2.5] [--max 10] [--bars 4] [--force]
       song/lyrics_words.json (Suno words) or reference-free song/lines.json ([{start,end,text}]) +
       work/beatmap.json (beats, downbeats) -> clips/clips.json. One clip per sung line, instrumental
-      stretches cut every --bars bars, all cuts snapped to beats. Without work/beatmap.json (free edition)
+      stretches cut every --bars bars, all cuts snapped to beats. Without work/beatmap.json
       cuts follow the sung lines and a "bar" is NO_BEAT_BAR seconds. --max is clamped to 2..44.4 s (HappyWan
       takes at most 45 s per call incl. handles); clips under 1 s are merged into a neighbour.
       Claude then fills each clip's "chars", "location", "props" and writes clips/<id>.txt (shots with
       left/right blocking).
   py tools/clips.py run <project_dir> <id ...|all|todo|section:<name>> [--res 480P] [--parallel 0=all] [--dry]
-                        [--redo] [--over-cap] [--force]
+                        [--redo] [--over-cap] [--force] [--resend]
       Builds one HappyWan request per clip: refs = its characters, its location grid, its props (numbered
       Image1..N automatically, with each ref's .txt description), clips/_header.txt (world + style), then
       clips/<id>.txt. Audio = that slice of the song plus HANDLE seconds each side. Old takes go to clips/old/.
       Never pays twice: clips already done (or running in another live process) are skipped unless --redo;
       `todo` = todo + error clips (+ stale "run" clips). A clip with a saved KIE task id that is not done
       resumes polling that task; a new task is created only if KIE reports it failed, or with --redo.
-      Refuses (exit 2) when creditsUsed + estimate > job.json budget.capCredits, unless --over-cap.
+      Refuses (exit 2) when creditsUsed + held by unfinished clips + estimate > job.json budget.capCredits, unless
+      --over-cap. Refuses when the new clips cost more than the confirmed price: the user must confirm again.
+      A clip whose request got no answer may already be billed: it is skipped until `adopt` or --resend.
+      Clips whose shots are all locked in the timeline (tools/timeline.py) are not remade.
       Refuses prompts that broke before: sung words on wide/back shots, per-shot mouth boilerplate, too few shots
       for a 45-s part, sides that contradict the facing, a _continuity.txt that bans story events (--force skips).
+  py tools/clips.py reshoot <project_dir> <r01> [--resend]
+      Make one reshoot the user ordered and agreed to in the page (tools/reshoot.py). Edit clips/r01.txt first.
+  py tools/clips.py adopt <project_dir> <id> <task id>
+      Take over a task found in the KIE history for a clip that got no answer; `run` then collects it for free.
   py tools/clips.py assemble <project_dir> [--out final/mv_raw.mp4]
       Trims the handles, joins all clips on the song timeline (frame-exact, short clips padded with their
-      last frame) and lays the original song on top.
+      last frame) and lays the original song on top. Follows edit/timeline.json when the cut was edited.
 
 Reference files (each image may have a same-name .txt description):
   design/cast/<name>.jpg   design/locations/<name>.jpg (4-view grid)   design/props/<name>.jpg
@@ -46,6 +53,12 @@ import kie  # noqa: E402
 import statusio  # noqa: E402
 import vocal_sync
 import reviews
+import dressing
+import entitlement
+import reshoot
+import spend
+import stills
+import timeline
 import hashlib
 
 try:
@@ -61,7 +74,7 @@ MIN_CLIP = 1.0        # shorter planned clips are merged into a neighbour
 MAX_REFS = 10         # reference images per call
 RATE = {"480P": 10, "720P": 20, "1080P": 40}  # credits per second
 REF_DIRS = {"chars": "design/cast", "location": "design/locations", "props": "design/props"}
-IS_PRO = (Path(__file__).resolve().parent.parent / "pro" / "PRO.md").exists()  # full edition installed
+IS_PRO = (Path(__file__).resolve().parent.parent / "pro" / "PRO.md").exists()  # pro pack installed
 if IS_PRO:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "pro/tools"))
     import shotmap as reference_map
@@ -95,13 +108,14 @@ def duration(path):
 SUNG_MIN = 0.08  # average seconds per word; below this Suno did not really sing the line
 
 
-def lines_from_words(words):
-    """Suno aligned words -> [{start,end,text}]. '[Tag ...]' spans (may cover several words) are skipped,
+def word_lines(words):
+    """Suno aligned words -> lines of [{t, start, end}]. '[Tag ...]' spans (may cover several words) are skipped,
     '\n' ends a line, and lines Suno squeezed into almost no time (not actually sung) are dropped.
-    A word split by a newline gives its first half the word's times and its second half start=word end."""
+    A word split by a newline gives its first half the word's times and its second half start=word end. `heard` =
+    when the piece really began: the word's own start if nothing but a tag or line break came before it."""
     lines, cur, in_tag = [], [], False
     for w in words:
-        text, seg_start = "", w["start"]
+        text, seg_start, heard = "", w["start"], w["start"]
         for ch in w["word"]:
             if ch == "[":
                 in_tag = True
@@ -109,22 +123,23 @@ def lines_from_words(words):
                 in_tag = False
             elif ch == "\n" and not in_tag:
                 if text.strip():
-                    cur.append({"t": text, "start": seg_start, "end": w["end"]})
+                    cur.append({"t": text, "start": seg_start, "end": w["end"], "heard": heard})
+                    heard = w["end"]
                 text, seg_start = "", w["end"]
                 if cur:
                     lines.append(cur); cur = []
             elif not in_tag:
                 text += ch
         if text.strip():
-            cur.append({"t": text, "start": seg_start, "end": w["end"]})
+            cur.append({"t": text, "start": seg_start, "end": w["end"], "heard": heard})
     if cur:
         lines.append(cur)
-    out = []
-    for ws in lines:
-        line = {"start": ws[0]["start"], "end": ws[-1]["end"], "text": " ".join("".join(x["t"] for x in ws).split())}
-        if line["text"] and (line["end"] - line["start"]) / len(ws) >= SUNG_MIN:
-            out.append(line)
-    return out
+    return [ws for ws in lines if "".join(x["t"] for x in ws).strip() and (ws[-1]["end"] - ws[0]["start"]) / len(ws) >= SUNG_MIN]
+
+
+def lines_from_words(words):
+    """[{start,end,text}] of word_lines."""
+    return [{"start": ws[0]["start"], "end": ws[-1]["end"], "text": " ".join("".join(x["t"] for x in ws).split())} for ws in word_lines(words)]
 
 
 def section_at(t, sections):
@@ -269,9 +284,11 @@ def clips_from_bounds(lines, bounds):
 def plan(a):
     d = Path(a.project).resolve()  # resolve: "." must still give the project id for UI URLs
     reviews.check_project(d, "clips")
+    entitlement.require("plan")
     out = d / "clips" / "clips.json"
     if out.exists() and not a.force:
         sys.exit(f"{out} exists — pass --force to re-plan (clears per-clip chars/location/props)")
+    timeline.refuse_new_plan(d)
     if a.bars <= 0:
         sys.exit("--bars must be positive")
     a.max = min(max(a.max, MIN_CALL), MAX_CLIP)
@@ -293,7 +310,7 @@ def plan(a):
         tempo = float(bm.get("tempo") or 0)
         bar = 240 / tempo if math.isfinite(tempo) and tempo > 0 else NO_BEAT_BAR
         sections = bm.get("sections") or []
-    else:  # free edition: no beat map - cuts follow the sung lines, sections come from the lyric tags
+    else:  # no beat map yet - cuts follow the sung lines, sections come from the lyric tags
         beats, downs, bar, sections = [], [], NO_BEAT_BAR, []
     for ln in lines:
         ln.setdefault("section", "")
@@ -462,15 +479,20 @@ def mirror(d, cj, credits=0):
     statusio.update(sf, fn)
 
 
+def book_of(d, cid):
+    """The file that holds this clip: reshoots (r01, ...) live apart from the plan."""
+    return d / "clips" / (spend.UNITS if cid.startswith("r") else "clips.json")
+
+
 def set_clip(d, cid, **kw):
-    """Update the clip in clips.json and mirror the list into status.json for the UI timeline."""
+    """Update the clip in clips.json (reshoots: units.json) and mirror the list into status.json for the UI timeline."""
     with LOCK:
         def fn(cj):
             for c in cj["clips"]:
                 if c["id"] == cid:
                     c.update(kw)
-        cj = statusio.update(d / "clips" / "clips.json", fn)
-        mirror(d, cj, kw.get("credits") or 0)
+        statusio.update(book_of(d, cid), fn)
+        mirror(d, load(d / "clips" / "clips.json"), kw.get("credits") or 0)
 
 
 def safe_set_clip(d, cid, **kw):
@@ -546,22 +568,52 @@ def pick(clips, sel, redo=False):
     return [c for c in wanted if selectable(c, redo)]
 
 
-def claim_clips(d, chosen, redo, approved=None):
-    """Atomically mark the chosen clips as ours (state run, runPid) unless another process took them first.
-    Returns fresh copies; "_resume" = poll the saved task instead of paying for a new one."""
+def resumes(c, redo):
+    """A saved task that is not finished is collected, not paid for again."""
+    return bool(c.get("task")) and c.get("state") != "done" and not redo
+
+
+def cost_of(c, res):
+    return 0 if c.get("still") else call_window(c)[1] * RATE[res]
+
+
+def cap_check(d, rows, redo, res):
+    """spend.over_cap for the rows that are paid now. A saved task was paid before: it is collected whatever the cap says."""
+    fresh = [c for c in rows if not resumes(c, redo)]
+    return spend.over_cap(d, fresh, sum(cost_of(c, res) for c in fresh))
+
+
+def first_takes_price(d):
+    """What the clips of the plan without a finished picture cost, or None before there is a plan."""
+    path = d / "clips" / "clips.json"
+    if not path.exists():
+        return None
+    res = video_resolution(d) or "480P"
+    return sum(cost_of(c, res) for c in load(path)["clips"] if c.get("state") != "done" and not spend.is_remake(c))
+
+
+def claim_clips(d, chosen, redo, approved=None, res="480P", may_exceed=True):
+    """Atomically mark the chosen clips as ours (state run, runPid) unless another process took them first, and hold
+    their credits. Returns fresh copies; "_resume" = poll the saved task instead of paying for a new one."""
     ids, got = {c["id"] for c in chosen}, []
 
     def fn(cj):
         if approved is not None and cj != approved:
             raise ValueError("Clip plan changed after confirmation")
-        for c in cj["clips"]:
-            if c["id"] in ids and selectable(c, redo):
-                resume = bool(c.get("task")) and c.get("state") != "done" and not redo
-                c.update(state="run", runPid=os.getpid())
-                got.append(dict(c, _resume=resume))
+        mine = [c for c in cj["clips"] if c["id"] in ids and selectable(c, redo)]
+        text, over = cap_check(d, mine, redo, res)
+        if over and not may_exceed:  # another run took credits since the first check
+            raise reviews.Blocked(text)
+        for c in mine:
+            resume = resumes(c, redo)
+            if not resume:
+                past = [*c.get("pastTasks", []), c["task"]] if c.get("task") else c.get("pastTasks", [])
+                c.update(task="", sent="", held=cost_of(c, res), **({"pastTasks": past} if past else {}))
+            c.update(state="run", runPid=os.getpid())
+            got.append(dict(c, _resume=resume, _may_exceed=may_exceed))
     with LOCK:
-        cj = statusio.update(d / "clips" / "clips.json", fn)
-        mirror(d, cj)
+        statusio.update(book_of(d, chosen[0]["id"]), fn)
+        mirror(d, load(d / "clips" / "clips.json"))
     lost = ids - {c["id"] for c in got}
     if lost:
         print(f"skip {', '.join(sorted(lost))} (taken by another process meanwhile)")
@@ -630,9 +682,72 @@ def download(d, cid, url, version):
                            f"close the player and run this clip again (no new payment: the task is resumed)") from None
 
 
+def create_task(d, cid, body):
+    """Send the one paid request. `sent` is saved first, so a lost answer or a closed program is never paid twice."""
+    set_clip(d, cid, sent=time.strftime("%Y-%m-%dT%H:%M:%S"))
+    try:
+        res = kie.request("POST", f"{kie.API}/jobs/createTask", body)
+        tid = kie.task_id(res)
+    except (kie.Unsure, KeyboardInterrupt):
+        raise
+    except BaseException:
+        safe_set_clip(d, cid, sent="", held=0)
+        raise
+    if not safe_set_clip(d, cid, task=tid, sent="", state="run", runPid=os.getpid()):
+        print(f"{cid} PAID TASK {tid} - record it in clips.json by hand to resume", flush=True)
+    return tid
+
+
+def drop_task(d, cid, held):
+    """KIE says this task failed: keep its id in pastTasks and make room for a new one that holds these credits."""
+    clip = next(c for c in load(book_of(d, cid))["clips"] if c["id"] == cid)
+    set_clip(d, cid, task="", sent="", held=held, pastTasks=[*clip.get("pastTasks", []), clip["task"]])
+
+
+def again(d, clip, res):
+    """KIE failed the saved task, so a new one is paid: only when the cap still allows it."""
+    cost = cost_of(clip, res)
+    text, over = spend.over_cap(d, [clip], cost)
+    refused = over and not clip.get("_may_exceed", True)
+    drop_task(d, clip["id"], 0 if refused else cost)
+    if refused:
+        raise reviews.Blocked(text)
+
+
+def adopt(a):
+    """A task the user found in the KIE history belongs to this clip: collect it instead of paying again."""
+    d = Path(a.project).resolve()
+    reviews.check_project(d, "video")
+    clip = next((c for c in load(book_of(d, a.id))["clips"] if c["id"] == a.id), None)
+    if not clip or clip.get("state") == "done" or running_elsewhere(clip):
+        sys.exit(f"{a.id}: รับ task ได้เฉพาะคลิปที่ยังไม่เสร็จและไม่ได้กำลังสร้าง")
+    if not re.fullmatch(r"[\w-]{4,80}", a.task):
+        sys.exit("task id ไม่ถูกต้อง")
+    if not ((kie.request("GET", f"{kie.API}/jobs/recordInfo?taskId={a.task}") or {}).get("data") or {}).get("state"):
+        sys.exit(f"ไม่พบ task {a.task} ใน KIE")
+    set_clip(d, a.id, task=a.task, sent="", state="error", error="รอรับผลงาน")
+    print(f"{a.id}: task {a.task} saved, now: clips.py run . {a.id}")
+
+
+def make_still(d, clip):
+    """A still shot is rendered here and becomes an ordinary finished take."""
+    cid, (head, secs) = clip["id"], call_window(clip)
+    dest, version = d / "clips" / f"{cid}.mp4", clip.get("version", 0)
+    fresh = d / "clips" / f"{cid}.still.mp4"
+    text = (d / "clips" / f"{cid}.txt").read_text(encoding="utf-8-sig")
+    stills.render(stills.picture(d, cid), fresh, secs, frame_size(d), stills.move_of(text))
+    if dest.exists():
+        archive(dest, d / "clips" / "old", f"{cid}_v{version}")
+    retry_file_op(lambda: os.replace(fresh, dest))
+    set_clip(d, cid, state="done", version=version + 1, head=round(clip["start"] - head, 3), credits=0, task="", error="", held=0, sent="")
+    print(f"{cid} done ({secs}s still picture, 0 credits)", flush=True)
+
+
 def run_one(d, clip, res, uploads):
     cid = clip["id"]
     try:
+        if clip.get("still") and not clip.get("_resume"):
+            return make_still(d, clip)
         head, secs = call_window(clip)
         tid, data = clip.get("task") if clip.get("_resume") else None, None
         if tid:
@@ -640,27 +755,26 @@ def run_one(d, clip, res, uploads):
             data = poll(tid)
             if data.get("state") == "fail":
                 print(f"{cid} task {tid} failed ({data.get('failCode')} {data.get('failMsg')}) - creating a new one", flush=True)
+                again(d, clip, res)
                 tid = data = None
         if not tid:
             body, head, secs = build(d, clip, res, uploads)
             save(d / "req" / f"clip_{cid}.json", body)
             if getattr(uploads, "guard", None):
                 uploads.guard()
-            res_ = kie.request("POST", f"{kie.API}/jobs/createTask", body)
-            if res_.get("code") != 200:
-                raise RuntimeError(f"createTask: {res_.get('msg') or res_}")
-            tid = res_["data"]["taskId"]
-            if not safe_set_clip(d, cid, task=tid, state="run", runPid=os.getpid()):
-                print(f"{cid} PAID TASK {tid} - record it in clips.json by hand to resume", flush=True)
+            tid = create_task(d, cid, body)
             data = poll(tid)
             if data.get("state") == "fail":
+                drop_task(d, cid, 0)
                 raise RuntimeError(f"{data.get('failCode')} {data.get('failMsg')}")
         url = json.loads(data["resultJson"])["resultUrls"][0]
         download(d, cid, url, clip.get("version", 0))
         consumed = data.get("creditsConsumed")
         credits = float(consumed) if consumed is not None else float(secs * RATE.get(res, RATE["480P"]))
         set_clip(d, cid, state="done", version=clip.get("version", 0) + 1, head=round(clip["start"] - head, 3),
-                 credits=credits, task=tid, error="")
+                 credits=credits, task=tid, error="", held=0, sent="")
+        if spend.is_remake(clip):
+            spend.separate_remake(d, credits)
         print(f"{cid} done ({secs}s, {credits} credits)", flush=True)
     except KeyboardInterrupt:
         safe_set_clip(d, cid, state="error", error="interrupted")
@@ -733,22 +847,12 @@ def continuity_gaps(d):
 
 
 def budget_check(d, chosen, res, a):
-    """Exit 2 if this run could push creditsUsed past job.json budget.capCredits (unless --over-cap / --dry)."""
-    est = sum(call_window(c)[1] for c in chosen) * RATE[res]
-    job = statusio.read(d / "job.json", {}) if (d / "job.json").exists() else {}
-    try:
-        cap = float((job.get("budget") or {}).get("capCredits") or 0)
-    except (TypeError, ValueError):
-        cap = 0
-    if not cap:
+    """Exit 2 if this run could push the project past job.json budget.capCredits (unless --over-cap / --dry)."""
+    msg, over = cap_check(d, chosen, a.redo, res)
+    if not over:
+        if msg:
+            print(msg)
         return
-    st = statusio.read(d / "status.json", {}) if (d / "status.json").exists() else {}
-    used = float(st.get("creditsUsed") or 0)
-    if used + est <= cap:
-        print(f"budget: {used:g} used + {est:g} estimate = {used + est:g} of cap {cap:g}")
-        return
-    msg = (f"OVER BUDGET: {used:g} credits used + {est:g} estimate for {len(chosen)} clips = {used + est:g} "
-           f"> cap {cap:g} (job.json budget.capCredits). Ask the user, then pass --over-cap to spend anyway.")
     if a.over_cap or a.dry:
         print(("WARNING " if a.over_cap else "DRY RUN - would refuse: ") + msg)
         return
@@ -801,6 +905,16 @@ def validate_vocal_cues(d, rows):
         raise ValueError("\n".join(errors))
 
 
+def send(d, chosen, res, parallel=0, guard=None):
+    """Make the claimed clips, all at once unless `parallel` limits them."""
+    workers = len(chosen) if parallel <= 0 else parallel
+    with concurrent.futures.ThreadPoolExecutor(4) as uploads_pool:
+        uploads = SharedUploads(uploads_pool)
+        uploads.guard = guard
+        with concurrent.futures.ThreadPoolExecutor(max(1, workers)) as pool:
+            list(pool.map(lambda c: run_one(d, c, res, uploads), chosen))
+
+
 def run(a):
     d = Path(a.project).resolve()  # resolve: "." must still give the project id for UI URLs
     reviews.check_project(d, "video", include=not a.dry)
@@ -808,14 +922,31 @@ def run(a):
     if requested and a.res and requested != a.res:
         sys.exit(f"job.json requests {requested}, not {a.res}. Confirm changes before generating.")
     a.res = requested or a.res or "480P"
+    timeline.recover(d)
     cj = load(d / "clips" / "clips.json")
     try:
         check_timeline(d, cj, require_done=False)
     except ValueError as e:
         sys.exit(str(e))
     chosen = pick(cj["clips"], a.ids, a.redo)
+    unsure = [] if a.dry or getattr(a, "resend", False) else [c for c in chosen if spend.unsure(c)]
+    chosen = [c for c in chosen if c not in unsure]
     if not chosen:
-        sys.exit("no clips selected")
+        sys.exit(spend.unsure_text(unsure) if unsure else "no clips selected")
+    kept = timeline.locked_clips(d) & {c["id"] for c in chosen} if a.redo else set()
+    if kept:
+        sys.exit(f"{', '.join(sorted(kept))}: ล็อกภาพไว้ในลำดับภาพ ปลดล็อกก่อนสร้างใหม่")
+    refusal, refused = None, []
+    if not a.dry:
+        try:
+            entitlement.require("create")
+        except entitlement.Denied as error:  # results already paid for are still collected, nothing new is sent
+            paid = [c for c in chosen if c.get("task") and c.get("state") != "done" and not a.redo]
+            if not paid:
+                raise
+            refusal, refused = error, [c["id"] for c in chosen if c not in paid]
+            chosen = paid
+            print(f"{error} · รับผลงานที่จ่ายแล้ว {len(paid)} คลิป ไม่ส่งงานใหม่", flush=True)
     missing = [c["id"] for c in chosen if not (d / "clips" / f"{c['id']}.txt").exists()]
     if missing:
         sys.exit(f"write the shot text first: clips/{missing[0]}.txt (missing for {', '.join(missing)})")
@@ -856,30 +987,37 @@ def run(a):
             if requested and not c.get("location"):
                 raise ValueError(f"{c['id']}: select an approved location reference")
             refs[c["id"]] = refs_for(d, c)
+            if c.get("still") and not stills.picture(d, c["id"]):
+                raise ValueError(f"{c['id']}: make its still picture first, save it as clips/{c['id']}_still.jpg")
         except ValueError as e:
             problems.append(str(e))
     if problems:
         sys.exit("fix the references first:\n  " + "\n  ".join(problems))
-    secs = sum(call_window(c)[1] for c in chosen)
+    secs = sum(call_window(c)[1] for c in chosen if not c.get("still"))
     print(f"{len(chosen)} clips, {secs}s at {a.res} ~ {secs * RATE[a.res]} credits")
-    budget_check(d, chosen, a.res, a)
+    if not refusal:
+        budget_check(d, chosen, a.res, a)
     if a.dry:
         for c in chosen:
             how = f"resume task {c['task']}" if c.get("task") and c.get("state") != "done" and not a.redo else "new task"
             print(f"  {c['id']} refs: {', '.join(f'{k}:{n}' for _, k, n, _ in refs[c['id']]) or '-'}  ({how})")
         return
+    new = [c for c in chosen if not resumes(c, a.redo) and not spend.is_remake(c)]
+    if new:
+        spend.check_price(d, new, sum(cost_of(c, a.res) for c in new))
     requested_ids = [c["id"] for c in chosen]
-    chosen = claim_clips(d, chosen, a.redo, getattr(a, "approved", None))
-    workers = len(chosen) if a.parallel <= 0 else a.parallel  # 0 = send all at once
-    with concurrent.futures.ThreadPoolExecutor(4) as uploads_pool:
-        uploads = SharedUploads(uploads_pool)
-        uploads.guard = getattr(a, "guard", None)
-        with concurrent.futures.ThreadPoolExecutor(max(1, workers)) as pool:
-            list(pool.map(lambda c: run_one(d, c, a.res, uploads), chosen))
+    chosen = claim_clips(d, chosen, a.redo, getattr(a, "approved", None), a.res, a.over_cap or bool(refusal))
+    send(d, chosen, a.res, a.parallel, getattr(a, "guard", None))
     states = {c["id"]: c["state"] for c in load(d / "clips" / "clips.json")["clips"]}
     failed = [cid for cid in requested_ids if states.get(cid) != "done"]
     if failed:
-        sys.exit("Clips incomplete, inspect before retrying: " + ", ".join(failed))
+        lost = [c for c in load(d / "clips" / "clips.json")["clips"] if c["id"] in failed and spend.unsure(c)] + unsure
+        sys.exit("Clips incomplete, inspect before retrying: " + ", ".join(failed)
+                 + ("\n" + spend.unsure_text(lost) if lost else ""))
+    if refused:
+        sys.exit(f"{refusal} · ยังไม่ได้ส่งคลิป {', '.join(refused)}")
+    if unsure:
+        sys.exit(spend.unsure_text(unsure))
 
 
 # ---------- assemble ----------
@@ -903,10 +1041,10 @@ def track_seconds(stream):
     return seconds if math.isfinite(seconds) else 0
 
 
-def check_output(d, path, total):
+def check_output(d, path, total, size=None):
     streams = media_streams(path)
     video = streams.get("video", {})
-    w, h = frame_size(d)
+    w, h = size or frame_size(d)
     if (video.get("width"), video.get("height")) != (w, h):
         raise ValueError(f"{path.name}: ต้องมีภาพขนาด {w}×{h}")
     for key, label in [("video", "ภาพ"), ("audio", "เสียง")]:
@@ -930,49 +1068,104 @@ def check_timeline(d, cj, require_done=True):
         raise ValueError("ความยาวไทม์ไลน์ไม่ตรงกับเพลง ตรวจเพลงและวางแผนคลิปใหม่")
 
 
-def assemble(a):
+def hook_pieces(d, cj):
+    """The chosen hook alone: (pieces, timeline, first frame, seconds)."""
+    cut = timeline.view(d)
+    if not cut.get("hook"):
+        raise ValueError("ยังไม่ได้เลือกท่อนฮุก")
+    a, b = cut["hook"]
+    part = {**cut, "shots": [{**s, "start": max(a, s["start"]), "end": min(b, s["end"]), "in": s["in"] + timeline.used(s, max(0, a - s["start"]))}
+                             for s in cut["shots"] if s["start"] < b and s["end"] > a]}
+    timeline.check_ready(d, part, cj)
+    return timeline.segments(d, part), cut, a, (b - a) / FPS
+
+
+def pieces_of(d, cj):
+    """([{name, file, seek, frames}], edited timeline or None): what to cut from which file, in song order."""
+    if not timeline.exists(d):
+        # frame-exact on the song timeline: each clip ends on round(end*FPS), so rounding never accumulates
+        return [dict(name=c["id"], file=d / "clips" / f"{c['id']}.mp4", seek=c.get("head", 0),
+                     frames=max(1, round(c["end"] * FPS) - round(c["start"] * FPS))) for c in cj["clips"]], None
+    cut = timeline.view(d)
+    timeline.check_ready(d, cut, cj)
+    return timeline.segments(d, cut), cut
+
+
+def assemble(a, *, hook_preview=False):
     d = Path(a.project).resolve()  # resolve: "." must still give the project id for UI URLs
-    reviews.check_project(d, "finish")
+    only_hook = getattr(a, "hook", False)
+    if not (only_hook and hook_preview):
+        reviews.check_project(d, "video" if only_hook else "finish")
+    entitlement.require("assemble")
     cj = load(d / "clips" / "clips.json")
+    first, total = 0, cj["total"]
     try:
-        check_timeline(d, cj)
-        for c in cj["clips"]:
-            src = d / "clips" / f"{c['id']}.mp4"
-            seconds = track_seconds(media_streams(src).get("video", {}))
-            if seconds <= 0 or seconds + .15 < c.get("head", 0) + c["dur"]:
-                raise ValueError(f"{src.name}: ภาพสั้นเกินไป ตรวจคลิปก่อนประกอบ MV")
+        check_timeline(d, cj, require_done=not timeline.exists(d))
+        if only_hook:
+            pieces, cut, first, total = hook_pieces(d, cj)
+        else:
+            pieces, cut = pieces_of(d, cj)
+        for p in pieces:
+            seconds = track_seconds(media_streams(p["file"]).get("video", {}))
+            if seconds <= 0 or seconds + .15 < p["seek"] + p["frames"] * p.get("rate", 1) / FPS:
+                raise ValueError(f"{p['file'].name}: ภาพสั้นเกินไป ตรวจคลิปก่อนประกอบ MV")
         out = d / a.out
         out.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=out.parent) as folder:
             tmp = Path(folder)
             joined = tmp / out.name
-            render_parts(d, cj, tmp, joined)
-            check_output(d, joined, cj["total"])
-            if load(d / "clips" / "clips.json") != cj:
+            render_parts(d, cj, pieces, tmp, joined, window=(first / FPS, total) if only_hook else None)
+            check_output(d, joined, total)
+            if load(d / "clips" / "clips.json") != cj or (cut and timeline.view(d) != cut):
                 raise ValueError("คลิปเปลี่ยนระหว่างประกอบ กรุณาประกอบใหม่")
             joined.replace(out)
+        if cut and not only_hook:
+            timeline.mark_rendered(d, cut, out)
     except (ValueError, OSError, subprocess.SubprocessError) as e:
         sys.exit(f"ประกอบ MV ไม่สำเร็จ: {e}")
-    print(f"{len(cj['clips'])} clips -> {out} ({duration(out):.2f}s, song {cj['total']}s)")
+    print(f"{len(cj['clips'])} clips -> {out} ({duration(out):.2f}s, song {total}s)")
 
 
-def render_parts(d, cj, tmp, out):
+def _shown(p, size):
+    """Filters that turn a stretch of a file into frames of the film: size, speed, colour."""
+    w, h = size
+    speed = f"setpts=PTS/{p['rate']}," if p.get("rate", 1) != 1 else ""
+    look = dressing.look_filter(p.get("look"))
+    return (f"{speed}scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,fps={FPS},setsar=1"
+            f"{',' + look if look else ''},tpad=stop_mode=clone:stop_duration=0.15")  # only a few frames of rounding at the tail
+
+
+def picture_args(p, following, size):
+    """ffmpeg inputs and filters for one piece, with its share of the transitions at both ends."""
+    into, inputs, shown = p.get("into") or {}, ["-ss", f"{p['seek']:.4f}", "-i", str(p["file"])], _shown(p, size)
+    fades, frames = "", p["frames"]
+    if into.get("type", "").startswith("fade_"):
+        n = min(frames, max(1, into["frames"] // 2))
+        fades += f",fade=t=in:s=0:n={n}:c={into['type'][5:]}"
+    if following and following["type"].startswith("fade_"):
+        n = min(frames, max(1, following["frames"] // 2))
+        fades += f",fade=t=out:s={frames - n}:n={n}:c={following['type'][5:]}"
+    if not p.get("under"):
+        return [*inputs, "-vf", shown + fades]
+    under, n = p["under"], into["frames"]
+    graph = (f"[0:v]{shown}{fades}[new];[1:v]{_shown(under, size)},trim=end_frame={n},format=yuva420p,fade=t=out:s=0:n={n}:alpha=1[old];"
+             f"[new][old]overlay=eof_action=pass:format=auto[out]")
+    return [*inputs, "-ss", f"{under['seek']:.4f}", "-i", str(under["file"]), "-filter_complex", graph, "-map", "[out]"]
+
+
+def render_parts(d, cj, pieces, tmp, out, window=None):
+    """Cut the pieces and join them on the song; `window` = (start, seconds) of the song for a part of it."""
     parts = []
-    w, h = frame_size(d)  # follows job.json style.aspect
-    scale = f"scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,fps={FPS},setsar=1"
-    for c in cj["clips"]:
-        # frame-exact on the song timeline: each clip ends on round(end*FPS), so rounding never accumulates
-        frames = max(1, round(c["end"] * FPS) - round(c["start"] * FPS))
-        src = d / "clips" / f"{c['id']}.mp4"
-        dst = tmp / f"{c['id']}.ts"
-        head = c.get("head", 0)
-        # Allow only a few frames of rounding at the tail. Decode failures must stop assembly.
-        cmd = ["ffmpeg", "-v", "error", "-xerror", "-y", "-ss", f"{head:.3f}", "-i", str(src), "-an",
-               "-vf", f"{scale},tpad=stop_mode=clone:stop_duration=0.15"]
-        subprocess.run(cmd + ["-frames:v", str(frames), "-c:v", "libx264", "-crf", "16", "-pix_fmt", "yuv420p",
-                              "-f", "mpegts", str(dst)], check=True)
+    size = frame_size(d)  # follows job.json style.aspect
+    for i, p in enumerate(pieces):
+        dst = tmp / f"p{i:04d}.ts"
+        following = pieces[i + 1].get("into") if i + 1 < len(pieces) else None
+        # Decode failures must stop assembly.
+        subprocess.run(["ffmpeg", "-v", "error", "-xerror", "-y", *picture_args(p, following, size), "-an", "-frames:v", str(p["frames"]),
+                        "-c:v", "libx264", "-crf", "16", "-pix_fmt", "yuv420p", "-f", "mpegts", str(dst)], check=True)
         parts.append(dst)
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", "concat:" + "|".join(str(p) for p in parts), "-i", str(d / cj["song"]),
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", "concat:" + "|".join(str(p) for p in parts),
+                    *(["-ss", f"{window[0]:.4f}", "-t", f"{window[1]:.4f}"] if window else []), "-i", str(d / cj["song"]),
                     "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-b:a", "256k",
                     "-movflags", "+faststart", str(out)], check=True)
 
@@ -989,9 +1182,15 @@ if __name__ == "__main__":
     r.add_argument("--force", action="store_true", help="send shots even without camera language")
     r.add_argument("--redo", action="store_true", help="generate done clips again / new task instead of resuming (costs credits)")
     r.add_argument("--over-cap", action="store_true", help="spend even if it passes job.json budget.capCredits")
-    s = sub.add_parser("assemble"); s.add_argument("project"); s.add_argument("--out", default="final/mv_raw.mp4")
+    r.add_argument("--resend", action="store_true", help="send again a clip whose request got no answer (may cost twice)")
+    e = sub.add_parser("reshoot"); e.add_argument("project"); e.add_argument("id"); e.add_argument("--resend", action="store_true")
+    o = sub.add_parser("adopt"); o.add_argument("project"); o.add_argument("id"); o.add_argument("task")
+    s = sub.add_parser("assemble"); s.add_argument("project"); s.add_argument("--out", default="")
+    s.add_argument("--hook", action="store_true", help="only the chosen hook -> final/hook.mp4")
     a = ap.parse_args()
+    if a.cmd == "assemble":
+        a.out = a.out or ("final/hook.mp4" if a.hook else "final/mv_raw.mp4")
     try:
-        {"plan": plan, "run": run, "assemble": assemble}[a.cmd](a)
+        {"plan": plan, "run": run, "adopt": adopt, "assemble": assemble, "reshoot": reshoot.run}[a.cmd](a)
     except reviews.Blocked as e:
-        sys.exit(str(e))
+        sys.exit(entitlement.cli_text(e))

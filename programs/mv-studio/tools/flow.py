@@ -15,7 +15,11 @@ from types import SimpleNamespace
 
 import status
 import statusio
+import entitlement
 import reviews
+import modes
+import spend
+import stills
 
 ROOT = Path(__file__).resolve().parents[1]
 TOOLS = ROOT / "tools"
@@ -30,6 +34,15 @@ class StopFlow(Exception):
 
 def pro(job):
     return job.get("edition") != "free" and (ROOT / "pro/PRO.md").is_file()
+
+
+def tasks_of(job):
+    """[(key, label)] of the steps this job needs."""
+    if modes.of(job)["kind"] == "pictures":
+        return modes.PICTURE_TASKS
+    full = pro(job)
+    named = {"scenes": "ฉาก 4 มุม", "finish": "ประกอบ เกรดสี ซับ"} if full else {}
+    return [(k, named.get(k, label)) for k, label in TASKS if full or k != "props"]
 
 
 def job_for(d):
@@ -54,6 +67,8 @@ def run_tool(d, script, *args):
 
 
 def prepare(d):
+    job_for(d)  # right folder, before anything in it may change
+    status.admit(d)
     job = job_for(d)
     song = job["song"]
     full = pro(job)
@@ -66,17 +81,14 @@ def prepare(d):
     def init(st):
         if st.get("state") != "queued" or st.get("gate") or st.get("tasks"):
             raise StopFlow("Existing work, inspect status before resuming")
-        tasks = [dict(key=k, label=label, state="todo", detail="", credits=0)
-                 for k, label in TASKS if full or k != "props"]
-        if full:
-            tasks[4]["label"], tasks[-1]["label"] = "ฉาก 4 มุม", "ประกอบ เกรดสี ซับ"
+        tasks = [dict(key=k, label=label, state="todo", detail="", credits=0) for k, label in tasks_of(job)]
         st.update(tasks=tasks, state="running", flowEnabled=True, message="กำลังเตรียมเพลง",
                   meta=" · ".join(filter(None, [str(song.get("genre") or ""),
                                                 str(job.get("models", {}).get("videoRes") or "")])))
         task(st, "song", "run")
         status.finish(st)
 
-    if status.claim(d.name, fresh_only=True) is False:
+    if status.claim(d.name, fresh_only=True, admitted=True) is False:
         return False
     (d / ".alive").write_text(str(time.time()))
     cur = d / ".cmd_cursor"
@@ -92,6 +104,7 @@ def prepare(d):
 
 
 def audio(d):
+    entitlement.require("work")
     job = job_for(d)
     song = job["song"]
     own = song["mode"] == "have"
@@ -179,6 +192,10 @@ def analyze(d, pick, own=False):
     mode = (job.get("style") or {}).get("videoMode")
     if clips.match_reference(d):
         print("วางคลิปหลังแกะภาพครบทุกช็อตแล้ว ใช้ clips.py plan ตามโหมดที่เลือก")
+    elif modes.of(job)["kind"] == "pictures":
+        print("Nothing is filmed in this job. Follow modes.py brief.")
+    elif modes.of(job)["kind"] == "part":
+        print("Run modes.py cut now, then the story. Only those seconds are planned and filmed.")
     elif "reviewSteps" in statusio.read(d / "status.json"):
         print("Run clips.py plan after story and enabled visual reviews are approved.")
     elif mode in ("parts45", "clips") and not (d / "clips/clips.json").exists():
@@ -189,14 +206,34 @@ def analyze(d, pick, own=False):
             raise StopFlow("Status changed during analysis")
         task(st, "song", "done")
         task(st, "analyze", "done")
-        st.update(message="วิเคราะห์เพลงแล้ว · เตรียมเรื่องราว", preview=status.url(d.name, "song/song.mp3"))
+        st.update(message="วิเคราะห์เพลงแล้ว · " + ("เตรียมภาพ" if modes.of(job)["kind"] == "pictures" else "เตรียมเรื่องราว"), preview=status.url(d.name, "song/song.mp3"))
         status.finish(st)
     statusio.update(d / "status.json", done)
 
 
-def clip_args(d, dry):
-    return SimpleNamespace(project=d, ids=["todo"], res=None, dry=dry, redo=False, force=False,
+def clip_args(d, dry, ids=("todo",)):
+    return SimpleNamespace(project=d, ids=list(ids), res=None, dry=dry, redo=False, force=False,
                            parallel=0, over_cap=False)
+
+
+def fresh(c):
+    return c.get("state") == "todo" and not c.get("task") and not c.get("version") and bool(re.fullmatch(r"c\d+", c["id"]))
+
+
+def next_batch(d, cj):
+    """(clips to confirm now, "hook" | "rest" | ""): the chosen hook first, then everything else."""
+    import hook
+    import timeline
+    first, rest = hook.rows(timeline.view(d), cj) if timeline.exists(d) else ([], cj["clips"])
+    variant = statusio.read(d / "job.json", {}).get("aspectVariant")
+    if first and (variant or all(map(fresh, cj["clips"]))):
+        missing = [c for c in first if c.get("state") != "done"]
+        if missing and all(map(fresh, missing)):
+            return missing, "hook"
+    todo = [c for c in rest if c.get("state") != "done"]  # parts of an old film on a new song are done already
+    if todo and all(map(fresh, todo)) and all(c.get("state") == "done" for c in first):
+        return todo, "rest" if first else ""
+    raise StopFlow("Only a fresh plan can start automatically")
 
 
 def video_plan(d, st):
@@ -204,15 +241,12 @@ def video_plan(d, st):
     job = job_for(d)
     res = clips.video_resolution(d) or "480P"
     cj = statusio.read(d / "clips/clips.json")
-    rows = cj["clips"]
-    if not rows or any(c.get("state") != "todo" or c.get("task") or c.get("version")
-                       or not re.fullmatch(r"c\d+", c["id"]) for c in rows):
-        raise StopFlow("Only a fresh plan can start automatically")
-    secs = sum(clips.call_window(c)[1] for c in rows)
+    rows, batch = next_batch(d, cj)
+    secs = sum(clips.call_window(c)[1] for c in rows if not c.get("still"))
     cost = secs * clips.RATE[res]
-    cap = float((job.get("budget") or {}).get("capCredits") or 0)
-    used = float(st["creditsUsed"])
-    if not (math.isfinite(cap) and 0 <= used <= cap - cost):
+    cap = spend.cap_of(d) - spend.reserve_left(d)
+    used, waiting = float(st["creditsUsed"]), spend.held_everywhere(d, {c["id"] for c in rows})
+    if not (math.isfinite(cap) and 0 <= used <= cap - waiting - cost):
         raise StopFlow("Missing or insufficient budget, review required")
     digest = hashlib.sha256(json.dumps([job, cj, used], sort_keys=True).encode())
     paths = {d / "song/song.mp3"}
@@ -227,6 +261,8 @@ def video_plan(d, st):
     samples = {}
     for c in rows:
         paths.add(d / "clips" / (c["id"] + ".txt"))
+        if c.get("still"):
+            paths.update(filter(None, [stills.picture(d, c["id"])]))
         for path, kind, *_ in clips.refs_for(d, c):
             paths.add(path)
             if path.with_suffix(".txt").exists():
@@ -249,11 +285,17 @@ def video_plan(d, st):
     style = job.get("style") or {}
     pace = f"ตามต้นฉบับ {len(statusio.read(d / 'reference/shots.json'))} ช็อต" if matched else style.get('cut') or '-'
     grade = "ตามต้นฉบับ" if matched and style.get("matchGrade") else style.get("grade") or "-"
-    text = (f"# ยืนยันสร้างวิดีโอ\nสร้างทั้งหมด {len(rows)} คลิป · {secs} วินาทีที่คิดเงิน · {res}\n"
+    what = {"hook": "ยืนยันสร้างท่อนฮุกก่อน", "rest": "ยืนยันสร้างส่วนที่เหลือของเพลง"}.get(batch, "ยืนยันสร้างวิดีโอ")
+    count = {"hook": "สร้างเฉพาะท่อนฮุก", "rest": "สร้างส่วนที่เหลือ ฮุกใช้ภาพเดิม"}.get(batch, "สร้างทั้งหมด")
+    text = (f"# {what}\n{count} {len(rows)} คลิป · {secs} วินาทีที่คิดเงิน · {res}\n"
             f"ประมาณ {cost} เครดิต (~฿{cost * 0.17:.2f}) · ใช้แล้ว {used:g} จาก {cap:g} เครดิต\n"
             f"{clips.aspect(d)} · จังหวะ {pace}"
             f" · โทนสี {grade} · ซับ {style.get('subtitles') or 'ปิด'}")
-    return digest.hexdigest(), cost, items, text, cj
+    return digest.hexdigest(), cost, items, text, cj, [c["id"] for c in rows], batch
+
+
+ASK = {"": "กด ✓ ตกลง เพื่อเริ่มสร้างทั้งเพลง", "hook": "กด ✓ ตกลง เพื่อสร้างท่อนฮุกก่อน ส่วนที่เหลือจะถามราคาอีกครั้ง",
+       "rest": "กด ✓ ตกลง เพื่อสร้างส่วนที่เหลือของเพลง"}
 
 
 def pending(d):
@@ -263,12 +305,13 @@ def pending(d):
 
 def review(d, summary):
     import clips
+    entitlement.require("work")
     st = statusio.read(d / "status.json")
-    if not st.get("flowEnabled") or st.get("state") != "running" or st.get("gate"):
-        raise StopFlow("Review requires a prepared project with no open decision")
+    if not (st.get("flowEnabled") or "reviewSteps" in st) or st.get("state") != "running" or st.get("gate"):
+        raise StopFlow("Review requires a running project with no open decision")
     reviews.require(st, "video")
-    digest, _, items, text, _ = video_plan(d, st)
-    clips.run(clip_args(d, True))
+    digest, cost, items, text, _, ids, batch = video_plan(d, st)
+    clips.run(clip_args(d, True, ids))
     if summary:
         text += "\n" + summary
     (d / "video").mkdir(exist_ok=True)
@@ -276,21 +319,56 @@ def review(d, summary):
     def open_gate(state):
         if (state.get("flowStep") or {}).get("state") in ("queued", "running"):
             raise StopFlow("Existing worker is active")
-        cursor = statusio.read(d / ".cmd_cursor")
+        cursor = statusio.read(d / ".cmd_cursor", 0)
         if state != st or pending(d) != cursor:
             raise StopFlow("Handle pending changes first")
-        gate = dict(key="video-" + uuid.uuid4().hex, auto="video", digest=digest, items=items,
+        gate = dict(key="video-" + uuid.uuid4().hex, auto="video", digest=digest, credits=cost, items=items, summary=summary,
                     nextCommand=cursor + 1,
-                    title="ยืนยันสร้างวิดีโอ", question="กด ✓ ตกลง เพื่อเริ่มสร้างทั้งเพลง", text=text, pick=False)
+                    title="ยืนยันสร้างวิดีโอ", question=ASK.get(batch, ASK[""]), text=text, pick=False)
         task(state, "video", "wait")
+        state["flowEnabled"] = True  # from here Python sends what was approved, also for a project claimed by hand
         reviews.open_gate(state, gate)
         status.finish(state)
     statusio.update(d / "status.json", open_gate)
 
 
+def reprice(d):
+    """The plan changed while its price waited for an answer: count it again and ask again. Sends nothing."""
+    import contextlib
+    import io
+    path = d / "status.json"
+    entitlement.require("work")
+
+    def reopen(st):
+        gate = st.get("gate") or {}
+        if reviews.stage(gate) != "video" or not gate.get("stale") or gate.get("answered"):
+            raise reviews.Blocked("ราคานี้ยังตรงกับแผน ไม่ต้องคิดใหม่")
+        if pending(d) != statusio.read(d / ".cmd_cursor", 0):
+            raise reviews.Blocked("AI กำลังทำตามข้อความก่อนหน้า รอสักครู่แล้วกดอีกครั้ง")
+        waiting["gate"] = gate
+        st.update(gate=None, state="running")
+    waiting = {}
+    statusio.update(path, reopen)
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            review(d, waiting["gate"].get("summary") or "")
+    except (Exception, SystemExit) as e:
+        def restore(st):
+            if not st.get("gate"):
+                st.update(gate=waiting["gate"], state="waiting")
+        statusio.update(path, restore)
+        raise reviews.Blocked(PRICE_AGAIN.get(str(e)) or f"คิดราคาใหม่ไม่สำเร็จ · {e}") from e
+
+
+PRICE_AGAIN = {"Missing or insufficient budget, review required": "ราคาใหม่เกินเพดานงบของงานนี้ ลดจำนวนวินาทีหรือเพิ่มเพดานก่อน"}
+
+
 def consume(d, n, cmd):
     if not isinstance(cmd, dict) or cmd.get("action") != "approve" or cmd.get("files") or cmd.get("clip"):
         return False
+    gate = statusio.read(d / "status.json").get("gate") or {}
+    if gate.get("auto") in ("analysis", "video", "assemble"):
+        entitlement.require("approve")  # before the approval is consumed, so it is still there later
     def take(st):
         g = st.get("gate") or {}
         ans = g.get("answered") or {}
@@ -335,13 +413,13 @@ def consume(d, n, cmd):
     return step
 
 
-def failed(d, n):
+def failed(d, n, reason=""):
     def mark(st):
         current = st.get("flowStep") or {}
         if current.get("n") == n:
             current["state"] = "failed"
             if st.get("state") == "running" and not st.get("gate"):
-                st["message"] = "หยุดรอตรวจสอบ · ตรวจงานเดิมก่อนทำต่อ"
+                st["message"] = reason or "หยุดรอตรวจสอบ · ตรวจงานเดิมก่อนทำต่อ"
             status.finish(st)
     statusio.update(d / "status.json", mark)
 
@@ -351,20 +429,25 @@ def video(d, current):
     import kie
     balance = float(kie.request("GET", f"{kie.API}/chat/credit")["data"])
     st = statusio.read(d / "status.json")
-    digest, cost, _, _, approved = video_plan(d, st)
+    digest, cost, _, _, approved, ids, batch = video_plan(d, st)
     if (st.get("flowStep") != current or st.get("state") != "running" or st.get("gate")
             or pending(d) != current["n"] or digest != current["digest"]):
+        if digest != current["digest"]:  # the price was confirmed for something else
+            statusio.update(d / "status.json", lambda state: reviews.invalidate(state, "video"))
         raise StopFlow("Plan or commands changed, review again")
     if not math.isfinite(balance) or balance < cost:
         raise StopFlow("Insufficient credits")
     def guard():
         latest = statusio.read(d / "status.json")
         if (pending(d) != current["n"] or latest.get("state") != "running" or latest.get("gate")
-                or latest.get("flowStep") != current):
+                or latest.get("flowStep") != current
+                or not (latest.get("approvals") or {}).get("video")):
             raise StopFlow("New command or paused, check before continuing")
-    args = clip_args(d, False)
+    args = clip_args(d, False, ids)
     args.approved, args.guard = approved, guard
     clips.run(args)
+    if batch == "hook":
+        return show_hook(d, current)
     check = job_for(d).get("checkpoints", {}).get("eachVideo", True)
     def ready(state):
         if state.get("state") != "running" or state.get("gate") or state.get("flowStep") != current:
@@ -382,7 +465,53 @@ def video(d, current):
     return not check
 
 
+def show_hook(d, current):
+    """The hook is made: put it together and let the user judge it before the rest is priced."""
+    import clips
+    clips.assemble(SimpleNamespace(project=d, out="final/hook.mp4", hook=True))
+    complete = all(c["state"] == "done" for c in statusio.read(d / "clips/clips.json")["clips"])
+
+    def ready(state):
+        if state.get("state") != "running" or state.get("gate") or state.get("flowStep") != current:
+            raise StopFlow("Hook ready, inspect status")
+        items = [dict(url=status.url(d.name, "final/hook.mp4"), label="ท่อนฮุก")]
+        if complete:
+            task(state, "video", "done")
+            reviews.open_gate(state, dict(key="assemble-" + uuid.uuid4().hex, auto="assemble", title="ท่อนฮุกเสร็จแล้ว",
+                                          pick=False, text="", question="คลิปครบแล้ว กด ✓ เพื่อประกอบ MV ทั้งเพลง · 0 เครดิต", items=items))
+        else:
+            reviews.invalidate(state, "video")  # that price was for the hook only
+            reviews.open_gate(state, dict(key="hook-" + uuid.uuid4().hex, stage="hook", title="ท่อนฮุกเสร็จแล้ว", pick=False, text="",
+                                          question="พอใจแล้วกด ✓ เพื่อดูราคาส่วนที่เหลือของเพลง · ท่อนฮุกจะใช้ภาพชุดนี้ ไม่สร้างซ้ำ",
+                                          items=items))
+        status.finish(state)
+    statusio.update(d / "status.json", ready)
+    return False
+
+
+OUTAGE_RETRY_S = 10
+OUTAGE_LIMIT_S = 300
+
+
+def require_through_outage(action, limit=OUTAGE_LIMIT_S):
+    """The user already approved this step: wait out a short outage instead of losing the approval. Real refusals
+    stop at once."""
+    deadline = time.monotonic() + limit
+    while True:
+        try:
+            return entitlement.require(action)
+        except entitlement.Denied as e:
+            if e.state != "unreachable" or time.monotonic() >= deadline:
+                raise
+        time.sleep(OUTAGE_RETRY_S)
+
+
 def worker(d, n):
+    try:
+        require_through_outage("work")
+    except entitlement.Denied as e:
+        failed(d, n, f"ยังไม่ได้เริ่ม · {e}")
+        raise
     def claim(st):
         current = st.get("flowStep") or {}
         if (current.get("n") != n or current.get("state") != "queued" or st.get("state") != "running"
@@ -401,6 +530,9 @@ def worker(d, n):
             import clips
             if pending(d) != n:
                 raise StopFlow("Check new messages before assembly")
+            if step == "assemble":  # the user just approved exactly these pictures
+                import timeline
+                timeline.approve(d)
             clips.assemble(SimpleNamespace(project=d, out="final/mv_raw.mp4"))
         def finish(st):
             if st.get("flowStep") == current:
@@ -427,7 +559,7 @@ if __name__ == "__main__":
         else:
             worker(folder, args.n)
     except (StopFlow, reviews.Blocked) as e:
-        sys.exit(str(e))
+        sys.exit(entitlement.cli_text(e))
     except Exception as e:
         sys.exit(f"Stopped: {type(e).__name__}. Check existing files and task IDs before retrying.")
 

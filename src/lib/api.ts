@@ -15,7 +15,7 @@ export interface MvStudioProduct {
   isFree: boolean;
   autoApprove: boolean;
   loggedIn: boolean;
-  /** มีตัวเต็มแล้ว (ซื้อแล้ว / สมาชิกรายปี / แอดมิน) */
+  /** มีสิทธิ์ใช้แล้ว (ซื้อแล้ว / สมาชิกรายปี / แอดมิน) */
   owned: boolean;
   edition: 'free' | 'full' | null;
   enrollment: { status: string; paid_amount: number | null; refcode: string | null; rejection_reason: string | null } | null;
@@ -259,9 +259,14 @@ class ApiClient {
     return this.request('/api/auth/me');
   }
 
-  /** การ์ดซื้อ MV Studio ตัวเต็มในหน้า /programs/mv-studio — ราคา + สถานะของคนที่ดูอยู่ (ไม่ล็อกอินก็เรียกได้) */
+  /** หน้า /programs/mv-studio — ราคา + สถานะของคนที่ดูอยู่ + ไฟล์ติดตั้งพร้อมไหม (ไม่ล็อกอินก็เรียกได้) */
   async getMvStudioProduct(): Promise<MvStudioProduct> {
     return this.request('/api/mvstudio/product', {}, 1);
+  }
+
+  /** ลิงก์ไฟล์ติดตั้ง MV Studio อายุสั้น — เฉพาะบัญชีที่มีสิทธิ์ (ไม่มีสิทธิ์ = 403) */
+  async getMvStudioDownload(): Promise<{ url: string; latest: string; size: number | null }> {
+    return this.request('/api/mvstudio/download-url', {}, 1);
   }
 
   async getPostProduct(program: 'vdo-eng-post' | 'affiliate-link-post'): Promise<MvStudioProduct> {

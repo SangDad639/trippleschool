@@ -16,8 +16,11 @@ LABEL = dict(song="เลือกเพลง", story="ตรวจเรื่
 
 
 def required(job):
+    import modes
     checks = job.get("checkpoints") or {}
     steps = ["story", "video"]
+    if modes.of(job)["kind"] == "pictures":  # nothing is filmed: only a new song is chosen
+        return ["song"] if job["song"]["mode"] == "new" and checks.get("song", True) else []
     if job["song"]["mode"] == "new" and checks.get("song", True):
         steps.append("song")
     for name, flag in (("cast", "cast"), ("scenes", "scenes"), ("assemble", "eachVideo")):
@@ -78,7 +81,21 @@ def record(st):
         raise Blocked("ยังไม่ได้กดยืนยันจุดตรวจนี้ในโปรแกรม")
     key = stage(gate)
     if key in LABEL:
-        st.setdefault("approvals", {})[key] = dict(answer, token=gate.get("token"))
+        price = {"credits": gate["credits"], "used": st.get("creditsUsed") or 0} if "credits" in gate else {}
+        st.setdefault("approvals", {})[key] = dict(answer, token=gate.get("token"), **price)
+
+
+def _sent(log, request):
+    """A command with this click id is already in the log."""
+    if not log.exists():
+        return False
+    for line in log.read_text(encoding="utf-8").splitlines():
+        try:
+            if json.loads(line).get("request") == request:
+                return True
+        except (ValueError, AttributeError):
+            continue
+    return False
 
 
 def submit(d, cmd):
@@ -87,11 +104,15 @@ def submit(d, cmd):
     with statusio.lock(path):
         st = statusio.read(path)
         gate = st.get("gate") or {}
+        if cmd.get("request") and _sent(log, cmd["request"]):  # the same click twice
+            return {"ok": True, "duplicate": True}
         approval = cmd["action"] == "approve"
         if approval:
             if (not gate or st.get("state") != "waiting" or cmd.get("gate") != gate.get("key")
                     or cmd.get("token") != gate.get("token")):
                 raise Blocked("จุดตรวจเปลี่ยนแล้ว กรุณาดูข้อมูลล่าสุด")
+            if gate.get("stale"):
+                raise Blocked("แผนเปลี่ยนหลังคิดราคา กดคิดราคาใหม่ก่อนยืนยัน")
             pick = cmd.get("pick")
             if gate.get("pick"):
                 if type(pick) is not int or not 1 <= pick <= len(gate["items"]):

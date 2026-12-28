@@ -11,13 +11,14 @@ watch.py prints it in both `--next-job` and `--job <id> --next`. The json has `t
 screenshots of the app).
 
 1. **Find the answer in the app first.** Most problems come from how the app is used, not from a bug. Check:
-   - This skill and `ai-mv-builder` (what each step does, and what the free edition can't do).
+   - This skill and `ai-mv-builder` (what each step does, and the Access rules).
    - The project the customer means: `projects/<id>/status.json` (errors, gates, tasks), `job.json`, and
      `work/bg/*.log`.
    - `<MVS>/projects/.server.log` and `<PY> "<MVS>/tools/kie.py" credit` (out of credits? key expired?).
    - The screenshot: which tab, which button, which error text.
    Common answers: the KIE key expired or ran out of credits (top up at KIE, then paste a new key on the
-   เชื่อมต่อ KIE tab); not logged in; free edition 🔒 limits; no AI window was waiting (type `/mv-studio`); the
+   เชื่อมต่อ KIE tab); not logged in; no access (not bought, expired,
+   slip still being checked: the page says what to do next); no AI window was waiting (type `/mv-studio`); the
    budget cap was reached; a gate is waiting for ✓ ตกลง.
 2. **Reply** with `$F reply <n> "<text>"`: casual, short Thai (1–4 sentences). Say what to press, step by step. Don't
    mention file paths, commands, tools or code.
