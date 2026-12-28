@@ -9,7 +9,7 @@ confuses them, and they end up working in the wrong one.
 - The app opens no second page while one is already open, and a page left open reloads itself after an update.
 - Customer data lives in `%LOCALAPPDATA%\TripleSchool\VdoEngPost`, not in this folder. Never delete it.
 
-## On a Mac (trial)
+## On a Mac
 
 Same zip, macOS 13.5 or later, Apple or Intel chip. The customer needs Google Chrome and the Codex app, signed in.
 
