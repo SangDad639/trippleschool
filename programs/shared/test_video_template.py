@@ -190,6 +190,42 @@ class VideoTemplateTest(unittest.TestCase):
 
 
 class MetaRecoveryTests(unittest.TestCase):
+    def test_navigation_during_meta_send_retries_reads_and_clicks_send_once(self):
+        from playwright.sync_api import Error as BrowserError
+
+        wait_for_page = BrowserError("Page.evaluate: Execution context was destroyed, most likely because of a navigation")
+        ready = {"host": "www.meta.ai", "composer": True}
+        tab = Mock(url=meta_page.META_URL)
+        locators = {selector: Mock() for selector in ("a[href]", meta_page._COMPOSER, meta_page._SEND)}
+        tab.locator.side_effect = locators.__getitem__
+        page = meta_page.ChromeMetaPage(tab)
+        tab.evaluate.side_effect = [wait_for_page, ready, {"typed": "Test prompt"}, wait_for_page, {"typed": ""}]
+        history = tab.locator("a[href]").evaluate_all
+        history.side_effect = [wait_for_page, []]
+        send = tab.locator(meta_page._SEND).first
+
+        def navigate_to_chat():
+            tab.url = meta_page.META_URL + "prompt/saved"
+
+        send.click.side_effect = navigate_to_chat
+        with patch.object(meta_page.time, "sleep"):
+            page.open()
+            page.send("Test prompt")
+
+        self.assertEqual(page.chat(), meta_page.META_URL + "prompt/saved")
+        send.click.assert_called_once_with()
+        tab.keyboard.insert_text.assert_called_once_with("Test prompt")
+        self.assertEqual(history.call_count, 2)
+        self.assertEqual(tab.evaluate.call_count, 5)
+
+    def test_closed_tab_error_is_not_retried(self):
+        from playwright.sync_api import Error as BrowserError
+
+        read = Mock(side_effect=BrowserError("Target page, context or browser has been closed"))
+        with self.assertRaises(BrowserError):
+            meta_page.ChromeMetaPage._read_after_navigation(read)
+        read.assert_called_once_with()
+
     def test_homepage_without_response_leaves_the_request_pending(self):
         browser=meta_page.ChromeMetaPage(SimpleNamespace(url=meta_page.META_URL))
         state=dict(images=[],videos=[],busy=False,reply="")
