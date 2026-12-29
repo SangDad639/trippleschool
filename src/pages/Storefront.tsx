@@ -215,7 +215,6 @@ const Storefront = () => {
               href: `/programs/${program.slug}`,
               title: program.name,
               image: program.thumbnail,
-              cropHeadline: program.slug === 'affiliate-link-post',
               badge: program.comingSoon && <ComingSoon placement="featured" />,
               program: {
                 logo: program.logo,

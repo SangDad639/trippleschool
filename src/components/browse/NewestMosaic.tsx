@@ -7,7 +7,6 @@ export interface MosaicItem {
   href: string;
   title: string;
   image: string;
-  cropHeadline?: boolean;
   badge?: ReactNode;
   detail?: ReactNode;
   program?: { description: string; highlights?: string[]; logo: string; cta?: string };
@@ -26,7 +25,7 @@ function MosaicCard({ item, featured }: { item: MosaicItem; featured: boolean })
       <div className={`-z-10 w-full overflow-hidden ${imageClass}`}>
         {!program && <BookOpen aria-hidden="true" className="absolute inset-0 m-auto size-10 text-gray-500" />}
         <img key={item.image} src={item.image} alt="" loading="lazy" onError={event => { event.currentTarget.hidden = true; }}
-          className={`absolute inset-0 w-full object-cover motion-safe:transition-transform motion-safe:duration-500 motion-safe:group-hover:scale-[1.035] ${item.cropHeadline ? '-mt-[22%]' : 'h-full'}`} />
+          className="absolute inset-0 h-full w-full object-cover motion-safe:transition-transform motion-safe:duration-500 motion-safe:group-hover:scale-[1.035]" />
         <div className={featured && program
           ? 'absolute inset-0 bg-[linear-gradient(0deg,#19191b_0%,#19191be6_15%,transparent_50%)]'
           : 'absolute -bottom-px inset-x-0 h-[42%] bg-gradient-to-t from-[#19191b] to-transparent'} />

@@ -452,7 +452,7 @@ export const PROGRAMS: Program[] = [
     tagline: 'ทำ Thaimart Affiliate ตั้งแต่หาของยันแปะลิงก์',
     version: '0.1.5',
     logo: '/programs/affiliate-link-post/thaimart-icon.png',
-    thumbnail: '/programs/affiliate-link-post/templates/c0aee3000080.jpg',
+    thumbnail: '/programs/affiliate-link-post/promo.webp',
     screenshots: [
       { src: '/programs/affiliate-link-post/rules.png', alt: 'ตั้งกฎคัดสินค้า Thaimart' },
       { src: '/programs/affiliate-link-post/schedule.png', alt: 'ตั้งเวลาโพสต์ของแต่ละเพจ' },
@@ -475,7 +475,7 @@ export const PROGRAMS: Program[] = [
     tagline: 'หาของใน Shopee ทำเป็นคลิป โพสต์พร้อมลิงก์',
     version: '1.0.2',
     logo: '/programs/shopee-affiliate-auto/icon.svg',
-    thumbnail: '/programs/affiliate-link-post/templates/c0aee3000070.jpg',
+    thumbnail: '/programs/shopee-affiliate-auto/promo.webp',
     screenshots: [],
     summary: 'หาสินค้า Shopee ตามกฎ ทำลิงก์ Affiliate เขียนบท ทำคลิปแนวตั้งด้วยบัญชี Meta AI ของคุณ แล้วโพสต์ลง Facebook Reels, YouTube Shorts และ Shopee Video',
     features: [
