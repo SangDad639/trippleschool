@@ -2,7 +2,7 @@
 // ไม่แตะ DATABASE_URL / S3 / production · Run: npm run test:template-studio
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, mkdtempSync, rmSync } from 'fs';
+import { readFileSync, mkdtempSync, openAsBlob, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
@@ -274,16 +274,47 @@ test('ปิดใช้แล้วลูกค้าไม่เห็น เ�
   assert.equal((await call('GET', '/', 'friend')).status, 403);
 });
 
+async function uploadVideoAs(who: string, video: Blob) {
+  const form = new FormData();
+  form.append('video', video, 'example.mp4');
+  return fetch(base + '/videos', {
+    method: 'POST', headers: { Authorization: 'Bearer ' + tokens[who] }, body: form,
+  });
+}
+
+test('video: rejects a renamed image without reporting a size error', async () => {
+  const response = await uploadVideoAs('owner', new Blob([new Uint8Array(IMAGE)], { type: 'video/mp4' }));
+  assert.equal(response.status, 400);
+  assert.equal((await response.json() as { code: string }).code, 'VIDEO');
+});
+
+test('video: accepts exactly 500 MB and rejects one byte more', async (t) => {
+  const example = process.env.TC_TEST_VIDEO;
+  if (!example) { t.skip('set TC_TEST_VIDEO to a portrait 30-second MP4'); return; }
+  const clip = await openAsBlob(example);
+  // Append an MP4 free box, reusing a single block instead of allocating a 500 MB buffer.
+  const block = new Blob([new Uint8Array(1024 * 1024)]);
+  const extra = 500 * block.size - clip.size;
+  assert.ok(extra === 0 || extra >= 8, 'fixture needs room for the free box header');
+  const header = Buffer.from('\0\0\0\0free');
+  header.writeUInt32BE(extra);
+  const zeros = new Blob(Array(500).fill(block));
+  const full = new Blob(extra ? [clip, header, zeros.slice(0, extra - 8)] : [clip], { type: 'video/mp4' });
+  assert.equal(full.size, 500 * 1024 * 1024);
+  const accepted = await uploadVideoAs('owner', full);
+  assert.equal(accepted.status, 201, await accepted.text());
+  const oversized = await uploadVideoAs('owner', new Blob([full, 'x'], { type: 'video/mp4' }));
+  assert.equal(oversized.status, 413);
+  assert.match(await oversized.text(), /500 MB/);
+});
+
 test('video: existing editors can publish and edit one example for all three version-3 catalogs', async (t) => {
   const example = process.env.TC_TEST_VIDEO;
   if (!example) { t.skip('set TC_TEST_VIDEO to a portrait 30-second MP4'); return; }
   const grant = await call('POST', '/editors', 'owner', { email: 'friend@test.local' });
   assert.equal(grant.status, 200);
-  const form = new FormData();
-  form.append('video', new Blob([new Uint8Array(readFileSync(example))], { type: 'video/mp4' }), 'agate.mp4');
-  const response = await fetch(base + '/videos', {
-    method: 'POST', headers: { Authorization: 'Bearer ' + tokens.friend }, body: form,
-  });
+  const clip = await openAsBlob(example, { type: 'video/mp4' });
+  const response = await uploadVideoAs('friend', clip);
   const uploaded = await response.json() as { sourceAssetId: string; previewAssetId: string };
   assert.equal(response.status, 201, JSON.stringify(uploaded));
   const preset = JSON.parse(readFileSync(join(FIXTURES, '..', 'examples', 'thai-ugc-pov-video.json'), 'utf8'));

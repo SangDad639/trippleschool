@@ -3696,7 +3696,7 @@ class ApiClient {
   async studioUploadVideo(file: File): Promise<{ sourceAssetId: string; previewAssetId: string }> {
     const body = new FormData();
     body.append('video', file);
-    return this.request('/api/template-center/studio/videos', { method: 'POST', body }, 0, 110000);
+    return this.request('/api/template-center/studio/videos', { method: 'POST', body }, 0, 30 * 60_000);
   }
   /** ภาพตัวอย่างต้องส่ง token ไปด้วย จึงคืนเป็น blob URL · ผู้เรียกต้อง revokeObjectURL เอง */
   async studioImageUrl(assetId: string): Promise<string> {

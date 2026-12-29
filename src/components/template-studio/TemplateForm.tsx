@@ -16,6 +16,8 @@ import { ALBUM_SLOTS, DEFAULT_CAPTION, DEFAULT_SCENES, errorText, KIND_LABEL, LI
 import { ImagePicker, type PickedImage } from './ImagePicker';
 import { CustomerTile } from './CustomerTile';
 
+const MAX_VIDEO_MB = 500;
+
 interface Props {
   initial: StudioSubmission | null;
   /** แก้เทมเพลตที่ขึ้นแล้ว: บันทึกแล้วขึ้นฉบับใหม่ทันที เปลี่ยนแบบโพสต์ไม่ได้ ไม่มีร่าง */
@@ -163,7 +165,7 @@ export function TemplateForm({ initial, live, onDone, onCancel }: Props) {
                   const file = event.currentTarget.files?.[0];
                   event.currentTarget.value = '';
                   if (!file) return;
-                  if (file.size > 48 * 1024 * 1024) return toast.error('วิดีโอใหญ่เกิน 48 MB');
+                  if (file.size > MAX_VIDEO_MB * 1024 * 1024) return toast.error(`วิดีโอตัวอย่างต้องมีขนาดไม่เกิน ${MAX_VIDEO_MB} MB`);
                   setUploading(true);
                   try {
                     const saved = await api.studioUploadVideo(file);
@@ -177,7 +179,7 @@ export function TemplateForm({ initial, live, onDone, onCancel }: Props) {
                     setUploading(false);
                   }
                 }} />
-              <p className="text-xs text-muted-foreground">{uploading ? 'กำลังอัปโหลด…' : 'MP4 แนวตั้ง 9:16 · 30 วินาที · สูงสุด 48 MB'}</p>
+              <p className="text-xs text-muted-foreground">{uploading ? 'กำลังอัปโหลดและเตรียมวิดีโอตัวอย่าง…' : `MP4 แนวตั้ง 9:16 · 30 วินาที · สูงสุด ${MAX_VIDEO_MB} MB`}</p>
             </>
           ) : <ImagePicker kind={kind} value={image} onChange={setImage} onBusy={setUploading} onLocalPreview={setLocalPreview} />}
           <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-border p-3">

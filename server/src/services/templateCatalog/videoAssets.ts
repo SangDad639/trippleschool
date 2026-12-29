@@ -1,33 +1,38 @@
 import { execFile } from 'node:child_process';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { open, readFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { resolveFfmpeg } from '../../utils/imageResize.js';
 import { AssetError, assetId, inspectImage, objectKey, type BlobStore } from './assets.js';
 import { sha256Hex } from './schema.js';
 import type { Db } from './service.js';
 
-export const MAX_VIDEO_UPLOAD = 48 * 1024 * 1024;
+const MAX_VIDEO_MB = 500;
+export const MAX_VIDEO_UPLOAD = MAX_VIDEO_MB * 1024 * 1024;
+export const VIDEO_SIZE_ERROR = `วิดีโอตัวอย่างต้องมีขนาดไม่เกิน ${MAX_VIDEO_MB} MB`;
 const run = promisify(execFile);
 let processing = false;
 
-export async function uploadVideoExample(db: Db, store: BlobStore, bytes: Buffer, user: number) {
-  if (bytes.length > MAX_VIDEO_UPLOAD || bytes.subarray(4, 8).toString('ascii') !== 'ftyp') {
-    throw new AssetError('VIDEO', 'เลือกไฟล์ MP4 ขนาดไม่เกิน 48 MB');
+export async function uploadVideoExample(db: Db, store: BlobStore, file: { path: string; size: number }, user: number) {
+  if (file.size > MAX_VIDEO_UPLOAD) throw new AssetError('UPLOAD', VIDEO_SIZE_ERROR, 413);
+  const input = file.path;
+  const handle = await open(input, 'r');
+  try {
+    const header = Buffer.alloc(8);
+    await handle.read(header, 0, header.length, 0);
+    if (header.toString('latin1', 4) !== 'ftyp') throw new AssetError('VIDEO', 'เลือกไฟล์วิดีโอ MP4');
+  } finally {
+    await handle.close();
   }
   if (processing) throw new AssetError('VIDEO_BUSY', 'กำลังประมวลผลตัวอย่างอีกไฟล์ ลองใหม่อีกครั้ง', 503);
   const binary = resolveFfmpeg() ?? process.env.FFMPEG_PATH;
   if (!binary) throw new AssetError('VIDEO_UNAVAILABLE', 'เครื่องมือวิดีโอยังไม่พร้อม', 503);
   processing = true;
-  let folder: string | undefined;
   try {
-    folder = await mkdtemp(join(tmpdir(), 'template-video-'));
-    const input = join(folder, 'input.mp4');
+    const folder = dirname(input);
     const output = join(folder, 'preview.mp4');
     const cover = join(folder, 'cover.jpg');
-    await writeFile(input, bytes);
-    const options = { timeout: 90_000, maxBuffer: 1024 * 1024, windowsHide: true };
+    const options = { timeout: 180_000, maxBuffer: 1024 * 1024, windowsHide: true };
     const args = ['-nostdin', '-hide_banner', '-protocol_whitelist', 'file', '-f', 'mov', '-enable_drefs', '0', '-i', input];
     const { stderr } = await run(binary, [...args, '-map', '0:v:0', '-map', '0:a:0?', '-sn', '-dn', '-t', '31',
       '-vf', 'scale=540:960:force_original_aspect_ratio=decrease,pad=540:960:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=24',
@@ -63,6 +68,5 @@ export async function uploadVideoExample(db: Db, store: BlobStore, bytes: Buffer
     throw new AssetError('VIDEO_PROCESS', 'เปิดวิดีโอ MP4 นี้ไม่ได้');
   } finally {
     processing = false;
-    if (folder) await rm(folder, { recursive: true, force: true }).catch(() => undefined);
   }
 }

@@ -7,11 +7,14 @@
 import { Router, type Response, type NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
 import multer from 'multer';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { randomUUID } from 'crypto';
 import { authenticate, type AuthRequest } from '../middleware/auth.js';
 import { rateLimit } from '../middleware/rateLimit.js';
 import { MAX_UPLOAD_BYTES, AssetError } from '../services/templateCatalog/assets.js';
-import { MAX_VIDEO_UPLOAD, uploadVideoExample } from '../services/templateCatalog/videoAssets.js';
+import { MAX_VIDEO_UPLOAD, VIDEO_SIZE_ERROR, uploadVideoExample } from '../services/templateCatalog/videoAssets.js';
 import { ASSET_ID_RE } from '../services/templateCatalog/schema.js';
 import { CatalogError, uploadAsset, disable, rollback } from '../services/templateCatalog/service.js';
 import {
@@ -89,21 +92,28 @@ export function templateStudioRouter(deps: TemplateStudioDeps) {
     }));
 
   router.post('/videos', rateLimit({ windowMs: HOUR, max: 12, keyBy: (req) => 'tc-studio-video:' + String((req as AuthRequest).userId) }),
-    (req, res, next) => {
-      multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_VIDEO_UPLOAD, files: 1, fields: 0 } })
-        .single('video')(req, res, (err: unknown) => {
-          if (!err) return next();
-          return res.status((err as { code?: string }).code === 'LIMIT_FILE_SIZE' ? 413 : 400)
-            .json({ error: 'เลือกไฟล์ MP4 ขนาดไม่เกิน 48 MB', code: 'UPLOAD' });
-        });
-    },
     wrap(async (req, res) => {
-      const file = (req as AuthRequest & { file?: Express.Multer.File }).file;
-      if (!file) throw new AssetError('EMPTY', 'เลือกวิดีโอก่อน');
-      const out = await uploadVideoExample(deps.db, deps.store, file.buffer, me(req).userId);
-      await recordUpload(deps.db, me(req), out.previewAssetId);
-      res.status(201);
-      return out;
+      // Stream the original straight to disk. Each upload owns its input and ffmpeg outputs.
+      const folder = await mkdtemp(join(tmpdir(), 'template-video-'));
+      try {
+        // Busboy emits "limit" at equality, so allow exactly MAX_VIDEO_UPLOAD bytes.
+        const receive = multer({ dest: folder, limits: { fileSize: MAX_VIDEO_UPLOAD + 1, files: 1, fields: 0 } }).single('video');
+        await new Promise<void>((resolve, reject) => {
+          receive(req, res, (err) => {
+            if (!err) return resolve();
+            if (err.code === 'LIMIT_FILE_SIZE') return reject(new AssetError('UPLOAD', VIDEO_SIZE_ERROR, 413));
+            reject(new AssetError('UPLOAD', 'อัปโหลดวิดีโอไม่สำเร็จ กรุณาเลือกไฟล์ MP4 หนึ่งไฟล์'));
+          });
+        });
+        if (!req.file) throw new AssetError('EMPTY', 'เลือกวิดีโอก่อน');
+        const out = await uploadVideoExample(deps.db, deps.store, req.file, me(req).userId);
+        await recordUpload(deps.db, me(req), out.previewAssetId);
+        res.status(201);
+        return out;
+      } finally {
+        await rm(folder, { recursive: true, force: true, maxRetries: 3 }).catch((err) =>
+          console.error('[template-studio] video cleanup failed:', err.message));
+      }
     }));
 
   router.get('/images/:assetId', wrap(async (req, res) => {
