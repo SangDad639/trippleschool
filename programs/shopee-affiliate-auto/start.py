@@ -588,10 +588,21 @@ def start_workers(server):
             engine.online = netcheck.online
         threading.Thread(target=queue, daemon=True).start()
         server.phones.start_watch()     # so a phone plugged back in is noticed with its page closed
-        center = getattr(engine.provider, "center", None)
-        if center is not None and capabilities.allowed(engine.provider.capabilities(), "syncCatalog"):
-            from template_catalog import start_background
-            start_background(center, stop=engine.closed)   # ตอนเปิด แล้วทุก ~5 นาที (เว้นช่วงเมื่อเชื่อมต่อไม่ได้)
+    # The catalog is read-only and has its own sign-in and entitlement checks.
+    # It must stay current even while the posting queue is stopped.
+    start_catalog_sync(engine)
+
+
+def start_catalog_sync(engine):
+    provider = engine.provider
+    if getattr(provider, "MODE", "production") == "simulation":
+        return
+    if os.environ.get("TRIPLE_TEMPLATE_CENTER", "").lower() == "off":
+        return
+    center = getattr(provider, "center", None)
+    if center is not None and capabilities.allowed(provider.capabilities(), "syncCatalog"):
+        from template_catalog import start_background
+        start_background(center, stop=engine.closed)
 
 
 def serve(server, open_browser):

@@ -303,14 +303,37 @@ class EveryPageTests(PageCase):
     def test_every_page_opens_and_every_button_has_a_name(self):
         self.job(stage="done")
         self.open()
-        for key in self.page.locator("nav button").evaluate_all("list=>list.map(b=>b.dataset.action.slice(4))"):
-            self.page.locator(f'nav [data-action="tab:{key}"]').click()
-            self.page.wait_for_timeout(150)
-            self.assertTrue(self.page.locator("main h1").count(), key)
-            nameless = self.page.locator("main button, main select, main input:not([hidden])").evaluate_all(
-                "list=>list.filter(b=>b.offsetParent&&!(b.textContent||'').trim()&&!b.getAttribute('aria-label')&&!b.labels?.length"
-                "&&!b.title).map(b=>b.outerHTML.slice(0,120))")
-            self.assertEqual(nameless, [], key)
+        sections = {"home": ["setup"], "input": [], "phones": [],
+                    "flow": ["products", "clips", "library", "templates"],
+                    "dashboard": ["queue", "history"], "settings": ["help"]}
+        for parent, children in sections.items():
+            for key in [parent, *children]:
+                if parent == "settings":
+                    self.page.locator('.school-tools [data-action="settings"]').click()
+                else:
+                    self.page.locator(f'nav [data-action="tab:{parent}"]').click()
+                if key != parent:
+                    if parent == "flow":
+                        self.page.locator('[data-action="flowTools"]').click()
+                        self.page.locator(f'dialog [data-action="tab:{key}"]').click()
+                    else:
+                        self.page.locator(f'main [data-action="tab:{key}"]').first.click()
+                self.page.wait_for_url(f"**/#{key}", timeout=WAIT)
+                self.page.wait_for_timeout(150)
+                if parent == "settings":
+                    self.assertEqual(self.page.locator(".school-tools .active").count(), 1, key)
+                else:
+                    active = self.page.locator("nav .active")
+                    self.assertEqual(active.get_attribute("data-action"), "tab:" + parent, key)
+                    self.assertEqual(active.get_attribute("aria-current"), "page" if key == parent else "true", key)
+                self.check_page(key)
+
+    def check_page(self, key):
+        self.assertTrue(self.page.locator("main h1").count(), key)
+        nameless = self.page.locator("main button, main select, main input:not([hidden])").evaluate_all(
+            "list=>list.filter(b=>b.offsetParent&&!(b.textContent||'').trim()&&!b.getAttribute('aria-label')&&!b.labels?.length"
+            "&&!b.title).map(b=>b.outerHTML.slice(0,120))")
+        self.assertEqual(nameless, [], key)
 
 
 if __name__ == "__main__":

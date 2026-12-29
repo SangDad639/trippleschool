@@ -4,7 +4,7 @@ const esc=s=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replac
 const icon=n=>icons[n]||'';
 const button=(a,label,cls='',disabled=false)=>'<button type="button" data-action="'+a+'" class="'+cls+'" '+(disabled?'disabled':'')+'>'+label+'</button>';
 const opt=(v,l,chosen)=>'<option value="'+esc(v)+'" '+(v===chosen?'selected':'')+'>'+esc(l)+'</option>';
-const baseTabs=[['home','House','หน้าแรก',0],['phones','Smartphone','เชื่อมต่อมือถือ',1],['input','Plug','เชื่อมต่อบัญชี',2],['flow','Workflow','Flow อัตโนมัติ',5],['dashboard','LayoutDashboard','Dashboard',7]];
+const baseTabs=[['home','House','หน้าแรก',0],['input','Plug','บัญชี',1],['phones','Smartphone','มือถือ',2],['flow','Workflow','Flow',5],['dashboard','LayoutDashboard','Dashboard',7]];
 const allTabs=()=>[...baseTabs.map(([key,i,label,order])=>({key,icon:i,label,order})),...featureTabs.filter(t=>!t.hidden)].sort((a,b)=>a.order-b.order);
 const routeTab=()=>allTabs().some(t=>t.key===location.hash.slice(1))?location.hash.slice(1):'home';
 let state,catalog,token,tab=routeTab(),current,draft,preset='',filter='',query='',poll,timer,photo='',connection='';
@@ -41,9 +41,18 @@ const destTarget=(r,key)=>{
 };
 const name=r=>r.name||page(r)?.name||'ชุดใหม่';
 const pic=r=>{const p=r.photo||page(r)?.picture||'';const safe=/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(p)||/^https:\/\/(?:[a-z0-9-]+\.)*(?:fbcdn\.net|facebook\.com)\//i.test(p);return '<span class="avatar">'+(safe?'<img referrerpolicy="no-referrer" src="'+esc(p)+'" alt="">':icon('CircleUserRound'))+'</span>'};
-const design=id=>catalog.templates.find(t=>t.id===id);
+const design=id=>catalog.templates.find(t=>t.id===id)||catalog.legacyTemplates?.find(t=>t.id===id);
+// The central catalog also carries text-only styles for older jobs. Only video
+// templates are selectable for new work. Personal styles remain a separate group.
+const centralVideo=t=>t.source==='template-center'&&!!t.video?.seconds&&/^tpl_[a-f0-9]{12}$/.test(t.centralId);
+const selectableStyles=()=>catalog.templates.filter(t=>centralVideo(t)||t.mine);
 const catalogWaiting=()=>!!catalog?.center?.usingFallback;
-const thumb=id=>design(id)?'<img class="thumb" src="'+esc(design(id).preview)+'" alt="'+esc(design(id).name)+'">':'';
+function thumb(id){
+ const t=design(id);
+ if(!t)return '';
+ const src=templatePreviewImage(t);
+ return src?'<img class="thumb" src="'+esc(src)+'" alt="'+esc(t.name)+'">':icon('LayoutTemplate')+'<span>'+esc(t.name)+'</span>';
+}
 const dot=color=>'<i class="dot '+color+'"></i>';
 const linkPlacement=(r,key='fb')=>r?.dest?.[key]?.link==='caption'?'caption':'comment';
 const lengthName=v=>v==='auto'?'AI เลือก':v+' วินาที';
@@ -119,8 +128,12 @@ const pageHtml=()=>({home:homeView,phones:phonesView,input:inputView,flow:flowVi
 /** Show the page. quiet (the timer): a page that would look the same is left alone, so nothing a person opened, typed
     or is playing is touched. */
 function draw(quiet=false){
-  const tabs=allTabs(),menu=menuHtml(tabs),html=bannersHtml()+pageHtml(),restore=focusKept();
-  if(menu!==drawn.menu){$('nav').innerHTML=menu;$('nav .active')?.setAttribute('aria-current','page');menuInSight()}
+  const menu=menuHtml(),html=bannersHtml()+pageHtml(),restore=focusKept();
+  if(menu!==drawn.menu||tab!==drawn.tab){
+    $('.rail').innerHTML=menu;
+    $('.rail .active')?.setAttribute('aria-current',sectionOf(tab)===tab?'page':'true');
+    $('.school-tools [data-action="settings"]').classList.toggle('active',sectionOf(tab)==='settings');
+  }
   if(!quiet||html!==drawn.html||tab!==drawn.tab)pageShow(html);
   drawn={tab,html,menu};
   restore();
@@ -152,7 +165,8 @@ function focusKept(){
 }
 function homeView(){
  const ready=required.every(key=>state.accounts.some(a=>a.service===key&&a.connected))&&destinations.some(key=>state.accounts.some(a=>a.service===key&&a.connected));
- const looks=catalog.templates.slice(1,4).map(t=>'<figure><img src="'+esc(t.preview)+'" alt="'+esc(t.name)+'" width="240" height="240"><figcaption>'+esc(t.name)+'</figcaption></figure>').join('');
+ const looks=selectableStyles().filter(t=>templatePreviewImage(t)).slice(0,3).map(t=>'<figure><img src="'+esc(templatePreviewImage(t))+'" alt="'+esc(t.name)+'" width="240" height="240"><figcaption>'+esc(t.name)+'</figcaption></figure>').join('')||
+  [['ShoppingBag','สินค้า'],['Clapperboard','คลิป AI'],['Upload','ตั้งโพสต์']].map(([i,n])=>'<figure class="home-step-art">'+icon(i)+'<figcaption>'+n+'</figcaption></figure>').join('');
  const steps=[['setup','01','เตรียมเครื่อง','ตรวจโปรแกรมที่ต้องใช้'],['input','02','เชื่อมบัญชี','Shopee · Meta AI · ปลายทาง'],['flow','03','ตั้งชุดแรก','สินค้า · เวลา · แนวคลิป'],['dashboard','04','ติดตามผล','ดูผลแยกทุกปลายทาง']];
  const abilities=[['phoneScan','ตรวจมือถือที่เสียบ USB'],['search','ค้นหาสินค้า Shopee ตามกฎ'],['makeLink','สร้างลิงก์ Affiliate'],['render','สร้างคลิป'],['publishPh','โพสต์ Shopee Video'],['publishFb','โพสต์ Facebook Reels'],['publishYt','โพสต์ YouTube Shorts']];
  // Only while something is still closed or unproven; a finished release needs no list of what it can do.
@@ -237,7 +251,7 @@ function inputView(){
  '<div class="pair end connection-footer"><div class="line">'+button('tab:home','กลับหน้าแรก')+'<small>'+icon('CircleCheck')+' ตรวจแล้วในรอบนี้ · ต้องเชื่อม '+need+' จาก 2 · ปลายทาง '+dest+' จาก 3</small></div>'+button('tab:flow','ถัดไป → ตั้งค่า Flow','hot')+'</div>';
 }
 function flowView(){
- const top=title('Flow อัตโนมัติ','Auto Agent หาสินค้า ทำคลิป และโพสต์ให้ตามตารางของแต่ละชุด · เวลาไทย',button('add',icon('Plus')+' เพิ่มชุด','hot'));
+ const top=title('Flow อัตโนมัติ','Auto Agent หาสินค้า ทำคลิป และโพสต์ให้ตามตารางของแต่ละชุด · เวลาไทย','<span class="line wrap">'+button('flowTools',icon('ShoppingBag')+' สินค้าและคลิป')+button('add',icon('Plus')+' เพิ่มชุด','hot')+'</span>');
  if(!state.rows.length)return top+empty('ยังไม่มีชุดใน Flow','1 ชุดคือสินค้าหนึ่งแนว กับปลายทางและเวลาโพสต์ของมัน',button('add',icon('Plus')+' เพิ่มชุดแรก','hot'));
  const columns=[
   ['order','#','#'],['profile','ชุด',icon('CircleUserRound')],['sp','Shopee','SP'],
@@ -264,7 +278,7 @@ function flowView(){
  cell('dest',destinations.map(key=>'<i class="dest '+(!r.dest[key].on?'':destReady(r,key)?'on':'warn')+'">'+destIcon(key)+'</i>').join(''),'dests',used.map(key=>destName[key]+' '+(destTarget(r,key)||'ยังไม่เลือก')).join(', ')||'ยังไม่เลือก')+
  cell('schedule','<b>'+r.schedule.times.length+'</b>','',r.schedule.times.length+' คลิป · '+daysText(r.schedule))+
  cell('rules',icon('ListFilter')+'<span>'+((r.productRules||r.rule)?'ตั้งกฎ':'+ กฎ')+'</span>',(r.productRules||r.rule)?'chosen':'',(r.productRules?.terms||r.rule||'').slice(0,300))+
- cell('format',icon('Video')+'<span>'+lengthName(r.length)+'</span>','','คลิปแนวตั้ง 9:16 · '+lengthName(r.length))+
+ cell('format',icon('Video')+'<span>'+clipLength(r)+'</span>','','คลิปแนวตั้ง 9:16 · '+clipLength(r))+
  cell('templates',template,'',(r.designs.map(id=>design(id)?.name||(id.startsWith('my_')?'แนวที่ถูกลบแล้ว':catalogWaiting()?'กำลังโหลดแนวคลิป':'แนวที่ถูกถอนแล้ว')).join(', ')||'ยังไม่เลือก')+(r.autoTemplates?' · ใช้แนวใหม่เอง':''))+
  cell('styles','<span>'+esc(style||'เลือก')+'</span>'+icon('ChevronDown'),style?'chosen':'',r.custom.slice(0,300)||r.styles.join(', ')||'ยังไม่เลือก')+
  cell('results','<span>'+resultCount+'</span>','',String(resultCount))+cell('activity',dot(color)+'<span>'+esc(s)+'</span>',color,s)+cell('play',icon(r.active?'Pause':'Play'),'run')+
@@ -367,17 +381,9 @@ async function rulesView(){
 function safeRenderedImage(task){
  return /^[a-f0-9]{32}$/.test(task?.id)&&task.image==='/media/'+task.id+'/image.png'?task.image:'';
 }
-function centerProblem(){
- const c=state.templateCenter||catalog?.center||{};
- return !c.loggedIn?'เข้าสู่ระบบ Triple School ก่อน จึงจะดึงแนวคลิปใหม่จาก Server ได้':c.lastError||c.reason||'ยังไม่ได้ดึงแนวคลิปจาก Server';
-}
-function centerStatus(){
- const c=state.templateCenter||catalog?.center||{};
- if(c.usingFallback)return 'แนวคลิปจาก Server: '+centerProblem();
- const when=c.lastSuccessAt?new Date(c.lastSuccessAt*1000).toLocaleString('th-TH'):'-';
- return 'แนวคลิปจาก Server: รุ่น '+c.releaseId+' · '+c.items+' แนว · อัปเดตล่าสุด '+when+(c.lastError?' · ล่าสุดใช้ของเดิมต่อ: '+c.lastError:'');
-}
 function templatePreviewImage(template){
+ if(!template?.preview||template.source==='bundled')return '';
+ if(template.mine)return tcPhoto(template.preview);
  try{
   const url=new URL(template.preview,location.href);
   const cached=url.origin===location.origin&&url.pathname==='/api/template-preview'&&/^tpl_[a-f0-9]{12}$/.test(url.searchParams.get('id')||'');
@@ -396,15 +402,31 @@ function previewTaskTime(task){
 const formatSource=row=>jobs(row).slice().reverse().find(t=>t.image&&t.stage!=='cancelled');
 let formatDest='fb';
 
+function templateSeconds(t){
+ return t.video?[t.video.seconds]:t.lengths?.length?t.lengths:[10,20,30];
+}
+function clipLength(row){
+ const chosen=row.designs.map(design).filter(Boolean);
+ if(!chosen.length)return 'ตามเทมเพลต';
+ if(chosen.length!==row.designs.length||row.autoTemplates)return 'ตามเทมเพลต';
+ const seconds=[...new Set(chosen.flatMap(templateSeconds))].sort((a,b)=>a-b);
+ if(seconds.length===1)return lengthName(seconds[0]);
+ if(row.length!=='auto'&&chosen.every(t=>!t.video))return lengthName(row.length)+' (เดิม)';
+ return 'ตามเทมเพลต';
+}
 function formatView(){
- const chosen=(catalog.templates||[]).filter(t=>draft.designs.includes(t.id));
- const locked=chosen.length&&chosen.every(t=>t.video);
+ const chosen=draft.designs.map(design).filter(Boolean);
+ const allowed=[...new Set(chosen.flatMap(templateSeconds))].sort((a,b)=>a-b);
+ const timing=!chosen.length?'เลือกแนวคลิปใน Flow เพื่อดูความยาว':
+  draft.autoTemplates||chosen.length!==draft.designs.length?'ใช้ความยาวของเทมเพลตที่ถูกเลือกในแต่ละงาน':
+  allowed.length===1?'ล็อกไว้ที่ '+allowed[0]+' วินาที':'AI เลือกตามแนวที่ใช้ · '+allowed.join(' / ')+' วินาที';
+ const oldLength=draft.length!=='auto'&&chosen.some(t=>!t.video)?'<small class="orange">เดิมตั้งไว้ '+esc(draft.length)+' วินาที เมื่อบันทึกจะใช้ความยาวตามเทมเพลต</small>':'';
  const used=usedDests(draft);
  formatDest=used.includes(formatDest)?formatDest:used[0]||'fb';
  const places=key=>key==='ph'?'<div class="format-fixed">'+icon('CircleCheck')+'<span><b>ปักสินค้าในคลิป</b><small>ใช้ลิงก์ Affiliate ของชุดนี้</small></span></div>':
   '<div class="format-placements">'+['comment','caption'].map(value=>'<button type="button" class="format-placement" data-action="linkPlacement:'+key+':'+value+'" aria-pressed="false">'+placementIcon(value)+'<span><b>'+(key==='yt'&&value==='caption'?'คำอธิบาย':placementName(value))+'</b></span><span class="format-radio" aria-hidden="true"></span></button>').join('')+'</div>'+(key==='yt'?'<small>ลิงก์ใน Shorts กดไม่ได้ ผู้ชมต้องคัดลอกไปเปิดเอง</small>':'');
- popup('รูปแบบคลิป','<div class="format-layout"><div class="stack"><div class="format-summary"><span>'+icon('Video')+' คลิปแนวตั้ง</span><b>9:16</b></div><section><h3>ความยาว</h3><div class="segments">'+(locked?'<span>ตามเทมเพลต · '+chosen[0].video.seconds+' วินาที</span>':['auto',10,20,30].map(v=>button('length:'+v,v==='auto'?'AI เลือก':v+' วินาที')).join(''))+'</div></section><section><h3>วางลิงก์ Affiliate ที่ไหน</h3>'+
- (used.length?used.map(key=>'<div class="format-dest"><b>'+destIcon(key)+' '+destName[key]+'</b>'+places(key)+'</div>').join(''):'<p>เลือกปลายทางของชุดนี้ก่อน</p>')+'</section></div><section class="format-side"><div class="segments">'+(used.length?used:['fb']).map(key=>button('formatDest:'+key,services[key].replace('มือถือ ',''))).join('')+'</div><div id="formatPhone"></div></section></div>',footer('saveFormat','บันทึกรูปแบบ'));
+ popup('รูปแบบคลิป','<div class="format-layout"><div class="stack"><div class="format-summary"><span>'+icon('Video')+' คลิปแนวตั้ง</span><b>9:16</b></div><section class="clip-timing"><h3>ความยาวตามเทมเพลต</h3><p>'+esc(timing)+'</p>'+oldLength+'</section><section><h3>วางลิงก์ Affiliate ที่ไหน</h3>'+
+ (used.length?used.map(key=>'<div class="format-dest"><b>'+destIcon(key)+' '+destName[key]+'</b>'+places(key)+'</div>').join(''):'<p>เลือกปลายทางของชุดนี้ก่อน</p>')+'</section></div>'+(used.length?'<section class="format-side"><div class="segments">'+used.map(key=>button('formatDest:'+key,services[key].replace('มือถือ ',''))).join('')+'</div><div id="formatPhone"></div></section>':'')+'</div>',footer('saveFormat','บันทึกรูปแบบ'));
  modal.classList.add('format-dialog');drawFormat();
  const clip10=document.createElement('section');
  clip10.hidden=true;
@@ -422,8 +444,8 @@ function clip10Api(op,payload={}){
   body:JSON.stringify(upload?{op,...payload}:{action:'clip10',op,...payload})},60000);
 }
 function drawFormat(){
+ if(!$('#formatPhone'))return;
  $$('[data-action^="linkPlacement:"]').forEach(b=>{const [,key,value]=b.dataset.action.split(':');b.setAttribute('aria-pressed',String(linkPlacement(draft,key)===value))});
- $$('[data-action^="length:"]').forEach(b=>b.setAttribute('aria-pressed',String(String(draft.length)===b.dataset.action.split(':')[1])));
  $$('[data-action^="formatDest:"]').forEach(b=>b.setAttribute('aria-pressed',String(formatDest===b.dataset.action.split(':')[1])));
  const task=formatSource(current),link=task?.affiliate||'s.shopee.co.th/ตัวอย่าง',caption=task?.creative?.captions?.[formatDest]||'ตัวอย่างแคปชันแนะนำสินค้า';
  const inCaption=linkPlacement(draft,formatDest)==='caption';
@@ -494,38 +516,60 @@ function channelPicker(d,attribute){
  return '<select '+attribute+' aria-label="ช่อง YouTube ที่จะโพสต์">'+opt('','เลือกช่องที่จะโพสต์',d.channel||'')+channels.map(c=>opt(c.id,c.name,d.channel||'')).join('')+'</select>';
 }
 async function loadCatalog(){
- const key=()=>JSON.stringify([catalog.templates.map(t=>[t.id,t.revision]),!!catalog.center?.usingFallback]),before=key();
+ const key=()=>JSON.stringify([catalog.templates.map(t=>[t.id,t.source,t.revision,t.preview,t.video?.seconds]),catalog.center?.releaseId,catalog.center?.usingFallback]),before=key();
  catalog=await fetchJSON('/api/catalog');
  return key()!==before;
 }
 /** The catalog may finish syncing after the program opened: open the picker at once, redraw it if the list changed. */
 async function openStyles(){
- const row=current.id;picker('templates');
+ const editDraft=draft;
+ // New videos already participate in opted-in sets. Opening and confirming the
+ // picker must not quietly mark them as seen and excluded.
+ const seen=new Set(draft.seenTemplates||[]);
+ if(draft.autoTemplates)for(const t of catalog.templates){
+  if(centralVideo(t)&&!seen.has(t.id)&&!draft.designs.includes(t.id))draft.designs.push(t.id);
+ }
+ picker('templates');
  try{
-  if(!await loadCatalog()||!modal.open||current?.id!==row||!$('.templates'))return;
-  draft.autoTemplates=$('#autoTemplates')?.checked??draft.autoTemplates;
-  picker('templates');
- }catch{}
+  if(await loadCatalog()&&editDraft===draft)refreshStylePicker();
+ }catch(error){notify('โหลดคลังเทมเพลตไม่ได้ · '+error.message,true)}
+}
+function refreshStylePicker(){
+ if(!modal.open||!$('[data-picker-count="templates"]'))return;
+ draft.autoTemplates=$('#autoTemplates')?.checked??draft.autoTemplates;
+ picker('templates');
 }
 function autoStyles(){
- if(!catalog.center)return '';
- const off=catalogWaiting();
- return (off?'<p class="picker-waiting" role="status">'+icon('RefreshCw')+' ตอนนี้แสดงเฉพาะแนวที่มากับโปรแกรม'+(catalog.mine?.count?'และแนวของฉัน':'')+'<small>'+esc((state.templateCenter||catalog.center).text||centerProblem())+'</small></p>':'')+
-  '<label class="picker-auto"><input type="checkbox" id="autoTemplates" '+(draft.autoTemplates?'checked':'')+(off&&!draft.autoTemplates?' disabled':'')+'><span>มีแนวใหม่เมื่อไหร่ ให้ชุดนี้ใช้เองเลย<small>'+(off?'เปิดได้หลังดึงแนวคลิปจาก Server สำเร็จ':'ถ้าไม่ติ๊ก ต้องเข้ามาเลือกแนวใหม่เอง')+'</small></span></label>';
+ if(!catalog.center||catalogWaiting())return '';
+ return '<label class="picker-auto"><input type="checkbox" id="autoTemplates" '+(draft.autoTemplates?'checked':'')+'><span>มีแบบใหม่เมื่อไหร่ ให้ชุดนี้สุ่มใช้เองเลย</span></label>';
 }
 /** Chosen styles that cannot be shown now are kept, never dropped without being told. A deleted own one is gone. */
-const unseenStyle=id=>id.startsWith('my_')?!!catalog.mine?.error:catalogWaiting();
+const unseenStyle=id=>id.startsWith('my_')?!!catalog.mine?.error:!design(id)&&catalogWaiting();
 /** What the open picker shows. The catalog may be read again meanwhile, and "toggle:<key>:N" counts in this list. */
 let pickerList=[];
 function styleTiles(tile){
- const all=pickerList.map((x,i)=>[x,i]),mine=all.filter(([x])=>x.mine),grid=items=>'<div class="templates">'+items.map(([x,i])=>tile(x,i)).join('')+'</div>';
- const hint='<small>'+(mine.length?'สร้างหรือแก้แนวของฉันได้':'สร้างแนวของคุณเองได้')+'ที่หน้าคลังเทมเพลต</small>';
+ const all=pickerList.map((x,i)=>[x,i]);
+ const group=(label,match)=>{
+  const items=all.filter(([x])=>match(x));
+  return items.length?'<h3 class="picker-group">'+label+' <small>'+items.length+' แบบ</small></h3><div class="templates">'+items.map(([x,i])=>tile(x,i)).join('')+'</div>':'';
+ };
  const problem=catalog.mine?.error?'<p class="picker-waiting" role="alert">'+esc(catalog.mine.error)+'</p>':'';
- return problem+(mine.length?'<h3 class="picker-group">ของฉัน</h3>'+grid(mine)+'<h3 class="picker-group">ของ Triple School</h3>':'')+grid(all.filter(([x])=>!x.mine))+hint;
+ const empty=catalogWaiting()&&!catalog.center?.lastError?'กำลังโหลดเทมเพลตวิดีโอ…':catalog.center?.lastError?'โหลดเทมเพลตวิดีโอไม่ได้ กำลังลองใหม่':'ยังไม่มีเทมเพลตวิดีโอ';
+ return problem+group('วิดีโอ',centralVideo)+
+  (!all.length?'<p class="picker-waiting" role="status">'+esc(empty)+'</p>':'')+
+  group('ของฉัน',t=>t.mine)+
+  (current.designs.some(id=>design(id)&&!design(id).mine&&!centralVideo(design(id)))?'<small class="orange">ชุดนี้ใช้แนวเดิมอยู่ เมื่อยืนยันจะเปลี่ยนไปใช้เฉพาะเทมเพลตที่เลือกใหม่</small>':'')+
+  (draft.length!=='auto'?'<small class="orange">ยืนยันแล้วจะใช้ความยาวตามเทมเพลตแทนค่าเดิม '+esc(draft.length)+' วินาที</small>':'');
 }
-function lengthNote(x){
- if(!x.lengths)return '';
- return draft.length==='auto'||x.lengths.includes(draft.length)?'<small>ใช้กับคลิป '+esc(x.lengths.join(', '))+' วินาที</small>':'<small class="orange">ไม่ถูกใช้ · ชุดนี้ตั้ง '+esc(draft.length)+' วินาที แนวนี้ทำได้ '+esc(x.lengths.join(', '))+'</small>';
+function styleCover(t){
+ const src=templatePreviewImage(t);
+ if(src)return '<img src="'+esc(src)+'" alt="">'+(t.mine?'<span class="tc-badge is-mine">ของฉัน</span>':'');
+ if(t.video)return '<span class="video-cover" aria-hidden="true"></span>';
+ return '<span class="style-scene">'+icon('Clapperboard')+'<span>'+esc(t.scene||t.category||'ไม่มีภาพตัวอย่าง')+'</span></span>';
+}
+function lengthNote(t){
+ const times=templateSeconds(t);
+ return '<small>'+(times.length===1?'ล็อก '+times[0]:'AI เลือก '+times.join(' / '))+' วินาที</small>';
 }
 function videoTemplateCard(x,tile){
  const label='ดูวิดีโอ '+esc(x.video.seconds)+' วิ';
@@ -533,17 +577,18 @@ function videoTemplateCard(x,tile){
  return '<div class="video-template-card">'+tile+'<div class="template-overlay">'+preview+'</div></div>';
 }
 function picker(key){
- const tpl=key==='templates',list=tpl?catalog.templates:catalog.styles,available=new Set(list.map(x=>tpl?x.id:x.name));
+ const tpl=key==='templates';
+ const list=tpl?selectableStyles():catalog.styles,available=new Set(list.map(x=>tpl?x.id:x.name));
  const selected=[...new Set(tpl?draft.designs:draft.styles)].filter(id=>available.has(id)||(tpl&&unseenStyle(id)));
  if(tpl)draft.designs=selected;else draft.styles=selected;
  pickerList=list;
  const tile=(x,i)=>{
   const on=selected.includes(tpl?x.id:x.name);
-  const card='<button type="button" class="tile '+(on?'on':'')+'" data-action="toggle:'+key+':'+i+'" aria-pressed="'+on+'"><span class="tick">'+icon('Check')+'</span>'+(tpl?'<img src="'+esc(x.preview)+'" alt="'+esc(x.name)+'">'+(x.mine?'<span class="tc-badge is-mine">ของฉัน</span>':''):'')+'<b>'+esc(x.name)+'</b>'+(tpl?lengthNote(x):'<small>'+esc(x.text)+'</small>')+'</button>';
+  const card='<button type="button" class="tile '+(on?'on':'')+'" data-action="toggle:'+key+':'+i+'" aria-pressed="'+on+'"><span class="tick">'+icon('Check')+'</span>'+(tpl?styleCover(x):'')+'<b>'+esc(x.name)+'</b>'+(tpl?(x.video?'':lengthNote(x)):'<small>'+esc(x.text)+'</small>')+'</button>';
   return tpl&&x.video?videoTemplateCard(x,card):card;
  };
  const bulk='<div class="picker-bulk">'+button('selectAll:'+key,'เลือกทั้งหมด')+button('clearSelection:'+key,'ล้างการเลือก','bare')+'</div>';
- popup(tpl?'เลือกแนวคลิป':'เลือกสไตล์แคปชัน','<div class="stack"><div class="picker-note"><small>'+(tpl?'AI จะเลือกแนวที่เข้ากับสินค้า 1 แบบจากที่เลือกไว้ รวมถึงฉากและผู้นำเสนอ':'ระบบจะสุ่มใช้ 1 แบบจากที่เลือกไว้สำหรับแต่ละคลิป')+'</small><small data-picker-count="'+key+'" role="status" aria-live="polite"></small></div>'+(tpl?styleTiles(tile):'<div class="styles">'+list.map(tile).join('')+'</div>')+(tpl?autoStyles():'')+(!tpl?'<label>เขียนเองแทนการสุ่ม<textarea id="custom" rows="2" maxlength="1200">'+esc(draft.custom)+'</textarea></label>':'')+'</div>',bulk+'<div class="picker-confirm">'+footer('savePicker:'+key,'ยืนยัน')+'</div>',true);
+ popup(tpl?'เลือกเทมเพลต · วิดีโอ':'เลือกสไตล์แคปชัน','<div class="stack"><div class="picker-note"><small>ระบบจะสุ่มใช้ 1 แบบจากที่เลือกไว้สำหรับแต่ละคลิป</small><small data-picker-count="'+key+'" role="status" aria-live="polite"></small></div>'+(tpl?styleTiles(tile):'<div class="styles">'+list.map(tile).join('')+'</div>')+(tpl?autoStyles():'')+(!tpl?'<label>เขียนเองแทนการสุ่ม<textarea id="custom" rows="2" maxlength="1200">'+esc(draft.custom)+'</textarea></label>':'')+'</div>',bulk+'<div class="picker-confirm">'+footer('savePicker:'+key,'ยืนยัน')+'</div>',true);
  updatePicker(key);
 }
 function updatePicker(key){
@@ -610,14 +655,10 @@ document.addEventListener('click',async event=>{
  if(action==='video10')return window.MetaClip10?.open({rowId:key,api:clip10Api,
   url:params=>'/api/clip10/file?'+new URLSearchParams(params)});
  if(action==='tab'){const moved=tab!==key;tab=key;location.hash=key;modal.close();draw();if(moved)scrollTo(0,0);return}
+ if(action==='flowTools')return openFlowTools();
  if(action==='reload')return location.reload();
  if(action==='updateAll')return await updateAll(el);
  if(action==='installUpdate')return await installUpdate(el);
- if(action==='syncCatalog'){
-  const label=el.textContent;el.disabled=true;el.textContent='กำลังอัปเดต…';
-  try{const [text,failed]=await syncStyles();notify(text,failed)}finally{el.disabled=false;el.textContent=label}
-  return;
- }
  if(action==='settings'){location.hash='settings';return}
  if(action==='deleteAccount'){
   const a=acct(key);
@@ -646,7 +687,6 @@ document.addEventListener('click',async event=>{
  if(action==='saveRules'){if(!productRulesValid(true))return;return await saveRow({productRules:productRulesFromFields()})}
  if(action==='productPreview'){productPreviewFilter=key;return drawProductPreview()}
  if(action==='linkPlacement'){draft.dest[key].link=index;return drawFormat()}
- if(action==='length'){draft.length=key==='auto'?'auto':Number(key);return drawFormat()}
  if(action==='formatDest'){formatDest=key;return drawFormat()}
  if(action==='videoExample'&&/^tpl_[a-f0-9]{12}$/.test(key)){
   const dialog=document.createElement('dialog');
@@ -666,6 +706,12 @@ document.addEventListener('click',async event=>{
   video.controls=true;
   video.playsInline=true;
   video.autoplay=true;
+  video.addEventListener('error',()=>{
+   const message=document.createElement('p');
+   message.setAttribute('role','alert');
+   message.textContent='เปิดวิดีโอตัวอย่างไม่ได้ ลองใหม่อีกครั้ง';
+   video.replaceWith(message);
+  },{once:true});
   video.src='/api/template-video?id='+key;
   dialog.append(toolbar,video);
   dialog.addEventListener('click',event=>{
@@ -682,7 +728,7 @@ document.addEventListener('click',async event=>{
   dialog.showModal();
   return;
  }
- if(action==='saveFormat')return await saveRow({dest:draft.dest,length:draft.length});
+ if(action==='saveFormat')return await saveRow({dest:draft.dest,length:'auto'});
  if(action==='destToggle'){draft.dest[key].on=!draft.dest[key].on;return drawDest()}
  if(action==='saveDest'){
   const missing=usedDests(draft).find(k=>!destReady(draft,k));
@@ -725,7 +771,7 @@ document.addEventListener('click',async event=>{
   if(key==='templates'&&!draft.designs.length)throw Error('เลือกอย่างน้อย 1 แนวคลิป');
   if(key==='templates'&&draft.designs.length>100)throw Error('เลือกได้ไม่เกิน 100 แนวต่อชุด ตอนนี้เลือกไว้ '+draft.designs.length);
   if(key==='styles'&&!draft.styles.length&&!$('#custom').value.trim())throw Error('เลือกสไตล์หรือเขียนเอง');
-  return await saveRow(key==='templates'?{designs:draft.designs,autoTemplates:!!$('#autoTemplates')?.checked,seenTemplates:[...new Set([...(draft.seenTemplates||[]),...pickerList.filter(t=>!t.mine).map(t=>t.id)])].slice(-1000)}:{styles:draft.styles,custom:$('#custom').value.trim()});
+  return await saveRow(key==='templates'?{designs:draft.designs,length:'auto',autoTemplates:$('#autoTemplates')?.checked??draft.autoTemplates,seenTemplates:[...new Set([...(draft.seenTemplates||[]),...pickerList.filter(t=>!t.mine).map(t=>t.id)])].slice(-1000)}:{styles:draft.styles,custom:$('#custom').value.trim()});
  }
  if(action==='task')return await showTask(key);
  if(action==='cancelTask'){
@@ -797,9 +843,11 @@ async function boot(){
   const res=await fetch('/api/catalog');catalog=await res.json();await refresh();startUpdateWatch();
   poll=setInterval(async()=>{try{
    await refresh(false);
-   if(!modal.open&&!document.activeElement?.matches('input,select,textarea'))draw(true);
    const center=state.templateCenter;
-   if(center&&(center.releaseId!==catalog.center?.releaseId||center.usingFallback!==catalog.center?.usingFallback))await loadCatalog();
+   if(center&&catalog.center&&(center.releaseId!==catalog.center.releaseId||center.usingFallback!==catalog.center.usingFallback)){
+    if(await loadCatalog())refreshStylePicker();
+   }
+   if(!modal.open&&!document.activeElement?.matches('input,select,textarea'))draw(true);
    if(activityRow&&modal.open&&!startPending){
     const row=state.rows.find(r=>r.id===activityRow);
     if(row)activity(row);

@@ -36,7 +36,7 @@ class Styled(Counting):
 
     def catalog(self):
         base = super().catalog()
-        cards = [dict(t, preview=base["templates"][0]["preview"], revision=1) for t in self.templates]
+        cards = [dict(t, preview="", revision=1) for t in self.templates]
         return dict(base, templates=cards, center=self.center_status())
 
 
@@ -110,30 +110,57 @@ class RowCase(BrowserCase):
 
 class StylePickerTests(RowCase):
     def test_choosing_to_take_new_styles_is_saved_with_what_was_seen(self):
+        self.styles.templates.append(dict(central(NEW), video=None))
+        self.set_row(designs=[OLD])
         self.open("flow")
         self.click("templates:" + self.row_id)
+        self.assertEqual(self.page.locator("dialog .tile").count(), 1)
+        self.assertEqual(self.page.locator("dialog .template-play").count(), 1)
         self.page.locator("#autoTemplates").check(timeout=WAIT)
         self.shot("styles-picker.png")
         self.page.locator('dialog [data-action="saveTemplates"], dialog footer .hot').first.click()
         self.page.wait_for_selector("dialog[open]", state="detached", timeout=WAIT)
         row = self.row()
         self.assertTrue(row["autoTemplates"])
-        self.assertEqual(sorted(row["seenTemplates"]), sorted(["authentic", OLD]))
-        self.assertEqual(row["designs"], ["authentic"])
+        self.assertEqual(row["seenTemplates"], [OLD])
+        self.assertEqual(row["designs"], [OLD])
         self.cell("templates", "ใช้แนวใหม่เอง")
 
     def test_styles_not_loaded_yet_stay_chosen_when_the_window_is_saved(self):
-        self.set_row(designs=["authentic", NEW])
+        self.set_row(designs=[OLD, NEW])
         self.styles.synced = False
         self.open("flow")
         self.cell("templates", "กำลังโหลดแนวคลิป")
         self.click("templates:" + self.row_id)
-        self.text("ตอนนี้แสดงเฉพาะแนวที่มากับโปรแกรม", "dialog")
-        self.assertTrue(self.page.locator("#autoTemplates").is_disabled())
+        self.assertEqual(self.page.locator("dialog .tile").count(), 1)
+        self.assertEqual(self.page.locator("#autoTemplates").count(), 0)
         self.shot("styles-waiting.png")
         self.page.locator('dialog [data-action="saveTemplates"], dialog footer .hot').first.click()
         self.page.wait_for_selector("dialog[open]", state="detached", timeout=WAIT)
-        self.assertEqual(sorted(self.row()["designs"]), sorted(["authentic", NEW]))
+        self.assertEqual(sorted(self.row()["designs"]), sorted([OLD, NEW]))
+
+    def test_auto_video_is_still_enabled_after_reopening_and_saving(self):
+        self.set_row(designs=[OLD], seenTemplates=[OLD], autoTemplates=True)
+        self.styles.templates = [central(OLD), central(NEW)]
+        self.open("flow")
+        self.click("templates:" + self.row_id)
+        self.text("เลือกแล้ว 2 จาก 2 แบบ", "dialog")
+        self.assertEqual(self.page.locator("dialog .template-play").count(), 2)
+        self.assertEqual(self.page.locator('[data-action="syncCatalog"], .mode-banner, dialog .picker-waiting').count(), 0)
+        self.assertNotIn("คลังกลาง", self.page.locator("dialog[open]").inner_text())
+        self.click("savePicker:templates")
+        self.page.wait_for_selector("dialog[open]", state="detached", timeout=WAIT)
+        self.assertEqual(self.row()["designs"], [OLD, NEW])
+
+    def test_unsynced_picker_never_offers_local_cards(self):
+        self.styles.templates = [BUNDLED, dict(central(OLD), video=None)]
+        self.styles.synced = False
+        self.open("flow")
+        self.click("templates:" + self.row_id)
+        self.text("กำลังโหลดเทมเพลตวิดีโอ", "dialog")
+        self.assertEqual(self.page.locator("dialog .tile").count(), 0)
+        self.assertTrue(self.page.locator('dialog [data-action="savePicker:templates"]').is_disabled())
+        self.assertEqual(self.row()["designs"], ["authentic"])
 
     def test_a_style_that_arrives_while_the_page_is_open_is_offered(self):
         self.open("flow")
@@ -141,6 +168,32 @@ class StylePickerTests(RowCase):
         self.click("templates:" + self.row_id)
         self.text(NEW, "dialog")
         self.fits("styles-picker-375.png")
+
+    def test_duration_is_read_only_and_template_selection_replaces_an_old_length(self):
+        self.styles.templates = [dict(central(OLD), video=dict(seconds=30), lengths=[30])]
+        self.set_row(designs=[OLD], length=10)
+        self.open("flow")
+        self.cell("format", "30 วินาที")
+        self.click("format:" + self.row_id)
+        self.text("ล็อกไว้ที่ 30 วินาที", "dialog")
+        self.shot("flow-template-time.png")
+        self.assertEqual(self.page.locator('dialog [data-action^="length:"]').count(), 0)
+        self.click("linkPlacement:fb:caption")
+        self.click("saveFormat")
+        self.page.wait_for_selector("dialog[open]", state="detached", timeout=WAIT)
+        self.assertEqual(self.row()["dest"]["fb"]["link"], "caption")
+        self.assertEqual(self.row()["length"], "auto")
+        self.click("templates:" + self.row_id)
+        self.text("เลือกเทมเพลต · วิดีโอ", "dialog")
+        self.assertEqual(self.page.locator("dialog img").count(), 0)
+        self.assertTrue(self.page.locator(".template-play").is_visible())
+
+    def test_no_destination_does_not_preview_facebook(self):
+        self.set_row(dest={})
+        self.open("flow")
+        self.click("format:" + self.row_id)
+        self.text("เลือกปลายทางของชุดนี้ก่อน", "dialog")
+        self.assertEqual(self.page.locator(".format-side").count(), 0)
 
     def test_all_styles_withdrawn_says_what_to_choose(self):
         with self.engine.lock:

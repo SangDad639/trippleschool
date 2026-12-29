@@ -1,4 +1,4 @@
-// The frame around every page: the grouped menu, what needs a person, and data a page reads for itself.
+// The frame around every page: the main tabs, what needs a person, and data a page reads for itself.
 // Loaded before the page files; app.js calls menuHtml(), bannersHtml() and attention() when it draws.
 const lucide=(name,body)=>'<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-'+name+'" aria-hidden="true">'+body+'</svg>';
 Object.assign(icons,{
@@ -9,30 +9,26 @@ Object.assign(icons,{
  HardDrive:lucide('hard-drive','<path d="M22 12H2M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11zM6 16h.01M10 16h.01"/>'),
  House:lucide('house','<path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .7-1.5l7-6a2 2 0 0 1 2.6 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>')
 });
-const menuGroups=[
- ['เริ่มต้น',['home','setup']],
- ['เชื่อมต่อ',['input','phones']],
- ['สินค้าและคลิป',['products','clips','library','templates']],
- ['โพสต์อัตโนมัติ',['flow','queue']],
- ['ผลลัพธ์',['dashboard','history']],
- ['โปรแกรม',['settings','help']]
-];
-function menuHtml(tabs){
- const known=new Set(menuGroups.flatMap(g=>g[1])),more=tabs.filter(t=>!known.has(t.key)).map(t=>t.key),need=attention().length;
- const count=key=>key==='dashboard'&&need?'<i class="rail-count" aria-label="รอคุณจัดการ '+need+' เรื่อง">'+need+'</i>':'';
- return menuGroups.map(([label,keys],i)=>[label,i===2?[...keys,...more]:keys]).map(([label,keys])=>{
-  const items=keys.map(key=>tabs.find(t=>t.key===key)).filter(Boolean);
-  return items.length?'<div class="rail-group"><span class="rail-label" aria-hidden="true">'+label+'</span>'+items.map(t=>button('tab:'+t.key,icon(t.icon)+'<span>'+t.label+'</span>'+count(t.key),tab===t.key?'active':'')).join('')+'</div>':'';
+// Secondary pages keep their own URLs. New feature pages appear in Flow's tools by default.
+function sectionOf(key){
+ if(baseTabs.some(([id])=>id===key))return key;
+ return {setup:'home',queue:'dashboard',history:'dashboard',settings:'settings',help:'settings'}[key]||'flow';
+}
+function menuHtml(){
+ const need=attention().length,section=sectionOf(tab);
+ return baseTabs.map(([key,i,label])=>{
+  const count=key==='dashboard'&&need?'<i class="rail-count" aria-label="รอคุณจัดการ '+need+' เรื่อง">'+need+'</i>':'';
+  return button('tab:'+key,icon(i)+'<span>'+label+'</span>'+count,section===key?'active':'');
  }).join('');
 }
-
-/** Everything only a person can settle, the most urgent first: {tone, icon, text, detail, buttons}. */
-/** Where the menu is one long line, the open page's name must not be left outside it. */
-function menuInSight(){
- const nav=$('nav'),on=nav.querySelector('.active');
- if(!on||nav.scrollWidth<=nav.clientWidth)return;
- nav.scrollLeft+=on.getBoundingClientRect().left-nav.getBoundingClientRect().left-(nav.clientWidth-on.offsetWidth)/2;
+function openFlowTools(){
+ const hints={products:'ค้นหาและคัดสินค้าตามกฎ',clips:'ลองทำคลิปก่อนเริ่มโพสต์',library:'ดูคลิปที่สร้างไว้',templates:'เลือกดูรูปแบบคลิป'};
+ const items=allTabs().filter(t=>t.key!=='flow'&&sectionOf(t.key)==='flow');
+ popup('สินค้าและคลิป','<div class="flow-tools">'+items.map(t=>button('tab:'+t.key,
+  icon(t.icon)+'<span><b>'+esc(t.label)+'</b><small>'+esc(hints[t.key])+'</small></span>'+icon('ChevronRight'))).join('')+'</div>');
 }
+
+/** Everything only a person can settle, the most urgent first. */
 function attention(){
  const found=[],holds=state.holds||{};
  const add=(tone,text,detail,buttons)=>found.push({tone,text,detail,buttons});
@@ -70,7 +66,7 @@ function attentionHtml(limit=99){
   (all.length>limit?'<p class="muted">และอีก '+(all.length-limit)+' เรื่อง</p>':'');
 }
 function bannersHtml(){
- const mode={simulation:['simulation','โหมดจำลอง · บัญชี มือถือ และผลงานทั้งหมดเป็นของจำลอง ไม่แตะอุปกรณ์หรือบริการจริง'],development:['development','โหมดพัฒนา · ใช้บัญชีและมือถือจริง · สร้างคลิปและโพสต์จริงเฉพาะเมื่อคุณกด · ส่วนที่ขึ้น “ยังไม่เคยทดสอบกับของจริง” ยังไม่เคยลองกับบริการจริง']}[state.mode]||
+ const mode={simulation:tab==='phones'?['simulation','โหมดจำลอง · บัญชี มือถือ และผลงานเป็นของจำลอง ไม่ได้ตรวจอุปกรณ์จริง']:null,development:['development','โหมดพัฒนา · ใช้บัญชีและมือถือจริง · สร้างคลิปและโพสต์จริงเฉพาะเมื่อคุณกด · ส่วนที่ขึ้น “ยังไม่เคยทดสอบกับของจริง” ยังไม่เคยลองกับบริการจริง']}[state.mode]||
   (state.channel==='rc'?['development','รุ่นทดสอบก่อนขาย · บางขั้นตอนยังไม่เคยยืนยันกับบริการจริง ตรวจโพสต์ทุกครั้งหลังใช้งาน']:null);
  return (state.runtimeMode==='settings'?'<div class="block" role="status"><small>เปิดเฉพาะหน้าตั้งค่า · คิวงานยังไม่เริ่มทำงาน</small></div>':'')+
   (mode?'<p class="mode-banner '+mode[0]+'" role="note">'+icon('TriangleAlert')+esc(mode[1])+'</p>':'')+

@@ -17,14 +17,13 @@ function settingsView(){
  const posters=state.accounts.filter(a=>destinations.includes(a.service)&&a.connected);
  const radio=(v,label,hint)=>'<label class="choice-line"><input type="radio" name="late" value="'+v+'" '+(late===v?'checked':'')+'><span><b>'+label+'</b><small class="blockline">'+hint+'</small></span></label>';
  const member=$('#schoolAccount')?.textContent||'';
- return title('ตั้งค่า','มีผลกับทุกชุด งานที่ส่งไปแล้วไม่เปลี่ยน')+'<div class="settings-grid">'+
+ return title('ตั้งค่า','มีผลกับทุกชุด งานที่ส่งไปแล้วไม่เปลี่ยน',button('tab:help',icon('BookOpen')+' คู่มือ'))+'<div class="settings-grid">'+
  '<section class="block"><h2>จังหวะการโพสต์</h2><p>เว้นระยะเพื่อไม่ให้เพจหรือช่องเดียวกันโพสต์ติดกันหลายคลิป รวมถึงตอนเปิดคอมหลังปิดไปนาน</p>'+
   destinations.map(k=>'<fieldset class="limit-set"><legend>'+destIcon(k)+' '+destName[k]+'</legend>'+limitFields(k,limitOf(k))+'</fieldset>').join('')+
   '<small>จำนวนต่อวัน 0 คือไม่จำกัด นับแยกทีละเพจ ช่อง และเครื่อง</small><div class="end">'+button('saveLimits','บันทึกจังหวะ','hot')+'</div></section>'+
  '<section class="block"><h2>ตั้งแยกรายบัญชี</h2><p>บัญชีใหม่ควรเริ่มช้ากว่าบัญชีที่ใช้มานาน</p>'+(posters.length?'<ul class="limit-list">'+posters.map(accountLimitRow).join('')+'</ul>':'<p>ยังไม่มีบัญชีปลายทางที่เชื่อมแล้ว</p>'+button('tab:input','เชื่อมบัญชี'))+'</section>'+
  '<section class="block"><h2>งานที่เลยเวลา</h2><p>ใช้เมื่อเลยเวลาโพสต์เกิน 2 ชั่วโมง เช่น ปิดคอมไว้</p><fieldset class="plain"><legend class="sr-only">งานที่เลยเวลา</legend>'+radio('skip','ข้าม','ไม่โพสต์ย้อนหลัง รอบถัดไปทำตามปกติ')+radio('keep','เก็บคลิปไว้ให้เลือก','คลิปที่ทำเสร็จแล้วรอคุณกดโพสต์เอง')+'</fieldset><div class="end">'+button('saveLate','บันทึก','hot')+'</div></section>'+
  '<section class="block"><h2>พื้นที่เก็บคลิป</h2><p>ลบเฉพาะไฟล์คลิปของงานที่จบแล้ว ประวัติและลิงก์โพสต์ยังอยู่</p><label>เก็บคลิปไว้<select id="keepClips">'+[[0,'ตลอด ไม่ลบเอง'],[7,'7 วัน'],[14,'14 วัน'],[30,'30 วัน'],[60,'60 วัน'],[90,'90 วัน']].map(([v,l])=>opt(v,l,keep)).join('')+'</select></label><div class="end">'+button('tab:library','เปิดคลังวิดีโอ')+button('saveKeep','บันทึก','hot')+'</div></section>'+
- '<section class="block"><h2>แนวคลิปจาก Triple School</h2><p>'+esc(centerStatus())+'</p>'+capNote('syncCatalog')+'<div class="end">'+button('syncCatalog',icon('RefreshCw')+' ดึงแนวคลิปใหม่','',!cap('syncCatalog').on)+'</div></section>'+
  '<section class="block"><h2>สมาชิกและสิทธิ์ใช้งาน</h2><p><b>'+esc(member)+'</b></p><p>โปรแกรมตรวจสิทธิ์กับ Triple School เป็นระยะ ถ้าสิทธิ์หมด งานที่ตั้งไว้จะหยุดรอ ข้อมูลไม่หาย</p><div class="end">'+button('memberOpen','ดูบัญชีและตรวจสิทธิ์')+'</div></section>'+
  '<section class="block"><h2>รุ่นของโปรแกรม</h2><p>ใช้อยู่ v'+esc(state.version)+(state.channel==='rc'?' · รุ่นทดสอบก่อนขาย':'')+'</p><p>การอัปเดตเก็บบัญชี คิว และตารางไว้ครบ</p><div class="end">'+button('checkUpdate','ตรวจรุ่นใหม่')+'</div></section>'+
  '<section class="block"><h2>แจ้งปัญหา</h2><p>ส่งข้อความหรือภาพหน้าจอถึงทีม Triple School ไม่มีรหัสผ่านหรือคุกกี้ส่งไปด้วย</p><div class="end">'+button('feedbackOpen','เปิดแชทแจ้งปัญหา')+'</div></section></div>';

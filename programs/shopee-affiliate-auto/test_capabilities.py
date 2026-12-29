@@ -96,9 +96,9 @@ class DeclarationTests(unittest.TestCase):
         for caps in (production, development):
             self.assertTrue(caps["search"]["on"])
             self.assertTrue(caps["phoneScan"]["on"])
-        # คลัง Template กลาง: ทดสอบกับระบบจำลองแล้ว รอทดสอบกับ Server จริงก่อนเปิดในตัวที่ขาย
-        self.assertFalse(production["syncCatalog"]["on"])
-        self.assertTrue(production["syncCatalog"]["reason"])
+        # Catalog reads still need an authenticated account. They do not start the queue.
+        self.assertTrue(production["syncCatalog"]["on"])
+        self.assertFalse(production["syncCatalog"]["reason"])
         self.assertTrue(development["syncCatalog"]["on"])
         for key in capabilities.UNPROVEN:
             self.assertFalse(production[key]["on"], "the sold build waits for a real test: " + key)
@@ -192,7 +192,7 @@ class ApiGateTests(ServerCase):
     def test_commands_this_build_cannot_do_are_refused_before_anything_happens(self):
         row = self.ready_row()
         for command in (dict(action="run", id=row), dict(action="test", id=row, publish=True),
-                        dict(action="syncCatalog"), dict(action="connect", id="yt" * 16),
+                        dict(action="connect", id="yt" * 16),
                         dict(action="connect", id="ph" * 16)):
             status, answer = self.post(command)
             self.assertEqual(status, 409, command)

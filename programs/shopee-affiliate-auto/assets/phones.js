@@ -36,8 +36,8 @@ function phoneScanLine(scan){
  if(!scan)return '';
  const when=scan.at?new Date(scan.at).toLocaleTimeString('th-TH',{hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23',timeZone:'Asia/Bangkok'}):'';
  if(scan.ok===false)return '<div class="phone-scanline is-error" role="alert">'+icon('TriangleAlert')+'<div><b>'+esc(scan.reason)+'</b><small>'+esc(scan.fix||'')+(when?' · ตรวจเมื่อ '+when:'')+'</small></div></div>';
- const text=scan.scanning&&!scan.at?'กำลังค้นหามือถือ…':scan.at?'ตรวจล่าสุด '+when+' น. · '+(state.phones.devices.filter(d=>d.present).length)+' เครื่องที่เสียบอยู่':'ยังไม่ได้ตรวจ';
- return '<div class="phone-scanline" role="status">'+(scan.scanning?'<i class="phone-spin" aria-hidden="true"></i>':icon('CircleCheck'))+'<div><b>'+text+'</b><small>ตรวจทุก 5 วินาทีระหว่างเปิดหน้านี้ · ปิดหน้านี้แล้วโปรแกรมยังดูมือถือที่ตั้งชื่อไว้ห่าง ๆ เพื่อทำงานที่รอต่อเอง · การตรวจไม่เปลี่ยนการตั้งค่า ไม่ติดตั้งแอป และไม่โพสต์</small></div></div>';
+ const text=scan.scanning&&!scan.at?'กำลังค้นหามือถือ…':scan.at?'พบมือถือ '+state.phones.devices.filter(d=>d.present).length+' เครื่อง · ตรวจล่าสุด '+when+' น.':'ยังไม่ได้ตรวจ';
+ return '<div class="phone-scanline" role="status">'+(scan.scanning?'<i class="phone-spin" aria-hidden="true"></i>':icon('CircleCheck'))+'<div><b>'+text+'</b><small>ตรวจทุก 5 วินาทีเมื่อเปิดหน้านี้ · เมื่อเปลี่ยนหน้า ยังตรวจเครื่องที่ตั้งชื่อไว้เป็นระยะ · การตรวจไม่เปลี่ยนการตั้งค่า ไม่ติดตั้งแอป และไม่โพสต์</small></div></div>';
 }
 function phoneCheckLines(checks,known=''){
  return checks.map(c=>{const [i,t]=phoneCheckIcon[c.status]||phoneCheckIcon.unknown;return '<li class="'+t+'">'+icon(i)+'<span><b>'+esc(c.label)+'</b><small>'+esc(c.text)+'</small>'+(c.fix&&c.fix!==known?'<small class="phone-check-fix">วิธีแก้: '+esc(c.fix)+'</small>':'')+'</span></li>'}).join('');
@@ -53,10 +53,11 @@ function phoneSelfCheck(lines){
 }
 function phoneCard(d){
  const [label,tone]=phoneLabel(d),blocked=phoneBlocked(d);
- const reason=blocked?'ยังส่งคลิปไม่ได้ · ต้องแก้ '+blocked+' ข้อด้านล่าง':d.state==='ready'&&!d.inUse?'คอมควบคุมเครื่องนี้ได้แล้ว · ไม่มีข้อที่ต้องแก้':d.reason;
+ const reason=blocked?'ยังส่งคลิปไม่ได้ · ต้องแก้ '+blocked+' ข้อด้านล่าง':d.state==='ready'&&!d.inUse?'คอมควบคุมเครื่องนี้ได้แล้ว':d.reason;
  const title=d.name||d.model||'มือถือที่พบ';
  const sub=[d.name&&d.model,d.android&&'Android '+d.android,d.tail&&'…'+d.tail].filter(Boolean).map(esc).join(' · ');
- const checks=phoneCheckLines(d.checks||[],d.fix);
+ const checks=d.checks||[],passed=checks.filter(c=>c.status==='pass');
+ const pending=phoneCheckLines(checks.filter(c=>c.status!=='pass'),d.fix);
  const actions=[
   phoneNameable(d)?button('phoneName:'+d.id,icon('Pencil')+' ตั้งชื่อและใช้เครื่องนี้','hot'):'',
   d.saved?button('phoneRename:'+d.id,icon('Pencil')+' เปลี่ยนชื่อ'):'',
@@ -68,7 +69,8 @@ function phoneCard(d){
  return '<section class="social-account-card phone-card is-'+esc(d.state)+(d.saved?' selected':'')+'" aria-label="'+esc(title)+'">'+
  '<div class="pair connection-card-head"><div class="phone-title">'+icon('Smartphone')+'<div><h3>'+esc(title)+'</h3>'+(sub?'<small>'+sub+'</small>':'')+(d.twin?'<small>มีรุ่นเดียวกันมากกว่า 1 เครื่อง ดูเลขท้าย …'+esc(d.tail)+' ให้ตรงเครื่อง</small>':'')+'</div></div><span class="connection-state '+tone+'" role="status">'+dot(tone)+label+'</span></div>'+
  '<p class="phone-reason">'+esc(reason)+'</p>'+phoneWaiting(d)+(d.fix?'<p class="phone-fix">'+icon('TriangleAlert')+'<span>'+esc(d.fix)+'</span></p>':'')+
- (checks?'<ul class="phone-check-list" aria-label="ผลตรวจ">'+checks+'</ul>':'')+
+ (pending?'<ul class="phone-check-list" aria-label="ข้อที่ต้องตรวจสอบ">'+pending+'</ul>':'')+
+ (passed.length?'<details class="phone-passed"><summary>ผ่านแล้ว '+passed.length+' จาก '+checks.length+' ข้อ</summary><ul class="phone-check-list">'+phoneCheckLines(passed,d.fix)+'</ul></details>':'')+
  (actions?'<div class="line connection-actions">'+actions+'</div>':'')+(d.install?.note?'<small class="connection-cap" role="status">'+esc(d.install.note)+'</small>':'')+
  '<div class="pair connection-card-foot"><small>'+esc(foot)+'</small>'+(d.saved?button('deleteAccount:'+d.id,icon('Trash2')+' ลบออก','bare red'):'')+'</div></section>';
 }
@@ -92,8 +94,8 @@ function phonesView(){
  if(!phoneBrand){const need=p.devices.find(d=>d.state!=='ready'&&d.brand);if(need)phoneBrand=phoneGuide.byBrand[need.brand]||''}
  const cards=p.devices.map(phoneCard).join('');
  const scanBlocked=state.capabilities?.phoneScan?.on===false;
- return '<div class="pair heading account-heading"><div><h1>เชื่อมต่อมือถือ</h1><small>เสียบมือถือ Android ด้วยสาย USB แล้วตั้งชื่อเครื่อง เพื่อเลือกเป็นปลายทาง Shopee Video ใน Flow</small></div>'+button('phoneScan',icon('RefreshCw')+' ค้นหาเครื่องใหม่','hot',!!p.scan?.scanning||scanBlocked)+'</div>'+
- (sim?'<p class="phone-sim" role="note">'+icon('TriangleAlert')+' โหมดจำลอง · มือถือในหน้านี้เป็นของจำลอง ไม่ได้ตรวจอุปกรณ์จริง</p>':'')+
+ return '<div class="pair heading account-heading phone-heading"><div><h1>เชื่อมต่อมือถือ</h1><small>เสียบมือถือ Android ด้วยสาย USB แล้วตั้งชื่อเครื่อง เพื่อเลือกเป็นปลายทาง Shopee Video ใน Flow</small></div>'+button('phoneScan',icon('RefreshCw')+' ค้นหาเครื่องใหม่','hot',!!p.scan?.scanning||scanBlocked)+'</div>'+
+ (sim&&state.mode!=='simulation'?'<p class="phone-sim" role="note">'+icon('TriangleAlert')+' โหมดจำลอง · มือถือในหน้านี้เป็นของจำลอง ไม่ได้ตรวจอุปกรณ์จริง</p>':'')+
  phoneScanLine(p.scan)+capNote('phoneDraft','ส่งคลิปเข้ามือถือ')+
  (cards?'<div class="affiliate-connections phone-grid">'+cards+'</div>':'<div class="block phone-empty">'+icon('Smartphone')+'<div><h3>'+esc(p.scan?.reason||'ยังไม่พบมือถือ')+'</h3><small>'+esc(p.scan?.fix||'เสียบสาย USB แล้วทำตามคู่มือด้านล่าง')+'</small></div></div>')+
  phoneLegacy(p.legacy)+phoneSelfCheck(p.selfCheck)+phoneGuideView();

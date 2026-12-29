@@ -60,9 +60,10 @@ class Provider:
         import personal_templates
         import template_center
         base, own = read(APP / "catalog.json"), personal_templates.offered(self.engine.root)
-        if os.environ.get("TRIPLE_TEMPLATE_CENTER", "").lower() == "off":
-            return template_center.with_own(base, own)
         names = {s: creative_plan._style_name(s) for s in creative_plan.CLIP_STYLES}
+        if os.environ.get("TRIPLE_TEMPLATE_CENTER", "").lower() == "off":
+            return template_center.with_own(dict(base, templates=[], legacyTemplates=template_center.legacy_templates(
+                creative_plan.CLIP_STYLES, names)), own)
         return template_center.with_own(
             template_center.merged(base, self.center, creative_plan.CLIP_STYLES, names), own)
 
@@ -73,7 +74,7 @@ class Provider:
         import creative_plan
         catalog = self.catalog()
         found = self.center.snapshot() if "center" in catalog else None
-        templates = catalog["templates"]
+        templates = catalog["templates"] + catalog.get("legacyTemplates", [])
         return dict(ids=[t["id"] for t in templates if creative_plan.freeze_styles([t["id"]], catalog)],
                     templates=templates, synced=bool(found and found["schemaVersion"] == SCHEMA_VERSION),
                     ownRead=not catalog["mine"]["error"])

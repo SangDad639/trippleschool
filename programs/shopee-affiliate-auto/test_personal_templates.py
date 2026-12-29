@@ -22,7 +22,7 @@ from providers import Provider
 from template_catalog import SyncError, account_key
 from test_creative import FakeCodex, answer, line, task
 from test_engine import FakeProvider, QueueCase
-from test_template_center import NEW, plant, style as server_style
+from test_template_center import NEW, plant, style as server_style, video_style
 from test_ui_phones import WAIT, BrowserCase, until
 
 
@@ -208,7 +208,7 @@ class FileTests(OwnCase):
         self.assertEqual((self.root / own.FILE).read_text("utf8"), "not json")
         catalog = self.provider.catalog()
         self.assertTrue(catalog["mine"]["error"])
-        self.assertIn("review", [t["id"] for t in catalog["templates"]], "the other templates still work")
+        self.assertIn("review", [t["id"] for t in catalog["legacyTemplates"]], "old jobs still resolve")
         state = dict(self.provider.template_state(), synced=True)
         self.assertEqual(style_gate.verdict(dict(designs=[item["id"]]), state), "wait", "unread is not deleted")
         with self.assertRaises(creative_plan.StylesUnavailable):
@@ -342,7 +342,7 @@ class ServerCatalogTests(OwnCase):
         with patch.object(center, "_request", side_effect=SyncError("เชื่อมต่อ Server ไม่ได้", "NETWORK")):
             result = self.provider.sync_catalog()
         self.assertEqual((result["status"]["state"], result["added"]), ("offline", []))
-        self.assertIn("แนวที่มากับโปรแกรม", result["status"]["text"])
+        self.assertIn("ยังไม่มีรายการจากเซิร์ฟเวอร์", result["status"]["text"])
         self.assertEqual(self.sent(item["id"])["enabledStyles"][0]["id"], item["id"], "own templates work without a server")
         self.assertEqual(style_gate.verdict(dict(designs=[item["id"]]), self.provider.template_state()), "ready")
 
@@ -607,7 +607,9 @@ class TemplatePageBrowserTests(BrowserCase):
         self.page.set_viewport_size(dict(width=1024, height=768))
         self.open("templates")
         self.text("ยังไม่มีแนวของคุณเอง")
-        self.text("ของ Triple School", ".tc-group h3")
+        self.text("เทมเพลตวิดีโอ", ".tc-group h3")
+        self.text("ยังไม่มีเทมเพลตวิดีโอ", ".tc-none")
+        self.assertEqual(self.page.locator(".tc-card img").count(), 0)
         self.assertEqual(self.page.locator("main h1").all_inner_texts(), ["คลังเทมเพลต"])
         self.fits()
         self.page.wait_for_timeout(400)        # the page slides in once when the program opens
@@ -643,6 +645,8 @@ class TemplatePageBrowserTests(BrowserCase):
         self.text(self.NAME, ".tc-card.is-mine h4")
 
     def test_find_change_copy_leave_and_delete(self):
+        self.engine.provider.center.credentials = None  # read the isolated test catalog offline
+        plant(self.engine.root, 1, [video_style(NEW, legacy=["review"])], schema=3)
         self.page.set_viewport_size(dict(width=1440, height=900))
         item = self.store.create(fields(name=self.NAME, lengths=[10]))[0]
         self.engine.action(dict(action="add"))
@@ -657,6 +661,7 @@ class TemplatePageBrowserTests(BrowserCase):
         self.click("tcFilter:server")
         self.assertEqual(self.page.locator(".tc-card.is-mine").count(), 0)
         self.assertEqual(self.focused(), "tcFilter:server", "the keyboard keeps its place")
+        self.assertTrue(self.page.locator(f'[data-action="videoExample:{NEW}"]').is_visible())
         self.click("tcView:review")
         self.text("คำสั่งที่ส่งให้ AI", "#tcPopup")
         self.shot("templates-preview-1440.png")
@@ -686,17 +691,20 @@ class TemplatePageBrowserTests(BrowserCase):
         self.click("tcDiscard", "dialog")
         self.page.wait_for_selector(".flow", timeout=WAIT)
         self.assertEqual(self.store.get(item["id"])["fields"]["hook"], "")
-        # the picker of the set marks it, and says why it cannot be used
+        # The picker shows the actual template duration, independent of the old row setting.
         self.click("templates:" + row)
         tile = self.page.locator("dialog .tile", has_text=self.NAME)
         tile.wait_for(timeout=WAIT)
         self.assertIn("ของฉัน", tile.inner_text())
-        self.assertIn("ชุดนี้ตั้ง 20 วินาที", tile.inner_text())
+        self.assertIn("ล็อก 10 วินาที", tile.inner_text())
         self.assertEqual(tile.get_attribute("aria-pressed"), "true")
         self.shot("templates-picker-1440.png")
-        self.click("close", "dialog footer")
+        self.click("savePicker:templates", "dialog footer")
+        self.page.wait_for_selector("dialog[open]", state="detached", timeout=WAIT)
+        self.assertEqual(self.engine.snapshot()["rows"][0]["length"], "auto")
         # delete: the set is named, and the person decides
-        self.click("tab:templates", "nav")
+        self.click("flowTools", "main")
+        self.click("tab:templates", "dialog")
         self.click("tcDelete:" + item["id"])
         self.text("ร้านบ้านส้ม", "dialog .phone-fix")
         self.shot("templates-delete-1440.png")
@@ -704,7 +712,28 @@ class TemplatePageBrowserTests(BrowserCase):
         self.text("ลบแนว", ".tc-done")
         self.assertEqual(self.store.templates(), [])
 
+    def test_a_published_video_appears_in_the_open_picker_without_losing_selection(self):
+        self.engine.provider.center.credentials = None
+        newer = "tpl_222222222222"
+        plant(self.engine.root, 1, [video_style(NEW)], schema=3)
+        self.engine.action(dict(action="add"))
+        row = self.engine.snapshot()["rows"][0]["id"]
+        self.open("flow")
+        self.click("templates:" + row)
+        # The central play button previews the clip. Click the title to select it.
+        self.page.locator('dialog [data-action="toggle:templates:0"] b').click(timeout=WAIT)
+        self.page.locator("#autoTemplates").check()
+        plant(self.engine.root, 2, [video_style(newer), video_style(NEW), server_style("tpl_333333333333")], schema=3)
+        self.page.clock.run_for(4500)
+        self.text("เลือกแล้ว 1 จาก 2 แบบ", "dialog")
+        self.assertTrue(self.page.locator("#autoTemplates").is_checked())
+        self.assertEqual(self.page.locator('dialog [data-action="toggle:templates:1"]').get_attribute("aria-pressed"), "true")
+        self.assertTrue(self.page.locator(f'dialog [data-action="videoExample:{newer}"]').is_visible())
+        self.assertEqual(self.engine.snapshot()["rows"][0]["designs"], [])
+
     def test_copy_history_and_files(self):
+        self.engine.provider.center.credentials = None  # read the isolated test catalog offline
+        plant(self.engine.root, 1, [video_style(NEW, legacy=["review"])], schema=3)
         self.open("templates")
         self.click("tcCopy:review")
         until(self.page, "document.activeElement.id==='tc-name'")

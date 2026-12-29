@@ -3,6 +3,7 @@ opening with saved work idle. No server, no Codex, no Meta AI."""
 import json
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 from datetime import timedelta
 
 import capabilities
@@ -14,7 +15,8 @@ OLD, NEW, NEWER = "tpl_111111111111", "tpl_222222222222", "tpl_333333333333"
 
 
 def central(tid):
-    return dict(id=tid, name=tid, scene="ครัว", presenter="มือสาธิต", source="template-center", centralId=tid)
+    return dict(id=tid, name=tid, scene="ครัว", presenter="มือสาธิต", source="template-center", centralId=tid,
+                video=dict(seconds=30), lengths=[30])
 
 
 BUNDLED = dict(id="authentic", name="ใช้งานจริง", scene="บ้าน", presenter="คนไทย", source="bundled")
@@ -130,6 +132,19 @@ class NewStylesTests(StyleCase):
         self.assertEqual(self.styles(), ["authentic"])
         self.assertEqual(self.styles(autoTemplates=True, seenTemplates=["authentic", OLD]), ["authentic", NEW],
                          "a style shown before and left out is not new")
+
+    def test_auto_templates_skips_central_styles_without_video(self):
+        styles = [BUNDLED, dict(central(OLD), video=None), central(NEW)]
+        self.assertEqual(creative_plan.new_styles(dict(autoTemplates=True), styles), [NEW])
+
+    def test_new_video_can_be_selected_at_freeze_and_stays_pinned(self):
+        task = dict(design=OLD, config=dict(designs=[OLD], autoTemplates=True, seenTemplates=[OLD]))
+        with patch("style_gate.random.choice", side_effect=lambda items: items[-1]) as pick:
+            style_gate.freeze(task, dict(templates=[central(OLD), central(NEW)]))
+            self.assertEqual(task["design"], NEW)
+            style_gate.freeze(task, dict(templates=[central(NEWER)]))
+            pick.assert_called_once()
+            self.assertEqual(task["design"], NEW)
 
     def test_a_set_whose_styles_are_gone_goes_on_with_new_ones(self):
         self.provider.templates = [central(OLD)]

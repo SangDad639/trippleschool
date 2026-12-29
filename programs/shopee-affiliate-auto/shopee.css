@@ -111,3 +111,18 @@
 #aff9 .task-external-link:focus-visible{outline:2px solid var(--gold);outline-offset:3px}
 #aff9 .task-external-link svg{width:14px;height:14px}
 #aff9 .phone-frame video{display:block;width:100%;height:100%;object-fit:contain;background:#000}
+
+/* A template without a published cover is described by its actual scene. */
+#aff9 .home-step-art{display:grid;place-items:center;background:linear-gradient(145deg,#4b321e,#211914);color:var(--gold)}
+#aff9 .home-step-art svg{width:34%;height:34%;margin-bottom:15%}
+#aff9 .style-scene{display:flex;flex-direction:column;align-items:flex-start;gap:12px;flex:1;padding:14px;background:#16181c;border-radius:8px;color:var(--soft);font-size:13px;font-weight:400;line-height:1.55;white-space:normal}
+#aff9 .style-scene svg{color:var(--gold)}
+#aff9 .style-scene>span{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+#aff9 .video-cover{aspect-ratio:9/16;background:#151619;border-radius:8px}
+#aff9 .templates .tile small{font-size:12px;white-space:normal}
+#aff9 .picker-waiting{flex-wrap:wrap;gap:8px}
+#aff9 .picker-waiting button{flex:none}
+#aff9 .format-layout:not(:has(.format-side)){grid-template-columns:1fr}
+#aff9 dialog.format-dialog:not(:has(.format-side)){width:min(540px,94vw)}
+#aff9 .clip-timing p{color:var(--soft);margin:0}
+#aff9 .clip-timing small{display:block;margin-top:6px}

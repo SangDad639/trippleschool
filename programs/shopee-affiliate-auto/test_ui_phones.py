@@ -89,7 +89,10 @@ class BrowserCase(unittest.TestCase):
         """The page's own timers run through this many seconds at once, and what they asked for is answered."""
         self.page.clock.run_for(seconds * 1000)
         self.page.evaluate("fetch('/api/state').then(r => r.json())")
-        thread = self.server.phones.thread
+        # request_scan assigns and starts the thread under this guard. Wait for
+        # that pair to finish, then release the guard before joining the worker.
+        with self.server.phones.guard:
+            thread = self.server.phones.thread
         if thread:
             thread.join(5)
 
@@ -109,13 +112,14 @@ class BrowserCase(unittest.TestCase):
 
 
 class PhonePageTests(BrowserCase):
-    def test_the_menu_has_every_page_in_order(self):
+    def test_five_main_tabs_fit_without_scrolling(self):
         self.open()
-        labels = [b.strip() for b in self.page.locator("nav button").all_inner_texts()]
-        self.assertEqual(labels, ["หน้าแรก", "เริ่มต้นใช้งาน", "เชื่อมต่อบัญชี", "เชื่อมต่อมือถือ", "สินค้า Shopee",
-                                  "ทดลองสร้างคลิป", "คลังวิดีโอ", "คลังเทมเพลต", "Flow อัตโนมัติ", "คิวโพสต์", "Dashboard",
-                                  "ประวัติโพสต์", "ตั้งค่า", "คู่มือ"], "every page, in the menu's order")
+        nav = self.page.locator("nav")
+        self.assertEqual(nav.locator("button").all_inner_texts(), ["หน้าแรก", "บัญชี", "มือถือ", "Flow", "Dashboard"])
         self.text("รุ่นนี้ทำอะไรได้แล้ว")
+        for width in (1366, 800, 390):
+            self.page.set_viewport_size({"width": width, "height": 800})
+            self.assertTrue(nav.evaluate("n=>n.scrollWidth<=n.clientWidth"), width)
 
     def test_no_phone_says_what_to_do_and_shows_nothing_ready(self):
         self.open("phones")
@@ -278,8 +282,14 @@ class SimulationPageTests(BrowserCase):
     def test_simulation_says_so_everywhere(self):
         self.open("phones")
         self.text("โหมดจำลอง · บัญชี มือถือ")
-        self.text("มือถือในหน้านี้เป็นของจำลอง")
+        self.text("ไม่ได้ตรวจอุปกรณ์จริง")
+        self.assertEqual(self.page.locator(".mode-banner, .phone-sim").count(), 1)
         self.text("มือถือจำลอง A", ".phone-card")
+        passed = self.cards().first.locator(".phone-passed")
+        self.assertFalse(passed.locator("ul").is_visible())
+        passed.locator("summary").click()
+        self.play(6)
+        self.assertTrue(passed.locator("ul").is_visible())
         self.assertEqual(self.cli.calls, [], "no adb call at all")
 
 

@@ -35,12 +35,20 @@ def style(tid, hook="เปิดด้วยคำถามสั้น ๆ เ
             "preview": {"assetId": "ast_" + "b" * 24, "sha256": SHA, "kind": "reference"}, "payload": payload}
 
 
-def plant(root, release, items):
+def video_style(tid, legacy=()):
+    item = style(tid, legacy=legacy)
+    item["payload"]["video"] = dict(seconds=30, exampleAssetId="ast_" + "c" * 24,
+                                    systemPrompt="สาธิตสินค้า", titleStyle="ตัวหนา", wordingStyle="ตรงประเด็น")
+    item["checksum"] = validate.checksum(item["payload"])
+    return item
+
+
+def plant(root, release, items, schema=1):
     center = template_center.make(root)
     key = account_key(11)
     center.store.set_account(key)
     center.store.put_asset(key, SHA, JPEG)
-    manifest = {"schemaVersion": 1, "program": "shopee-affiliate-auto", "mode": "on", "releaseId": release, "items": items,
+    manifest = {"schemaVersion": schema, "program": "shopee-affiliate-auto", "mode": "on", "releaseId": release, "items": items,
                 "assets": [{"assetId": "ast_" + "b" * 24, "sha256": SHA, "mime": "image/jpeg", "bytes": len(JPEG), "width": 1,
                             "height": 1, "path": "/api/template-center/v1/catalog/shopee-affiliate-auto/assets/ast_" + "b" * 24}]}
     validate.manifest(manifest, "shopee-affiliate-auto")
@@ -58,11 +66,39 @@ class ShopeeTemplateCenterTests(unittest.TestCase):
     def step_provider(self, codex):
         return Mock(engine=SimpleNamespace(root=self.root), creative_ai=codex, catalog=self.provider.catalog)
 
-    def test_bundled_styles_unchanged_without_sync(self):
-        templates = self.provider.catalog()["templates"]
+    def test_no_templates_before_first_sync_except_saved_job_compatibility(self):
+        catalog = self.provider.catalog()
+        self.assertEqual(catalog["templates"], [])
+        templates = catalog["legacyTemplates"]
         self.assertEqual([t["id"] for t in templates],
                          ["authentic", "review", "feature-demo", "ugc-quick-review", "showroom-host", "minimal", "warehouse", "product-curation"])
         self.assertEqual(templates[1]["scene"], creative_plan.CLIP_STYLES["review"]["scene"])
+
+    def test_published_list_excludes_unrelated_local_styles_and_keeps_legacy_rows(self):
+        plant(self.root, 1, [style(NEW)])
+        catalog = self.provider.catalog()
+        self.assertEqual([t["id"] for t in catalog["templates"]], [NEW])
+        self.assertIn("review", self.provider.template_state()["ids"])
+        self.assertTrue(all(not t["preview"] for t in catalog["legacyTemplates"]))
+        plant(self.root, 2, [])
+        self.assertEqual(self.provider.catalog()["templates"], [])
+
+    def test_synced_list_keeps_published_order_when_it_replaces_a_local_style(self):
+        plant(self.root, 1, [style(NEW), style(REVIEW_REPLACEMENT, legacy=["review"])])
+        catalog = self.provider.catalog()
+        self.assertEqual([t["id"] for t in catalog["templates"]], [NEW, "review"])
+        self.assertNotIn("review", [t["id"] for t in catalog["legacyTemplates"]])
+        self.assertEqual(catalog["templates"][1]["preview"], f"/api/template-preview?id={REVIEW_REPLACEMENT}")
+
+    def test_single_duration_is_in_the_request_and_checked(self):
+        t = task(designs=["review"])
+        template = dict(id="review", scene="ครัว", presenter="คน", lengths=[20])
+        creative_plan.ensure_style_set(t, dict(templates=[template]), self.folder)
+        request = creative_plan.build_request(t, {})
+        self.assertEqual(request["length"], 20)
+        self.assertEqual(request["enabledStyles"][0]["lengths"], [20])
+        self.assertTrue(creative_plan.check(answer(10), t)[1])
+        self.assertFalse(creative_plan.check(answer(20), t)[1])
 
     def test_new_style_id_reaches_the_real_script_request_and_is_accepted(self):
         plant(self.root, 1, [style(NEW)])
@@ -147,7 +183,7 @@ class ShopeeTemplateCenterTests(unittest.TestCase):
                 self.assertEqual(found["state"], state)
                 self.assertIn(words, found["text"])
                 if state != "ready":
-                    used = "แนวที่มากับโปรแกรม" if found["usingFallback"] else "แนวที่บันทึกไว้ในเครื่อง"
+                    used = "ยังไม่มีรายการจากเซิร์ฟเวอร์" if found["usingFallback"] else "แนวที่บันทึกไว้ในเครื่อง"
                     self.assertIn(used, found["text"], "says what is used meanwhile")
 
     def test_a_server_that_cannot_be_reached_leaves_the_saved_copy_in_use(self):
@@ -174,8 +210,20 @@ class ShopeeTemplateCenterTests(unittest.TestCase):
         self.assertEqual(item["preview"], f"/api/template-preview?id={NEW}")
         self.assertEqual(template_center.preview_file(self.provider.center, NEW).read_bytes(), JPEG)
         self.assertIsNone(template_center.preview_file(self.provider.center, "../../etc"))
-        self.assertFalse(capabilities.production()["syncCatalog"]["on"])
+        self.assertTrue(capabilities.production()["syncCatalog"]["on"])
         self.assertTrue(capabilities.development()["syncCatalog"]["on"])
+
+    def test_catalog_refresh_runs_in_settings_only_without_starting_queue(self):
+        import start
+        server = SimpleNamespace(engine=self.provider.engine, account=Mock(), ui_only=True)
+        server.engine.provider, server.engine.closed = self.provider, Mock()
+        with patch("template_catalog.start_background") as background, patch.object(start.threading, "Thread"):
+            start.start_workers(server)
+            background.assert_called_once_with(self.provider.center, stop=server.engine.closed)
+            background.reset_mock()
+            self.provider.MODE = "simulation"
+            start.start_workers(server)
+            background.assert_not_called()
 
     def test_package_carries_client_and_imports_without_repo(self):
         sys.path.insert(0, str(APP / "tools"))

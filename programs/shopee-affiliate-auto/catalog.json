@@ -1,46 +1,5 @@
 {
- "templates": [
-  {
-   "id": "authentic",
-   "name": "ใช้งานจริง",
-   "preview": "assets/c0aee3000020.jpg"
-  },
-  {
-   "id": "review",
-   "name": "ถือสินค้า",
-   "preview": "assets/c0aee1000004.jpg"
-  },
-  {
-   "id": "feature-demo",
-   "name": "เดโมสินค้า",
-   "preview": "assets/c0aee3000030.jpg"
-  },
-  {
-   "id": "ugc-quick-review",
-   "name": "รีวิวตัดไว",
-   "preview": "assets/c0aee3000090.jpg"
-  },
-  {
-   "id": "showroom-host",
-   "name": "พิธีกรหน้าร้าน",
-   "preview": "assets/c0aee3000060.jpg"
-  },
-  {
-   "id": "minimal",
-   "name": "มินิมอล",
-   "preview": "assets/c0aee3000050.jpg"
-  },
-  {
-   "id": "warehouse",
-   "name": "โกดัง",
-   "preview": "assets/c0aee3000070.jpg"
-  },
-  {
-   "id": "product-curation",
-   "name": "คัดของน่าซื้อ",
-   "preview": "assets/c0aee3000080.jpg"
-  }
- ],
+ "templates": [],
  "styles": [
   {
    "name": "เพื่อนบอกต่อ",

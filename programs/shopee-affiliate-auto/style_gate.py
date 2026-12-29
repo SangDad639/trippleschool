@@ -7,6 +7,8 @@
   gone   every chosen style was withdrawn, deleted by the customer, or cannot make the length the set asks for:
          the set is paused until a person chooses again
 """
+import random
+
 import creative_plan
 
 WAIT_SECONDS = 20
@@ -56,5 +58,11 @@ def freeze(task, styles):
     product is being searched changes nothing in it. Call after verdict() said "ready"."""
     if styles is not None and not creative_plan._frozen(task):
         designs = creative_plan._designs(task)
-        chosen = designs + creative_plan.new_styles(task.get("config"), styles["templates"])
-        task["styleSet"] = dict(version=1, designs=designs, styles=creative_plan.freeze_styles(chosen, styles))
+        added = creative_plan.new_styles(task.get("config"), styles["templates"])
+        task["styleSet"] = dict(version=1, designs=designs, styles=creative_plan.freeze_styles(designs + added, styles))
+        # The scheduler picked from the saved row before the current catalog was known.
+        # Pick once from the expanded set. Retries keep the same video and revision.
+        if added:
+            options = creative_plan.style_set(task)
+            if options:
+                task["design"] = random.choice(options)["id"]

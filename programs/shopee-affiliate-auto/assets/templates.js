@@ -4,7 +4,7 @@
 document.head.insertAdjacentHTML('beforeend','<link rel="stylesheet" href="'+document.currentScript.src.replace('templates.js','templates.css')+'">');
 icons.LayoutTemplate='<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="7" x="3" y="3" rx="1"/><rect width="9" height="7" x="3" y="14" rx="1"/><rect width="5" height="7" x="16" y="14" rx="1"/></svg>';
 const tcGroups={main:'',picture:'ภาพและวิดีโอ',script:'บทพูด',caption:'แคปชันและข้อห้าม'};
-const tcFilters=[['all','ทั้งหมด'],['server','ของ Triple School'],['mine','ของฉัน']];
+const tcFilters=[['all','ทั้งหมด'],['server','วิดีโอส่วนกลาง'],['mine','ของฉัน']];
 const tc={data:null,error:'',loading:false,sig:'',catalogSig:'',filter:'all',query:'',done:'',edit:null,product:'',focus:'',pop:'',timer:0,asked:0};
 const tcMine=t=>!!t.mine;
 const tcRowName=r=>r.name||page(r)?.name||'ชุดที่ '+(state.rows.indexOf(r)+1);
@@ -64,32 +64,18 @@ function tcWatch(){
 }
 
 // ----- the list -----
-function tcCenter(){
- const c=state.templateCenter;
- if(!c)return '';
- const good=c.state==='ready',off=!cap('syncCatalog').on;
- return '<section class="tc-center '+(good?'':'is-wait')+'" aria-label="คลังของ Triple School">'+icon(good?'CircleCheck':'TriangleAlert')+
-  '<div class="grow"><p role="status">'+esc(c.text)+'</p>'+tcNews()+capNote('syncCatalog')+'</div>'+
-  button('tcSync',icon('RefreshCw')+' ดึงแนวใหม่','',off||tc.syncing)+'</section>';
-}
-/** Sets that chose before some server styles existed and do not take new ones by themselves. */
-function tcNews(){
- const styles=catalog.templates.filter(t=>t.source==='template-center');
- const waiting=state.rows.filter(r=>!r.autoTemplates&&(r.seenTemplates||[]).length).map(r=>[r,styles.filter(t=>!r.designs.includes(t.id)&&!r.seenTemplates.includes(t.id)).length]).filter(([,n])=>n);
- return waiting.length?'<p class="tc-news">'+waiting.slice(0,3).map(([r,n])=>'ชุด '+esc(tcRowName(r))+' มีแนวใหม่ '+n+' แนวที่ยังไม่ได้ดู').join(' · ')+' '+button('tab:flow','เลือกใน Flow','bare')+'</p>':'';
-}
 const tcMatches=t=>{
  const words=tc.query.trim().toLowerCase().split(/\s+/).filter(Boolean),text=[t.name,t.scene,t.presenter,t.hook].join(' ').toLowerCase();
  return words.every(w=>text.includes(w));
 };
 function tcCard(t){
- const mine=tcMine(t),used=tcUsers(t.id),own=mine&&tcFind(t.id),src=tcPhoto(t.preview);
+ const mine=tcMine(t),used=tcUsers(t.id),own=mine&&tcFind(t.id),src=templatePreviewImage(t);
  const tool=(action,name,label,cls='')=>'<button type="button" data-action="'+action+':'+esc(t.id)+'" class="'+cls+'" aria-label="'+esc(label+' · '+t.name)+'" title="'+label+'">'+icon(name)+(cls.includes('tc-icon')?'':' '+label)+'</button>';
  return '<article class="tc-card'+(mine?' is-mine':'')+'"><div class="tc-card-body">'+(src?'<img src="'+esc(src)+'" alt="" width="84" height="84" loading="lazy">':'')+
-  '<div class="grow"><span class="tc-badge">'+(mine?'ของฉัน':t.source==='bundled'?'มากับโปรแกรม':'Triple School')+'</span><h4>'+esc(t.name)+'</h4><p>'+esc(t.scene||'')+'</p></div></div>'+
+  '<div class="grow"><span class="tc-badge">'+(mine?'ของฉัน':'คลังกลาง Triple School')+'</span><h4>'+esc(t.name)+'</h4><p>'+esc(t.scene||'')+'</p></div></div>'+
   '<small class="tc-facts">'+(t.lengths?'ใช้กับคลิป '+esc(t.lengths.join(', '))+' วินาที · ':'')+(used.length?'ใช้อยู่ใน '+esc(used.map(tcRowName).join(', ')):'ยังไม่มีชุดไหนใช้')+(own?' · แก้ล่าสุด '+esc(tcDate(own.updatedAt)):'')+'</small>'+
   '<div class="tc-actions">'+(mine?tool('tcEdit','Pencil','แก้ไข')+tool('tcView','Eye','ดูตัวอย่าง')+tool('tcCopy','Copy','คัดลอก','bare tc-icon')+tool('tcExport','Download','ส่งออก','bare tc-icon')+tool('tcDelete','Trash2','ลบ','bare tc-icon red'):
-   tool('tcView','Eye','ดูตัวอย่าง')+tool('tcCopy','Copy','คัดลอกเป็นของฉัน'))+'</div></article>';
+   button('videoExample:'+t.centralId,icon('Play')+' ดูวิดีโอ')+tool('tcView','Eye','ดูรายละเอียด')+tool('tcCopy','Copy','คัดลอกเป็นของฉัน'))+'</div></article>';
 }
 function tcGroup(key,label,list,blank){
  return '<section class="tc-group" aria-label="'+label+'"><h3>'+label+' <small>'+list.length+'</small></h3>'+(list.length?'<div class="tc-grid">'+list.map(tcCard).join('')+'</div>':blank)+'</section>';
@@ -100,12 +86,12 @@ function tcNoOwn(){
  return '<div class="tc-empty"><b>ยังไม่มีแนวของคุณเอง</b><small>กำหนดฉาก ผู้นำเสนอ คำพูดเปิดคลิป และคำที่ห้ามใช้เองได้ หรือเริ่มจากการคัดลอกแนวของ Triple School</small>'+button('tcNew',icon('Plus')+' สร้างแนวแรก','hot')+'</div>';
 }
 function tcResults(){
- const found=catalog.templates.filter(tcMatches),mine=found.filter(tcMine),server=found.filter(t=>!tcMine(t));
+ const found=selectableStyles().filter(tcMatches),mine=found.filter(tcMine),server=found.filter(t=>!tcMine(t));
  const total=catalog.templates.some(tcMine),none='<p class="tc-none">ไม่พบแนวที่ตรงกับคำค้น</p>';
- return (tc.filter!=='server'?tcGroup('mine','ของฉัน',mine,total?none:tcNoOwn()):'')+(tc.filter!=='mine'?tcGroup('server','ของ Triple School',server,none):'');
+ return (tc.filter!=='server'?tcGroup('mine','ของฉัน',mine,total?none:tcNoOwn()):'')+(tc.filter!=='mine'?tcGroup('server','เทมเพลตวิดีโอ',server,tc.query?none:'<p class="tc-none">ยังไม่มีเทมเพลตวิดีโอ</p>'):'');
 }
 function tcTabs(){
- const count={all:catalog.templates.length,mine:catalog.templates.filter(tcMine).length};
+ const count={all:selectableStyles().length,mine:catalog.templates.filter(tcMine).length};
  count.server=count.all-count.mine;
  return tcFilters.map(([k,l])=>'<button type="button" data-action="tcFilter:'+k+'" aria-pressed="'+(tc.filter===k)+'">'+l+' '+count[k]+'</button>').join('');
 }
@@ -114,8 +100,8 @@ function tcListView(){
  const notes=[d?.restored&&'ไฟล์เทมเพลตของคุณเสีย โปรแกรมจึงใช้ชุดสำรองก่อนการแก้ครั้งล่าสุด ตรวจแนวของคุณอีกครั้ง',d?.damaged&&'มี '+d.damaged+' แนวในไฟล์ที่อ่านไม่ได้ จึงไม่แสดง ข้อมูลเดิมยังอยู่ในเครื่อง'].filter(Boolean);
  return '<div class="pair heading account-heading"><div><h1>คลังเทมเพลต</h1><small>แนวคลิปที่ Flow ใช้เขียนบทและสร้างภาพ เลือกใช้ได้ในช่อง “แนวคลิป” ของแต่ละชุด</small></div><div class="line tc-head">'+
    button('tcImport',icon('Upload')+' นำเข้าไฟล์','',!ready)+button('tcExport',icon('Download')+' ส่งออกของฉัน','',!ready||!d.templates.length)+button('tcNew',icon('Plus')+' สร้างแนวใหม่','hot',!ready)+'</div></div>'+
-  (tc.done?'<p class="tc-done" role="status">'+icon('CircleCheck')+' '+esc(tc.done)+'</p>':'')+tcCenter()+notes.map(n=>'<p class="phone-fix">'+icon('TriangleAlert')+'<span>'+n+'</span></p>').join('')+
-  '<div class="pair flow-tools tc-tools"><label class="search">'+icon('Search')+'<input id="tc-query" type="search" aria-label="ค้นหาแนวคลิป" placeholder="ค้นหาชื่อ ฉาก หรือผู้นำเสนอ" value="'+esc(tc.query)+'"></label><div class="product-result-tabs" role="group" aria-label="กรองแนวคลิป">'+tcTabs()+'</div></div>'+
+  (tc.done?'<p class="tc-done" role="status">'+icon('CircleCheck')+' '+esc(tc.done)+'</p>':'')+notes.map(n=>'<p class="phone-fix">'+icon('TriangleAlert')+'<span>'+n+'</span></p>').join('')+
+  '<div class="pair tc-tools"><label class="search">'+icon('Search')+'<input id="tc-query" type="search" aria-label="ค้นหาแนวคลิป" placeholder="ค้นหาชื่อ ฉาก หรือผู้นำเสนอ" value="'+esc(tc.query)+'"></label><div class="product-result-tabs" role="group" aria-label="กรองแนวคลิป">'+tcTabs()+'</div></div>'+
   (tc.error?'<div class="tc-empty is-error" role="alert"><b>อ่านคลังเทมเพลตไม่ได้</b><small>'+esc(tc.error)+'</small>'+button('tcRetry',icon('RefreshCw')+' ลองใหม่')+'</div>':
    !d?skeleton(3):'<div id="tcResults">'+tcResults()+'</div>');
 }
@@ -269,17 +255,6 @@ async function tcImport(file){
  if(tc.filter==='server')tc.filter='mine';
  tc.done='นำเข้าแล้ว '+result.names.length+' แนว: '+result.names.slice(0,5).join(', ')+(result.names.length>5?' และอีก '+(result.names.length-5)+' แนว':'');draw();
 }
-async function tcSync(){
- tc.syncing=true;draw();
- try{
-  const result=await request({action:'syncCatalog'});
-  await tcReload();
-  const added=result?.added||[],failed=!result?.center?.ok&&!result?.center?.busy;
-  tc.done=added.length?'มีแนวใหม่ '+added.length+' แนว: '+added.slice(0,5).join(', '):'';
-  notify(failed?(result?.status?.text||'อัปเดตไม่สำเร็จ ใช้แนวเดิมต่อ'):added.length?tc.done:'แนวคลิปเป็นรุ่นล่าสุดแล้ว',failed);
- }finally{tc.syncing=false;draw()}
-}
-
 // ----- plugging into the program -----
 function templatesView(){
  // The page is drawn again every few seconds: a button that had the focus gets it back in tcWatch().
@@ -291,7 +266,6 @@ function templatesView(){
 const tcActions={
  tcFilter(key){tc.filter=key;draw()},
  tcRetry(){tc.error='';tc.data=null;draw();return tcReload()},
- tcSync,
  tcNew(){tcOpen(null,tc.data.blank)},
  tcEdit(id){const item=tcFind(id);if(!item)throw Error('ไม่พบเทมเพลตนี้แล้ว');tcOpen(item)},
  async tcCopy(id){

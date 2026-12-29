@@ -1,7 +1,7 @@
 """คลัง Template กลางของ Triple School สำหรับ Shopee Affiliate Auto (docs/template-center/PLAN.md "Shopee Auto")
 
 แนวคลิปที่หน้าจอ ตัวตรวจ ตัวสร้างคำขอ AI และหน้าทดลองใช้ เป็นรายการเดียวกัน (Provider.catalog()["templates"]):
-แนวเดิมของโปรแกรม (catalog.json + คำอธิบายใน creative_plan.CLIP_STYLES) + แนวจากคลังกลาง + เทมเพลตของลูกค้าเอง
+แนวจากคลังกลาง (แยกแนวเดิมสำหรับงานที่บันทึกไว้เท่านั้น) + เทมเพลตของลูกค้าเอง
 (personal_templates.py) แนวกลางที่ผูก legacyIds กับแนวเดิม (เช่น "review") ใช้ id เดิม จึงไม่ต้องย้ายข้อมูล Flow
 การซิงก์เขียนเฉพาะโฟลเดอร์ template-catalog/ ไม่แตะไฟล์เทมเพลตของลูกค้า
 """
@@ -36,10 +36,10 @@ def preview_url(item):
     return f"{PREVIEW_ROUTE}?id={item['id']}" if item.get("preview") else ""
 
 
-def bundled(base, legacy_styles, legacy_names):
-    """base = catalog.json · legacy_styles = creative_plan.CLIP_STYLES (คำอธิบายฉาก/ผู้นำเสนอของแนวเดิม)"""
-    return [{**t, "name": t.get("name") or legacy_names.get(t.get("id"), ""), **legacy_styles.get(t.get("id"), {}),
-             "source": "bundled"} for t in base.get("templates", [])]
+def legacy_templates(legacy_styles, legacy_names):
+    """Resolve old saved jobs without seeding the selectable catalog."""
+    return [dict(id=key, name=legacy_names.get(key, key), source="bundled", preview="", **style)
+            for key, style in legacy_styles.items()]
 
 
 def with_own(catalog, own):
@@ -52,9 +52,19 @@ def with_own(catalog, own):
 
 
 def merged(base, center, legacy_styles, legacy_names):
-    styles = bundled(base, legacy_styles, legacy_names)
-    templates = adapters.merge(styles, center.items(), lambda it, lid: adapters.shopee_style(it, lid, preview_url))
-    return dict(base, templates=templates, center=described(center))
+    styles = legacy_templates(legacy_styles, legacy_names)
+    info = described(center)
+    if info["usingFallback"]:
+        return dict(base, templates=[], legacyTemplates=styles, center=info)
+    # Keep the published order, including an intentionally empty release. Old Flow ids
+    # still resolve, but unmatched local styles aren't offered as new central templates.
+    known = {t["id"] for t in styles}
+    items = [dict(item, legacyIds=[key for key in item.get("legacyIds", []) if key in known])
+             for item in center.items()]
+    templates = adapters.merge([], items, lambda it, lid: adapters.shopee_style(it, lid, preview_url))
+    published = {t["id"] for t in templates}
+    legacy = [t for t in styles if t["id"] not in published]
+    return dict(base, templates=templates, legacyTemplates=legacy, center=info)
 
 
 def _trouble(status):
@@ -83,7 +93,7 @@ def described(center):
     if state == "ready":
         text = f"ใช้แนวคลิปจาก Server รุ่น {status['releaseId']} · {status['items']} แนว"
     elif status["usingFallback"]:
-        text = trouble + " · ตอนนี้ใช้แนวที่มากับโปรแกรม"
+        text = trouble + " · ยังไม่มีรายการจากเซิร์ฟเวอร์"
     else:
         text = trouble + f" · ใช้แนวที่บันทึกไว้ในเครื่อง รุ่น {status['releaseId']} ไปก่อน"
     if state in ("offline", "down", "badData"):

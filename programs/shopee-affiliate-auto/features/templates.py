@@ -1,6 +1,5 @@
 """หน้าคลังเทมเพลต: แนวจาก Server (template_center.py) และเทมเพลตของลูกค้าเอง (personal_templates.py)
 
-ปุ่ม "ดึงแนวใหม่" ใช้ action syncCatalog เดิม (start.py → provider.sync_catalog) ซึ่งตรวจสิทธิ์ผ่าน capabilities
 Nothing here asks an AI or reaches a service. A form that cannot be saved answers {"ok": False, "fields": {key: reason}}
 so the page can put each reason next to its field; every other refusal is a ValueError as in the other features.
 """
@@ -23,7 +22,7 @@ def _store(server):
 def _found(server, ident):
     """The catalog's style with this id: own, bundled or from the server."""
     catalog = server.engine.provider.catalog()
-    found = next((t for t in catalog["templates"] if t["id"] == ident), None)
+    found = next((t for t in catalog["templates"] + catalog.get("legacyTemplates", []) if t["id"] == ident), None)
     if not found:
         raise ValueError("ไม่พบเทมเพลตนี้ อาจถูกลบหรือถอนออกจากคลังแล้ว")
     return found

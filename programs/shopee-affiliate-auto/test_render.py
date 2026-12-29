@@ -685,7 +685,8 @@ class ClipScreenTests(BrowserCase):
 
     def test_pick_write_edit_render_and_play_without_posting(self):
         self.open("clips")
-        self.text("ทดลองสร้างคลิป", "nav")
+        self.text("Flow", "nav .active")
+        self.text("ทดลองสร้างคลิป", "main h1")
         self.page.locator('[data-action="clipPick:%s"]' % TASK_ID).click()
         self.page.locator('[data-action="clipCreative"]').click()
         self.page.locator("#clipPart0").wait_for(timeout=WAIT)

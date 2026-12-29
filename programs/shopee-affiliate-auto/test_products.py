@@ -484,7 +484,8 @@ class ProductPageBrowserTests(BrowserCase):
         errors = []
         self.page.on("pageerror", lambda exc: errors.append(str(exc)))
         self.open("products")
-        self.text("สินค้า Shopee", "nav")
+        self.text("Flow", "nav .active")
+        self.text("สินค้า Shopee", "main h1")
         self.text("ค้นด้วยบัญชี Shopee และกฎสินค้า")
         self.page.fill("#pp-terms", "แก้ว")
         self.page.locator('[data-action="ppSearch"]').click()

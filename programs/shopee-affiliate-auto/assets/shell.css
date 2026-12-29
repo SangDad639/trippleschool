@@ -1,23 +1,19 @@
-/* The frame around every page: a grouped menu at the side of a wide window, a scrolling row in a narrow one. */
+/* Keep the same horizontal navigation as Thaimart, with one extra tab for phones. */
 #aff9{max-width:1440px;font-size:15px}
 #aff9:has(.flow){max-width:1840px}
 #aff9 .scene{min-width:0;container-type:inline-size}
-#aff9 .rail{display:flex;grid-template-columns:none!important;gap:0;overflow-x:auto;scrollbar-width:thin;margin:0 0 20px;border-bottom:1px solid var(--edge)}
-#aff9 .rail-group{display:flex;flex:none}
-#aff9 .rail-label{display:none}
-#aff9 .rail .rail-group button{width:auto;min-height:48px;padding:10px 13px;gap:8px;font-size:14px;white-space:nowrap;border-radius:0}
+#aff9 .rail{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));margin-bottom:20px}
+#aff9 .rail button{position:relative;min-width:0}
 #aff9 .rail-count{display:inline-grid;place-items:center;min-width:20px;height:20px;padding:0 6px;border-radius:10px;background:#ff9b9b;color:#2a1113;font-size:12px;font-style:normal;font-weight:500;font-variant-numeric:tabular-nums}
-@media(min-width:1180px){
- #aff9{display:grid;grid-template-columns:196px minmax(0,1fr);grid-template-rows:auto 1fr;column-gap:34px;align-items:start}
- #aff9>.bar{grid-column:1/-1}
- #aff9 .rail{position:sticky;top:0;flex-direction:column;align-items:stretch;gap:16px;max-height:100dvh;overflow:hidden auto;padding:10px 0 24px;margin:0;border:0}
- #aff9 .rail-group{flex-direction:column;gap:2px}
- #aff9 .rail-label{display:block;padding:0 12px 4px;color:#8b909a;font-size:12px}
- #aff9 .rail .rail-group button{justify-content:flex-start;width:100%;min-height:40px;padding:8px 12px;border:0;border-radius:8px;text-align:left}
- #aff9 .rail .rail-group button.active{background:#2c241c;border:0}
- #aff9 .rail .rail-group button:hover:not(.active){background:#1f2126;color:#eee}
- #aff9 .rail-count{margin-left:auto}
- #aff9 .scene{grid-column:2}
+#aff9 .school-tools .active{color:var(--gold);border-color:var(--gold)}
+#aff9 .flow-tools{display:grid;gap:10px}
+#aff9 .flow-tools button{display:flex;align-items:center;gap:14px;text-align:left;padding:16px}
+#aff9 .flow-tools button>svg:first-child{color:var(--gold);width:21px;height:21px}
+#aff9 .flow-tools span{flex:1}
+#aff9 .flow-tools small{display:block;font-weight:400;margin-top:2px}
+@media(max-width:700px){
+ #aff9 .rail button{padding:10px 1px;font-size:clamp(10px,2.8vw,13px);line-height:1.3;flex-direction:column;gap:4px}
+ #aff9 .rail-count{position:absolute;top:3px;right:2px;min-width:16px;height:16px;font-size:10px;padding:0 4px}
 }
 #aff9 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 #aff9 .center{display:flex;justify-content:center;padding:10px 0 24px}

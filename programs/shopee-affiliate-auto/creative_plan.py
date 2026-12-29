@@ -31,8 +31,7 @@ _BRIDGE_TAIL = re.compile(r"(?:คือ|ว่า|ตรงที่|เพร�
 _TRAILING = re.compile(r"[\s.…,!?:;\-–—]+$")
 _SAID = re.compile(r"[฀-๿A-Za-z0-9]")
 
-# The clip styles of catalog.json, with what each one puts on screen. The AI fills in the details.
-# Since the central template catalog (template_center.py) these are the fallback for the bundled styles:
+# Legacy styles used only to resolve jobs saved before the server catalog.
 # a task freezes its whole style set (style-set.json) before the AI is asked, from Provider.catalog().
 STYLE_HINTS = ("scene", "presenter", "motion", "hook", "videoPrompt", "scriptGuide", "captionGuide")
 STYLE_SET_FILE = "style-set.json"
@@ -174,7 +173,7 @@ def new_styles(config, templates):
     if not (config or {}).get("autoTemplates"):
         return []
     known = {*(config.get("designs") or []), *(config.get("seenTemplates") or [])}
-    return [t["id"] for t in templates or [] if t.get("source") == CENTRAL and t["id"] not in known]
+    return [t["id"] for t in templates or [] if t.get("source") == CENTRAL and t.get("video") and t["id"] not in known]
 
 
 def _definition(design, catalog):
@@ -284,8 +283,12 @@ def _read_json(path):
 def choices(task, folder=None):
     """What the person allowed for this task: the enabled clip styles and the length."""
     config = task.get("config") or {}
-    enabled = [s["id"] for s in style_set(task, folder)]
+    styles = style_set(task, folder)
+    enabled = [s["id"] for s in styles]
+    allowed = {n for s in styles for n in (s.get("lengths") or LENGTHS)}
     length = config.get("length", "auto")
+    if len(allowed) == 1:
+        length = next(iter(allowed))
     return enabled, (length if length in LENGTHS else "auto")
 
 
@@ -387,7 +390,8 @@ def build_request(task, catalog):
             "parts:string[],captions:{fb:string,yt:string,ph:string}}. "
             "Pick style from enabledStyles only (suggestedStyle is a good default) and follow its scene and presenter hint; "
             "write scene and presenter in Thai, concrete enough to film. "
-            "If length is 'auto' choose 10, 20 or 30 that suits the product, otherwise use the given length. "
+            "If length is 'auto', choose from the selected style's lengths, or 10, 20 or 30 if unrestricted. "
+            "Otherwise use the given length. "
             "Meta AI makes 10-second clips only, so parts holds one spoken Thai line per 10 seconds, in order. "
             "A single part must be 80-110 Thai characters. In a longer clip every part except the last is 125-150 "
             "characters and ends on an unfinished bridge phrase such as 'และที่เด็ดกว่านั้นคือ' that the next part "
@@ -407,7 +411,7 @@ def build_request(task, catalog):
         ),
         "product": facts,
         "promotionFacts": [],
-        "enabledStyles": [{k: s[k] for k in ("id", "name", *STYLE_HINTS) if k in s} for s in styles],
+        "enabledStyles": [{k: s[k] for k in ("id", "name", "lengths", *STYLE_HINTS) if k in s} for s in styles],
         "suggestedStyle": task.get("design") if task.get("design") in enabled else enabled[0],
         "length": length,
         "captionStyle": _caption_style(task, catalog),

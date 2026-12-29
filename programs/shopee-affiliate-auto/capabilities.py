@@ -26,7 +26,6 @@ REASONS = dict(
     publishFb="รุ่นนี้ยังไม่โพสต์ Facebook Reels",
     publishYt="รุ่นนี้ยังไม่โพสต์ YouTube Shorts",
     schedule="ยังเริ่มตามตารางไม่ได้ เพราะรุ่นนี้ยังสร้างคลิปและโพสต์ไม่ได้ ใช้ “ดูสินค้าและลิงก์ 1 ครั้ง” แทน",
-    syncCatalog="การโหลดคลัง Template จาก Server " + _LATER,
     connectAi="การเชื่อม Meta AI ในโปรแกรมนี้" + _LATER,
     connectFb="การเชื่อม Facebook ในโปรแกรมนี้" + _LATER,
     connectYt="การเชื่อม YouTube ในโปรแกรมนี้" + _LATER,
@@ -50,12 +49,12 @@ def _declare(on, notes=None):
 # Built and tested offline, never yet against the real service. The sold build keeps them off until a
 # person has seen each one work for real; development turns them on so they can be tried.
 UNPROVEN = ("connectAi", "connectFb", "connectYt", "creative", "render", "phoneDraft", "publishPh", "publishFb",
-            "publishYt", "schedule", "syncCatalog")
+            "publishYt", "schedule")
 UNPROVEN_NOTE = "ยังไม่เคยทดสอบกับของจริง · ใช้บัญชี โควตา และโพสต์จริงเมื่อคุณกด"
 RC_NOTE = "รุ่นทดสอบ · ขั้นนี้ยังไม่เคยยืนยันกับบริการจริง ตรวจผลทุกครั้ง"
 # On in every build: these look at things or make a link, and publish nothing. Nobody has written down having seen
 # them work for real either, so a build for sale needs a record of each of them too (``unproven_for_release``).
-OPEN = {"phoneScan", "phoneView", "search", "makeLink", "connectSp"}
+OPEN = {"phoneScan", "phoneView", "search", "makeLink", "connectSp", "syncCatalog"}
 
 
 def _saved(app, name):

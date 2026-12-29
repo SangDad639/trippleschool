@@ -2,12 +2,6 @@
 #aff9 .tc-head{gap:8px}
 #aff9 .tc-done{display:flex;align-items:flex-start;gap:8px;margin:0 0 14px;padding:10px 14px;border:1px solid #2f4a3e;border-radius:10px;background:#141d19;color:#a5e5c5;font-size:13px}
 #aff9 .tc-done svg{flex:none;width:16px;height:16px;margin-top:2px}
-#aff9 .tc-center{display:flex;align-items:center;gap:12px;margin-bottom:18px;padding:10px 0;border-block:1px solid var(--edge);font-size:13px}
-#aff9 .tc-center>svg{flex:none;color:var(--good)}
-#aff9 .tc-center.is-wait>svg{color:var(--gold)}
-#aff9 .tc-center>button{flex:none;font-size:13px}
-#aff9 .tc-news{margin-top:2px;color:#f3d6a4}
-#aff9 .tc-news button{min-height:28px;padding:2px 4px;color:var(--gold);font-size:13px}
 #aff9 .tc-tools{margin:0 0 22px;gap:12px}
 #aff9 .tc-tools .product-result-tabs button{min-height:34px;padding:7px 14px;font-size:13px}
 #aff9 .tc-group{margin-bottom:30px}
@@ -77,7 +71,6 @@
  #aff9 #tcPopup .tc-both{grid-template-columns:minmax(0,1fr);gap:0}
 }
 @container(max-width:520px){
- #aff9 .tc-center{flex-wrap:wrap}
  #aff9 .tc-set{grid-template-columns:minmax(0,1fr)}
 }
 @media(prefers-reduced-motion:no-preference){#aff9 .tc-card{transition:border-color .15s}}

@@ -4,7 +4,7 @@ const UPDATE_EVERY_MS=30*60*1000,UPDATE_GIVE_UP_MS=10*60*1000;
 let updateTimer=0;
 /** -> [what happened, whether it is a problem] */
 async function syncStyles(){
- if(!cap('syncCatalog').on)return ['ใช้แนวคลิปที่มากับโปรแกรม',false];
+ if(!cap('syncCatalog').on)return ['ยังไม่ได้อัปเดตเทมเพลต',false];
  try{
   const result=await request({action:'syncCatalog'});
   await loadCatalog();await refresh(!modal.open);

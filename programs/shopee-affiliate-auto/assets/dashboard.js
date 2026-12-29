@@ -26,7 +26,7 @@ function healthList(){
 }
 function dashboard(){
  const real=realTasks(),today=dayKey(Date.now()),mine=real.filter(t=>dayKey(t.at)===today&&t.stage!=='cancelled');
- const top=title('ภาพรวม',new Date().toLocaleDateString('th-TH',{weekday:'long',day:'numeric',month:'long',year:'numeric',timeZone:'Asia/Bangkok'})+' · เวลาไทย','<span class="line wrap">'+button('tab:queue',icon('ListVideo')+' คิวโพสต์')+button('tab:flow',icon('Workflow')+' Flow อัตโนมัติ','hot')+'</span>');
+ const top=title('ภาพรวม',new Date().toLocaleDateString('th-TH',{weekday:'long',day:'numeric',month:'long',year:'numeric',timeZone:'Asia/Bangkok'})+' · เวลาไทย','<span class="line wrap">'+button('tab:queue',icon('ListVideo')+' คิวโพสต์')+button('tab:history',icon('History')+' ประวัติโพสต์')+'</span>');
  const need=attentionHtml(6);
  if(!state.rows.length&&!real.length)return top+need+empty('ยังไม่มีงาน','ทำตามหน้าเริ่มต้นใช้งานทีละข้อ แล้วกลับมาดูผลที่นี่',button('tab:setup','เริ่มต้นใช้งาน','hot'));
  const waiting=real.filter(t=>!taskEnded(t)&&t.intent!=='hold'),next=waiting.slice().sort((a,b)=>a.at.localeCompare(b.at));
