@@ -10,7 +10,7 @@ export interface MosaicItem {
   cropHeadline?: boolean;
   badge?: ReactNode;
   detail?: ReactNode;
-  program?: { description: string; highlights?: string[]; logo: string };
+  program?: { description: string; highlights?: string[]; logo: string; cta?: string };
 }
 
 function MosaicCard({ item, featured }: { item: MosaicItem; featured: boolean }) {
@@ -59,7 +59,7 @@ function MosaicCard({ item, featured }: { item: MosaicItem; featured: boolean })
             )}
             {featured && (
               <span className="mt-5 inline-flex items-center gap-2 self-start rounded-lg bg-white px-4 py-2 text-sm font-semibold text-[#19191b] group-hover:bg-gray-200">
-                ดูตัวอย่างโพสต์ <ArrowRight aria-hidden="true" size={16} />
+                {program.cta ?? 'ดูตัวอย่างโพสต์'} <ArrowRight aria-hidden="true" size={16} />
               </span>
             )}
           </>

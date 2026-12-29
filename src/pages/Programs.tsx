@@ -3,7 +3,7 @@ import PublicHeader from '@/components/PublicHeader';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import ProgramCard from '@/components/programs/ProgramCard';
-import { PROGRAMS } from '@/components/programs/programsData';
+import { VISIBLE_PROGRAMS } from '@/components/programs/programsData';
 import { Crown, ArrowRight } from 'lucide-react';
 
 // คลังโปรแกรมสำหรับสมาชิก — วางเลย์เอาต์ชุดเดียวกับหน้า /courses
@@ -31,13 +31,13 @@ const Programs = () => {
       <div className="px-4 md:px-12 pb-16">
         <div className="flex items-center gap-3 mb-4">
           <h2 className="text-base md:text-lg font-semibold flex-1">โปรแกรมทั้งหมด</h2>
-          <span className="text-gray-400 text-sm whitespace-nowrap">{PROGRAMS.length} โปรแกรม</span>
+          <span className="text-gray-400 text-sm whitespace-nowrap">{VISIBLE_PROGRAMS.length} โปรแกรม</span>
         </div>
 
         {/* Program cards */}
         <div className="grid grid-cols-1 min-[540px]:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
-          {/* PROGRAMS เรียงตามวันออก (เก่า → ใหม่) — หน้านี้โชว์ใหม่สุดก่อน */}
-          {[...PROGRAMS].reverse().map((program) => (
+          {/* VISIBLE_PROGRAMS เรียงตามวันออก (เก่า → ใหม่) — หน้านี้โชว์ใหม่สุดก่อน */}
+          {[...VISIBLE_PROGRAMS].reverse().map((program) => (
             <ProgramCard key={program.slug} program={program} />
           ))}
         </div>

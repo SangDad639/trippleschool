@@ -166,7 +166,7 @@ const AuthPage = () => {
     setError("");
     setPendingApproval(false);
     setConfirmPassword("");
-    navigate(isLogin ? "/register" : "/login", { replace: true });
+    navigate({ pathname: isLogin ? "/register" : "/login", search: location.search }, { replace: true });
   };
 
   return (

@@ -269,12 +269,16 @@ class ApiClient {
     return this.request('/api/mvstudio/download-url', {}, 1);
   }
 
-  async getPostProduct(program: 'vdo-eng-post' | 'affiliate-link-post'): Promise<MvStudioProduct> {
+  async getPostProduct(program: 'vdo-eng-post' | 'affiliate-link-post' | 'shopee-affiliate-auto'): Promise<MvStudioProduct> {
     return this.request(`/api/programs/${program}/product`, {}, 1);
   }
 
   async getAffiliateLinkPostDownload(): Promise<{ url: string }> {
     return this.request('/api/programs/affiliate-link-post/download', {}, 1);
+  }
+
+  async getShopeeAffiliateAutoDownload(): Promise<{ url: string }> {
+    return this.request('/api/programs/shopee-affiliate-auto/download', {}, 1);
   }
 
   async getAutoMotionPostDownload(): Promise<{ url: string }> {

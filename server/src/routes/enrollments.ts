@@ -11,7 +11,7 @@ import multer from 'multer';
 import pool from '../db.js';
 import { authenticate, authenticateQueryOrHeader, AuthRequest } from '../middleware/auth.js';
 import { uploadFile, getFile, getFileSize, streamToResponse } from '../utils/s3.js';
-import { thaimartZipKey } from './programs.js';
+import { shopeeInstallerKey, thaimartZipKey } from './programs.js';
 import { createAffiliateCommission } from '../services/stripeService.js';
 import { checkCheckoutCode, bindReferrerIfEmpty, applyRefDiscount } from '../services/refcode.js';
 import { cancelCommissionsBySource } from '../services/affiliateRules.js';
@@ -19,6 +19,7 @@ import { healEnrollment, validLessonIds } from '../services/lessonRefs.js';
 import { notProgramSql } from '../services/programProducts.js';
 import { tryAutoApproveCourseSlip } from '../services/courseSlipAutoApprove.js';
 import { approveProducts, isDbId, listApprovableProducts, parseCourseIds } from '../services/adminProductApproval.js';
+import { isComingSoon } from '../services/mvstudioAccess.js';
 import { getMembership } from '../services/membership.js';
 import { verifySlipImage } from '../utils/thunderApi.js';
 
@@ -191,6 +192,12 @@ router.get('/slips/*', authenticateQueryOrHeader, async (req: AuthRequest, res: 
   }
 });
 
+/** โปรแกรมที่รับเงินได้เมื่อมีไฟล์ติดตั้งให้ดาวน์โหลดแล้วเท่านั้น และต้องแนบสลิปทุกครั้ง */
+const INSTALLER_REQUIRED = new Map([
+  ['affiliate-link-post', { name: 'Thaimart', key: thaimartZipKey }],
+  ['shopee-affiliate-auto', { name: 'Shopee Affiliate Auto', key: shopeeInstallerKey }],
+]);
+
 // ============ User: buy a course (upload payment slip) ============
 router.post('/:courseId/enroll', authenticate, uploadSlip, async (req: AuthRequest, res: Response) => {
   try {
@@ -200,10 +207,13 @@ router.post('/:courseId/enroll', authenticate, uploadSlip, async (req: AuthReque
     const courseResult = await pool.query(`SELECT id, slug, price, discount_price, is_free, auto_approve_slip, content_type FROM courses WHERE id = $1 AND is_active = true`, [courseId]);
     if (courseResult.rows.length === 0) return res.status(404).json({ error: 'Course not found' });
     const courseRow = courseResult.rows[0];
-    if (courseRow.slug === 'affiliate-link-post') {
+    if (isComingSoon(courseRow.slug)) return res.status(404).json({ error: 'โปรแกรมนี้ยังไม่เปิดขาย' });
+    const installer = INSTALLER_REQUIRED.get(courseRow.slug);
+    if (installer) {
+      const key = await installer.key();
       if (courseRow.content_type !== 'program' || courseRow.is_free || !(Number(courseRow.discount_price ?? courseRow.price) > 0)
-          || !(await getFileSize(await thaimartZipKey()))) {
-        return res.status(503).json({ error: 'ไฟล์ติดตั้ง Thaimart ยังไม่พร้อม กรุณาเก็บสลิปไว้แล้วลองใหม่' });
+          || !key || !(await getFileSize(key))) {
+        return res.status(503).json({ error: `ไฟล์ติดตั้ง ${installer.name} ยังไม่พร้อม กรุณาเก็บสลิปไว้แล้วลองใหม่` });
       }
       if (!req.file) return res.status(400).json({ error: 'กรุณาแนบสลิปการโอนเงิน' });
     }

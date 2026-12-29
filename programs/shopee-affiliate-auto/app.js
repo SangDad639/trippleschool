@@ -406,6 +406,20 @@ function formatView(){
  popup('รูปแบบคลิป','<div class="format-layout"><div class="stack"><div class="format-summary"><span>'+icon('Video')+' คลิปแนวตั้ง</span><b>9:16</b></div><section><h3>ความยาว</h3><div class="segments">'+(locked?'<span>ตามเทมเพลต · '+chosen[0].video.seconds+' วินาที</span>':['auto',10,20,30].map(v=>button('length:'+v,v==='auto'?'AI เลือก':v+' วินาที')).join(''))+'</div></section><section><h3>วางลิงก์ Affiliate ที่ไหน</h3>'+
  (used.length?used.map(key=>'<div class="format-dest"><b>'+destIcon(key)+' '+destName[key]+'</b>'+places(key)+'</div>').join(''):'<p>เลือกปลายทางของชุดนี้ก่อน</p>')+'</section></div><section class="format-side"><div class="segments">'+(used.length?used:['fb']).map(key=>button('formatDest:'+key,services[key].replace('มือถือ ',''))).join('')+'</div><div id="formatPhone"></div></section></div>',footer('saveFormat','บันทึกรูปแบบ'));
  modal.classList.add('format-dialog');drawFormat();
+ const clip10=document.createElement('section');
+ clip10.hidden=true;
+ clip10.innerHTML='<h3>วิดีโอ 10 วิ · Meta AI พูดไทย</h3><p><small>สร้างคลิปแยกจากคิวโพสต์ ดูตัวอย่างและดาวน์โหลด MP4 ได้</small></p>'+
+  button('video10:'+current.id,'เปิดวิดีโอ 10 วิ');
+ modal.querySelector('.format-layout > .stack').append(clip10);
+ if(window.MetaClip10)clip10Api('options',{rowId:current.id}).then(found=>{
+  if(found.templates?.length||found.jobs?.length)clip10.hidden=false;
+ }).catch(()=>{});
+}
+function clip10Api(op,payload={}){
+ const upload=op==='image'||op==='photo';
+ return fetchJSON(upload?'/api/clip10/upload':'/api/action',{method:'POST',
+  headers:{'Content-Type':'application/json','X-App-Token':token},
+  body:JSON.stringify(upload?{op,...payload}:{action:'clip10',op,...payload})},60000);
 }
 function drawFormat(){
  $$('[data-action^="linkPlacement:"]').forEach(b=>{const [,key,value]=b.dataset.action.split(':');b.setAttribute('aria-pressed',String(linkPlacement(draft,key)===value))});
@@ -593,6 +607,8 @@ document.addEventListener('click',async event=>{
  if(action==='productImage')return productImageView(el.dataset.src,el.dataset.name);
  if(action==='closeProductImage'){const preview=$('#productImageDialog');preview.close();preview.remove();return}
  if(action==='close')return modal.close();
+ if(action==='video10')return window.MetaClip10?.open({rowId:key,api:clip10Api,
+  url:params=>'/api/clip10/file?'+new URLSearchParams(params)});
  if(action==='tab'){const moved=tab!==key;tab=key;location.hash=key;modal.close();draw();if(moved)scrollTo(0,0);return}
  if(action==='reload')return location.reload();
  if(action==='updateAll')return await updateAll(el);

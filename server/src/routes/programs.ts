@@ -14,14 +14,16 @@ import pool from '../db.js';
 import { authenticate, optionalAuth, requireAdmin, AuthRequest } from '../middleware/auth.js';
 import { motionCanUpdate, motionDownload, motionProduct, thaimartKey } from '../services/autoMotionPost.js';
 import { getFileSize, getObjectBuffer, getSignedFileUrl } from '../utils/s3.js';
-import { MOTION_MANIFEST, THAIMART_MANIFEST, readMotionManifest } from './mvstudioFeedback.js';
+import { MOTION_MANIFEST, SHOPEE_MANIFEST, THAIMART_MANIFEST, readMotionManifest } from './mvstudioFeedback.js';
 import { desktopVersionHandler } from './desktopVersion.js';
+import { isComingSoon } from '../services/mvstudioAccess.js';
 import { isProgramSlug, parseVideoId, readProgramVideoBody, PROGRAM_VIDEOS_MAX } from '../utils/programVideos.js';
-import motionAuth, { thaimartAuth } from './motionAuth.js';
+import motionAuth, { shopeeAuth, thaimartAuth } from './motionAuth.js';
 
 const router = Router();
 router.use('/vdo-eng-post/auth', motionAuth);
 router.use('/affiliate-link-post/auth', thaimartAuth);
+router.use('/shopee-affiliate-auto/auth', shopeeAuth);
 const motionKey = process.env.VDO_ENG_POST_WIN_KEY?.trim() || 'vdo-eng-post/windows/latest.zip';
 // In-app updates, like MV Studio: publish.py puts a build in vdo-eng-post/staging/, the owner presses
 // 🚀 ปล่อยอัพเดท in the email (routes/mvstudioFeedback.ts), and the released manifest (program_live_release)
@@ -31,23 +33,32 @@ const feedDeps = { readObject: readMotion, signUrl: getSignedFileUrl, db: pool }
 const motionFeed = desktopVersionHandler({ app: 'vdo-eng-post' }, feedDeps);
 // Thaimart 0.1.5+ asks the same way (updater.py); telemetry app_key 'affiliate-link-post'.
 const thaimartFeed = desktopVersionHandler({ app: 'affiliate-link-post' }, feedDeps);
+// Not on sale yet (COMING_SOON_PROGRAMS in services/mvstudioAccess.ts): /product is 404, /download and /version admins only.
+const shopeeFeed = desktopVersionHandler({ app: 'shopee-affiliate-auto' }, feedDeps);
 
-/** The released zip of a program; before its first release, the zip uploaded by hand (fallback). */
-async function releasedZipKey(app: string, manifestKey: string, fallback: string): Promise<string> {
+/** A key the released manifest names, when it is this program's own file of that kind. */
+async function releasedKey(app: string, manifestKey: string, pick: (manifest: any) => unknown, extension: string): Promise<string | null> {
   const raw = await readMotion(manifestKey);
   try {
-    const key = raw && JSON.parse(raw.toString('utf8'))?.key;
-    if (typeof key === 'string' && key.startsWith(`${app}/`) && key.endsWith('.zip')) return key;
+    const key = raw && pick(JSON.parse(raw.toString('utf8')));
+    if (typeof key === 'string' && key.startsWith(`${app}/`) && key.endsWith(extension)) return key;
   } catch { /* legacy or broken manifest: fall back */ }
-  return fallback;
+  return null;
 }
+/** The released zip of a program; before its first release, the zip uploaded by hand (fallback). */
+const releasedZipKey = async (app: string, manifestKey: string, fallback: string): Promise<string> =>
+  await releasedKey(app, manifestKey, (m) => m?.key, '.zip') ?? fallback;
 const motionZipKey = () => releasedZipKey('vdo-eng-post', MOTION_MANIFEST, motionKey);
 /** What a new Thaimart buyer downloads: the released build, else AFFILIATE_LINK_POST_WIN_KEY. */
 export const thaimartZipKey = () => releasedZipKey('affiliate-link-post', THAIMART_MANIFEST, thaimartKey);
+/** The released .exe is required for new customers. The updater uses the manifest's separate zip key. */
+export const shopeeInstallerKey = () =>
+  releasedKey('shopee-affiliate-auto', SHOPEE_MANIFEST, (m) => m?.setup?.key, '.exe');
 
 const postProducts = [
   { slug: 'vdo-eng-post', name: 'Auto Motion Post', zipKey: motionZipKey },
   { slug: 'affiliate-link-post', name: 'Thaimart Affiliate Auto', zipKey: thaimartZipKey },
+  { slug: 'shopee-affiliate-auto', name: 'Shopee Affiliate Auto', zipKey: shopeeInstallerKey },
 ] as const;
 
 for (const { slug, name, zipKey } of postProducts) {
@@ -56,7 +67,8 @@ for (const { slug, name, zipKey } of postProducts) {
     try {
       const item = await motionProduct(pool, req.userId, slug);
       if (!item) return res.status(404).json({ error: `ยังไม่เปิดขาย ${name}` });
-      return res.json({ ...item, downloadReady: !!(await getFileSize(await zipKey())) });
+      const key = await zipKey();
+      return res.json({ ...item, downloadReady: Boolean(key && await getFileSize(key)) });
     } catch (err) {
       console.error('[programs]', name, 'product failed', err);
       return res.status(500).json({ error: 'โหลดข้อมูลโปรแกรมไม่สำเร็จ' });
@@ -78,6 +90,7 @@ for (const { slug, name, zipKey } of postProducts) {
 const updateFeeds = [
   { slug: 'vdo-eng-post', name: 'Auto Motion Post', feed: motionFeed },
   { slug: 'affiliate-link-post', name: 'Thaimart Affiliate Auto', feed: thaimartFeed },
+  { slug: 'shopee-affiliate-auto', name: 'Shopee Affiliate Auto', feed: shopeeFeed },
 ] as const;
 
 for (const { slug, name, feed } of updateFeeds) {
@@ -98,10 +111,11 @@ for (const { slug, name, feed } of updateFeeds) {
 /** links = manual buttons under the clip: [{ label, url }] (migration 076) */
 const VIDEO_COLUMNS = `id, program_slug, title, url, links, is_active, display_order`;
 
-/** Public — active clips for one program, in display order. */
-router.get('/:slug/videos', async (req, res: Response) => {
+/** Public — active clips for one program, in display order. A program not on sale yet shows its clips to admins only. */
+router.get('/:slug/videos', optionalAuth, async (req: AuthRequest, res: Response) => {
   const { slug } = req.params;
   if (!isProgramSlug(slug)) return res.status(400).json({ error: 'Invalid program' });
+  if (isComingSoon(slug) && !req.isAdmin) return res.json([]);
 
   try {
     const result = await pool.query(

@@ -67,7 +67,8 @@ FORBIDDEN = ("Cookies", "Cookies-journal", "Login Data", "Web Data", "Local Stat
 REQUIRED = ("start.py", "install.ps1", "uninstall.ps1", "assets/icon.ico", LAUNCHER, "requirements.txt", "VERSION",
             "index.html", "app.js", "desktop_auth.py", "issue_report.py", "incidents.py", "tools/adb_bundle.py", "updater.py",
             "CHANGELOG.md", "AGENTS.md", "feedback_service.py", "feedback_host.py", "feedback_cli.py",
-            "ORIGINAL.json", "assets/feedback-source.json", "assets/update.js", "template_catalog/SOURCE.json", "meta_clip10/SOURCE.json",
+            "ORIGINAL.json", "assets/feedback-source.json", "assets/update.js", "template_catalog/SOURCE.json",
+            "meta_clip10/SOURCE.json", "features/clip10.py",
             *sorted(d for d in release_checks.CUSTOMER_DOCS if d.startswith("docs/")))
 # One text file for people without a Markdown reader, in this order.
 GUIDE_PARTS = ("INSTALL-TH.md", "USER-GUIDE-TH.md", "PHONE-TH.md", "TROUBLESHOOTING-TH.md")

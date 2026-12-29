@@ -8,7 +8,7 @@ import NewestMosaic from '@/components/browse/NewestMosaic';
 import { templates } from '@/components/programs/affiliateLinkPostContent';
 import ProgramCard from '@/components/programs/ProgramCard';
 import ComingSoon from '@/components/programs/ComingSoon';
-import { PROGRAMS } from '@/components/programs/programsData';
+import { VISIBLE_PROGRAMS } from '@/components/programs/programsData';
 import NetflixRow from '@/components/browse/NetflixRow';
 import NetflixCard from '@/components/browse/NetflixCard';
 import CoursePrice from '@/components/CoursePrice';
@@ -30,8 +30,9 @@ interface ContinueItem {
   updated_at: string;
 }
 
-const newestPrograms = [...PROGRAMS].reverse().slice(0, 5);
+const newestPrograms = [...VISIBLE_PROGRAMS].reverse().slice(0, 5);
 const teasers: Record<string, string> = {
+  'shopee-affiliate-auto': 'หาสินค้า Shopee ตามกฎที่ตั้งไว้ ทำคลิปแนวตั้งด้วย AI แล้วโพสต์พร้อมลิงก์ลง Reels, Shorts และ Shopee Video',
   'affiliate-link-post': 'คัดสินค้าจาก Thaimart ตามค่าคอมที่ต้องการ ให้ AI ทำภาพและแคปชัน แล้วโพสต์พร้อมลิงก์ลงเพจ Facebook',
   'vdo-eng-post': 'ทำคลิปพร้อมเสียงพากย์ ตั้งคิวลง Facebook Reels',
   'mv-studio': 'ให้ AI วางเรื่องและตัดต่อ MV เต็มเพลงพร้อมซับ',
@@ -137,7 +138,7 @@ const Storefront = () => {
     : [];
 
   const matchingPrograms = query
-    ? PROGRAMS.filter(program => [program.name, program.tagline, program.slug].some(value => value.toLowerCase().includes(query)))
+    ? VISIBLE_PROGRAMS.filter(program => [program.name, program.tagline, program.slug].some(value => value.toLowerCase().includes(query)))
     : [];
   const resultCount = matchingPrograms.length + searchResults.length;
 
@@ -218,6 +219,7 @@ const Storefront = () => {
               badge: program.comingSoon && <ComingSoon placement="featured" />,
               program: {
                 logo: program.logo,
+                cta: program.comingSoon ? 'ดูว่าโปรแกรมทำอะไรได้' : undefined,
                 description: teasers[program.slug] ?? program.tagline,
                 highlights: program.slug === 'affiliate-link-post'
                   ? [`${templates.length} เทมเพลต`, 'ตั้งเวลาแยกเพจ', 'เลือกตำแหน่งลิงก์ได้']

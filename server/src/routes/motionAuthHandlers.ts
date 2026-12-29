@@ -1,4 +1,4 @@
-// Desktop account handlers copied from MV Studio. Each desktop program (Auto Motion Post, Thaimart Affiliate Auto)
+// Desktop account handlers copied from MV Studio. Each desktop program (Auto Motion Post, Thaimart / Shopee Affiliate Auto)
 // passes its own app key and product, so one program's token never opens another.
 import type { Request, Response } from 'express';
 import bcrypt from 'bcryptjs';

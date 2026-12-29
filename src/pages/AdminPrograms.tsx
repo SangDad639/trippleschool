@@ -3,7 +3,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { PROGRAMS, getProgram } from '@/components/programs/programsData';
 import ProgramVideosPanel from '@/components/programs/ProgramVideosPanel';
 import { Button } from '@/components/ui/button';
-import { ArrowLeft, ExternalLink, Film } from 'lucide-react';
+import { ArrowLeft, ExternalLink, EyeOff, Film } from 'lucide-react';
 
 /**
  * /admin/programs — คลิปคู่มือของแต่ละโปรแกรมในหน้า /programs/:slug
@@ -73,6 +73,7 @@ const AdminPrograms = () => {
                 >
                   <img src={p.logo} alt="" className="h-5 w-auto" />
                   {p.name}
+                  {p.hidden && <span className="inline-flex items-center gap-1 text-xs text-[#FFB300]"><EyeOff aria-hidden="true" className="h-3.5 w-3.5" /> ซ่อนอยู่</span>}
                 </button>
               );
             })}

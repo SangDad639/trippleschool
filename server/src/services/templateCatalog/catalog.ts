@@ -7,7 +7,7 @@
  *   items ว่างก็คืน 200 พร้อม releaseId เพื่อให้ client รู้ว่า "ถอนหมดแล้ว" ต่างจาก "โหลดไม่สำเร็จ"
  *
  * สิทธิ์: token ต้องออกให้โปรแกรมที่อ่าน (claim app) + เครื่องที่ถือเซสชัน + สิทธิ์ใช้โปรแกรม
- *   แยกจากสถานะเปิดขาย (desktopPrograms.sale) — ดู CATALOG_ACCESS ด้านล่าง
+ *   ดู CATALOG_ACCESS ด้านล่าง · โปรแกรมที่ยังไม่เปิดขาย (COMING_SOON_PROGRAMS) อ่านได้เฉพาะแอดมินและบัญชีที่ให้สิทธิ์รายคน (tc grant)
  */
 import { type Program, PROGRAMS, canonicalJson, sha256Hex, programPayload, previewAssetFor, servedTo } from './schema.js';
 import { contentOf, loadRevision, type Db, CatalogError } from './service.js';

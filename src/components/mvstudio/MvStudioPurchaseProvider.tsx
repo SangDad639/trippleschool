@@ -32,7 +32,7 @@ export function useMvStudioPurchase(): Ctx {
   return ctx;
 }
 
-type PurchaseProps = { children: ReactNode; program?: 'mv-studio' | 'vdo-eng-post' | 'affiliate-link-post' };
+type PurchaseProps = { children: ReactNode; program?: 'mv-studio' | 'vdo-eng-post' | 'affiliate-link-post' | 'shopee-affiliate-auto' };
 
 export function MvStudioPurchaseProvider({ children, program = 'mv-studio' }: PurchaseProps) {
   const { user } = useAuth();
@@ -41,7 +41,7 @@ export function MvStudioPurchaseProvider({ children, program = 'mv-studio' }: Pu
 
 function PurchaseSession({ children, program = 'mv-studio' }: PurchaseProps) {
   const productName = getProgram(program)!.name;
-  const prefix = { 'mv-studio': 'mvs', 'vdo-eng-post': 'amp', 'affiliate-link-post': 'alp' }[program];
+  const prefix = { 'mv-studio': 'mvs', 'vdo-eng-post': 'amp', 'affiliate-link-post': 'alp', 'shopee-affiliate-auto': 'saa' }[program];
   const navigate = useNavigate();
   const location = useLocation();
   const { user } = useAuth();
