@@ -57,6 +57,36 @@ export async function cancelCommissionsBySource(
   return r.rows;
 }
 
+/** เหตุผลที่บันทึกเมื่อแอดมินแก้สิทธิ์ที่อนุมัติผิด (services/adminProductApproval.ts) */
+export const APPROVAL_UNDONE_REASON = 'แอดมินแก้สิทธิ์ที่อนุมัติผิด';
+
+/**
+ * ยกเลิกค่าคอมเพราะอนุมัติผิด โดยคำสั่งซื้อเดิมยังอนุมัติใหม่แล้วเกิดค่าคอมได้ (หนึ่งเลขคำสั่งซื้อมีค่าคอมได้แถวเดียว)
+ *   - ยังไม่จ่าย → ปลดเลขคำสั่งซื้อออก (course_12 → course_12_void_<id>) อนุมัติใหม่ = คิดค่าคอมใหม่
+ *   - จ่ายแล้ว (clawback) → คงเลขไว้ อนุมัติใหม่ = restorePaidCommission ไม่จ่ายซ้ำ
+ * แถวที่แอดมินยกเลิกเองก่อนหน้านี้ไม่ถูกแตะ — ตั้งใจตัดสิทธิ์ไปแล้วต้องไม่เกิดใหม่
+ */
+export async function undoCommissions(sourceKey: string, adminId: number, db: Db): Promise<CancelledCommission[]> {
+  const undone = await cancelCommissionsBySource(sourceKey, APPROVAL_UNDONE_REASON, adminId, db);
+  const unpaid = undone.filter((c) => c.status === 'cancelled').map((c) => c.id);
+  if (unpaid.length > 0) {
+    await db.query(
+      `UPDATE affiliate_commissions SET stripe_invoice_id = stripe_invoice_id || '_void_' || id WHERE id = ANY($1)`,
+      [unpaid]
+    );
+  }
+  return undone;
+}
+
+/** คำสั่งซื้อที่เคยแก้เพราะอนุมัติผิดถูกอนุมัติใหม่ และค่าคอมโอนไปแล้ว → กลับเป็น "จ่ายแล้ว" ไม่ต้องตามคืน */
+export async function restorePaidCommission(sourceKey: string, db: Pick<Pool, 'query'> = pool): Promise<void> {
+  await db.query(
+    `UPDATE affiliate_commissions SET status = 'transferred', cancelled_at = NULL, cancelled_by = NULL, cancel_reason = NULL
+      WHERE stripe_invoice_id = $1 AND status = 'clawback' AND cancel_reason = $2`,
+    [sourceKey, APPROVAL_UNDONE_REASON]
+  );
+}
+
 /** ยกเลิกค่าคอมรายแถว (แอดมินกดเอง) — คืน null ถ้าไม่พบหรือถูกยกเลิกไปแล้ว */
 export async function cancelCommissionById(
   id: number, reason: string, adminId: number | null, db: Db = pool

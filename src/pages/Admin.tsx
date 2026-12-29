@@ -1406,7 +1406,7 @@ const Admin = () => {
                               </DropdownMenuItem>
                               <DropdownMenuItem onClick={() => setApproveProductsUser(u)} className="text-green-400">
                                 <CheckCircle className="h-4 w-4 mr-2" />
-                                อนุมัติคอร์ส / โปรแกรม
+                                อนุมัติ / แก้ไขคอร์ส โปรแกรม
                               </DropdownMenuItem>
                               {/* Per-(user × plan) commission overrides — super admin only.
                                   The backend PUT/DELETE also enforce super-admin so this is UX. */}
