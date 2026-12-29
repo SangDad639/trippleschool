@@ -1,17 +1,18 @@
 // ข้อความและตัวอย่างของหน้า /programs/shopee-affiliate-auto
 // เขียนเฉพาะสิ่งที่โปรแกรมทำได้จริง (programs/shopee-affiliate-auto) ห้ามใส่ราคา รีวิว หรือตัวเลขรายได้
-export const media = '/programs/shopee-affiliate-auto';
+// ภาพเดียวกับ preview ใน catalog.json ของโปรแกรม ใช้ไฟล์ที่มีอยู่ใน public ร่วมกัน
+export const previewImage = (id: string) => `/programs/affiliate-link-post/templates/${id}.jpg`;
 
-/** บทพูดของคลิปแบ่งช่วงละ 10 วินาที (creative_plan.py CLIP_SECONDS) */
-export const PART_SECONDS = 10;
-export const LENGTHS = [10, 20, 30] as const;
-export const MAX_CLIPS_PER_DAY = 30;
-
-export const clipParts = [
-  { image: `${media}/scene-1.svg`, alt: 'ภาพวาดโต๊ะทำงานตอนเย็นกับโคมไฟที่ยังไม่เปิด', line: 'มุมอ่านหนังสือที่บ้านมืดไปหน่อย เลยลองหาโคมไฟตั้งโต๊ะมาวางสักตัว' },
-  { image: `${media}/scene-2.svg`, alt: 'ภาพวาดหัวโคมไฟระยะใกล้กับแสงสีส้ม', line: 'ตัวนี้หมุนปรับความสว่างได้ที่หัวโคม แสงออกโทนอุ่น' },
-  { image: `${media}/scene-3.svg`, alt: 'ภาพวาดหนังสือกับแก้วเครื่องดื่มใต้แสงโคมไฟ', line: 'ใครกำลังจัดโต๊ะอยู่ ลองดูขนาดกับรายละเอียดที่หน้าร้านก่อนได้เลย' },
+export const samples = [
+  { image: 'c0aee3000030', product: 'เครื่องพ่นไอน้ำ', channel: 'Shopee Video', seconds: 10,
+    line: 'อยากได้ไฟหัวเตียงที่มีไอน้ำลอยเบา ๆ ลองดูรุ่นนี้ค่ะ เปิดไฟแล้วแสงนวลกำลังดี', link: 'ปักตะกร้าสินค้า' },
+  { image: 'c0aee1000004', product: 'เหยือกเป็ด', channel: 'Facebook Reels', seconds: 20,
+    line: 'เหยือกทรงเป็ดใบนี้ รินน้ำออกจากปากเป็ดได้เลย วางบนโต๊ะอาหารแล้วใครเห็นก็ต้องยิ้ม', link: 'ลิงก์ในคอมเมนต์แรก' },
+  { image: 'c0aee3000090', product: 'แก้วดอกไม้', channel: 'YouTube Shorts', seconds: 30,
+    line: 'แก้วกาแฟทรงดอกไม้ใบนี้มาพร้อมจานรองรูปใบไม้ แค่วางคู่กันก็เหมือนมีดอกไม้บนโต๊ะ', link: 'ลิงก์ในคำอธิบาย' },
 ] as const;
+
+export const MAX_CLIPS_PER_DAY = 30;
 
 export interface SampleProduct { name: string; price: number; rate: number; rating: number; inStock: boolean }
 export const sampleProducts: readonly SampleProduct[] = [
@@ -33,14 +34,14 @@ export function rejectReason(product: SampleProduct, rules: SampleRules): string
 
 /** แนวคลิปที่มากับโปรแกรม (catalog.json + CLIP_STYLES ใน creative_plan.py) */
 export const clipStyles = [
-  { name: 'ใช้งานจริง', scene: 'บ้านหรือที่ทำงาน แสงธรรมชาติ', presenter: 'คนกำลังใช้สินค้าและเล่าให้กล้องฟัง' },
-  { name: 'ถือสินค้า', scene: 'มุมห้องเรียบร้อย ฉากหลังเบลอ', presenter: 'ถือสินค้าใกล้กล้องแล้วพูดกับกล้องตรง ๆ' },
-  { name: 'เดโมสินค้า', scene: 'โต๊ะทำงานสว่าง เห็นสินค้าชัด', presenter: 'มือสาธิตทีละขั้น มีเสียงบรรยาย' },
-  { name: 'รีวิวตัดไว', scene: 'ถ่ายเซลฟีในห้องตัวเอง', presenter: 'เล่าเร็ว ๆ แบบเพื่อนบอกเพื่อน' },
-  { name: 'พิธีกรหน้าร้าน', scene: 'หน้าร้านหรือโชว์รูม', presenter: 'พิธีกรแนะนำสินค้า' },
-  { name: 'มินิมอล', scene: 'ฉากสีเรียบ สินค้าอยู่กลางภาพ', presenter: 'ไม่มีคนในภาพ ใช้เสียงบรรยาย' },
-  { name: 'โกดัง', scene: 'โกดังกับกล่องพัสดุเรียงเป็นแถว', presenter: 'คนขายหยิบสินค้าจากชั้นมาแนะนำ' },
-  { name: 'คัดของน่าซื้อ', scene: 'โต๊ะที่วางของหลายชิ้น', presenter: 'หยิบชิ้นนี้ขึ้นมาเล่าว่าน่าใช้ตรงไหน' },
+  { image: 'c0aee3000020', name: 'ใช้งานจริง', scene: 'บ้านหรือที่ทำงาน แสงธรรมชาติ', presenter: 'คนกำลังใช้สินค้าและเล่าให้กล้องฟัง' },
+  { image: 'c0aee1000004', name: 'ถือสินค้า', scene: 'มุมห้องเรียบร้อย ฉากหลังเบลอ', presenter: 'ถือสินค้าใกล้กล้องแล้วพูดกับกล้องตรง ๆ' },
+  { image: 'c0aee3000030', name: 'เดโมสินค้า', scene: 'โต๊ะทำงานสว่าง เห็นสินค้าชัด', presenter: 'มือสาธิตทีละขั้น มีเสียงบรรยาย' },
+  { image: 'c0aee3000090', name: 'รีวิวตัดไว', scene: 'ถ่ายเซลฟีในห้องตัวเอง', presenter: 'เล่าเร็ว ๆ แบบเพื่อนบอกเพื่อน' },
+  { image: 'c0aee3000060', name: 'พิธีกรหน้าร้าน', scene: 'หน้าร้านหรือโชว์รูม', presenter: 'พิธีกรแนะนำสินค้า' },
+  { image: 'c0aee3000050', name: 'มินิมอล', scene: 'ฉากสีเรียบ สินค้าอยู่กลางภาพ', presenter: 'ไม่มีคนในภาพ ใช้เสียงบรรยาย' },
+  { image: 'c0aee3000070', name: 'โกดัง', scene: 'โกดังกับกล่องพัสดุเรียงเป็นแถว', presenter: 'คนขายหยิบสินค้าจากชั้นมาแนะนำ' },
+  { image: 'c0aee3000080', name: 'คัดของน่าซื้อ', scene: 'โต๊ะที่วางของหลายชิ้น', presenter: 'หยิบชิ้นนี้ขึ้นมาเล่าว่าน่าใช้ตรงไหน' },
 ] as const;
 
 export const destinations = [
@@ -64,6 +65,7 @@ export const requirements = [
 ] as const;
 
 export const faq = [
+  ['ซื้อแล้วติดตั้งและเข้าโปรแกรมอย่างไร', 'ลงชื่อเข้าใช้ Triple School ด้วยบัญชีที่ซื้อหรือมีสมาชิกรายปี ดาวน์โหลดไฟล์ .exe สำหรับ Windows แล้วเปิดเพื่อติดตั้ง ใช้บัญชีเดิมเข้าผ่านอีเมลหรือ Google ในโปรแกรม หากเพิ่งชำระเงินให้กดตรวจสิทธิ์อีกครั้ง'],
   ['ไม่มีมือถือ Android ใช้ได้ไหม', 'ใช้ได้ถ้าลงแค่ Facebook Reels กับ YouTube Shorts มือถือ Android จำเป็นเฉพาะ Shopee Video เพราะโปรแกรมลงคลิปผ่านแอป Shopee ในเครื่องของคุณ'],
   ['คลิปทำขึ้นมาจากอะไร', 'โปรแกรมเขียนบทจากข้อมูลสินค้า แล้วสร้างคลิปแนวตั้งด้วยบัญชี Meta AI ของคุณ จำนวนคลิปที่ทำได้จึงขึ้นกับโควตาของบัญชีนั้น ภาพจาก AI อาจไม่ตรงกับสินค้าจริงทุกจุด ควรเปิดดูก่อนโพสต์'],
   ['ปิดคอมแล้วยังโพสต์ตามเวลาไหม', 'ไม่โพสต์ โปรแกรมทำงานบนเครื่องของคุณ ต้องเปิดเครื่องและเปิดโปรแกรมไว้ตามเวลาที่ตั้ง'],

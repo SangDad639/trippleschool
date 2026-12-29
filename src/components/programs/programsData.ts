@@ -475,7 +475,7 @@ export const PROGRAMS: Program[] = [
     tagline: 'หาของใน Shopee ทำเป็นคลิป โพสต์พร้อมลิงก์',
     version: '1.0.2',
     logo: '/programs/shopee-affiliate-auto/icon.svg',
-    thumbnail: '/programs/shopee-affiliate-auto/cover.svg',
+    thumbnail: '/programs/affiliate-link-post/templates/c0aee3000070.jpg',
     screenshots: [],
     summary: 'หาสินค้า Shopee ตามกฎ ทำลิงก์ Affiliate เขียนบท ทำคลิปแนวตั้งด้วยบัญชี Meta AI ของคุณ แล้วโพสต์ลง Facebook Reels, YouTube Shorts และ Shopee Video',
     features: [

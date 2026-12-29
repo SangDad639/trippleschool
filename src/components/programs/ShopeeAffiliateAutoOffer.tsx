@@ -1,9 +1,9 @@
 import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { Download, Lock, Pencil } from 'lucide-react';
+import { ArrowRight, Check, Download, Lock, Pencil } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
-import { MvStudioPurchaseProvider, useMvStudioPurchase } from '@/components/mvstudio/MvStudioPurchaseProvider';
+import { useMvStudioPurchase } from '@/components/mvstudio/MvStudioPurchaseProvider';
 import YearlySubscriptionCard from '@/components/programs/YearlySubscriptionCard';
 import { getProgram } from '@/components/programs/programsData';
 import { useAuth } from '@/contexts/AuthContext';
@@ -23,6 +23,7 @@ function DownloadButton({ className = '' }: { className?: string }) {
     setBusy(true);
     try {
       const { url } = await api.getShopeeAffiliateAutoDownload();
+      track('saa_download_click', { source: 'pricing' });
       window.location.assign(url);
     } catch (error) {
       toast.error(error instanceof Error && error.message ? error.message : 'ดาวน์โหลดไม่สำเร็จ ลองอีกครั้ง');
@@ -63,39 +64,81 @@ function Status({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-function Purchase() {
-  const { state, openBuy, product, price } = useMvStudioPurchase();
-  if (state === 'loading') return <Status title={program.name}>กำลังตรวจสิทธิ์…</Status>;
-  if (state === 'owned' || state === 'approved') {
-    return (
-      <Status title="คุณมีสิทธิ์ใช้งานแล้ว">
-        {product?.downloadReady ? <DownloadButton className="mt-2" /> : 'ไฟล์ติดตั้งยังไม่พร้อมให้ดาวน์โหลด'}
-      </Status>
-    );
-  }
-  if (!product?.downloadReady || price === null) {
-    return <Status title="ยังไม่เปิดรับชำระเงิน">กลับมาตรวจอีกครั้งภายหลัง</Status>;
-  }
-  const resend = state === 'pending' || state === 'rejected';
+function Price({ amount, compact = false }: { amount: number; compact?: boolean }) {
   return (
-    <div className="grid gap-6 md:grid-cols-[1.35fr_1fr]">
-      <YearlySubscriptionCard onCheckoutClick={() => track('saa_yearly_click', { source: 'pricing' })} />
-      <div className="flex flex-col rounded-2xl border border-white/15 bg-white/[0.03] p-5 md:p-7">
-        <h3 className="text-xl font-bold text-white">{program.name}</h3>
-        <p className="mt-3 text-4xl font-extrabold text-white">{baht(price)} <span className="text-base font-normal text-[#d6c4b0]">บาท ซื้อขาด</span></p>
-        <p className="mt-1 flex-1 text-sm text-[#b9a48f]">รวม VAT {VAT_RATE}% เป็น {withVat(price)} บาท</p>
-        {state === 'pending' && <p className="mt-4 text-sm text-yellow-200">ส่งสลิปแล้ว รอตรวจสอบ</p>}
-        {state === 'rejected' && <p className="mt-4 text-sm text-red-300">สลิปไม่ผ่าน {product.enrollment?.rejection_reason}</p>}
-        <Button onClick={() => openBuy('pricing')} className={`mt-5 w-full ${orange}`}>{resend ? 'ส่งสลิปใหม่' : `ซื้อขาด ${baht(price)} บาท`}</Button>
-      </div>
+    <div className={compact ? 'flex w-full flex-wrap items-baseline gap-x-3 gap-y-1' : 'mt-3'}>
+      <p className="flex items-baseline gap-2 font-semibold">
+        {compact && 'ซื้อขาด'}
+        <strong className={compact ? 'text-3xl font-extrabold text-[#ff9666]' : 'text-4xl font-extrabold'}>{baht(amount)}</strong>
+        <span className="text-base">{compact ? 'บาท' : 'บาท · ซื้อขาด'}</span>
+      </p>
+      <p className="text-sm text-gray-300">รวม VAT {VAT_RATE}% เป็น <span className="whitespace-nowrap">{withVat(amount)} บาท</span></p>
     </div>
   );
 }
 
-/** ก่อนเปิดขาย (comingSoon) ไม่ถามราคาจากเซิร์ฟเวอร์เลย · เปิดขายแล้วราคาและสิทธิ์มาจาก /product เท่านั้น */
+export function HeroOffer() {
+  const { price, product, state } = useMvStudioPurchase();
+  const owned = state === 'owned' || state === 'approved';
+  const review = state === 'pending' || state === 'rejected';
+  return (
+    <>
+      {state === 'buy' && product?.downloadReady && price !== null && <Price amount={price} compact />}
+      <a href="#pricing" className="inline-flex min-h-12 items-center gap-2 rounded-xl bg-[#cc3d0a] px-5 font-semibold text-white hover:bg-[#ad3208]">
+        {owned ? 'ไปที่ดาวน์โหลด' : review ? 'ดูสถานะสลิป' : 'ดูแพ็กเกจ'} <ArrowRight aria-hidden="true" size={18} />
+      </a>
+    </>
+  );
+}
+
+function Purchase() {
+  const { state, openBuy, product, price } = useMvStudioPurchase();
+  const owned = state === 'owned' || state === 'approved';
+  if (state === 'loading') return <Status title={program.name}>กำลังตรวจสิทธิ์และไฟล์ติดตั้ง…</Status>;
+  if (state === 'unavailable' || !product?.downloadReady || price === null) {
+    return (
+      <Status title={owned ? 'คุณมีสิทธิ์ใช้งานแล้ว' : 'ยังไม่เปิดรับชำระเงิน'}>
+        <p>{owned ? 'ไฟล์ติดตั้งยังไม่พร้อมให้ดาวน์โหลด' : 'กรุณาตรวจสอบอีกครั้งภายหลัง'}</p>
+        <Button className="mt-4" onClick={() => window.location.reload()}>ตรวจสอบอีกครั้ง</Button>
+      </Status>
+    );
+  }
+  const resend = state === 'pending' || state === 'rejected';
+  return (
+    <>
+      <p className="mb-2 text-sm font-semibold text-[#ffb827]">แพ็กเกจ Triple School</p>
+      <h2 className="text-2xl font-bold leading-tight md:text-4xl">{owned ? 'คุณมีสิทธิ์ใช้งานแล้ว' : 'ซื้อขาดเฉพาะโปรแกรม หรือสมัครรายปีใช้ได้ทุกโปรแกรม'}</h2>
+      <p className="mb-9 mt-3 text-sm leading-relaxed text-gray-300">สำหรับ Windows · ใช้ Chrome, Codex CLI และบัญชี Meta AI ของคุณเอง เปิดเครื่องและโปรแกรมไว้ระหว่างทำงาน</p>
+      <div className="grid gap-7 md:grid-cols-[1.35fr_1fr]">
+        <div className="flex min-w-0 flex-col [&>div]:flex-1">
+          <YearlySubscriptionCard showTotal onCheckoutClick={() => track('saa_yearly_click', { source: 'pricing' })} />
+        </div>
+        <div className="order-first flex min-w-0 flex-col rounded-2xl border border-white/20 bg-white/[0.035] p-5 md:order-last md:p-6">
+          <h3 className="mt-3 flex items-center gap-2 text-xl font-bold"><img width={32} height={32} src={program.logo} alt="" />{program.name}</h3>
+          {owned
+            ? <p className="mt-3 text-gray-300">Windows · v{program.version} เปิดไฟล์ .exe เพื่อติดตั้ง แล้วเข้าสู่ระบบด้วยบัญชี Triple School ที่มีสิทธิ์</p>
+            : <Price amount={price} />}
+          <ul className="my-6 flex-1 space-y-3 text-sm leading-relaxed text-gray-200">
+            {['คัดสินค้า Shopee ตามราคาและค่าคอมขั้นต่ำ', 'เขียนบทและสร้างคลิปแนวตั้งด้วย AI', 'ตั้งเวลาโพสต์ลง Reels, Shorts และ Shopee Video'].map(text => (
+              <li key={text} className="flex gap-2"><Check className="mt-0.5 size-4 shrink-0 text-[#ff905c]" />{text}</li>
+            ))}
+          </ul>
+          {state === 'pending' && <p className="mb-3 text-sm text-yellow-200">ส่งสลิปแล้ว รอตรวจสอบ</p>}
+          {state === 'rejected' && <p className="mb-3 text-sm text-red-300">สลิปไม่ผ่าน {product.enrollment?.rejection_reason}</p>}
+          {owned ? <DownloadButton className="min-h-12 w-full" /> : (
+            <Button onClick={() => openBuy('pricing')} className={`min-h-12 w-full text-base ${orange}`}>
+              {resend ? 'ส่งสลิปใหม่' : `ซื้อขาด ${baht(price)} บาท`}
+            </Button>
+          )}
+        </div>
+      </div>
+    </>
+  );
+}
+
 export function Offer() {
   if (program.comingSoon) {
     return <Status title="เตรียมเปิดตัว">ยังไม่เปิดให้ซื้อหรือดาวน์โหลด สมาชิกรายปีใช้ได้เมื่อเปิดตัวโดยไม่ต้องซื้อเพิ่ม</Status>;
   }
-  return <MvStudioPurchaseProvider program="shopee-affiliate-auto"><Purchase /></MvStudioPurchaseProvider>;
+  return <Purchase />;
 }

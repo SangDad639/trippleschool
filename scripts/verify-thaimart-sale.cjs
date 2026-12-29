@@ -35,7 +35,7 @@ const { chromium } = require('playwright');
       });
       await page.goto(base+'/programs/affiliate-link-post#pricing');
       const area=page.locator('#pricing');
-      await page.getByText('Windows · v0.1.3',{exact:true}).waitFor();
+      await page.getByText(/^Windows · v\d+\.\d+\.\d+$/).waitFor();
       assert.doesNotMatch(await page.locator('main').innerText(),/coming soon|เตรียมเปิดตัว/i);
       if(mode==='missing'){
         await area.getByText(/ยังไม่เปิดรับชำระเงิน/).waitFor();
@@ -54,7 +54,7 @@ const { chromium } = require('playwright');
           if(mode==='guest') await page.waitForURL('**/login?redirect=**');
           else {
             const dialog=page.getByRole('dialog');
-            await dialog.getByText(/ปลดล็อก Thaimart Affiliate Auto/).waitFor();
+            await dialog.getByRole('heading',{name:'ซื้อ Thaimart Affiliate Auto'}).waitFor();
             assert.match(await dialog.innerText(),/1,059\.30/);
             await dialog.locator('input[type=file]').setInputFiles('public/programs/affiliate-link-post/thaimart-icon.png');
             await dialog.getByRole('button',{name:'ยืนยัน',exact:true}).click();

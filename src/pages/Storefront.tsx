@@ -3,7 +3,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '@/lib/api';
 import { useAuth } from '@/contexts/AuthContext';
 import PublicHeader from '@/components/PublicHeader';
-import ThaimartAffiliateHome from '@/components/browse/ThaimartAffiliateHome';
+import AffiliateHome from '@/components/browse/AffiliateHome';
 import NewestMosaic from '@/components/browse/NewestMosaic';
 import { templates } from '@/components/programs/affiliateLinkPostContent';
 import ProgramCard from '@/components/programs/ProgramCard';
@@ -181,7 +181,7 @@ const Storefront = () => {
       <PublicHeader overlay search={{ query: searchQuery, onChange: setSearchQuery }} />
 
       <main>
-        <ThaimartAffiliateHome />
+        <AffiliateHome />
         <div className="mx-auto max-w-[1344px] pt-6 sm:pt-8">
           {continueItems.length > 0 && (
             <NetflixRow compact title="เรียนต่อของฉัน">
@@ -219,9 +219,11 @@ const Storefront = () => {
               badge: program.comingSoon && <ComingSoon placement="featured" />,
               program: {
                 logo: program.logo,
-                cta: program.comingSoon ? 'ดูว่าโปรแกรมทำอะไรได้' : undefined,
+                cta: program.comingSoon ? 'ดูรายละเอียดโปรแกรม' : program.slug === 'shopee-affiliate-auto' ? 'ดูรายละเอียดและราคา' : undefined,
                 description: teasers[program.slug] ?? program.tagline,
-                highlights: program.slug === 'affiliate-link-post'
+                highlights: program.slug === 'shopee-affiliate-auto'
+                  ? ['คัดตามค่าคอม', 'คลิปแนวตั้ง 9:16', 'ตั้งเวลาโพสต์']
+                  : program.slug === 'affiliate-link-post'
                   ? [`${templates.length} เทมเพลต`, 'ตั้งเวลาแยกเพจ', 'เลือกตำแหน่งลิงก์ได้']
                   : undefined,
               },

@@ -420,9 +420,47 @@ async function enroll(who: Person, slip?: Buffer) {
   return { status: res.status, body: await res.json() as any };
 }
 
+async function signInForLaunch(who: Person) {
+  const result = await call('POST', `/api/programs/${SHOPEE}/auth/login`, undefined,
+    { email: PEOPLE[who], password: PASSWORD, device_id: DEVICE });
+  assert.equal(result.status, 200);
+  tokens[who] = result.body.token;
+  return result.body.user.edition;
+}
+
+async function refreshEdition(who: Person) {
+  const refreshed = await call('POST', `/api/programs/${SHOPEE}/auth/refresh`, tokens[who]);
+  assert.equal(refreshed.status, 200);
+  return refreshed.body.user.edition;
+}
+
+test('launch: Thaimart alone and expired yearly access do not unlock Shopee, a separate purchase still does', async () => {
+  await whileLaunched(async () => {
+    const thaimart = (await sb.db.query("SELECT id FROM courses WHERE slug = 'affiliate-link-post'")).rows[0].id;
+    try {
+      await sb.db.query("INSERT INTO course_enrollments (user_id, course_id, status, source) VALUES ($1, $2, 'approved', 'purchase')", [ids.free, thaimart]);
+      assert.equal(await signInForLaunch('free'), 'free');
+      assert.equal((await program('/product', 'free')).body.owned, false);
+      assert.equal((await program('/download', 'free')).status, 403);
+
+      assert.equal(await signInForLaunch('yearly'), 'full');
+      await sb.db.query("UPDATE users SET subscription_expires_at = NOW() - INTERVAL '1 day' WHERE id = $1", [ids.yearly]);
+      assert.equal(await refreshEdition('yearly'), 'free');
+      assert.equal((await program('/download', 'yearly')).status, 403);
+      await sb.db.query("INSERT INTO course_enrollments (user_id, course_id, status, source) VALUES ($1, $2, 'approved', 'purchase')", [ids.yearly, courseId]);
+      assert.equal(await refreshEdition('yearly'), 'full');
+      assert.equal((await program('/download', 'yearly')).status, 200);
+    } finally {
+      await sb.db.query("UPDATE users SET subscription_expires_at = '2099-01-01' WHERE id = $1", [ids.yearly]);
+      await sb.db.query('DELETE FROM course_enrollments WHERE (user_id = $1 AND course_id = $2) OR (user_id = $3 AND course_id = $4)', [ids.free, thaimart, ids.yearly, courseId]);
+    }
+  });
+});
+
 test('launch rehearsal: buyers and yearly members get the program, a free account must buy, no installer means no sale', async () => {
   await sb.db.query('UPDATE courses SET auto_approve_slip = false WHERE id = $1', [courseId]);
   await whileLaunched(async () => {
+    assert.equal(await signInForLaunch('free'), 'free');
     const card = await program('/product', 'free');
     assert.equal(card.status, 200);
     assert.deepEqual([card.body.courseId, card.body.owned, card.body.downloadReady], [courseId, false, true]);
@@ -445,8 +483,10 @@ test('launch rehearsal: buyers and yearly members get the program, a free accoun
 
     const order = await enroll('free', slip);
     assert.deepEqual([order.status, order.body.status], [200, 'pending']);
+    assert.equal(await refreshEdition('free'), 'free');
     assert.equal((await program('/download', 'free')).status, 403, 'a slip waiting for review opens nothing');
     await sb.db.query(`UPDATE course_enrollments SET status = 'approved' WHERE user_id = $1 AND course_id = $2`, [ids.free, courseId]);
+    assert.equal(await refreshEdition('free'), 'full');
     assert.equal((await program('/download', 'free')).status, 200);
   });
   // Back to coming soon: even that paid row opens nothing.

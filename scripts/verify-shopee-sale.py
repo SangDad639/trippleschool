@@ -1,6 +1,7 @@
 """Exercise the built storefront with local fixtures. Requires Python Playwright and Chrome."""
 
 import argparse
+import json
 import mimetypes
 from pathlib import Path
 import re
@@ -27,25 +28,40 @@ def check(browser, mode, evidence):
     coming_soon = mode.startswith("soon")
     decision = mode if mode in {"pending", "rejected", "owned"} else None
     user = {"id": 42, "email": "buyer@example.invalid", "isApproved": True, "isYearlyMember": mode == "annual"}
-    if mode not in {"guest", "soon-mobile", "soon-desktop"}:
+    if mode not in {"guest", "google", "soon-mobile", "soon-desktop"}:
         page.add_init_script("localStorage.setItem('auth_token', 'test')")
 
     def intercept(route):
         nonlocal decision
         request = route.request
         url = urlparse(request.url)
+        if url.netloc == "accounts.google.com" and url.path == "/gsi/client":
+            return route.fulfill(content_type="text/javascript", body="""
+                window.google = {accounts: {id: {
+                    initialize(options) { this.login = options.callback },
+                    renderButton(container) {
+                        const btn = document.createElement('button');
+                        btn.innerText = 'Google fixture';
+                        btn.onclick = () => this.login({credential: 'fixture'});
+                        container.replaceChildren(btn);
+                    },
+                    cancel() {}
+                }}};
+            """)
         if url.netloc != "localhost":
             return route.abort()
         path = unquote(url.path)
         if path.startswith("/api/"):
             result = {}
-            if path == "/api/auth/login":
-                calls.append("login")
+            if path in {"/api/auth/login", "/api/auth/google"}:
+                calls.append(path.split("/")[-1])
                 result = {"token": "test", "user": user}
             elif path == "/api/auth/me":
                 result = user
             elif path == f"/api/programs/{SLUG}/product":
                 calls.append("product")
+                if mode == "offline":
+                    return route.fulfill(status=404, json={"error": "unavailable"})
                 result = {
                     "slug": SLUG, "name": "Shopee Affiliate Auto", "courseId": FIXTURE_COURSE,
                     "price": 990, "discountPrice": None, "isFree": False, "autoApprove": True,
@@ -66,12 +82,15 @@ def check(browser, mode, evidence):
             elif path == "/api/courses" or path.endswith("/videos"):
                 result = []
             elif path.endswith("/subscription/plans"):
-                result = {"plans": []}
+                result = {"plans": [
+                    {"slug": "monthly", "is_active": True, "subtotal": 595, "total": 636.65},
+                    {"slug": "yearly", "is_active": True, "subtotal": 2945, "total": 3151.15},
+                ]}
             return route.fulfill(json=result)
         if path == "/fixture-download":
             return route.fulfill(body="Installer fixture")
         file = (DIST / path.lstrip("/")).resolve()
-        if path in {"/", "/login", "/register", SALE}:
+        if path in {"/", "/login", "/register", "/programs", SALE}:
             file = DIST / "index.html"
         if not file.is_relative_to(DIST) or not file.is_file():
             return route.abort()
@@ -82,7 +101,43 @@ def check(browser, mode, evidence):
 
     try:
         page.route("**/*", intercept)
-        page.goto(BASE + SALE + "#pricing", wait_until="domcontentloaded")
+        if mode in {"guest", "soon-desktop"}:
+            page.goto(BASE + "/", wait_until="domcontentloaded")
+            expect(page.locator(f'main a[href="{SALE}"]')).to_have_count(2)
+            page.get_by_role("button", name="ค้นหา", exact=True).click()
+            page.locator("input[aria-label*=โปรแกรม]:visible").first.fill("Shopee")
+            expect(page.locator(f'a[href="{SALE}"]').first).to_be_visible()
+            page.goto(BASE + "/programs", wait_until="domcontentloaded")
+            expect(page.locator(f'a[href="{SALE}"]').first).to_be_visible()
+            page.goto(BASE + "/", wait_until="domcontentloaded")
+            hero = page.locator("main > section").first
+            expect(hero.get_by_text("Shopee Affiliate Auto", exact=True)).to_be_visible()
+            hero.get_by_role("button", name="Thaimart").click()
+            expect(hero.get_by_text("Thaimart Affiliate Auto", exact=True)).to_be_visible()
+            hero.get_by_role("button", name="Shopee").click()
+            hero.locator(f'a[href="{SALE}"]').click()
+            page.wait_for_url(BASE + SALE)
+            program = ROOT / "programs" / SLUG
+            catalog = json.loads((program / "catalog.json").read_text(encoding="utf-8"))["templates"]
+            gallery = page.locator("#templates")
+            choices = gallery.get_by_role("group").get_by_role("button")
+            expect(choices).to_have_count(8)
+            for index in range(8):
+                source = program / catalog[index]["preview"]
+                button = choices.nth(index)
+                expect(button).to_have_attribute("aria-label", catalog[index]["name"])
+                image = button.locator("img").get_attribute("src")
+                assert (DIST / image.lstrip("/")).read_bytes() == source.read_bytes()
+                button.click()
+                expect(choices.nth(index)).to_have_attribute("aria-pressed", "true")
+                assert gallery.locator("figure img").get_attribute("src") == choices.nth(index).locator("img").get_attribute("src")
+            if mode == "guest":
+                hero = page.locator("main > section").first
+                expect(hero.get_by_text(re.compile(r"1,059\.30"))).to_be_visible()
+                hero.get_by_role("link", name="ดูแพ็กเกจ").click()
+                page.wait_for_url(BASE + SALE + "#pricing")
+        else:
+            page.goto(BASE + SALE + "#pricing", wait_until="domcontentloaded")
         pricing = page.locator("#pricing")
         buy = pricing.get_by_role("button", name="ซื้อขาด 990 บาท")
         download = pricing.get_by_role("button", name="ดาวน์โหลดสำหรับ Windows")
@@ -90,16 +145,25 @@ def check(browser, mode, evidence):
             expect(pricing.get_by_text("ยังไม่เปิดให้ซื้อหรือดาวน์โหลด", exact=False)).to_be_visible()
             expect(pricing.get_by_role("button")).to_have_count(0)
             assert "product" not in calls
-        elif mode == "missing":
+        elif mode in {"offline", "missing"}:
             expect(pricing.get_by_text("ยังไม่เปิดรับชำระเงิน")).to_be_visible()
             expect(buy).to_have_count(0)
-        elif mode in {"pending", "rejected"}:
-            expect(pricing.get_by_role("button", name="ส่งสลิปใหม่")).to_be_visible()
         elif mode in {"owned", "annual"}:
             expect(download).to_be_visible()
         else:
             expect(pricing.get_by_text(re.compile(r"1,059\.30"))).to_be_visible()
-            buy.click()
+            expect(pricing.get_by_text("฿245", exact=True)).to_be_visible()
+            expect(pricing.get_by_text("รวม VAT ฿3,151.15")).to_be_visible()
+            if mode in {"pending", "rejected"}:
+                pricing.get_by_role("button", name="ส่งสลิปใหม่").click()
+            else:
+                buy.click()
+            if mode == "google":
+                page.wait_for_url("**/login?redirect=**")
+                page.get_by_role("button", name="Google fixture").click()
+                page.wait_for_url(BASE + SALE)
+                assert "google" in calls
+                buy.click()
             if mode == "guest":
                 page.wait_for_url("**/login?redirect=**")
                 login_url = page.url
@@ -120,6 +184,7 @@ def check(browser, mode, evidence):
             expect(dialog.get_by_text(re.compile(r"1,059\.30"))).to_be_visible()
             dialog.locator("input[type=file]").set_input_files(DIST / "programs/affiliate-link-post/thaimart-icon.png")
             dialog.get_by_role("button", name="ยืนยัน", exact=True).click()
+            expect(dialog).not_to_be_visible()
             if mode == "approved":
                 expect(download).to_be_visible()
             else:
@@ -147,7 +212,7 @@ def main():
         args.evidence.mkdir(parents=True, exist_ok=True)
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(channel="chrome", headless=True)
-        for mode in ("soon-mobile", "soon-desktop", "guest", "approved", "owned", "annual", "missing", "pending", "rejected"):
+        for mode in ("soon-mobile", "soon-desktop", "guest", "google", "approved", "owned", "annual", "missing", "offline", "pending", "rejected"):
             check(browser, mode, args.evidence)
         browser.close()
 

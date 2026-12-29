@@ -18,7 +18,7 @@ import account_checks
 import capabilities
 import meta_render
 import simulate
-import test_clip10_fakes as fakes
+import clip10_fakes_test as fakes
 from meta_clip10 import media
 from start import build_server
 from test_creative import PRODUCT

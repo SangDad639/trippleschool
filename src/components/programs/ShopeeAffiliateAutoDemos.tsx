@@ -1,47 +1,38 @@
 import { useState } from 'react';
-import { Check, X } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, Clock3, Link2, X } from 'lucide-react';
 import {
-  LENGTHS, MAX_CLIPS_PER_DAY, PART_SECONDS, clipParts, clipStyles, rejectReason, sampleProducts,
+  MAX_CLIPS_PER_DAY, clipStyles, previewImage, rejectReason, sampleProducts, samples,
 } from './shopeeAffiliateAutoContent';
 
 // ส่วนที่ผู้ชมลองกดเองได้ในหน้า Shopee Affiliate Auto — ทุกตัวอย่างเป็นข้อมูลสมมติ ไม่เรียก API
 const choice = 'min-h-11 rounded-lg px-3 font-medium text-[#e9d9c6] ring-1 ring-inset ring-white/15 transition-colors hover:ring-[#ffb45c] aria-pressed:bg-[#ff9a1f] aria-pressed:text-[#191310] aria-pressed:ring-[#ff9a1f]';
 
-/** คลิปตัวอย่าง: เลือกความยาวแล้วเห็นว่าบทพูดแบ่งเป็นกี่ช่วง */
 export function ClipPreview() {
-  const [length, setLength] = useState<number>(20);
   const [active, setActive] = useState(0);
-  const parts = clipParts.slice(0, length / PART_SECONDS);
-  const part = parts[Math.min(active, parts.length - 1)];
-  const pickLength = (seconds: number) => {
-    setLength(seconds);
-    setActive(0);
-  };
+  const sample = samples[active];
   return (
-    <div className="mx-auto w-full max-w-[21rem] md:mr-0">
-      <div role="group" aria-label="ความยาวคลิป" className="mb-3 grid grid-cols-3 gap-2">
-        {LENGTHS.map((seconds) => (
-          <button key={seconds} type="button" aria-pressed={seconds === length} onClick={() => pickLength(seconds)} className={choice}>
-            {seconds} วินาที
-          </button>
-        ))}
+    <div className="mx-auto w-full max-w-[410px]">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <span className="text-sm font-medium">ตัวอย่างเปิดคลิป</span>
+        <div role="group" aria-label="เลือกความยาวคลิป" className="flex gap-1.5">
+          {samples.map(({ seconds }, index) => (
+            <button key={seconds} aria-pressed={active === index} onClick={() => setActive(index)}
+              className={`${choice} min-h-10 px-2.5 text-sm`}>{seconds} วิ</button>
+          ))}
+        </div>
       </div>
-      <figure className="relative overflow-hidden rounded-[28px] bg-[#33231d] shadow-[0_30px_80px_-24px_rgba(255,154,31,.38)] ring-1 ring-[#ffb45c]/40">
-        <img src={part.image} alt={part.alt} width={540} height={960} fetchPriority="high" className="aspect-[9/16] w-full object-cover" />
-        <figcaption className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 via-black/65 to-transparent px-4 pb-3 pt-24">
-          <p aria-live="polite" className="min-h-[4.5rem] text-pretty font-medium leading-relaxed text-white">{part.line}</p>
-          <div role="group" aria-label="ช่วงของบทพูด" className="mt-1 flex gap-1.5">
-            {parts.map((item, index) => (
-              <button key={item.image} type="button" onClick={() => setActive(index)} aria-pressed={item === part}
-                aria-label={`ช่วงที่ ${index + 1} วินาทีที่ ${index * PART_SECONDS} ถึง ${(index + 1) * PART_SECONDS}`}
-                className="group flex h-11 flex-1 items-center">
-                <span className="h-1.5 w-full rounded-full bg-white/35 transition-colors group-hover:bg-white/60 group-aria-pressed:bg-[#ff9a1f]" />
-              </button>
-            ))}
+      <figure className="overflow-hidden rounded-[22px] border border-white/15 bg-[#1e1c1c] p-3 shadow-[0_20px_54px_-16px_#000a]">
+        <img className="aspect-square w-full rounded-xl object-cover" src={previewImage(sample.image)}
+          width={1080} height={1080} alt={`ภาพเทมเพลต${sample.product}`} fetchPriority="high" />
+        <figcaption aria-live="polite" className="px-1 pb-1 pt-3">
+          <div className="flex flex-wrap items-center justify-between gap-1 text-sm">
+            <strong>{sample.channel}</strong>
+            <span className="flex items-center gap-1.5 text-gray-300"><Clock3 size={14} />{sample.seconds} วินาที</span>
           </div>
+          <p className="my-2 text-sm leading-relaxed text-gray-200">{sample.line}</p>
+          <p className="flex items-center gap-2 text-sm text-[#ffae82]"><Link2 size={16} />{sample.link}</p>
         </figcaption>
       </figure>
-      <p className="mt-3 text-center text-sm text-[#b9a48f]">ตัวอย่างบทจากสินค้าสมมติ ภาพประกอบเป็นภาพวาด</p>
     </div>
   );
 }
@@ -96,25 +87,44 @@ function RuleChoice({ label, values, unit, value, onPick }: { label: string; val
   );
 }
 
-/** แนวคลิปที่มากับโปรแกรม: ชื่อเรียงเป็นแถว แตะแล้วอ่านฉากกับคนนำเสนอ */
 export function ClipStyles() {
   const [selected, setSelected] = useState(0);
   const style = clipStyles[selected];
+  const move = (delta: number) => setSelected((index) => (index + delta + clipStyles.length) % clipStyles.length);
   return (
-    <div className="grid gap-8 md:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)] md:items-end md:gap-12">
-      <div role="group" aria-label="แนวคลิป" className="flex flex-wrap gap-x-5 gap-y-1 md:gap-x-7">
-        {clipStyles.map(({ name }, index) => (
-          <button key={name} type="button" aria-pressed={index === selected} onClick={() => setSelected(index)}
-            className="min-h-11 text-2xl font-semibold text-[#8f7a67] underline-offset-[10px] transition-colors hover:text-white aria-pressed:text-[#ffb45c] aria-pressed:underline aria-pressed:decoration-2 md:text-4xl md:leading-[1.45]">
-            {name}
-          </button>
-        ))}
+    <section id="templates" className="mx-auto grid max-w-6xl scroll-mt-16 items-center gap-x-12 gap-y-5 px-5 py-12 md:grid-cols-[40%_minmax(0,1fr)] md:py-16">
+      <div className="md:col-start-2 md:self-end">
+        <p className="mb-3 text-sm font-medium text-[#ff996a]">เทมเพลตในโปรแกรม · {clipStyles.length} แบบ</p>
+        <h2 className="text-3xl font-bold leading-tight md:text-4xl">เลือกแนวรีวิวให้เข้ากับสินค้า</h2>
+        <p className="mt-3 text-gray-300">แตะรูปเพื่อดูแนวคลิป ในโปรแกรมเลือกได้หลายแบบต่อชุดงาน</p>
       </div>
-      <dl aria-live="polite" className="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-y-2 border-l-2 border-[#ff9a1f] pl-5 leading-relaxed">
-        <dt className="text-[#b9a48f]">ฉาก</dt><dd className="min-h-[3.25rem] text-white md:min-h-0">{style.scene}</dd>
-        <dt className="text-[#b9a48f]">คนนำเสนอ</dt><dd className="min-h-[3.25rem] text-white md:min-h-0">{style.presenter}</dd>
-      </dl>
-    </div>
+      <figure className="min-w-0 md:col-start-1 md:row-span-2 md:row-start-1">
+        <img className="aspect-square w-full rounded-[20px] object-cover" src={previewImage(style.image)}
+          alt={`ตัวอย่างเทมเพลต${style.name}`} width={1080} height={1080} loading="lazy" />
+        <figcaption className="mt-3 flex items-center justify-between gap-3">
+          <strong aria-live="polite">{selected + 1} / {clipStyles.length} · {style.name}</strong>
+          <div className="flex gap-2">
+            <button aria-label="เทมเพลตก่อนหน้า" onClick={() => move(-1)} className="grid size-11 place-items-center rounded-full border border-white/20 hover:border-orange-400"><ChevronLeft size={18} /></button>
+            <button aria-label="เทมเพลตถัดไป" onClick={() => move(1)} className="grid size-11 place-items-center rounded-full border border-white/20 hover:border-orange-400"><ChevronRight size={18} /></button>
+          </div>
+        </figcaption>
+      </figure>
+      <div className="min-w-0 md:self-start">
+        <div role="group" aria-label="เลือกเทมเพลต" className="grid grid-cols-4 gap-2 md:gap-3">
+          {clipStyles.map(({ image, name }, index) => (
+            <button key={image} aria-label={name} aria-pressed={selected === index} onClick={() => setSelected(index)}
+              className="relative rounded-xl ring-offset-[#100e0e] aria-pressed:ring-2 aria-pressed:ring-[#ff8049] aria-pressed:ring-offset-2">
+              <img width={1080} height={1080} src={previewImage(image)} alt="" loading="lazy" className="aspect-square w-full rounded-xl" />
+              {selected === index && <span className="absolute bottom-1 right-1 grid size-6 place-items-center rounded-full bg-orange-600 text-white"><Check size={16} /></span>}
+            </button>
+          ))}
+        </div>
+        <dl aria-live="polite" className="mt-5 grid grid-cols-[5.5rem_1fr] gap-y-2 text-sm sm:text-base">
+          <dt className="text-gray-400">ฉากในคลิป</dt><dd>{style.scene}</dd>
+          <dt className="text-gray-400">ผู้นำเสนอ</dt><dd>{style.presenter}</dd>
+        </dl>
+      </div>
+    </section>
   );
 }
 
