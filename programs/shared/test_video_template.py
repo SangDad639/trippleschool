@@ -6,11 +6,108 @@ import threading
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from meta_clip10 import media, meta_page, overlay, rules, titles, video
+from meta_clip10 import media, meta_page, overlay, reference_style, rules, titles, video
 from meta_clip10.pipeline import NeedsConfirm, Pipeline
 from meta_clip10.store import ClipError, Store
 from meta_clip10.video import _result_of, compose, prepare
 from template_catalog import validate
+
+
+class ReferenceStyleTest(unittest.TestCase):
+    def test_reuse_brief_in_worker_without_sending_example_as_product(self):
+        with tempfile.TemporaryDirectory() as temp:
+            home = Path(temp)
+            asset = "ast_" + "a"*24
+            cfg = dict(exampleAssetId=asset, seconds=30)
+            center = Mock(credentials=None)
+            center.account.return_value = "account"
+            center.items.return_value = [dict(payload=dict(video=cfg), id="id")]
+            center.store.dir.return_value = home
+            directory = home / "video-guides" / asset
+            directory.mkdir(parents=True)
+            (directory / "frames.jpg").write_bytes(b"example")
+            brief = dict(cast="man and mascot", composition="left and right",
+                         movement="points", graphics="white and yellow")
+            ask = Mock(side_effect=[brief, "plan1", "plan2"])
+            plan = reference_style.planner(ask, center, dict(video=cfg, name="Mascot"), None)
+            self.assertEqual(plan({}, home), "plan1")
+            self.assertEqual(plan({}, home), "plan2")
+            self.assertEqual(ask.call_count, 3)
+            self.assertEqual(ask.call_args_list[0].args[2], [home / "template-frames.jpg"])
+            self.assertEqual(ask.call_args.args[2], [home / "reference.jpg"])
+            self.assertEqual(ask.call_args.args[0]["referenceGuide"], brief)
+            self.assertEqual(ask.call_args.args[0]["templateName"], "Mascot")
+            center.video_example.assert_not_called()
+
+    def test_asset_change_cannot_poison_previous_cache(self):
+        with tempfile.TemporaryDirectory() as temp:
+            home = Path(temp)
+            cfg = dict(exampleAssetId="ast_"+"a"*24)
+            center = Mock()
+            center.account.return_value = "account"
+            center.store.dir.return_value = home
+            center.items.return_value = [dict(payload=dict(video=cfg), id="id")]
+            center.item.return_value = dict(payload=dict(video={}), id="id")
+            with patch.object(reference_style, "extract") as extract:
+                reference_style.warm(center, cfg, None)
+                extract.assert_not_called()
+            self.assertFalse((home / "video-guides").exists())
+
+    def test_poster_is_secondary_and_only_for_matching_asset(self):
+        with tempfile.TemporaryDirectory() as temp:
+            home = Path(temp)
+            cfg = dict(exampleAssetId="ast_"+"a"*24)
+            center = Mock(credentials=None)
+            center.store.dir.return_value = home
+            poster = home / "poster.jpg"
+            poster.write_bytes(b"poster")
+            center.preview_file.return_value = poster
+            center.items.return_value = [dict(payload=dict(video=cfg), id="id")]
+            ask = Mock()
+            plan = reference_style.planner(ask, center, dict(video=cfg, captionGuide="guide"), None)
+            plan({"task":"plan"}, home)
+            self.assertEqual(ask.call_args.args[0]["captionGuide"], "guide")
+            self.assertEqual(ask.call_args.args[2], [home / "reference.jpg", home / "template-poster.jpg"])
+            center.items.return_value = []
+            plan({"task":"plan"}, home)
+            self.assertEqual(ask.call_args.args[2], [home / "reference.jpg"])
+
+    def test_delivery_and_exact_colors_reach_meta_and_legacy_prompt_is_stable(self):
+        answer = dict(image="host at table", continuity="same host and mascot", headline="เลือกยังไง",
+                      subline="กระดาษรอง", caption="เลือกขนาดให้เหมาะ",
+                      delivery="Thai on-camera lip sync, silent mascot", lettering="orange underline",
+                      colors=dict(main="#FFFFFF", secondary="#FFDF00", outline="#000000"),
+                      scenes=[dict(action="mascot points", speech="เลือกกระดาษรองที่มีขนาดพอดีกับตะกร้าหม้อทอดที่บ้านนะครับ",
+                                   effects="golden arc", callouts=["ขอบจีบ"])])
+        plan = video._validate_plan(answer, 1)
+        job = dict(plan=plan, titleVersion=2)
+        prompt = video._motion_prompt(job, 0, None)
+        for phrase in (answer["delivery"], answer["lettering"], "#FFFFFF", "#FFDF00", "#000000",
+                       "mascot points", "golden arc", "ขอบจีบ"):
+            self.assertIn(phrase, prompt)
+        self.assertNotIn("by second 9", prompt)
+        self.assertNotIn("ขอบจีบ", video._motion_prompt(job, 0, "local"))
+        self.assertIn("finished by second 9", video._motion_prompt(dict(job, titleVersion=1), 0, None))
+        answer["scenes"][0]["callouts"] = ["ส่งฟรี"]
+        with self.assertRaises(ClipError):
+            video._validate_plan(answer, 1)
+
+    def test_side_label_transcription_cannot_hide_unapproved_words(self):
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp)
+            store = Store(folder)
+            clip = folder / "clip.mp4"
+            job = dict(id="b"*32, titleVersion=2, plan=dict(
+                headline="เลือกยังไง", subline="กระดาษรอง", scenes=[dict(callouts=["ขอบจีบ"])]))
+            host = Mock()
+            for labels, expected in [(["ขอบจีบ"], "meta"), (["ขอบจืบ"], "invalid"),
+                                     (["ขอบจีบ", "ลดราคา"], "invalid"), ([], "invalid")]:
+                clip.write_bytes(str(labels).encode())
+                host.review_titles.return_value = dict(state="title", lines=["เลือกยังไง","กระดาษรอง"],
+                                                       callouts=labels)
+                with patch.object(titles, "_sheets", return_value=[clip]):
+                    self.assertEqual(titles.inspect_clip(host, None, job, store, clip, 0, None), expected)
+                self.assertNotIn("ขอบจีบ", str(host.review_titles.call_args.args[0]))
 
 
 class VideoTemplateTest(unittest.TestCase):

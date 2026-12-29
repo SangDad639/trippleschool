@@ -456,6 +456,9 @@ class Provider:
         # Fresh process loads tested code changes on the next retry.
         folder=self.root/"tasks"/t["id"]
         folder.mkdir(parents=True,exist_ok=True)
+        if t.get("stage")=="creative" and (t.get("templatePin") or {}).get("video"):
+            from meta_clip10.reference_style import warm
+            warm(self.center,t["templatePin"]["video"],APP/"bin"/"ffmpeg")
         output=folder/"worker-result.json"
         record_unsubmitted_publish(folder,t)
         output.unlink(missing_ok=True)
@@ -487,8 +490,10 @@ class Provider:
             template=self.task_template(t)
             if template.get("video"):
                 from meta_clip10.video import prepare
-                plan=prepare(folder,template["video"],t["product"],
-                    lambda request, home: cli_json(request, home, [folder/"reference.jpg"]),config.get("linkPlacement","comment"))
+                from meta_clip10.reference_style import planner
+                local=APP/"assets"/"local-agate-pov-30.mp4" if template["id"]=="local-agate-pov-30" else None
+                ask=planner(cli_json,self.center,template,APP/"bin"/"ffmpeg",local)
+                plan=prepare(folder,template["video"],t["product"],ask,config.get("linkPlacement","comment"))
                 return dict(creative={"caption":plan["plan"]["caption"],"video":plan["id"]},
                             stage="render",templatePin=t["templatePin"])
             style=next((x for x in catalog["styles"] if x["name"]==t["style"]),{})

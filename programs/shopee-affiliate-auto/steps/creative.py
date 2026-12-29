@@ -1,6 +1,6 @@
 """Phase 6: the script and the three captions (creative_plan.py). Contract in providers.py.
 
-Codex is asked at most twice (one correction round). An accepted plan is saved before it is returned,
+The script gets one correction round. A new video example has a separate cached style analysis. An accepted plan is saved before it is returned,
 so a program closed right after the answer does not ask again.
 
 A look-only test ("ดูสินค้าและลิงก์ 1 ครั้ง") ends here without asking anything: it promised a product
@@ -60,7 +60,10 @@ def perform(provider, task, state, step):
                 reference = folder / "reference.jpg"
                 if not reference.is_file():
                     (getattr(provider, "fetch_reference", None) or meta_render.fetch_reference)(task["product"]["image"], reference)
-                ask = lambda request, home: ai.cli_json(request, home, [reference])
+                from pathlib import Path
+                from meta_clip10.reference_style import planner
+                ask = planner(ai.cli_json, provider.center, selected,
+                              Path(__file__).resolve().parents[1] / "bin" / "ffmpeg")
             job = prepare(folder, selected["video"], task["product"], ask, channel)
         except ClipError as exc:
             return dict(stop=True, note=str(exc))
