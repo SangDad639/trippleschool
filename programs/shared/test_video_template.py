@@ -207,6 +207,30 @@ class VideoTemplateTest(unittest.TestCase):
                 self.assertEqual(store.load(job["id"])["titleSource"], "meta")
                 render.assert_not_called()
 
+    def test_clean_fallback_requires_two_first_scene_title_failures_and_no_labels(self):
+        plan = dict(continuity="same table", headline="ถาดแดง", subline="จัดโต๊ะง่าย",
+                    colors=dict(main="#FFFFFF", secondary="#FFDF00", outline="#000000", weight=900,
+                                stroke=12, backing="none"), scenes=[dict(action="show", speech="ดูถาด")])
+        job = dict(titleVersion=2, plan=plan, ledger=[])
+        image = Mock()
+        image.read_bytes.return_value = b"first"
+        original = video.digest(0, b"first", video._motion_prompt(job, 0, None))
+        failed = dict(key=original, state="invalid", titleError="wrong title")
+        job["ledger"].append(failed)
+        self.assertIsNone(video._initial_title_source(job, image))
+        job["ledger"].append(dict(key=original, state="sent"))
+        self.assertIsNone(video._initial_title_source(job, image))
+        job["ledger"][1] = dict(failed)
+        self.assertEqual(video._initial_title_source(job, image), "local")
+        clean = video.digest(0, b"first", video._motion_prompt(job, 0, "local"))
+        self.assertNotEqual(clean, original)
+        job["ledger"].append(dict(key=clean, state="sent"))
+        self.assertEqual(video._initial_title_source(job, image), "local")
+        plan["scenes"].append(dict(action="show", speech="ดูถาด", callouts=["ขอบมน"]))
+        self.assertIsNone(video._initial_title_source(job, image))
+        job["titleVersion"] = 1
+        self.assertIsNone(video._initial_title_source(job, image))
+
     def test_disappearing_title_retries_only_that_scene_and_never_composes_mixed_clip(self):
         with tempfile.TemporaryDirectory() as temp:
             folder = Path(temp)

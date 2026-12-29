@@ -140,16 +140,35 @@ function popup(text,body,foot='',large=false){
   if(!modal.open)modal.showModal();
 }
 const footer=(a,label='บันทึก')=>button('close','ยกเลิก')+button(a,label,'hot');
-function status(r){
+const renderMedia=t=>t.format==='video'||t.creative?.video||t.video?'วิดีโอ':'ภาพ';
+const canContinue=(r,t)=>t.test||(r.active&&!r.scheduleWaitingForRun);
+const retryTime=t=>Number(t.retryAt)*1000;
+
+function activityTask(r){
+  const pending=jobs(r).filter(t=>!terminal(t));
+  const eligible=pending.filter(t=>canContinue(r,t));
+  const now=Date.now();
+  return pending.find(t=>t.running)||eligible.find(t=>t.test||Date.parse(t.start)<=now)||eligible[0]||pending[0];
+}
+
+function status(r,task=activityTask(r)){
   if(r.hold==='rules')return ['รอแก้กฎสินค้า','orange'];
   if(r.hold)return [{login:'เข้าสู่ระบบอีกครั้ง',captcha:'ยืนยัน CAPTCHA',credit:'เติมเครดิต',template:'เลือกเทมเพลตใหม่'}[r.hold],'red'];
-  const task=jobs(r).find(t=>t.running&&t.stage!=='cancelled')||jobs(r).find(t=>t.error&&t.stage!=='cancelled');
-  if(task?.running&&task.stage==='render'&&task.format==='album')return ['กำลังสร้างภาพ '+Math.min((task.shotsDone||0)+1,4)+'/4','blue'];
-  if(task?.running)return [{search:'กำลังค้นหาสินค้า',creative:'กำลังคิดแคปชัน',render:'กำลังสร้างภาพ',publish:'กำลังโพสต์',comment:'กำลังแปะลิงก์'}[task.stage],'blue'];
-  const pending=jobs(r).find(t=>!terminal(t)&&(t.test||r.active));
-  if(r.waitingForRun)return [pending?'พักงาน · '+stage(pending):'รอเริ่มงาน','dim'];
-  if(task?.error)return ['กำลังแก้ไขอัตโนมัติ','purple'];
-  if(pending?.test&&!r.waitingForRun)return ['รอทำงานต่อ · '+stage(pending),'blue'];
+  if(task?.running){
+    const albumProgress=task.format==='album'?' '+Math.min((task.shotsDone||0)+1,4)+'/4':'';
+    const renderAction=renderMedia(task)==='วิดีโอ'?'ผลิตวิดีโอ':'สร้างภาพ'+albumProgress;
+    const action={search:'ค้นหาสินค้า',creative:'คิดแคปชัน',render:renderAction,publish:'โพสต์',comment:'แปะลิงก์'}[task.stage];
+    return task.error?['กำลังลองใหม่ · '+action,'purple']:['กำลัง'+action,'blue'];
+  }
+  if(r.waitingForRun)return [task&&(r.active||task.test)?'พักงาน · '+stage(task):'รอเริ่มงาน','dim'];
+  if(task&&canContinue(r,task)){
+    const now=Date.now();
+    if(task.waitingTemplates)return ['รอเทมเพลต','dim'];
+    if(retryTime(task)>now)return task.error?['รอลองใหม่','purple']:['รอตรวจอีกครั้ง','dim'];
+    if(task.error)return ['รอคิวลองใหม่','purple'];
+    if(!task.test&&task.stage==='publish'&&Date.parse(task.at)>now)return ['รอเวลาโพสต์','green'];
+    if(task.test||Date.parse(task.start)<=now)return ['รอคิว · '+stage(task),'dim'];
+  }
   if(r.active&&r.scheduleWaitingForRun)return ['รอเริ่มตาราง','dim'];
   return r.active?['รอรอบถัดไป','green']:['พัก / ยังไม่เริ่ม','dim'];
 }
@@ -292,7 +311,7 @@ function dashboard(){
  state.rows.map(r=>{const all=tasks.filter(t=>t.row===r.id),n=all.filter(t=>t.stage==='done').length;return '<tr><td>'+button('results:'+r.id,pic(r)+esc(name(r)),'bare')+'</td><td>'+all.length+'</td><td class="green">'+n+'</td><td><progress max="'+(all.length||1)+'" value="'+n+'"></progress></td><td>'+button('activity:'+r.id,dot(status(r)[1])+status(r)[0],'bare')+'</td></tr>'}).join('')+'</tbody></table></div></section>'+
  (recent.length?'<h2>ผลงานล่าสุด</h2><div class="gallery">'+recent.map(t=>button('task:'+t.id,'<img src="'+t.image+'" alt="'+esc(t.product?.name)+'"><b>'+esc(t.product?.name)+'</b><small>'+stage(t)+'</small>','tile')).join('')+'</div>':'');
 }
-const stage=t=>({search:'ค้นหาสินค้า',creative:'คิดแคปชัน',render:'ผลิตภาพ',publish:'รอโพสต์',comment:'รอแปะลิงก์',done:'โพสต์พร้อมลิงก์แล้ว',review:'ทดสอบพร้อมตรวจ',cancelled:'หยุดงานแล้ว'})[t.stage];
+const stage=t=>({search:'ค้นหาสินค้า',creative:'คิดแคปชัน',render:'ผลิต'+renderMedia(t),publish:'รอโพสต์',comment:'รอแปะลิงก์',done:'โพสต์พร้อมลิงก์แล้ว',review:'ทดสอบพร้อมตรวจ',cancelled:'หยุดงานแล้ว'})[t.stage];
 async function saveRow(value){await act('row',{id:current.id,value});modal.close();notify('บันทึกแล้ว')}
 function field(label,id,value,type='text',extra=''){return '<label>'+label+'<input id="'+id+'" type="'+type+'" value="'+esc(value)+'" '+extra+'></label>'}
 function scheduleView(){
@@ -746,8 +765,21 @@ function activity(r){
  activityRow=r.id;
 }
 function activityContent(r){
- const pending=jobs(r).find(t=>t.running&&t.stage!=='cancelled')||jobs(r).find(t=>!terminal(t));
- return '<div class="pair"><b>'+esc(name(r))+'</b><span class="'+status(r)[1]+'">'+status(r)[0]+'</span></div>'+(pending?'<p class="activity-task">ขั้นปัจจุบัน · '+esc(stage(pending))+(pending.retryAt>Date.now()/1000?' · ตรวจอีกครั้ง '+at(pending.retryAt*1000):'')+'</p>':'')+'<ol>'+r.events.map(e=>'<li><time>'+at(e.at)+'</time><span>'+esc(e.text)+'</span></li>').join('')+'</ol>'+(r.hold==='template'?'<p>เลือกเทมเพลตใหม่ แล้วกด Play อีกครั้ง</p>':r.hold?'<p>แก้ไขในหน้าบริการ แล้วกดตรวจสอบและทำต่อ</p>':'');
+ const task=activityTask(r);
+ const [label,color]=status(r,task);
+ const retryScheduled=task&&!task.running&&!r.hold&&!r.waitingForRun&&canContinue(r,task)&&retryTime(task)>Date.now();
+ const latest=task||jobs(r).at(-1);
+ const detail=latest?'<p class="activity-task">'+(task?'ขั้นงาน':'งานล่าสุด')+' · '+esc(stage(latest))+(retryScheduled?' · '+(task.error?'ลองใหม่':'ตรวจอีกครั้ง')+' '+at(retryTime(task)):'')+'</p>':'';
+ const events=r.events.map(e=>{
+  const message=e.text.replace(/^กำลังแก้ไขอัตโนมัติ(?= · )/,'พบข้อผิดพลาด')
+    .replace(/^สร้างภาพพร้อมโพสต์แล้ว$/,'ผลิตสื่อเสร็จแล้ว')
+    .replace(/^โพสต์ภาพแล้ว กำลังแปะลิงก์$/,'โพสต์แล้ว · รอแปะลิงก์')
+    .replace(/^โพสต์ภาพพร้อมลิงก์ Affiliate แล้ว$/,'โพสต์พร้อมลิงก์ Affiliate แล้ว');
+  return '<li><time>'+at(e.at)+'</time><span>'+esc(message)+'</span></li>';
+ }).join('');
+ return '<div class="pair"><b>'+esc(name(r))+'</b><span class="'+color+'">'+esc(label)+'</span></div>'+detail+
+  (events?'<ol aria-label="ประวัติการทำงาน">'+events+'</ol>':'')+
+  (r.hold==='template'?'<p>เลือกเทมเพลตใหม่ แล้วกด Play อีกครั้ง</p>':r.hold?'<p>แก้ไขในหน้าบริการ แล้วกดตรวจสอบและทำต่อ</p>':'');
 }
 async function startJob(action){
  if(startPending)return;

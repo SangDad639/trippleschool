@@ -11,6 +11,7 @@ from .pipeline import Pipeline, NeedsConfirm, open_request, image_suffix
 from .store import Store, ClipError, digest
 
 PART_SECONDS = 10
+MAX_FAILED_TURNS = 2
 _META_LOCK = threading.RLock()
 
 
@@ -179,7 +180,7 @@ def _result_of(pipeline, job, key, kind, prompt, files, review):
         pending = next((r for r in reversed(job["ledger"]) if r["key"] == key and
                         r["state"] == "refused" and not r.get("chat") and r.get("note") == empty_home_notice), None)
     failures = [r for r in job["ledger"] if r["key"] == key and r["state"] in ("invalid", "refused")]
-    if not pending and len(failures) >= 2:
+    if not pending and len(failures) >= MAX_FAILED_TURNS:
         reason = failures[-1].get("titleError")
         raise ClipError(reason or "Meta สร้างฉากเดิมไม่ผ่านสองครั้ง ตรวจงานนี้ในคิว")
     if pending:
@@ -230,6 +231,19 @@ def _motion_prompt(job, index, title_source):
             + scene["speech"] + "». Keep the exact product, cast, lighting and wardrobe. " + ending)
 
 
+def _initial_title_source(job, image):
+    # Only restart at frame one. The local overlay cannot reproduce per-scene labels.
+    if job.get("titleVersion") != 2 or any(s.get("callouts") for s in job["plan"]["scenes"]):
+        return None
+    original = digest(0, image.read_bytes(), _motion_prompt(job, 0, None))
+    turns = [r for r in job["ledger"] if r["key"] == original and r["state"] != "unsent"]
+    if len(turns) == MAX_FAILED_TURNS and all(
+            r["state"] == "invalid" and r.get("titleError") for r in turns):
+        # Recompute the same clean prompt on resume so _result_of can recover pending turns.
+        return "local"
+    return None
+
+
 def generate(host, folder, job, reference, output):
     folder, reference, output = Path(folder), Path(reference), Path(output)
     store = Store(folder / "video-state")
@@ -257,7 +271,7 @@ def generate(host, folder, job, reference, output):
                            "No overlays, titles or watermarks. " + plan["continuity"] + " " + plan["image"],
                            [reference], check_image)
         clips = []
-        title_source = None
+        title_source = _initial_title_source(job, image)
         for i, scene in enumerate(plan["scenes"]):
             prompt = _motion_prompt(job, i, title_source)
             key = digest(i, image.read_bytes(), prompt)
