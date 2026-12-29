@@ -67,7 +67,8 @@ CREATE TABLE courses (id SERIAL PRIMARY KEY, slug VARCHAR(100) UNIQUE NOT NULL, 
   discount_price NUMERIC, is_free BOOLEAN DEFAULT false, is_active BOOLEAN DEFAULT true, auto_approve_slip BOOLEAN DEFAULT true,
   display_order INTEGER DEFAULT 0, created_at TIMESTAMP DEFAULT NOW());
 CREATE TABLE course_enrollments (id SERIAL PRIMARY KEY, user_id INTEGER, course_id INTEGER, status TEXT, source TEXT, paid_amount NUMERIC,
-  refcode TEXT, rejection_reason TEXT, slip_url TEXT, admin_code_id INTEGER, referrer_user_id INTEGER, UNIQUE (user_id, course_id));
+  refcode TEXT, rejection_reason TEXT, slip_url TEXT, admin_code_id INTEGER, referrer_user_id INTEGER,
+  approved_by INTEGER REFERENCES users(id), UNIQUE (user_id, course_id));
 DROP TABLE desktop_app_access;`;
 
 before(async () => {
