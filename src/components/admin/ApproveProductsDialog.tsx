@@ -3,6 +3,10 @@ import { Check, Loader2, Search } from 'lucide-react';
 import { toast } from 'sonner';
 import { api, type ApprovableProductDto } from '@/lib/api';
 import { formatCurrency } from '@/lib/currency';
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
+  AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import {
@@ -11,8 +15,8 @@ import {
 import { Input } from '@/components/ui/input';
 
 /**
- * เปิดสิทธิ์คอร์ส / Tip / โปรแกรมที่ขายแยก ให้ลูกค้าคนหนึ่ง (/admin ▸ Users ▸ ⋮)
- * ทุกรายการที่อนุมัติ = ยอดขาย ตามยอดที่โชว์ในแถว — กติกาอยู่ฝั่ง server (services/adminProductApproval.ts)
+ * เปิดสิทธิ์ และแก้สิทธิ์ที่เปิดผิด ของคอร์ส / Tip / โปรแกรมที่ขายแยก ให้ลูกค้าคนหนึ่ง (/admin ▸ Users ▸ ⋮)
+ * ติ๊ก = อนุมัติ (ยอดขายตามยอดในแถว) · เอาติ๊กออก = ยกเลิกรายการที่แอดมินเคยอนุมัติ — กติกาอยู่ฝั่ง server (services/adminProductApproval.ts)
  */
 interface Props {
   /** null = ปิดอยู่ */
@@ -29,9 +33,13 @@ const GROUPS = [
 
 const thb = (amount: number) => formatCurrency(amount, 'THB');
 
-function stateNote({ state, slip_url }: ApprovableProductDto): { text: string; className: string } | null {
+const sumAmount = (items: Array<{ amount: number }>) => items.reduce((sum, p) => sum + p.amount, 0);
+
+function stateNote({ state, slip_url, can_cancel }: ApprovableProductDto, changed: boolean): { text: string; className: string } | null {
   switch (state) {
-    case 'owned': return { text: 'มีสิทธิ์แล้ว', className: 'text-green-400' };
+    case 'owned':
+      if (changed) return { text: 'จะยกเลิกสิทธิ์', className: 'text-red-400' };
+      return { text: can_cancel ? 'มีสิทธิ์แล้ว' : 'มีสิทธิ์แล้ว · ลูกค้าซื้อเองผ่านเว็บ', className: 'text-green-400' };
     case 'member': return { text: 'ดูได้จากสมาชิก', className: 'text-blue-400' };
     case 'pending': return { text: slip_url ? 'ส่งสลิปแล้ว รอตรวจ' : 'สั่งซื้อไว้ รอตรวจ', className: 'text-yellow-400' };
     case 'rejected': return { text: 'เคยถูกปฏิเสธหรือเพิกถอน', className: 'text-red-400' };
@@ -43,7 +51,9 @@ export default function ApproveProductsDialog({ user, onClose, onSlip }: Props) 
   const [data, setData] = useState<Awaited<ReturnType<typeof api.getUserProducts>> | null>(null);
   const [failed, setFailed] = useState(false);
   const [reload, setReload] = useState(0);
-  const [selected, setSelected] = useState<ReadonlySet<number>>(new Set());
+  /** รายการที่แอดมินกดเปลี่ยน: ยังไม่มีสิทธิ์ → จะอนุมัติ · มีสิทธิ์แล้ว → จะยกเลิก */
+  const [changed, setChanged] = useState<ReadonlySet<number>>(new Set());
+  const [confirming, setConfirming] = useState(false);
   const [search, setSearch] = useState('');
   const [saving, setSaving] = useState(false);
   const userId = user?.id;
@@ -53,7 +63,8 @@ export default function ApproveProductsDialog({ user, onClose, onSlip }: Props) 
     let current = true;
     setData(null);
     setFailed(false);
-    setSelected(new Set());
+    setChanged(new Set());
+    setConfirming(false);
     setSearch('');
     api.getUserProducts(userId)
       .then((loaded) => { if (current) setData(loaded); })
@@ -61,42 +72,53 @@ export default function ApproveProductsDialog({ user, onClose, onSlip }: Props) 
     return () => { current = false; };
   }, [userId, reload]);
 
-  const toggle = (id: number) => setSelected((prev) => {
+  const toggle = (id: number) => setChanged((prev) => {
     const next = new Set(prev);
     if (!next.delete(id)) next.add(id);
     return next;
   });
 
-  const approve = async () => {
+  const products = data?.products ?? [];
+  const adding = products.filter((p) => changed.has(p.id) && p.state !== 'owned');
+  const cancelling = products.filter((p) => changed.has(p.id) && p.state === 'owned');
+
+  const save = async () => {
     if (userId == null) return;
+    setConfirming(false);
     setSaving(true);
     try {
-      const { approved, skipped } = await api.approveUserProducts(userId, [...selected]);
-      // skipped = แอดมินอีกคนอนุมัติไปก่อน หรือคำขอแรกสำเร็จแต่คำตอบหลุด แล้ว api ยิงซ้ำให้
+      const { approved, skipped, cancelled } = await api.saveUserProducts(
+        userId, adding.map((p) => p.id), cancelling.map((p) => p.id));
+      // skipped / ยกเลิกได้น้อยกว่าที่สั่ง = แอดมินอีกคนทำไปก่อน หรือคำขอแรกสำเร็จแต่คำตอบหลุด แล้ว api ยิงซ้ำให้
+      const alreadyCancelled = cancelling.length - cancelled.length;
       toast.success([
-        approved.length > 0 && `อนุมัติแล้ว ${approved.length} รายการ บันทึกยอดขาย ${thb(approved.reduce((sum, p) => sum + p.amount, 0))}`,
+        approved.length > 0 && `อนุมัติแล้ว ${approved.length} รายการ บันทึกยอดขาย ${thb(sumAmount(approved))}`,
+        cancelled.length > 0 && `ยกเลิกแล้ว ${cancelled.length} รายการ หักยอดขาย ${thb(sumAmount(cancelled))}`,
         skipped.length > 0 && `${skipped.length} รายการอนุมัติไว้แล้ว ไม่บันทึกยอดซ้ำ`,
+        alreadyCancelled > 0 && `${alreadyCancelled} รายการยกเลิกไว้แล้ว`,
       ].filter(Boolean).join(' · '));
+      const clawback = cancelled.reduce((sum, p) => sum + p.clawback, 0);
+      if (clawback > 0) {
+        toast.warning(`รายการที่ยกเลิกเคยโอนค่าคอมให้คนแนะนำไปแล้ว ${thb(clawback)} ต้องตามคืนเอง`, { duration: 15000 });
+      }
       onClose();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'อนุมัติไม่สำเร็จ');
+      toast.error(error instanceof Error ? error.message : 'บันทึกไม่สำเร็จ');
       setReload((n) => n + 1); // แสดงสถานะล่าสุดจริง — คำขออาจสำเร็จไปแล้วแต่คำตอบหลุดกลางทาง
     } finally {
       setSaving(false);
     }
   };
 
-  const products = data?.products ?? [];
   const query = search.trim().toLowerCase();
   const visible = products.filter((p) => p.name.toLowerCase().includes(query));
-  const total = products.reduce((sum, p) => (selected.has(p.id) ? sum + p.amount : sum), 0);
 
   return (
     <Dialog open={!!user} onOpenChange={(open) => { if (!open && !saving) onClose(); }}>
       <DialogContent className="flex max-w-xl flex-col gap-0 p-0 sm:p-0">
         <DialogHeader className="space-y-3 border-b border-border p-4 text-left sm:px-6">
           <div className="space-y-1 pr-6">
-            <DialogTitle>อนุมัติคอร์ส / โปรแกรม</DialogTitle>
+            <DialogTitle>อนุมัติ / แก้ไขคอร์ส โปรแกรม</DialogTitle>
             <DialogDescription className="break-all">{user?.email}</DialogDescription>
           </div>
           {data?.membership.active && (
@@ -136,7 +158,7 @@ export default function ApproveProductsDialog({ user, onClose, onSlip }: Props) 
               <section key={type} className="mb-3">
                 <h3 className="px-2 pb-1 text-xs font-medium text-muted-foreground">{label}</h3>
                 {items.map((p) => (
-                  <ProductRow key={p.id} product={p} checked={selected.has(p.id)} disabled={saving} onToggle={toggle} onSlip={onSlip} />
+                  <ProductRow key={p.id} product={p} changed={changed.has(p.id)} disabled={saving} onToggle={toggle} onSlip={onSlip} />
                 ))}
               </section>
             );
@@ -144,45 +166,96 @@ export default function ApproveProductsDialog({ user, onClose, onSlip }: Props) 
         </div>
 
         <div className="flex flex-col gap-3 border-t border-border p-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
-          <p className="text-sm">
-            รวม <span className="font-semibold text-[#FFB300]">{thb(total)}</span>
-            <span className="text-muted-foreground"> (บันทึกเป็นยอดขาย)</span>
-          </p>
+          <div className="text-sm">
+            {changed.size === 0 && <p className="text-muted-foreground">ติ๊กเพื่ออนุมัติ เอาติ๊กออกเพื่อยกเลิก</p>}
+            {adding.length > 0 && (
+              <p>
+                อนุมัติ {adding.length} รายการ <span className="font-semibold text-[#FFB300]">{thb(sumAmount(adding))}</span>
+                <span className="text-muted-foreground"> (บันทึกเป็นยอดขาย)</span>
+              </p>
+            )}
+            {cancelling.length > 0 && (
+              <p>ยกเลิก {cancelling.length} รายการ <span className="font-semibold text-red-400">-{thb(sumAmount(cancelling))}</span></p>
+            )}
+          </div>
           <div className="flex gap-2">
-            <Button variant="outline" onClick={onClose} disabled={saving} className="flex-1 sm:flex-none">ยกเลิก</Button>
+            <Button variant="outline" onClick={onClose} disabled={saving} className="flex-1 sm:flex-none">ปิด</Button>
             <Button
-              onClick={approve}
-              disabled={saving || selected.size === 0}
+              onClick={() => (cancelling.length > 0 ? setConfirming(true) : save())}
+              disabled={saving || changed.size === 0}
               className="flex-1 bg-[#FFB300] text-black hover:bg-[#FF9D00] sm:flex-none"
             >
               {saving && <Loader2 className="mr-1 h-4 w-4 animate-spin" />}
-              {selected.size > 0 ? `อนุมัติ ${selected.size} รายการ` : 'อนุมัติ'}
+              {cancelling.length > 0 ? 'บันทึกการแก้ไข' : adding.length > 0 ? `อนุมัติ ${adding.length} รายการ` : 'อนุมัติ'}
             </Button>
           </div>
         </div>
+
+        <AlertDialog open={confirming} onOpenChange={setConfirming}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>ยกเลิกสิทธิ์ {cancelling.length} รายการ?</AlertDialogTitle>
+              <AlertDialogDescription asChild>
+                <div className="space-y-3 text-left">
+                  <p className="break-all">{user?.email} จะใช้รายการนี้จากการซื้อไม่ได้อีก</p>
+                  <ChangeList items={cancelling} sign="-" />
+                  {adding.length > 0 && (
+                    <>
+                      <p>และอนุมัติแทน</p>
+                      <ChangeList items={adding} sign="+" />
+                    </>
+                  )}
+                  {cancelling.some((p) => p.slip_url || p.refcode) && (
+                    <p>รายการที่ลูกค้าเคยส่งสลิปหรือใช้โค้ดจะกลับไปรอตรวจ</p>
+                  )}
+                  <p>ยอดขายของรายการที่ยกเลิกจะหายจากรายงานรายได้ และค่าคอมของคนแนะนำถูกยกเลิกด้วย</p>
+                </div>
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>กลับไปแก้</AlertDialogCancel>
+              <AlertDialogAction onClick={save} className="bg-red-600 bg-none text-white shadow-none hover:bg-red-700 hover:shadow-none">ยืนยัน</AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
       </DialogContent>
     </Dialog>
   );
 }
 
-function ProductRow({ product, checked, disabled, onToggle, onSlip }: {
+function ChangeList({ items, sign }: { items: ApprovableProductDto[]; sign: '+' | '-' }) {
+  return (
+    <ul className="space-y-1 rounded-md bg-muted px-3 py-2 text-foreground">
+      {items.map((p) => (
+        <li key={p.id} className="flex justify-between gap-3">
+          <span className="min-w-0 break-words">{p.name}</span>
+          <span className={`shrink-0 tabular-nums ${sign === '-' ? 'text-red-400' : 'text-[#FFB300]'}`}>{sign}{thb(p.amount)}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function ProductRow({ product, changed, disabled, onToggle, onSlip }: {
   product: ApprovableProductDto;
-  checked: boolean;
+  /** แอดมินกดเปลี่ยนจากสถานะปัจจุบัน */
+  changed: boolean;
   disabled: boolean;
   onToggle: (id: number) => void;
   onSlip: (url: string) => void;
 }) {
-  const { id, name, amount, state, slip_url, refcode, code_owner } = product;
+  const { id, name, amount, state, slip_url, refcode, code_owner, can_cancel } = product;
   const owned = state === 'owned';
-  const note = stateNote(product);
+  const locked = owned && !can_cancel;
+  const note = stateNote(product, changed);
   const inputId = `approve-product-${id}`;
   return (
-    <div className={`flex items-start gap-3 rounded-md px-2 py-2 text-sm ${checked ? 'bg-[#FFB300]/10' : owned ? '' : 'hover:bg-muted'}`}>
-      {owned
+    <div className={`flex items-start gap-3 rounded-md px-2 py-2 text-sm ${changed ? (owned ? 'bg-red-500/10' : 'bg-[#FFB300]/10') : locked ? '' : 'hover:bg-muted'}`}>
+      {locked
         ? <Check className="mt-0.5 h-4 w-4 shrink-0 text-green-400" aria-hidden />
-        : <Checkbox id={inputId} checked={checked} disabled={disabled} onCheckedChange={() => onToggle(id)} className="mt-0.5" />}
+        : <Checkbox id={inputId} checked={owned !== changed} disabled={disabled} onCheckedChange={() => onToggle(id)} className="mt-0.5" />}
       <div className="min-w-0 flex-1">
-        <label htmlFor={owned ? undefined : inputId} className={`block break-words ${owned ? 'text-muted-foreground' : 'cursor-pointer'}`}>
+        <label htmlFor={locked ? undefined : inputId} className={`block break-words ${locked ? 'text-muted-foreground' : 'cursor-pointer'}`}>
           {name}
         </label>
         {note && (
@@ -201,7 +274,9 @@ function ProductRow({ product, checked, disabled, onToggle, onSlip }: {
           </p>
         )}
       </div>
-      {!owned && <span className="shrink-0 tabular-nums">{thb(amount)}</span>}
+      {owned
+        ? changed && <span className="shrink-0 tabular-nums text-red-400">-{thb(amount)}</span>
+        : <span className="shrink-0 tabular-nums">{thb(amount)}</span>}
     </div>
   );
 }

@@ -3465,21 +3465,23 @@ class ApiClient {
   async bulkApproveEnrollments(enrollment_ids: number[]) {
     return this.request('/api/enrollments/admin/bulk-approve', { method: 'POST', body: JSON.stringify({ enrollment_ids }) });
   }
-  /** รายการที่เปิดขายทั้งหมด พร้อมสถานะของลูกค้าคนนี้และยอดที่จะบันทึก (/admin ▸ Users ▸ อนุมัติคอร์ส / โปรแกรม) */
+  /** รายการที่เปิดขายทั้งหมด พร้อมสถานะของลูกค้าคนนี้และยอดที่จะบันทึก (/admin ▸ Users ▸ อนุมัติ / แก้ไขคอร์ส โปรแกรม) */
   async getUserProducts(userId: number): Promise<{
     products: ApprovableProductDto[];
     membership: { active: boolean; isYearly: boolean };
   }> {
     return this.request(`/api/enrollments/admin/users/${userId}/products`);
   }
-  /** เปิดสิทธิ์ + บันทึกเป็นยอดขาย — ยิงซ้ำได้: รายการที่อนุมัติไปแล้วกลับมาใน skipped ไม่เกิดยอดซ้ำ */
-  async approveUserProducts(userId: number, courseIds: number[]): Promise<{
+  /** เปิดสิทธิ์ (ยอดขาย) และยกเลิกรายการที่เคยอนุมัติผิด ในครั้งเดียว — ยิงซ้ำได้: ทำไปแล้วไม่เกิดผลซ้ำ */
+  async saveUserProducts(userId: number, courseIds: number[], cancelIds: number[]): Promise<{
     approved: Array<{ course_id: number; name: string; amount: number }>;
     skipped: number[];
+    /** clawback = ค่าคอมที่โอนให้คนแนะนำไปแล้ว */
+    cancelled: Array<{ course_id: number; name: string; amount: number; became: 'pending' | 'member' | 'rejected' | 'removed'; clawback: number }>;
   }> {
     return this.request(`/api/enrollments/admin/users/${userId}/products`, {
       method: 'POST',
-      body: JSON.stringify({ course_ids: courseIds }),
+      body: JSON.stringify({ course_ids: courseIds, cancel_ids: cancelIds }),
     });
   }
 
@@ -3893,6 +3895,8 @@ export interface ApprovableProductDto {
   /** โค้ดส่วนลดในคำสั่งซื้อ และเจ้าของโค้ด */
   refcode: string | null;
   code_owner: string | null;
+  /** แอดมินเป็นคนอนุมัติ → เอาออกได้ · ลูกค้าซื้อเองผ่านเว็บ = false */
+  can_cancel: boolean;
 }
 
 /** คลิปคู่มือของโปรแกรม — ผูกกับ slug ใน programsData.ts */

@@ -11,7 +11,7 @@ import jwt from 'jsonwebtoken';
 process.env.JWT_SECRET = 'test-secret';
 process.env.DATABASE_URL = 'postgres://nobody:nobody@127.0.0.1:1/none';
 
-const { approveProducts, listApprovableProducts, parseCourseIds, MAX_PRODUCTS_PER_APPROVAL } =
+const { saveProducts, listApprovableProducts, parseCourseIds, MAX_PRODUCTS_PER_APPROVAL } =
   await import('../../services/adminProductApproval.js');
 const { default: pool } = await import('../../db.js');
 const { default: enrollmentsRouter } = await import('../enrollments.js');
@@ -31,12 +31,23 @@ function fakePool(options: {
   receiptAmount?: string;
   userExists?: boolean;
   failReceipt?: boolean;
+  /** แถวที่มีอยู่ของรายการที่ขอยกเลิก + ค่าคอมที่ถูกยกเลิกตามไป */
+  existing?: Array<Record<string, unknown>>;
+  /** ยังมีค่าคอมถือเลขคำสั่งซื้อนี้อยู่หลังยกเลิก (จ่ายแล้ว / ตั้งใจยกเลิก) */
+  keptCommission?: boolean;
+  commissions?: Array<{ id: number; referrer_id: number; status: 'cancelled' | 'clawback'; net_amount: number }>;
 } = {}) {
   const calls: Call[] = [];
   let released = 0;
   const client = {
     async query(sql: string, values: unknown[] = []) {
       calls.push({ sql: sql.trim(), values });
+      if (/FROM course_enrollments e/.test(sql)) {
+        assert.match(sql, /ORDER BY e\.course_id\s+FOR UPDATE OF e$/);
+        return { rows: (options.existing ?? []).filter((e) => (values[1] as number[]).includes(e.course_id as number)) };
+      }
+      if (/SELECT 1 FROM affiliate_commissions/.test(sql)) return { rows: options.keptCommission ? [{}] : [] };
+      if (/UPDATE affiliate_commissions\s+SET status/.test(sql)) return { rows: options.commissions ?? [] };
       if (/FROM users/.test(sql)) return { rows: options.userExists === false ? [] : [{ id: values[0] }] };
       if (/FROM courses/.test(sql)) {
         assert.match(sql, /ORDER BY c\.id$/); // ลำดับล็อกแถวต้องคงที่ — กัน deadlock ระหว่างแอดมินสองคน
@@ -70,9 +81,9 @@ function fakePool(options: {
 }
 
 const approve = (db: ReturnType<typeof fakePool>, courseIds: number[]) =>
-  approveProducts(db, { userId: CUSTOMER, courseIds, adminId: ADMIN });
+  saveProducts(db, { userId: CUSTOMER, courseIds, cancelIds: [], isMember: false, adminId: ADMIN });
 
-// ---- approveProducts ------------------------------------------------------------------------------
+// ---- saveProducts: อนุมัติ ------------------------------------------------------------------------------
 
 test('ขายใหม่: คอร์สบันทึกราคาปัจจุบัน · โปรแกรมบันทึกราคาก่อน VAT แล้วจดยอดรวม VAT ลงใบรับเงิน', async () => {
   const db = fakePool();
@@ -163,10 +174,121 @@ test('ล้มกลางทาง → ROLLBACK ทั้งชุด คื�
   assert.equal(db.released(), 1);
 });
 
+// ---- saveProducts: ยกเลิกรายการที่เลือกผิด --------------------------------------------------------------
+
+const SLIP = '/api/enrollments/slips/course-slip/z.jpg';
+/** แถวที่แอดมินอนุมัติผ่านป๊อปอัป ลูกค้าไม่เคยสั่งซื้อและยังไม่เริ่มเรียน */
+const approvedRow = (product: typeof MOTION, extra: Record<string, unknown> = {}) => ({
+  id: 5000 + product.id, course_id: product.id, name: product.name, content_type: product.content_type,
+  status: 'approved', source: 'purchase', approved_by: ADMIN, paid_amount: '990.00', receipt_amount: null,
+  slip_url: null, refcode: null, started: false, ...extra,
+});
+const save = (db: ReturnType<typeof fakePool>, courseIds: number[], cancelIds: number[], isMember = false) =>
+  saveProducts(db, { userId: CUSTOMER, courseIds, cancelIds, isMember, adminId: ADMIN });
+
+test('สลับตัวผิดเป็นตัวถูกในครั้งเดียว: ลบตัวผิด เปิดตัวถูก ใน transaction เดียว', async () => {
+  const db = fakePool({ existing: [approvedRow(MOTION, { receipt_amount: '1059.30' })] });
+  const result = await save(db, [CLAUDE.id], [MOTION.id]);
+  assert.ok(result.ok);
+  assert.deepEqual(result.cancelled, [{ course_id: MOTION.id, name: MOTION.name, amount: 1059.3, became: 'removed', clawback: 0 }]);
+  assert.deepEqual(result.approved.map((p) => p.name), [CLAUDE.name]);
+  assert.deepEqual(db.calls.filter((c) => /^(BEGIN|COMMIT|ROLLBACK)$/.test(c.sql)).map((c) => c.sql), ['BEGIN', 'COMMIT']);
+  assert.deepEqual(db.writes().find((c) => /^DELETE FROM course_enrollments/.test(c.sql))!.values, [5000 + MOTION.id]);
+  // ล็อกลูกค้าก่อนแตะแถวอื่น — แอดมินสองคนแก้คนเดียวกันสวนทางกันต้องไม่ deadlock
+  assert.match(db.calls[1].sql, /FROM users WHERE id = \$1 FOR NO KEY UPDATE/);
+});
+
+test('ยกเลิกแล้วกลับไปเป็นอะไร: ตามที่ลูกค้าเคยมีก่อนอนุมัติ', async () => {
+  const cases: Array<[Record<string, unknown>, boolean, string]> = [
+    [approvedRow(CLAUDE, { slip_url: SLIP }), false, 'pending'],
+    [approvedRow(CLAUDE, { refcode: 'friend' }), false, 'pending'],
+    [approvedRow(CLAUDE, { slip_url: SLIP }), true, 'pending'],
+    [approvedRow(CLAUDE, { started: true }), true, 'member'],
+    [approvedRow(TIP), true, 'removed'], // เหลือแถวไว้ = หมดสมาชิกแล้วยังดูได้ฟรี
+    [approvedRow(MOTION, { started: true }), true, 'rejected'], // โปรแกรมไม่มีสิทธิ์จากแถวสมาชิก
+    [approvedRow(CLAUDE), false, 'removed'],
+    [approvedRow(CLAUDE, { started: true }), false, 'rejected'], // ห้ามลบความคืบหน้าการเรียน
+  ];
+  for (const [row, isMember, became] of cases) {
+    const db = fakePool({ existing: [row] });
+    const result = await save(db, [], [row.course_id as number], isMember);
+    assert.ok(result.ok);
+    assert.equal(result.cancelled[0].became, became);
+    const write = db.writes().find((c) => /course_enrollments/.test(c.sql))!;
+    assert.match(write.sql, became === 'removed' ? /^DELETE/ : /^UPDATE/, became);
+    if (became === 'removed') continue;
+    assert.match(write.sql, /approved_by = NULL/);
+    // ใบรับเงินที่แอดมินจดต้องหายด้วย แต่ยอดที่อ่านจากสลิปจริงต้องอยู่
+    assert.match(db.writes().find((c) => /^DELETE FROM program_sale_receipts/.test(c.sql))!.sql, /source = 'admin_review'/);
+  }
+});
+
+test('ค่าคอมของรายการที่ยกเลิก: ยกเลิกใน transaction เดียวกัน และปลดเลขออเดอร์ให้อนุมัติใหม่แล้วเกิดค่าคอมได้', async () => {
+  const db = fakePool({
+    existing: [approvedRow(CLAUDE, { slip_url: SLIP })],
+    commissions: [
+      { id: 8, referrer_id: 3, status: 'cancelled', net_amount: 10 },
+      { id: 9, referrer_id: 3, status: 'clawback', net_amount: 144.05 },
+    ],
+  });
+  const result = await save(db, [], [CLAUDE.id]);
+  assert.ok(result.ok);
+  assert.equal(result.cancelled[0].clawback, 144.05); // จ่ายคนแนะนำไปแล้ว → แอดมินต้องรู้
+  const [cancel, release] = db.writes().filter((c) => /affiliate_commissions/.test(c.sql));
+  assert.deepEqual(cancel.values.slice(0, 2), [`course_${5000 + CLAUDE.id}`, ADMIN]);
+  assert.match(release.sql, /SET stripe_invoice_id = stripe_invoice_id \|\| '_void_' \|\| id/);
+  // ปลดเฉพาะแถวที่เพิ่งยกเลิกและยังไม่จ่าย — จ่ายแล้วต้องคงเลขไว้กันจ่ายซ้ำ
+  assert.deepEqual(release.values, [[8]]);
+  assert.equal(db.last(), 'COMMIT');
+});
+
+test('ค่าคอมจ่ายไปแล้วหรือตั้งใจยกเลิก: ห้ามลบแถว — อนุมัติใหม่ต้องได้เลขเดิม ไม่เกิดค่าคอมซ้ำ', async () => {
+  const db = fakePool({ existing: [approvedRow(MOTION)], keptCommission: true });
+  const result = await save(db, [], [MOTION.id]);
+  assert.ok(result.ok);
+  assert.equal(result.cancelled[0].became, 'rejected');
+  assert.ok(!db.writes().some((c) => /^DELETE FROM course_enrollments/.test(c.sql)));
+});
+
+test('อนุมัติใหม่: ค่าคอมที่จ่ายแล้วกลับเป็นจ่ายแล้ว เฉพาะแถวที่ยกเลิกเพราะอนุมัติผิด', async () => {
+  const outside = usePool(fakePool());
+  await call(`/${CUSTOMER}/products`, { method: 'POST', auth: token(true), body: { course_ids: [CLAUDE.id] } });
+  const restore = outside.find((c) => /SET status = 'transferred'/.test(c.sql))!;
+  assert.match(restore.sql, /status = 'clawback' AND cancel_reason = \$2/);
+  assert.deepEqual(restore.values, [`course_${5000 + CLAUDE.id}`, 'แอดมินแก้สิทธิ์ที่อนุมัติผิด']);
+});
+
+test('รายการที่ลูกค้าซื้อเองผ่านเว็บ ยกเลิกจากป๊อปอัปไม่ได้ → ไม่เขียนอะไรเลยทั้งชุด', async () => {
+  const db = fakePool({ existing: [approvedRow(MOTION, { approved_by: null, slip_url: SLIP })] });
+  assert.deepEqual(await save(db, [CLAUDE.id], [MOTION.id]), { ok: false, reason: 'NOT_CANCELLABLE' });
+  assert.equal(db.writes().length, 0);
+  assert.equal(db.last(), 'ROLLBACK');
+});
+
+test('กดยกเลิกซ้ำ / แอดมินอีกคนยกเลิกไปแล้ว → ไม่เขียนซ้ำ', async () => {
+  for (const existing of [[], [approvedRow(CLAUDE, { status: 'pending' })], [approvedRow(CLAUDE, { source: 'subscription', approved_by: null })]]) {
+    const db = fakePool({ existing });
+    const result = await save(db, [], [CLAUDE.id]);
+    assert.ok(result.ok);
+    assert.deepEqual(result.cancelled, []);
+    assert.equal(db.writes().length, 0);
+  }
+});
+
+test('เปิดตัวถูกไม่สำเร็จ → ตัวผิดต้องไม่ถูกยกเลิก', async () => {
+  const closed = fakePool({ sellable: [], existing: [approvedRow(MOTION)] });
+  assert.deepEqual(await save(closed, [CLAUDE.id], [MOTION.id]), { ok: false, reason: 'NOT_SELLABLE' });
+  assert.equal(closed.last(), 'ROLLBACK');
+  const down = fakePool({ failReceipt: true, existing: [approvedRow(CLAUDE)] });
+  await assert.rejects(save(down, [MOTION.id], [CLAUDE.id]), /db down/);
+  assert.equal(down.last(), 'ROLLBACK');
+  assert.ok(!down.calls.some((c) => c.sql === 'COMMIT'));
+});
+
 // ---- listApprovableProducts -------------------------------------------------------------------------
 
 test('รายการในป๊อปอัป: สถานะ + ยอดที่จะบันทึก (โปรแกรมรวม VAT · มีคำสั่งซื้อเดิมใช้ยอดเดิม)', async () => {
-  const base = { status: null, source: null, paid_amount: null, slip_url: null, refcode: null, code_owner: null, receipt_amount: null };
+  const base = { status: null, source: null, paid_amount: null, slip_url: null, refcode: null, code_owner: null, receipt_amount: null, approved_by: null };
   const slip = '/api/enrollments/slips/course-slip/c.jpg';
   const rows = [
     { ...base, ...MOTION },
@@ -178,6 +300,8 @@ test('รายการในป๊อปอัป: สถานะ + ยอด
     { ...base, ...MOTION, id: 5, status: 'approved', source: 'subscription' }, // โปรแกรมไม่นับสิทธิ์จากสมาชิก
     { ...base, ...TIP, id: 6, status: 'approved', source: 'purchase', paid_amount: '99.00' },
     { ...base, ...CLAUDE, id: 7, status: 'pending', source: 'purchase', paid_amount: '0' }, // เคยลงตอนเป็นคอร์สฟรี
+    { ...base, ...TIP, id: 8, status: 'approved', source: 'purchase', paid_amount: '99.00', approved_by: ADMIN },
+    { ...base, ...TIP, id: 9, status: 'rejected', source: 'purchase', paid_amount: '99.00', approved_by: ADMIN },
   ];
   const calls: Call[] = [];
   const products = await listApprovableProducts(
@@ -195,12 +319,16 @@ test('รายการในป๊อปอัป: สถานะ + ยอด
     [5, 'none', 1059.3],
     [6, 'owned', 99],
     [7, 'pending', 990],
+    [8, 'owned', 99],
+    [9, 'rejected', 99],
   ]);
+  // ยกเลิกได้เฉพาะที่แอดมินอนุมัติ — ลูกค้าจ่ายเองแล้วระบบตรวจสลิปผ่าน (approved_by ว่าง) ต้องล็อก
+  assert.deepEqual(products.filter((p) => p.can_cancel).map((p) => p.id), [8]);
   assert.equal(products[2].slip_url, slip);
   // แอดมินต้องเห็นว่าราคาลดเพราะโค้ดไหน และอนุมัติแล้วใครได้ค่าคอม (เหมือนหน้าอนุมัติสมัครเรียน)
   assert.deepEqual([products[2].refcode, products[2].code_owner], ['friend', 'friend@test.local']);
   assert.match(calls[0].sql, /WHEN e\.admin_code_id IS NULL THEN ru\.email/); // โค้ดแอดมิน = ไม่มีคนแนะนำ
-  assert.deepEqual(Object.keys(products[0]).sort(), ['amount', 'code_owner', 'content_type', 'id', 'name', 'refcode', 'slip_url', 'state']);
+  assert.deepEqual(Object.keys(products[0]).sort(), ['amount', 'can_cancel', 'code_owner', 'content_type', 'id', 'name', 'refcode', 'slip_url', 'state']);
 });
 
 // ---- parseCourseIds ---------------------------------------------------------------------------------
@@ -299,6 +427,7 @@ test('API: อนุมัติแล้วคิดค่าคอมเฉพ
   assert.deepEqual(res.body, {
     approved: [{ course_id: MOTION.id, name: MOTION.name, amount: 1059.3 }],
     skipped: [TIP.id],
+    cancelled: [],
   });
   assert.equal(outside.filter((c) => /SELECT referrer_id FROM users/.test(c.sql)).length, 1);
   assert.equal(db.writes()[0].values[3], ADMIN); // ผู้อนุมัติ = แอดมินใน token ไม่ใช่ค่าจาก body
@@ -309,4 +438,25 @@ test('API: คำสั่งซื้อที่ใช้โค้ดส่ว
   const res = await call(`/${CUSTOMER}/products`, { method: 'POST', auth: token(true), body: { course_ids: [CLAUDE.id] } });
   assert.equal(res.status, 200);
   assert.ok(!outside.some((c) => /referrer_id|affiliate_commissions/.test(c.sql)));
+});
+
+test('API: cancel_ids — ผิดรูปแบบ/ซ้ำสองฝั่ง 400 · ลูกค้าซื้อเอง 400 · ยกเลิกอย่างเดียวได้', async () => {
+  const auth = token(true);
+  const db = fakePool({ existing: [approvedRow(MOTION, { receipt_amount: '1059.30' })] });
+  usePool(db);
+  const send = (body: unknown) => call(`/${CUSTOMER}/products`, { method: 'POST', auth, body });
+  for (const body of [{ course_ids: [], cancel_ids: [] }, { cancel_ids: ['203'] }, { course_ids: 'x', cancel_ids: [1] }, { course_ids: [MOTION.id], cancel_ids: [MOTION.id] }]) {
+    assert.equal((await send(body)).status, 400, JSON.stringify(body));
+  }
+  assert.equal(db.calls.length, 0);
+  const res = await send({ cancel_ids: [MOTION.id] });
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.body, {
+    approved: [], skipped: [],
+    cancelled: [{ course_id: MOTION.id, name: MOTION.name, amount: 1059.3, became: 'removed', clawback: 0 }],
+  });
+  usePool(fakePool({ existing: [approvedRow(MOTION, { approved_by: null })] }));
+  const locked = await send({ cancel_ids: [MOTION.id] });
+  assert.deepEqual([locked.status, locked.body.errorCode], [400, 'NOT_CANCELLABLE']);
+  assert.equal((await call(`/${CUSTOMER}/products`, { method: 'POST', auth: token(false), body: { cancel_ids: [MOTION.id] } })).status, 403);
 });

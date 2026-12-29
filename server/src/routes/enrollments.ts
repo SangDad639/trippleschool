@@ -14,11 +14,11 @@ import { uploadFile, getFile, getFileSize, streamToResponse } from '../utils/s3.
 import { thaimartZipKey } from './programs.js';
 import { createAffiliateCommission } from '../services/stripeService.js';
 import { checkCheckoutCode, bindReferrerIfEmpty, applyRefDiscount } from '../services/refcode.js';
-import { cancelCommissionsBySource } from '../services/affiliateRules.js';
+import { cancelCommissionsBySource, restorePaidCommission } from '../services/affiliateRules.js';
 import { healEnrollment, validLessonIds } from '../services/lessonRefs.js';
 import { notProgramSql } from '../services/programProducts.js';
 import { tryAutoApproveCourseSlip } from '../services/courseSlipAutoApprove.js';
-import { approveProducts, isDbId, listApprovableProducts, parseCourseIds } from '../services/adminProductApproval.js';
+import { isDbId, listApprovableProducts, parseCourseIds, saveProducts } from '../services/adminProductApproval.js';
 import { getMembership } from '../services/membership.js';
 import { verifySlipImage } from '../utils/thunderApi.js';
 
@@ -82,6 +82,11 @@ async function settleAffiliateOnApprove(row: { id: number; user_id: number; cour
     return;
   }
   await bindReferrerFromEnrollment(row);
+  try {
+    await restorePaidCommission(`course_${row.id}`);
+  } catch (e) {
+    console.error(`[Affiliate][ALERT] restore paid commission FAILED enrollment=${row.id}:`, e);
+  }
   await createCourseCommission(row);
 }
 
@@ -543,7 +548,7 @@ router.post('/admin/bulk-approve', authenticate, async (req: AuthRequest, res: R
   }
 });
 
-// ============ Admin: เปิดสิทธิ์รายคอร์ส / รายโปรแกรมให้ลูกค้าคนหนึ่ง (services/adminProductApproval.ts) ============
+// ============ Admin: เปิด / แก้สิทธิ์รายคอร์ส รายโปรแกรมให้ลูกค้าคนหนึ่ง (services/adminProductApproval.ts) ============
 router.get('/admin/users/:userId/products', authenticate, async (req: AuthRequest, res: Response) => {
   try {
     if (!req.isAdmin) return res.status(403).json({ error: 'Admin access required' });
@@ -558,25 +563,37 @@ router.get('/admin/users/:userId/products', authenticate, async (req: AuthReques
   }
 });
 
+const SAVE_PRODUCTS_ERRORS = {
+  USER_NOT_FOUND: { status: 404, error: 'ไม่พบลูกค้าคนนี้' },
+  NOT_SELLABLE: { status: 400, error: 'มีรายการที่ปิดขายไปแล้ว เลือกใหม่อีกครั้ง' },
+  NOT_CANCELLABLE: { status: 400, error: 'มีรายการที่ลูกค้าซื้อเองผ่านเว็บ ต้องเพิกถอนที่หน้าอนุมัติสมัครเรียน' },
+} as const;
+
+// course_ids = รายการที่อนุมัติ · cancel_ids = รายการที่เคยอนุมัติผิด (ส่งอย่างใดอย่างหนึ่งหรือทั้งคู่)
 router.post('/admin/users/:userId/products', authenticate, async (req: AuthRequest, res: Response) => {
   try {
     if (!req.isAdmin) return res.status(403).json({ error: 'Admin access required' });
     const userId = Number(req.params.userId);
-    const courseIds = parseCourseIds(req.body?.course_ids);
-    if (!isDbId(userId) || !courseIds) return res.status(400).json({ error: 'เลือกรายการที่จะอนุมัติก่อน' });
-    const result = await approveProducts(pool, { userId, courseIds, adminId: req.userId! });
+    const parseIds = (raw: unknown) => (raw === undefined || (Array.isArray(raw) && raw.length === 0) ? [] : parseCourseIds(raw));
+    const courseIds = parseIds(req.body?.course_ids);
+    const cancelIds = parseIds(req.body?.cancel_ids);
+    if (!isDbId(userId) || !courseIds || !cancelIds || courseIds.length + cancelIds.length === 0
+        || cancelIds.some((id) => courseIds.includes(id))) {
+      return res.status(400).json({ error: 'เลือกรายการที่จะอนุมัติหรือยกเลิกก่อน' });
+    }
+    const isMember = cancelIds.length > 0 && (await getMembership(userId)).active;
+    const result = await saveProducts(pool, { userId, courseIds, cancelIds, isMember, adminId: req.userId! });
     if (!result.ok) {
-      return result.reason === 'USER_NOT_FOUND'
-        ? res.status(404).json({ error: 'ไม่พบลูกค้าคนนี้', errorCode: result.reason })
-        : res.status(400).json({ error: 'มีรายการที่ปิดขายไปแล้ว เลือกใหม่อีกครั้ง', errorCode: result.reason });
+      const { status, error } = SAVE_PRODUCTS_ERRORS[result.reason];
+      return res.status(status).json({ error, errorCode: result.reason });
     }
     const approved = result.approved.map(({ name, amount, enrollment }) => ({ course_id: Number(enrollment.course_id), name, amount }));
-    console.log(`[Enrollments][AUDIT] approve products user=${userId} approved=[${approved.map((p) => `${p.course_id}:฿${p.amount}`).join(', ')}] skipped=[${result.skipped.join(', ')}] by admin ${req.userId} (${req.userEmail})`);
+    console.log(`[Enrollments][AUDIT] approve products user=${userId} approved=[${approved.map((p) => `${p.course_id}:฿${p.amount}`).join(', ')}] skipped=[${result.skipped.join(', ')}] cancelled=[${result.cancelled.map((p) => `${p.course_id}:฿${p.amount}→${p.became}`).join(', ')}] by admin ${req.userId} (${req.userEmail})`);
     for (const { enrollment } of result.approved) await settleAffiliateOnApprove(enrollment);
-    res.json({ approved, skipped: result.skipped });
+    res.json({ approved, skipped: result.skipped, cancelled: result.cancelled });
   } catch (error) {
-    console.error('Error approving products for user:', error);
-    res.status(500).json({ error: 'อนุมัติไม่สำเร็จ ลองใหม่อีกครั้ง' });
+    console.error('Error saving products for user:', error);
+    res.status(500).json({ error: 'บันทึกไม่สำเร็จ ลองใหม่อีกครั้ง' });
   }
 });
 
