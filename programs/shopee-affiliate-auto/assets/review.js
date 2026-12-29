@@ -3,14 +3,18 @@
 const stage=t=>t.stage==='publish'&&t.intent==='hold'?'เก็บไว้รอโพสต์':t.stage==='publish'&&t.intent==='draft'?'รอบันทึกแบบร่าง':({search:'ค้นหาสินค้า',creative:'เขียนบทและแคปชัน',render:'สร้างคลิป',publish:'รอโพสต์',done:'โพสต์ครบแล้ว',partial:'โพสต์ได้บางช่องทาง',missed:'ข้าม · เลยเวลาเกิน 2 ชม.',review:t.stopped?'หยุดไว้ · รอคุณตัดสินใจ':t.publish?'หยุดไว้':'ทดสอบพร้อมตรวจ',check:'รอตรวจสอบโพสต์',cancelled:'หยุดงานแล้ว',drafted:'บันทึกแบบร่างแล้ว · ยังไม่โพสต์'})[t.stage];
 // Public, but the product link is not where it should be: the post is not simply "done".
 const linkProblem=leg=>leg.state==='done'?({failed:'โพสต์แล้ว · แปะลิงก์ไม่สำเร็จ',unconfirmed:'โพสต์แล้ว · ยังไม่เห็นลิงก์สินค้า',skipped:'โพสต์แล้ว · ไม่ได้แปะลิงก์'}[leg.link?.state]||''):'';
-const legText=leg=>linkProblem(leg)||legWord(leg);
+// Cancelled tasks keep the last worker state for diagnostics. Do not present an old wait or retry as a live one.
+const displayLeg=(t,leg)=>t.stage==='cancelled'&&!leg.receipt&&!leg.draftReceipt&&!leg.submitted&&!leg.running&&['wait','retry','hold'].includes(leg.state)
+ ?{...leg,state:'cancelled',phoneWait:''}:leg;
+const legText=leg=>leg.state==='cancelled'?'หยุดงานแล้ว':linkProblem(leg)||legWord(leg);
 const legWord=leg=>leg.phoneWait&&!['done','draft','failed','missed','check'].includes(leg.state)?'รอมือถือ':leg.holdKind==='late'&&leg.state==='hold'?'เลยเวลา · เก็บคลิปไว้ให้':leg.state==='failed'&&leg.receipt?'โพสต์แล้ว · แปะลิงก์ไม่สำเร็จ':({wait:'รอเวลาโพสต์',publish:'กำลังส่ง',comment:'โพสต์แล้ว · กำลังแปะลิงก์',done:'สำเร็จ',retry:'กำลังลองใหม่',hold:'รอคุณแก้ไข',failed:'ไม่สำเร็จ',check:'รอตรวจสอบ · อาจโพสต์แล้ว',missed:'ข้าม · เลยเวลา',draft:'แบบร่าง · ยังไม่โพสต์'})[leg.state];
 function results(r){
  const list=jobs(r).slice().reverse();
  popup('ผลลัพธ์ · '+esc(name(r)),'<div class="stack"><small>วันที่และเวลาโพสต์ตามเวลาไทย</small>'+(list.map(t=>button('task:'+t.id,(t.image?'<img src="'+t.image+'" width="58" height="58" alt="">':'')+'<span class="grow"><b>'+esc(t.product?.name||'รอค้นหาสินค้า')+'</b><small>'+taskWhen(t)+' · '+stage(t)+(t.auto?' · เกลี่ยเวลาอัตโนมัติ':'')+'</small></span>'+legDots(t)+icon('ChevronRight'),'choice')).join('')||'<p>ยังไม่มีผลงาน</p>')+'</div>');
 }
 const legTone=leg=>linkProblem(leg)?'orange':({done:'green',check:'orange',hold:'red',failed:'red',retry:'purple',publish:'blue',comment:'blue'})[leg.state]||'dim';
-const legDots=t=>'<span class="leg-dots">'+Object.entries(t.legs||{}).map(([key,leg])=>'<i class="'+legTone(leg)+'" title="'+destName[key]+' · '+legText(leg)+'">'+destIcon(key)+'</i>').join('')+'</span>';
+const displayLegs=t=>Object.entries(t.legs||{}).map(([k,l])=>[k,displayLeg(t,l)]);
+const legDots=t=>'<span class="leg-dots">'+displayLegs(t).map(([key,leg])=>'<i class="'+legTone(leg)+'" title="'+destName[key]+' · '+legText(leg)+'">'+destIcon(key)+'</i>').join('')+'</span>';
 const POST_HOSTS={fb:['www.facebook.com','facebook.com','m.facebook.com'],yt:['www.youtube.com','youtube.com','youtu.be','studio.youtube.com'],ph:['shopee.co.th','www.shopee.co.th','sv.shopee.co.th']};
 function safePost(key,raw){
  if(typeof raw!=='string'||!raw.trim())return '';
@@ -30,7 +34,7 @@ function clipPlayer(t){
  return '<video src="'+(t.kind==='manual'?'/api/clip?id=':'/api/clip-file?kind=clip&task=')+t.id+'"'+poster+' controls preload="metadata" playsinline aria-label="คลิป"></video>';
 }
 function taskView(t){
- const r=state.rows.find(r=>r.id===t.row),legs=Object.entries(t.legs||{}),sends=['draft','publish'].includes(t.intent);
+ const r=state.rows.find(r=>r.id===t.row),legs=displayLegs(t),sends=['draft','publish'].includes(t.intent);
  const media=(t.video?.status!=='deleted'&&clipPlayer(t))||(t.image?'<img src="'+esc(t.image)+'" alt="'+esc(t.product?.name)+'"><span class="phone-play">'+icon('Play')+'</span>':'<div class="phone-empty">'+icon('Video')+'<small>'+(t.video?.status==='deleted'?'ลบไฟล์คลิปแล้ว':stage(t))+'</small></div>');
  const notice=stoppedNotice(t)+(t.error&&!t.stopped?'<p class="modal-notice is-error" role="alert">'+esc(t.error)+'</p>':'')+(stepMinutes(t)>=LONG_STEP_MINUTES?'<p class="modal-notice" role="status">ขั้นนี้ทำมาแล้ว '+stepMinutes(t)+' นาที นานผิดปกติ ดูหน้าต่าง Chrome หรือมือถือที่กำลังทำงาน ถ้านิ่งอยู่ ให้ปิดแล้วเปิดโปรแกรมใหม่ โปรแกรมจะตรวจผลเดิมก่อน ไม่ส่งซ้ำ</p>':'');
  popup(stage(t),notice+'<div class="task-layout"><div class="phone-frame">'+media+'</div><div class="stack"><div><b>'+esc(t.product?.name||'รอค้นหาสินค้า')+'</b><small class="blockline">'+esc(r?name(r):t.kind==='manual'?'คิวโพสต์':t.name)+' · '+intentLabel(t)+'</small><small class="blockline task-timing">'+(t.test?'ทดสอบเมื่อ ':'กำหนดโพสต์ ')+taskWhen(t)+' · เวลาไทย</small></div>'+

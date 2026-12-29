@@ -517,6 +517,8 @@ def _launch_request(row, p):
     intent = dict(action=p["action"], fresh=p.get("fresh") is True,
                   publish=p["action"] == "test" and p.get("publish") is True, clip=_clip_test(p),
                   spread=p.get("spread") if p["action"] == "run" else None)
+    if "verifiedTask" in p:
+        intent["verifiedTask"] = p["verifiedTask"]
     return dict(row=row["id"], requestId=request_id.lower(), intent=intent)
 
 
@@ -576,6 +578,29 @@ def _choose_spread(engine, state, row, spread):
     _follow_edit(engine, state, old, row)
 
 
+def _verified_product(engine, state, row, p):
+    """An explicit one-shot choice from this Flow. Keep the account's search pause intact."""
+    import shopee_search as search
+
+    if (p.get("action") != "test" or p.get("publish") is not True or p.get("fresh") is not True
+            or not p.get("requestId") or row.get("active") or any(
+                t["row"] == row["id"] and (t.get("running") or t["stage"] not in legs.TERMINAL)
+                for t in state["tasks"])):
+        raise ValueError("ใช้สินค้าเดิมได้กับการโพสต์ครั้งเดียวเมื่อชุดนี้ไม่มีงานค้าง")
+    source = next((t for t in state["tasks"] if t["id"] == p["verifiedTask"] and t["row"] == row["id"]
+                   and t["config"].get("sp") == row["sp"] and not t.get("slim")), None)
+    product = (source or {}).get("product") or {}
+    owner = search.owner_of(state, row["sp"])
+    url = phone_journal.product_url(product)
+    if not owner or not url or url != product.get("url") or product.get("linkCheck") != "same":
+        raise ValueError("ยังยืนยันสินค้าและบัญชีเจ้าของลิงก์เดิมไม่ได้")
+    proof = search.LinkMemory(engine.root).get(row["sp"], owner, product)
+    if not proof or proof["checked"] != "same" or proof["link"] != source.get("affiliate"):
+        raise ValueError("ไม่มีลิงก์ที่ยืนยันแล้วของบัญชีและสินค้านี้")
+    _refuse_blocked(engine, source, "creative")
+    return dict(product=copy.deepcopy(product), affiliate=proof["link"], verifiedTask=source["id"])
+
+
 def _start(engine, state, p):
     row = _row(state, p.get("id"))
     request = _launch_request(row, p) if "requestId" in p else None
@@ -588,12 +613,17 @@ def _start(engine, state, p):
             return copy.deepcopy(previous["result"])
     look = p["action"] == "test" and p.get("publish") is not True
     ensure_ready(state, row, look_only=look and not _clip_test(p), clip_only=_clip_test(p))
-    if style_gate.verdict(row, style_gate.read(engine.provider)) == "gone":
+    styles = style_gate.read(engine.provider)
+    if style_gate.verdict(row, styles) == "gone":
         raise ValueError(style_gate.GONE)
     result = {"ok": True}
-    if p.get("fresh") is True:
+    selected = _verified_product(engine, state, row, p) if "verifiedTask" in p else None
+    if selected and style_gate.verdict(row, styles) != "ready":
+        raise ValueError(style_gate.WAITING)
+    if p.get("fresh") is True and not selected:
         _restart(engine, state, row, result)
-    release(state, _used_keys(row))
+    if not selected:
+        release(state, _used_keys(row))
     if p["action"] == "run":
         _choose_spread(engine, state, row, p.get("spread"))
         row["active"] = True
@@ -601,6 +631,11 @@ def _start(engine, state, p):
                                                 else "เวลาที่ตั้งเอง"))
     else:
         _test(engine, state, row, p, result)
+        if selected:
+            task = next(t for t in state["tasks"] if t["id"] == result["taskId"])
+            task.update(selected, stage="creative")
+            style_gate.freeze(task, styles)
+            engine.event(row, "ใช้สินค้าและลิงก์ที่ยืนยันแล้ว · สร้างคลิปใหม่โดยไม่ค้นหาซ้ำ")
         engine.event(row, "เริ่มทดสอบ 1 ครั้ง")
     if request:
         request["result"] = copy.deepcopy(result)

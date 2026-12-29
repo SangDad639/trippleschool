@@ -15,7 +15,7 @@ _ENDED = {"done", "partial", "missed", "cancelled"}
 _WAITING = {"review", "drafted"}
 _KEEP = ("id", "key", "row", "name", "at", "start", "stage", "slot", "go", "test", "publish", "intent", "kind", "auto",
          "trial", "clipTest", "legs", "affiliate", "video", "error", "stopped", "cancelledAt", "cancelledFrom",
-         "running", "attempts", "retryAt", "design", "style", "seconds")
+         "running", "attempts", "retryAt", "design", "style", "seconds", "clip", "aiLabel")
 _PRODUCT = ("shopId", "itemId", "name", "image", "shop", "price", "rate", "payout", "url")
 
 

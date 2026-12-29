@@ -1,7 +1,8 @@
 """Phase 5/8: the post queue (หน้าคิวโพสต์): a clip, a product, captions, destinations and an intent.
 
-  queueAdd    {clip, product, captions, dest, intent, at?, requestId}
+  queueAdd    {clip, product, captions, dest, intent, at?, requestId, aiLabel?}
               ``clip``: an uploaded clip id (features/media.py) or a task id whose clip is finished.
+              ``aiLabel``: ask for the Shopee Video AI label on an upload. Generated clips always require it.
               ``product``: {"from": "selected"} (the product page's hand-over) or {"from": "task", "id"} (a product
               a Flow task already found). Product details and links are read on this side, never taken from the screen.
               ``intent``: hold (default, "เก็บไว้รอโพสต์") | draft (Shopee Video only) | publish.
@@ -53,19 +54,51 @@ def _task(state, task_id):
     return task
 
 
+def requires_ai_label(root, state, task, *, stored=None):
+    """Whether Shopee Video must be marked as AI, for both queue selection and the phone's last check.
+
+    Queue copies have video.source='queue'. Follow the original clip IDs for older tasks without aiLabel,
+    including uploads whose first task shares their own ID. ``stored`` is optional preloaded media.info.
+    """
+    seen = set()
+    while task:
+        video = task.get("video")
+        origin = video.get("source") if isinstance(video, dict) else None
+        if task.get("aiLabel") is True or origin in ("meta", "render"):
+            return True
+        if stored is None:
+            stored = media.info(root, task.get("id"))
+        source = (stored or {}).get("source")
+        if source in ("render", "meta"):
+            return True
+        # Older Flow clips can be recorded as a bare file name, with no source field.
+        if (task.get("kind") != "manual" and (task.get("row") or task.get("clipTest"))
+                and origin != "upload" and source != "upload"):
+            return True
+        seen.add(task.get("id"))
+        clip = task.get("clip")
+        if not isinstance(clip, str) or not _ID.fullmatch(clip) or clip in seen:
+            break
+        task = next((t for t in state.get("tasks", []) if t["id"] == clip), {"id": clip})
+        stored = None
+    return False
+
+
 def _finished_clip(root, state, clip_id):
     """The MP4 file for ``clip_id``: an upload, or the clip a task already made."""
+    task = next((t for t in state["tasks"] if t["id"] == clip_id), None)
     found = media.info(root, clip_id)
     if found:
-        return media.folder(root, clip_id) / media.CLIP, found
-    task = next((t for t in state["tasks"] if t["id"] == clip_id), None)
+        ai_label = requires_ai_label(root, state, task or {"id": clip_id}, stored=found)
+        return media.folder(root, clip_id) / media.CLIP, dict(found, aiLabel=ai_label)
     if not task or not video_artifact.name_of(task):
         raise ValueError("ไม่พบคลิปนี้ เลือกไฟล์ MP4 ใหม่")
     try:
         path = video_artifact.resolve(root, task)
     except ServiceError as exc:
         raise ValueError(str(exc)) from exc
-    return path, dict(id=clip_id, seconds=media.probe(path)["seconds"], source="task")
+    return path, dict(id=clip_id, seconds=media.probe(path)["seconds"], source="task",
+                      aiLabel=requires_ai_label(root, state, task, stored={}))
 
 
 def _product(server, state, choice):
@@ -222,6 +255,8 @@ def add(server, payload):
     if known:
         return {"ok": True, "taskId": known["taskId"], "reused": True}
     source, found = _finished_clip(engine.root, state, payload.get("clip"))
+    if not isinstance(payload.get("aiLabel", False), bool):
+        raise ValueError("เลือกว่าจะเปิดป้ายเนื้อหาจาก AI หรือไม่")
     product, link, sp = _product(server, state, payload.get("product"))
     dest = _dest(state, payload.get("dest"))
     captions = _captions(payload.get("captions"), dest)
@@ -238,6 +273,7 @@ def add(server, payload):
             raise ValueError("คลิปนี้เพิ่งถูกใช้ในงานอื่น กรุณากดเพิ่มเข้าคิวอีกครั้ง")
         task = _new_task(engine, task_id, payload, product, link, sp, dest, captions, intent, at,
                          payload["clip"], found["seconds"], video)
+        task["aiLabel"] = found["aiLabel"] or payload.get("aiLabel") is True
         engine.event(task, "เพิ่มเข้าคิวโพสต์ · " + INTENT_NAMES[intent])
         state["tasks"].append(task)
         state["queueRequests"] = ((state.get("queueRequests") or [])
@@ -420,12 +456,14 @@ def _refuse_resume(caps, payload, state):
 def public(server, state):
     """Clips that can be queued, and products a task already found with their links (read only)."""
     root = server.engine.root
-    clips = [dict(c, kind="upload") for c in media.listing(root, 40)]
+    tasks = {task["id"]: task for task in state["tasks"]}
+    clips = [dict(c, kind="upload", aiLabel=requires_ai_label(root, state, tasks.get(c["id"], c), stored=c))
+             for c in media.listing(root, 40)]
     shown = {c["id"] for c in clips}
     for task in reversed(state["tasks"]):
         if video_artifact.usable(task) and task["id"] not in shown and task.get("kind") != "manual" and _ID.fullmatch(task["id"]):
             clips.append(dict(id=task["id"], name=(task.get("product") or {}).get("name") or task["name"],
-                              kind="task", at=task["at"]))
+                              kind="task", at=task["at"], aiLabel=requires_ai_label(root, state, task, stored={})))
             shown.add(task["id"])
     products, seen = [], set()
     for task in reversed(state["tasks"]):

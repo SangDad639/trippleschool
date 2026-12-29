@@ -4,7 +4,7 @@ save it as a draft or post it — what the task's ``intent`` says, nothing else.
 Ported from Triple Bot ``triple_bot_app/phone_runner.py`` (the Shopee Video path only: launch,
 gallery, tile check, editor, caption, the paste-a-link product route, the read-back), the selector
 table and step order of ``phone_shopee.py``, and ``canonical_product_url``. Triple Bot's search-by-
-name route, AI label, accessibility writer and learned points are not ported: a product is pinned
+name route, accessibility writer and learned points are not ported: a product is pinned
 by its two ids or not at all, so what goes on the clip is the product the task names.
 
 THE ORDER, and why each check comes where it does:
@@ -24,7 +24,8 @@ THE ORDER, and why each check comes where it does:
    create, the gallery, and the first tile — whose own length must match the clip's;
 7. the publish screen, the caption typed and read back off the box;
 8. the product by its link, the imported row read back, then the card on the publish screen;
-9. the card read back once more, a screenshot, a last "still wanted?", the journal written
+9. for AI clips, the AI declaration switched on and verified again in the final screenshot;
+10. the card and caption read back once more, a last "still wanted?", the journal written
    "pressing", ONE press of แบบร่าง or โพสต์, and the publish screen seen to go away.
 
 Anything that cannot be verified stops the run with the reason (``Refused``: nothing was sent).
@@ -39,7 +40,7 @@ import time
 from errors import ServiceError
 import video_artifact
 
-from . import care, discovery, ime, media, ui
+from . import ai_label, care, discovery, ime, media, ui, screen_reader
 from .adb import SERIAL, AdbError, AdbMissing
 from .input import Device, InputRefused, PhoneGone
 from .journal import (confirm_press, driving, forget_press, kept_shots, kind_of,  # noqa: F401  (actions.py calls them)
@@ -103,6 +104,7 @@ class Job:
     folder: Path
     clip_name: str = ""
     clip_seconds: float = 0.0
+    ai_label: bool = False
 
 
 def _caption_of(task):
@@ -133,6 +135,8 @@ def product_url(product):
 
 def job_from(task, state, root):
     """Everything one run needs, checked. Raises Refused before any phone is touched."""
+    from features.queue import requires_ai_label
+
     task_id = str(task.get("id") or "")
     if not _ID.fullmatch(task_id):
         raise Refused("รหัสงานไม่ถูกต้อง")
@@ -159,7 +163,7 @@ def job_from(task, state, root):
     if not url or not name:
         raise Refused("งานนี้ไม่มีสินค้าที่ระบุตัวได้ (ต้องมีชื่อและรหัสร้าน/สินค้า) จึงไม่ส่งคลิปที่ไม่มีสินค้า")
     return Job(task_id, intent, serial, clip, caption, name, url, folder / "phone",
-               clip_name=media.clip_name(task_id))
+               clip_name=media.clip_name(task_id), ai_label=requires_ai_label(root, state, task))
 
 
 # ----- one run ----------------------------------------------------------------------------------
@@ -176,6 +180,7 @@ class Run:
     pressed: bool = False
     kept: frozenset = frozenset()       # pictures of a press a person set aside: their names stay theirs
     seen: list = field(default_factory=list)        # the last screen that could be read
+    reader: object = field(default=None, init=False)
 
     # -- record --
     def record(self, name, detail="", ok=True):
@@ -183,17 +188,18 @@ class Run:
         _write(self.job.folder / "run.json", dict(intent=self.job.intent, steps=self.steps,
                                                     evidence=self.evidence, updatedAt=_now()))
 
-    def shot(self, label):
+    def shot(self, label, data=None):
         """A screenshot in tasks/<id>/ (``phone-NN-label.png``, the engine's evidence names). Best
         effort, except that a phone gone is said."""
         try:
-            data = self.device.screencap()
+            if data is None:
+                data = self.device.screencap()
         except PhoneGone:
             raise
         except Exception:
             return ""
         names = (f"phone-{n:02d}-{label}.png" for n in count(len(self.evidence) + 1))
-        name = next(n for n in names if n not in self.kept)
+        name = next(n for n in names if n not in self.kept and not (self.job.folder.parent / n).exists())
         (self.job.folder.parent / name).write_bytes(data)
         self.evidence.append(name)
         return name
@@ -207,26 +213,46 @@ class Run:
     # -- the screen --
     def dump(self, tries=None):
         last = ""
+        if self.reader is None:
+            self.reader = screen_reader.Reader(self.device)
         for attempt in range(tries or self.timings.dump_tries):
+            self.check_wanted()
             self.device.shell(f"rm -f {REMOTE_DUMP}")
             flag = "" if attempt % 2 == 0 else "--compressed "
             _, out, err = self.device.shell(f"uiautomator dump {flag}{REMOTE_DUMP}", timeout=45.0)
-            last = (out or err or "").strip()
+            last = "\n".join(s for s in (out, err) if s).strip()
             if ui.dump_written(out):
                 _, xml, _ = self.device.shell(f"cat {REMOTE_DUMP}", timeout=45.0)
                 nodes = ui.parse_nodes(xml)
                 if nodes:
                     self.seen = nodes
                     return nodes
+            # Same fallback as Triple Bot: video playback may prevent uiautomator from
+            # ever reaching idle. Ask the window list immediately, in each mode once.
+            if attempt < 2:
+                nodes = self.reader.read(REMOTE_DUMP, compressed=bool(flag))
+                if nodes:
+                    self.seen = nodes
+                    return nodes
             self.sleep(self.timings.dump_pause)
         raise Refused("อ่านหน้าจอมือถือไม่ได้ · " + (last.splitlines() or ["uiautomator ไม่ตอบ"])[0][:120])
 
-    def wait_for(self, key, reads=None, prefer="smallest", tries=None):
+    def check_wanted(self):
+        if not self.pressed and not self.still_wanted():
+            raise Refused("งานนี้ถูกพักหรือยกเลิกก่อนส่ง จึงไม่ส่ง", withdrawn=True)
+
+    def wait_for(self, key, reads=None, prefer="smallest", tries=None, timeout=None):
         """The control and its tree, or None when it never came."""
+        deadline = time.monotonic() + timeout if timeout is not None else None
         for _ in range(reads or self.timings.find_reads):
+            self.check_wanted()
+            if deadline is not None and time.monotonic() >= deadline:
+                break
             try:
                 nodes = self.dump(tries)
-            except Refused:
+            except Refused as exc:
+                if exc.withdrawn:
+                    raise
                 nodes = []
             hit = find(nodes, key, prefer)
             if hit is not None:
@@ -263,7 +289,9 @@ class Run:
     def where(self):
         try:
             nodes = self.dump(3)
-        except Refused:
+        except Refused as exc:
+            if exc.withdrawn:
+                raise
             nodes = []
         return flow_screen(nodes) or window_screen(self.device.focus()), nodes
 
@@ -348,30 +376,42 @@ class Run:
             self.stop("เปิดแอป Shopee ไม่ได้ · " + ((err or out or "am start").strip().splitlines() or [""])[0][:120])
         self.sleep(self.timings.settle * 2)
         self.record("เปิดแอป Shopee", "ปิดสนิทแล้วเปิดใหม่ เพื่อให้เห็นคลิปที่เพิ่งส่ง")
-        try:
-            nodes = self.dump(3)
-        except Refused:
-            return
-        if any(n.package == "com.android.systemui" for n in nodes):
-            self.device.shell("cmd statusbar collapse")
-        marks = ("Check-in", "เช็คอิน", "รับรางวัล", "ดูรางวัล")
-        if any(any(m in (n.label or "") for m in marks) for n in nodes):
+        self.dismiss_promos()
+
+    def dismiss_promos(self):
+        # Recognised promotions only. Never BACK on an unrecognised camera/editor.
+        for _ in range(3):
+            try:
+                nodes = self.dump(1)
+            except Refused as exc:
+                if exc.withdrawn:
+                    raise
+                return
+            if any(n.package == "com.android.systemui" for n in nodes):
+                self.device.shell("cmd statusbar collapse")
+                continue
+            if not ui.promo_on_feed(nodes):
+                return
             self.device.key("back")
             self.sleep(self.timings.settle)
-            self.record("ปิด popup", "")
+            self.record("ปิด popup", "ปิดหน้าต่างโปรโมชัน Shopee")
 
     def open_gallery(self):
         self.record("ไปที่แท็บวิดีโอ", self.press_or_point("nav_video"))
+        self.dismiss_promos()
         self.record("กดปุ่มสร้าง", self.press_or_point("create_entry"))
         for press in range(2):
-            hit, _ = self.wait_for("gallery", reads=6)
+            hit, _ = self.wait_for("gallery", reads=6, tries=1, timeout=30)
             if hit is not None:
                 self.press(hit)
                 self.record("เปิดคลังภาพ", "")
                 break
-            again, _ = self.wait_for("create_entry", reads=2, tries=3)
-            if again is None or press:
-                self.stop(f"ไม่พบ “{SELECTORS['gallery'].what}” หลังกดปุ่มสร้าง")
+            focus = self.device.focus()
+            if press or "HomeActivity" not in focus:
+                self.stop(f"ไม่พบ “{SELECTORS['gallery'].what}” หลังกดปุ่มสร้าง · หน้าจอ {focus[:120]}")
+            again, _ = self.wait_for("create_entry", reads=2, tries=1, timeout=10)
+            if again is None:
+                self.stop(f"ไม่พบ “{SELECTORS['gallery'].what}” หลังกดปุ่มสร้าง · อ่านปุ่มสร้างซ้ำไม่ได้")
             self.press(again)
         tab, _ = self.wait_for("gallery_tab_video", reads=1, tries=3)
         if tab is not None:
@@ -476,7 +516,9 @@ class Run:
             self.hide_keyboard()
             try:
                 icon = link_icon(self.dump(3))
-            except Refused:
+            except Refused as exc:
+                if exc.withdrawn:
+                    raise
                 icon = None
             if icon is not None:
                 self.device.tap(icon)
@@ -578,32 +620,78 @@ class Run:
         self.press(add)
         self.record("ปักสินค้าด้วยลิงก์", f"นำเข้าได้ “{shown[:60]}”")
 
-    def verify_ready(self):
-        """The last look before the send: the publish screen, the caption, and the product's card."""
+    def check_content(self, nodes):
+        card = product_card(nodes, self.job.product_name, self.job.caption)
+        if not card:
+            self.stop("หน้าโพสต์ไม่แสดงสินค้าของงานนี้ จึงไม่ส่งคลิปที่ไม่มีสินค้า")
         sel = SELECTORS["caption_input"]
+        box = ui.find_editable(nodes, ids=sel.ids, hints=sel.texts)
+        if not holds(box_text(box, sel.texts), self.job.caption):
+            self.stop("แคปชันบนหน้าโพสต์ไม่ตรงกับที่พิมพ์ จึงไม่ส่ง")
+        return card
+
+    def verify_ready(self):
+        """The publish screen, the caption, and the product's card."""
         for _ in range(4):
             try:
                 nodes = self.dump(3)
-            except Refused:
+            except Refused as exc:
+                if exc.withdrawn:
+                    raise
                 nodes = []
             if on_publish_screen(nodes):
-                card = product_card(nodes, self.job.product_name, self.job.caption)
-                if not card:
-                    self.stop("หน้าโพสต์ไม่แสดงสินค้าของงานนี้ จึงไม่ส่งคลิปที่ไม่มีสินค้า")
-                box = ui.find_editable(nodes, ids=sel.ids, hints=sel.texts)
-                if not holds(box_text(box, sel.texts), self.job.caption):
-                    self.stop("แคปชันบนหน้าโพสต์ไม่ตรงกับที่พิมพ์ จึงไม่ส่ง")
+                card = self.check_content(nodes)
                 self.record("ตรวจก่อนส่ง", f"สินค้าปักอยู่: “{card[:60]}” · แคปชันตรง")
                 return card, nodes
             self.sleep(2.5)
         self.stop("หลังปักสินค้าไม่เห็นหน้าโพสต์ จึงไม่ส่ง")
 
+    def read_ai_label(self, nodes):
+        self.check_wanted()
+        switch = ai_label.switch_on_page(nodes)
+        if switch is None:
+            # A compressed dump can omit a custom View with no text. Read the
+            # entire window once, including the send bar, before trusting a tap.
+            nodes = self.reader.read(REMOTE_DUMP, compressed=False)
+            switch = ai_label.switch_on_page(nodes)
+        if switch is None:
+            self.stop("ไม่พบสวิตช์ป้ายกำกับ AI ที่กดได้อย่างปลอดภัยบนหน้าโพสต์ จึงไม่ส่ง")
+        self.check_content(nodes)
+        focus = self.device.focus()
+        if SHOPEE + "/" not in focus or window_screen(focus) != PUBLISH:
+            self.stop("มีหน้าต่างอื่นบังหน้าโพสต์ จึงตรวจป้ายกำกับ AI ไม่ได้และไม่ส่ง")
+        png = self.device.screencap()
+        enabled = ai_label.state(png, switch.bounds)
+        if enabled is None or self.device.focus() != focus:
+            self.stop("อ่านสถานะป้ายกำกับ AI ไม่ชัดเจน จึงไม่ส่ง")
+        return nodes, switch, enabled, png
+
+    def ensure_ai_label(self, nodes):
+        for attempt in range(3):
+            _, switch, enabled, _ = self.read_ai_label(nodes)
+            if enabled:
+                self.record("ป้ายกำกับ AI", "เปิดอยู่แล้ว" if not attempt else "เปิดและตรวจแล้ว")
+                return
+            if attempt < 2:
+                self.check_wanted()
+                self.device.tap(switch)
+                self.sleep(2.0)
+                nodes = self.dump(2)
+        self.stop("เปิดป้ายกำกับ AI ไม่สำเร็จ จึงไม่ส่งคลิปนี้")
+
     def send(self, journal, book):
         key = "save_draft" if self.job.intent == "draft" else "post"
         nodes = self.dump(3)         # a fresh look: the button is pressed where it is now
+        png = None
+        if self.job.ai_label:
+            nodes, _, enabled, png = self.read_ai_label(nodes)
+            if not enabled:
+                self.stop("ป้ายกำกับ AI ปิดอยู่ตอนตรวจครั้งสุดท้าย จึงไม่ส่ง")
         button = find(nodes, key)
-        if button is None or not product_card(nodes, self.job.product_name, self.job.caption):
+        if button is None or button.package != SHOPEE:
             self.stop(f"ไม่พบ “{SELECTORS[key].what}” คู่กับสินค้าที่ปักไว้บนหน้าโพสต์ จึงไม่ส่ง")
+        self.check_content(nodes)
+        self.shot("before-send", data=png)
         if not self.still_wanted():
             self.stop("งานนี้ถูกพักหรือยกเลิกก่อนส่ง จึงไม่ส่ง", withdrawn=True)
         book.note(self.job.clip_name, "unclear")
@@ -703,8 +791,9 @@ class Publisher:
             run.type_caption(book)
             run.open_picker()
             run.attach_product()
-            card, _ = run.verify_ready()
-            run.shot("before-send")
+            card, nodes = run.verify_ready()
+            if job.ai_label:
+                run.ensure_ai_label(nodes)
             run.send(journal, book)
             run.confirm_sent()
             book.note(job.clip_name, "draft" if job.intent == "draft" else "sent")
@@ -728,7 +817,7 @@ class Publisher:
             self._leave(run, book, restore)
         receipt = dict(kind="draft" if job.intent == "draft" else "post", clip=job.clip_name, product=job.product_url,
                        productTitle=card[:120], phone=job.serial[-4:], at=_now(),
-                       evidence=list(run.evidence))
+                       evidence=list(run.evidence), aiLabel=job.ai_label)
         try:
             journal[kind_of(job.intent)] = dict(phase="sent", receipt=receipt)
             _write(job.folder / "journal.json", journal)

@@ -145,6 +145,17 @@ class DashboardTests(PageCase):
 
 
 class HistoryLibraryTests(PageCase):
+    def test_cancelled_wait_and_retry_do_not_look_queued(self):
+        self.job(stage="cancelled", legs=dict(fb=self.leg("wait"), yt=self.leg("retry"),
+                                              ph=self.leg("done", receipt=dict(kind="post", aiLabel=True))))
+        self.open("history")
+        self.text("ตรวจแล้วว่าเปิดป้ายเนื้อหาจาก AI ก่อนโพสต์")
+        self.assertEqual(self.page.locator(".history-legs b").all_inner_texts(),
+                         ["หยุดงานแล้ว", "หยุดงานแล้ว", "สำเร็จ"])
+        self.click("historyOpen:" + TASK)
+        self.text("หยุดงานแล้ว", "dialog")
+        self.assertNotIn("กำลังลองใหม่", self.page.locator("dialog").inner_text())
+
     def test_history_finds_a_post_and_opens_it(self):
         self.job(stage="done", legs=dict(fb=self.leg("done", receipt="1", url=POST, postedAt=NOW.isoformat())))
         self.open("history")

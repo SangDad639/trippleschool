@@ -238,6 +238,21 @@ SELECTORS = {s.key: s for s in (
     Sel("post", "ปุ่มโพสต์", ids=(_P16 + "btn_post",), texts=("โพสต์", "Post")),
 )}
 GALLERY, EDITOR, PUBLISH = "คลังภาพ", "หน้าแก้คลิป", "หน้าโพสต์"
+
+
+def promo_on_feed(nodes):
+    """Known Shopee promotions, not a generic dialog or a post confirmation."""
+    if control(nodes, "gallery") or control(nodes, "gallery_item") or control(nodes, "caption_input"):
+        return False
+    labels = [n.label for n in nodes if n.package == SHOPEE]
+    if any(any(m in label for m in ("ดูละครสั้น", "สั่งซื้อสินค้าเพื่อรับ")) for label in labels):
+        return True
+    # Check-in is also an ordinary shortcut on Shopee's home page. It alone is
+    # not evidence of an overlay: BACK there would leave the screen we need.
+    dialog = any("Dialog" in n.clazz or any(m in n.resource_id.lower()
+                 for m in ("dialog", "popup")) for n in nodes if n.package == SHOPEE)
+    return dialog and any(any(m in label for m in ("Check-in", "เช็คอิน", "รับรางวัล", "ดูรางวัล"))
+                          for label in labels)
 _WINDOWS = (("PublishVideoActivity", PUBLISH), ("SSZMultipleEditActivity", EDITOR), ("SSZMediaActivity", GALLERY))
 _LINK_ADD_RE = re.compile(r"^(?:เพิ่ม|add)\s*(?:\(\s*(\d+)\s*\))?$", re.IGNORECASE)
 

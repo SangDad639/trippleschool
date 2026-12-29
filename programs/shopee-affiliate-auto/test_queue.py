@@ -112,6 +112,77 @@ class IntentTests(Case):
         self.assertNotIn("sent", self.find(task_id["taskId"])["legs"]["ph"], "resolved once the proof came back")
 
 
+class AiLabelTests(Case):
+    def listed(self, clip):
+        clips = queue.public(self.server, self.engine.snapshot())["postQueue"]["clips"]
+        return next(c for c in clips if c["id"] == clip)
+
+    def test_uploads_are_opt_in_and_invalid_flags_are_refused(self):
+        product = self.product_task()
+        clip = self.clip()
+        self.assertIs(self.listed(clip)["aiLabel"], False)
+        with self.assertRaisesRegex(ValueError, "AI"):
+            self.add(clip=clip, product_from=product, aiLabel="false")
+        ordinary = self.add(clip=clip, product_from=product)
+        self.assertIs(self.find(ordinary["taskId"])["aiLabel"], False)
+        selected = self.add(product_from=product, aiLabel=True)
+        self.assertIs(self.find(selected["taskId"])["aiLabel"], True)
+
+    def test_render_media_without_a_live_task_still_requires_the_label(self):
+        clip = self.clip()
+        media.adopt(self.root, clip, media.folder(self.root, clip) / media.CLIP)
+        self.assertIs(self.listed(clip)["aiLabel"], True)
+        task = self.find(self.add(clip=clip, aiLabel=False)["taskId"])
+        self.assertEqual(task["video"]["source"], "queue")
+        self.assertIs(task["aiLabel"], True)
+
+    def test_older_manual_copies_are_traced_back_to_the_rendered_source(self):
+        clip = self.clip()
+        media.adopt(self.root, clip, media.folder(self.root, clip) / media.CLIP)
+        first = dict(id=uuid.uuid4().hex, kind="manual", video=dict(source="queue"), clip=clip)
+        second = dict(id=uuid.uuid4().hex, kind="manual", video=dict(source="queue"), clip=first["id"])
+        self.assertIs(queue.requires_ai_label(self.root, {"tasks": [first]}, second), True)
+        first["clip"] = second["id"]
+        self.assertIs(queue.requires_ai_label(self.root, {"tasks": [first, second]}, second), False)
+
+    def test_manual_declaration_survives_reusing_an_uploaded_clip(self):
+        clip = self.clip()
+        first = self.add(clip=clip, aiLabel=True)["taskId"]
+        self.assertEqual(clip, first)
+        self.assertIs(self.listed(clip)["aiLabel"], True)
+        second = self.add(clip=clip, aiLabel=False)["taskId"]
+        self.assertIs(self.find(second)["aiLabel"], True)
+
+    def test_meta_task_is_checked_even_when_media_info_is_found_first(self):
+        clip = self.product_task()
+        base = media.folder(self.root, clip)
+        base.mkdir(parents=True, exist_ok=True)
+        (base / media.CLIP).write_bytes(mp4())
+        media.adopt(self.root, clip, base / media.CLIP, "upload")
+        with self.engine.lock:
+            state = self.engine.get("state")
+            next(t for t in state["tasks"] if t["id"] == clip)["video"] = dict(file=media.CLIP, source="meta")
+            self.engine.commit(state)
+        self.assertIs(self.listed(clip)["aiLabel"], True)
+        self.assertIs(self.find(self.add(clip=clip, product_from=clip)["taskId"])["aiLabel"], True)
+
+    def test_legacy_flow_and_requeue_keep_the_label_even_when_disabled_by_client(self):
+        clip = self.product_task()
+        base = media.folder(self.root, clip)
+        base.mkdir(parents=True, exist_ok=True)
+        (base / media.CLIP).write_bytes(mp4())
+        with self.engine.lock:
+            state = self.engine.get("state")
+            next(t for t in state["tasks"] if t["id"] == clip)["video"] = media.CLIP
+            self.engine.commit(state)
+        self.assertIs(self.listed(clip)["aiLabel"], True)
+        first = self.add(clip=clip, product_from=clip, aiLabel=False)["taskId"]
+        self.assertIs(self.find(first)["aiLabel"], True)
+        second = self.add(clip=first, product_from=clip, aiLabel=False)["taskId"]
+        self.assertIs(self.find(second)["aiLabel"], True)
+        self.assertEqual(self.provider.calls, [])
+
+
 class DraftTests(Case):
     def test_a_draft_is_kept_apart_from_a_post(self):
         self.provider.results["ph"] = {"state": "draft", "receipt": "draft-1"}

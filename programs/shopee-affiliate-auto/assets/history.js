@@ -9,11 +9,18 @@ function postTarget(key,target){
  const a=acct(target?.account);if(!a)return '';
  return key==='fb'?a.pages?.find(p=>p.id===target.page)?.name||a.name:key==='yt'?(a.channels||[]).find(c=>c.id===target.channel)?.name||a.name:a.name;
 }
+function historyPhoneProof(id,leg){
+ const receipt=leg.receipt||leg.draftReceipt;
+ if(!receipt)return '';
+ const status=queueAiProof('ph',leg)||(receipt.aiLabel===false?'งานนี้ไม่ได้ขอเปิดป้าย AI':'ไม่มีบันทึกยืนยันป้าย AI');
+ const hasImage=Array.isArray(receipt.evidence)&&receipt.evidence.some(f=>/^phone-\d{2,}-before-send\.png$/.test(f));
+ return '<small class="blockline">'+esc(status)+'</small>'+(hasImage?button('historyProof:'+id,icon('Eye')+' ดูภาพก่อนส่ง','bare'):'');
+}
 function historyRow(t){
- const legs=Object.entries(t.legs||{}).map(([key,leg])=>{
+ const legs=displayLegs(t).map(([key,leg])=>{
   const url=safePost(key,leg.url),where=postTarget(key,t.targets?.[key]);
   return '<li><span class="line">'+destIcon(key)+'<span class="grow"><b class="'+legTone(leg)+'">'+esc(t.stopped&&leg.state==='wait'?'ยังไม่ได้ส่ง':legText(leg))+'</b><small class="blockline">'+esc(destName[key]+(where?' · '+where:'')+(leg.postedAt?' · '+dayTime(leg.postedAt):''))+'</small></span></span>'+
-   (url?external(url,'เปิดโพสต์'):'')+(leg.note?'<small class="history-note">'+esc(leg.note)+'</small>':'')+'</li>';
+   (key==='ph'?historyPhoneProof(t.id,leg):'')+(url?external(url,'เปิดโพสต์'):'')+(leg.note?'<small class="history-note">'+esc(leg.note)+'</small>':'')+'</li>';
  }).join('');
  return '<article class="block history-card"><div class="pair"><div class="line history-product">'+(safeProductImage(t.product?.image)?'<img src="'+esc(safeProductImage(t.product.image))+'" alt="" width="48" height="48" loading="lazy" referrerpolicy="no-referrer">':'<span class="symbol">'+icon('Video')+'</span>')+
   '<div><b>'+esc(t.product?.name||t.name||'คลิป')+'</b><small class="blockline">'+esc([dayTime(t.at),rowName(t),t.test?'ทดสอบ':'',t.seconds?Math.round(t.seconds)+' วินาที':''].filter(Boolean).join(' · '))+'</small></div></div>'+button('historyOpen:'+t.id,'ดูรายละเอียด')+'</div>'+
@@ -44,6 +51,14 @@ featureTabs.push({key:'history',order:8,icon:'History',label:'ประวัต
   if(action==='historyClear'){Object.assign(historyFilter,{q:'',dest:'',state:''});await historyLoad();return true}
   if(action==='historyMore'){await historyData.load(historyUrl(historyData.data.cursor),(old,got)=>({items:[...old.items,...got.items],cursor:got.cursor}));return true}
   if(action==='historyOpen'){await showTask(key);return true}
+  if(action==='historyProof'){
+   const res=await fetch('/api/history-phone-proof?id='+encodeURIComponent(key),{cache:'no-store'});
+   if(!res.ok)throw Error('ไม่มีภาพก่อนส่งของงานนี้');
+   const url=URL.createObjectURL(await res.blob());
+   popup('หน้าจอ Shopee ก่อนส่ง','<div class="phone-screen"><div class="phone-frame"><img src="'+url+'" alt="ภาพก่อนกดส่งใน Shopee"></div></div>');
+   modal.addEventListener('close',()=>URL.revokeObjectURL(url),{once:true});
+   return true;
+  }
   return false;
  }});
 document.addEventListener('input',event=>{if(event.target.id!=='historyQ')return;historyFilter.q=event.target.value.trim();clearTimeout(historyTimer);historyTimer=setTimeout(historyLoad,300)});

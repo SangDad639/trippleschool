@@ -455,6 +455,14 @@ function chooseAccounts(key){
  popup('เลือกบัญชี '+services[key],'<div class="stack">'+state.accounts.filter(a=>a.service===key&&a.connected).map(a=>button('selectAccount:'+a.id,esc(a.name)+(current[key]===a.id?icon('Check'):''),'choice')).join('')+button('tab:input','＋ เชื่อมบัญชีเพิ่มเติม')+'</div>');
  connection=key;
 }
+function reuseProductForm(r,off){
+ const saved=jobs(r).filter(t=>t.config?.sp===r.sp&&t.product?.linkCheck==='same'&&t.affiliate&&!t.slim).reverse();
+ if(!saved.length)return '';
+ const options=saved.map(t=>opt(t.id,dayTime(t.at)+' · '+t.product.name,'')).join('');
+ return '<details><summary>ใช้สินค้าที่มีลิงก์ยืนยันแล้ว</summary><div class="stack"><label>สินค้าจากชุดนี้<select id="verifiedProduct">'+opt('','เลือกสินค้า','')+options+'</select></label>'+
+  '<small>ใช้สินค้าที่เลือกซ้ำได้โดยไม่ค้นหาหรือสร้างลิงก์ใหม่ ใช้เทมเพลตและปลายทางของชุดนี้</small>'+
+  button('reuseProduct',icon('Play')+' สร้างคลิปใหม่และโพสต์จริง 1 ครั้ง','choice',!!off)+'</div></details>';
+}
 function edit(action,r){
  current=r;draft=structuredClone(r);preset='';photo=r.photo;
  const busy=r.active||jobs(r).some(t=>t.running);
@@ -475,7 +483,8 @@ function edit(action,r){
   launchRequestId=crypto.randomUUID();
   const why=text=>text?'<small class="connection-cap" role="note">'+icon('TriangleAlert')+' '+esc(text)+'</small>':'';
   const runOff=cap('schedule').reason,publishOff=publishBlock(r),lookOff=firstOff(['search','makeLink']),clipOff=lookOff||firstOff(['creative','render']);
-  const parked=pending?.parked?'<p class="modal-notice">งานเดิมพักไว้ ไม่ได้ส่งอะไรออกไป · '+esc(pending.parked)+'</p>':'';
+  const parked=pending?.parked?'<p class="modal-notice">งานเดิมพักไว้ ไม่ได้ส่งอะไรออกไป · '+esc(pending.parked)+'</p>':
+   (!pending&&!busy&&!r.active?reuseProductForm(r,publishOff):'');
   preflightLoad(r.id);
   return popup('เริ่มงาน · '+esc(name(r)),'<div class="stack">'+notice+parked+preflightHtml(r.id)+phoneChoiceLine(r)+(runOff?'':spreadChoice(r))+button('run',icon('Play')+' เริ่ม Flow ใหม่ · ตามตาราง','choice',!!runOff)+why(runOff)+button('test',icon('Search')+' ดูสินค้าและลิงก์ 1 ครั้ง · ไม่สร้างคลิป ไม่โพสต์','choice',!!lookOff)+why(lookOff)+button('testClip',icon('Eye')+' ทดลองทำคลิป 1 ครั้ง · ได้คลิปและแคปชัน ไม่โพสต์','choice',!!clipOff)+why(clipOff)+button('testPublish',icon('Play')+' เริ่มใหม่ทันที 1 ครั้ง · โพสต์และแปะลิงก์จริง','choice',!!publishOff)+why(publishOff)+(pending?button('resume',icon('Play')+' ทำงานเดิมต่อ · '+esc(stage(pending)),'choice',busy):'')+((r.active||busy)?button('pause','พัก Flow','choice'):'')+'<label>บัญชี Meta AI<select id="ai">'+opt('','เลือกบัญชี',r.ai)+state.accounts.filter(a=>a.service==='ai'&&a.connected).map(a=>opt(a.id,a.name,r.ai)).join('')+'</select></label></div>');
  }
@@ -604,7 +613,7 @@ function updatePicker(key){
   tile.setAttribute('aria-pressed',String(on));
  });
 }
-async function startJob(action){
+async function startJob(action,verifiedTask=''){
  if(startPending)return;
  const rowId=current.id,ai=$('#ai')?.value,previousAi=current.ai;
  startPending=true;
@@ -619,6 +628,7 @@ async function startJob(action){
   const fresh=action!=='resume';
   const command={action:action==='run'||action==='resume'?action:'test',id:rowId,publish:action==='testPublish'};
   if(action==='testClip')command.clip=true;
+  if(verifiedTask)command.verifiedTask=verifiedTask;
   const spread=$('input[name="spread"]:checked')?.value;
   if(action==='run'&&spread)command.spread=spread==='auto';
   if(action==='resume'){
@@ -781,6 +791,11 @@ document.addEventListener('click',async event=>{
   results(current);notify('หยุดงานนี้แล้ว เก็บประวัติและหลักฐานเดิมไว้ครบ');return;
  }
  if(action==='pause'){await act('pause',{id:current.id});modal.close();return}
+ if(action==='reuseProduct'){
+  const source=$('#verifiedProduct')?.value;
+  if(!source)throw Error('เลือกสินค้าที่จะใช้สร้างคลิปใหม่ก่อน');
+  return await startJob('testPublish',source);
+ }
  if(['run','test','testClip','testPublish'].includes(action)){
   return await startJob(action);
  }

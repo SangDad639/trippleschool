@@ -51,6 +51,32 @@ class ServerCase(unittest.TestCase):
 
 
 class AccessTests(ServerCase):
+    def test_phone_proof_is_only_the_owning_receipts_before_send_screenshot(self):
+        engine = self.server.engine
+        ident = "d" * 32
+        folder = Path(engine.root) / "tasks" / ident
+        folder.mkdir(parents=True)
+        name = "phone-01-before-send.png"
+        proof = simulate.png((130, 200, 0))
+        (folder / name).write_bytes(proof)
+        url = "/api/history-phone-proof?id="
+        self.assertEqual(self.status(url + ident), 404)
+        self.assertEqual(self.status(url + "../" + ident), 404)
+        leg = dict(receipt=dict(kind="post", aiLabel=True, evidence=["phone-02-after-send.png"]))
+        with engine.lock:
+            state = engine.get("state")
+            state["tasks"].append(dict(id=ident, legs=dict(ph=leg)))
+            engine.commit(state)
+        self.assertEqual(self.status(url + ident), 404)
+        with engine.lock:
+            leg["receipt"]["evidence"].append(name)
+            engine.commit(state)
+        with urlopen(self.base + url + ident) as response:
+            self.assertEqual(response.read(), proof)
+            self.assertIn("no-store", response.headers["Cache-Control"])
+        self.server.account.allowed.return_value = False
+        self.assertEqual(self.status(url + ident), 401)
+
     def test_screen_files_load_and_private_files_do_not(self):
         for path in ("/", "/app.js", "/style.css", "/shopee.css", "/assets/account.js", "/api/catalog"):
             self.assertEqual(self.status(path), 200, path)

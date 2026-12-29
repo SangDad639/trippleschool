@@ -40,6 +40,7 @@ if str(APP) not in sys.path:
 import capabilities  # noqa: E402
 import desktop_google  # noqa: E402
 import updater  # noqa: E402
+from phones import screen_reader  # noqa: E402
 from tools import adb_bundle, ffmpeg_bundle, ime_bundle, release_checks, setup_exe  # noqa: E402
 
 NAME = "shopee-affiliate-auto"
@@ -226,8 +227,17 @@ def scan(files, app=APP, verified=()):
 def kind_problems(files):
     """A kind of file this program has never had: a capture, a dump, an archive somebody left in the folder."""
     known = TEXT | BINARY
-    return [f"{rel}: ไม่รู้จักไฟล์ชนิดนี้ ลบออก หรือเพิ่มชนิดใน tools/package.py ถ้าโปรแกรมต้องใช้" for rel in sorted(files)
-            if PurePosixPath(rel).name not in REQUIRED and PurePosixPath(rel).suffix.lower() not in known]
+    # Only the pinned reader may ship as a JAR. Use the same digest as the phone runner.
+    reader = "phones/tb-type.jar"
+    problems = [f"{rel}: ไม่รู้จักไฟล์ชนิดนี้ ลบออก หรือเพิ่มชนิดใน tools/package.py ถ้าโปรแกรมต้องใช้"
+                for rel in sorted(files) if rel != reader and PurePosixPath(rel).name not in REQUIRED
+                and PurePosixPath(rel).suffix.lower() not in known]
+    if reader in files:
+        if _sha256(files[reader]) != screen_reader.SHA256:
+            problems.append(f"{reader}: SHA-256 ของตัวช่วยอ่านหน้าจอไม่ตรงกับรุ่นที่รับรอง")
+    elif "phones/screen_reader.py" in files:
+        problems.append(f"{reader}: ไม่มีตัวช่วยอ่านหน้าจอ")
+    return problems
 
 
 def uncommitted(files, app=APP):

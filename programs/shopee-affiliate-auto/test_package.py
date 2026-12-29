@@ -304,6 +304,17 @@ class SyntheticBuildTests(unittest.TestCase):
                 with self.assertRaisesRegex(package.PackageError, re.escape(missing)):
                     package.build(app, Path(folder) / "out")
 
+    def test_only_the_pinned_screen_reader_can_ship_as_a_jar(self):
+        reader = "phones/tb-type.jar"
+        files = {"phones/screen_reader.py": APP / "phones/screen_reader.py"}
+        self.assertIn(reader, package.kind_problems(files)[0])
+        files[reader] = self.app / "VERSION"
+        self.assertIn("SHA-256", package.kind_problems(files)[0])
+        files[reader] = APP / reader
+        self.assertEqual(package.kind_problems(files), [])
+        files["other.jar"] = APP / reader
+        self.assertIn("other.jar", package.kind_problems(files)[0])
+
     def test_a_capture_or_dump_left_in_the_folder_stops_the_build(self):
         for rel, text in (("capture.har", "{}"), ("steps/out.jsonl", "{}"), ("notes", "x")):
             with self.subTest(rel), tempfile.TemporaryDirectory() as folder:
@@ -465,6 +476,7 @@ class RealProgramTests(unittest.TestCase):
             updater.stage(result["zip"], staging, (APP / "VERSION").read_text(encoding="utf-8").strip())
             staged = {p.relative_to(staging).as_posix() for p in staging.rglob("*") if p.is_file()}
         self.assertEqual(staged, names)
+        self.assertIn("phones/tb-type.jar", staged)
         page = (APP / "index.html").read_text(encoding="utf-8")
         loaded = {ref.split("?")[0] for ref in re.findall(r'(?:href|src)="([^"]+)"', page)}
         self.assertLessEqual(loaded | {"app.js", "assets/account-view.html", "assets/feedback.html"}, names)

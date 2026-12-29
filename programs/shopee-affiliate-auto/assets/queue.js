@@ -11,7 +11,7 @@ Object.assign(icons,{
 const queueIntents={hold:['เก็บไว้รอโพสต์','Archive','ยังไม่ส่งไปไหน เลือกส่งเองภายหลัง ไม่หมดอายุ'],draft:['บันทึกแบบร่าง','FilePen','เก็บเป็นแบบร่างในแอป Shopee ของมือถือ ยังไม่โพสต์'],publish:['โพสต์','Send','โพสต์ตามเวลาที่เลือก เลยเวลาเกิน 2 ชม. จะข้าม']};
 const queueShort={hold:'เก็บไว้',draft:'ทำแบบร่าง',publish:'โพสต์เลย'};
 const queueIntentName=t=>t.intent==='preview'?'ดูอย่างเดียว':(queueIntents[t.intent]||queueIntents.hold)[0];
-let queueForm={clip:'',product:'',intent:'hold',at:'',dest:{fb:{on:false,account:'',page:''},yt:{on:false,account:'',channel:''},ph:{on:false,account:''}},captions:{fb:'',yt:'',ph:''}};
+let queueForm={clip:'',aiClip:'',product:'',intent:'hold',at:'',dest:{fb:{on:false,account:'',page:''},yt:{on:false,account:'',channel:''},ph:{on:false,account:''}},captions:{fb:'',yt:'',ph:''}};
 let queueUpload={busy:false,percent:0,error:''},queueRequestId='',queueShow='open';
 
 const queueInfo=()=>state.postQueue||{clips:[],products:[],limits:{maxMb:300,minSeconds:1,maxSeconds:180,phCaption:150}};
@@ -40,9 +40,21 @@ function queueDestRow(key){
  return '<section class="dest-row queue-dest '+(d.on?'on':'')+'"><button type="button" class="dest-toggle" role="switch" aria-checked="'+d.on+'" data-action="qDest:'+key+'">'+destIcon(key)+'<b>'+destName[key]+'</b><span class="switch" aria-hidden="true"></span></button>'+
  (d.on?'<div class="dest-fields">'+select+pages+'</div>'+(key==='ph'?queuePhoneLine(d.account):'')+(!list.length?'<small class="orange">'+(key==='ph'?'ยังไม่มีมือถือที่ผูกเครื่อง ไปที่หน้าเชื่อมต่อมือถือ':'ยังไม่มีบัญชีที่เชื่อมแล้ว')+'</small>':'')+caption:'')+'</section>';
 }
+function queueAiRequired(id){
+ const clip=queueInfo().clips.find(c=>c.id===id);
+ if(clip)return clip.aiLabel===true;
+ // A selection from the library may be older than the queue's drop-down list.
+ const task=state.tasks.find(t=>t.id===id);
+ return task?.aiLabel===true||task?.video?.source==='meta';
+}
+function queueAiOption(){
+ if(!queueForm.dest.ph.on||!queueForm.clip)return '';
+ const required=queueAiRequired(queueForm.clip),checked=required||queueForm.aiClip===queueForm.clip;
+ return '<label class="line"><input type="checkbox" data-q="aiLabel"'+(checked?' checked':'')+(required?' disabled':'')+'><span>เปิดป้าย “เนื้อหาจาก AI” ใน Shopee Video'+(required?' (อัตโนมัติ)':'')+'</span></label>';
+}
 function queueClipPicker(){
  const info=queueInfo(),chosen=info.clips.find(c=>c.id===queueForm.clip);
- const options=opt('','เลือกคลิปที่มีอยู่',queueForm.clip)+info.clips.map(c=>opt(c.id,(c.kind==='task'?'คลิปที่ทำเสร็จ · ':'อัปโหลด · ')+(c.name||'คลิป')+(c.seconds?' · '+Math.round(c.seconds)+' วิ':''),queueForm.clip)).join('');
+ const options=opt('','เลือกคลิปที่มีอยู่',queueForm.clip)+info.clips.map(c=>opt(c.id,(c.kind==='task'||c.source==='render'?'คลิปที่ทำเสร็จ · ':'อัปโหลด · ')+(c.name||'คลิป')+(c.seconds?' · '+Math.round(c.seconds)+' วิ':''),queueForm.clip)).join('');
  const progress=queueUpload.busy?'<div class="queue-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="'+queueUpload.percent+'" aria-label="กำลังอัปโหลด"><i style="width:'+queueUpload.percent+'%"></i></div><small>กำลังส่งไฟล์ '+queueUpload.percent+'% · โปรแกรมจะตรวจว่าเป็น MP4 จริงและอ่านความยาว</small>':'';
  const preview=chosen&&chosen.kind!=='task'?'<video class="queue-video" src="/api/clip?id='+esc(chosen.id)+'" controls preload="metadata" playsinline aria-label="ตัวอย่างคลิป"></video>':chosen?'<small>คลิปจากงาน Flow · เปิดดูได้ในผลลัพธ์ของชุด</small>':'';
  return '<div class="queue-clip"><div class="line wrap">'+button('qPick',icon('Upload')+' เลือกไฟล์ MP4','hot',queueUpload.busy)+'<input id="qFile" type="file" accept="video/mp4,.mp4" hidden><select data-q="clip" aria-label="คลิปที่มีอยู่">'+options+'</select></div>'+
@@ -62,15 +74,22 @@ function queueFormView(){
  '<div class="queue-step"><h3><span>1</span>คลิป</h3>'+queueClipPicker()+'</div>'+
  '<div class="queue-step"><h3><span>2</span>สินค้า</h3><select data-q="product" aria-label="สินค้า">'+opt('','เลือกสินค้าที่มีลิงก์แล้ว',queueForm.product)+products.map(p=>opt(p.value,p.label,queueForm.product)).join('')+'</select>'+
  (products.find(p=>p.value===queueForm.product&&!p.ready)?'<small class="orange">'+esc(products.find(p=>p.value===queueForm.product).note)+'</small>':'')+(!products.length?'<small>ยังไม่มีสินค้าที่มีลิงก์ ไปที่หน้าสินค้า Shopee เพื่อค้นหาและสร้างลิงก์</small>':'')+'</div>'+
- '<div class="queue-step"><h3><span>3</span>ช่องทางและแคปชัน</h3><div class="stack">'+destinations.map(queueDestRow).join('')+'</div></div>'+
+ '<div class="queue-step"><h3><span>3</span>ช่องทางและแคปชัน</h3><div class="stack">'+destinations.map(queueDestRow).join('')+queueAiOption()+'</div></div>'+
  '<div class="queue-step"><h3><span>4</span>วิธีส่ง</h3>'+queueIntentPicker()+'</div>'+
  '<div class="pair queue-submit"><small>ปุ่มนี้เพิ่มเข้าคิวเท่านั้น “เก็บไว้รอโพสต์” ไม่ส่งอะไรออกไป</small>'+button('qAdd',icon('Plus')+' เพิ่มเข้าคิว','hot',queueUpload.busy)+'</div></section>';
 }
+function queueAiProof(key,leg){
+ if(key!=='ph')return '';
+ if(leg.receipt?.aiLabel===true)return 'ตรวจแล้วว่าเปิดป้ายเนื้อหาจาก AI ก่อนโพสต์';
+ if(!leg.receipt&&leg.draftReceipt?.aiLabel===true)return 'ตรวจแล้วว่าเปิดป้ายเนื้อหาจาก AI ก่อนบันทึกแบบร่าง';
+ return '';
+}
 function queueLegLine(t,key,leg){
+ leg=displayLeg(t,leg);
  const tone=leg.phoneWait?'orange':leg.state==='draft'?'green':legTone(leg);
  const text=leg.phoneWait?'รอมือถือ':leg.state==='wait'&&t.intent==='hold'?'เก็บไว้ ยังไม่ส่ง':leg.state==='wait'&&t.intent==='draft'?'รอบันทึกแบบร่าง':legText(leg);
  const note=leg.phoneWait||leg.note||'';
- const proof=[leg.receipt&&'มีหลักฐานโพสต์',leg.draftReceipt&&'มีหลักฐานแบบร่าง',...(leg.evidence||[]).map(f=>'ไฟล์ '+f)].filter(Boolean).join(' · ');
+ const proof=[leg.receipt&&'มีหลักฐานโพสต์',leg.draftReceipt&&'มีหลักฐานแบบร่าง',queueAiProof(key,leg),...(leg.evidence||[]).map(f=>'ไฟล์ '+f)].filter(Boolean).join(' · ');
  return '<li class="queue-leg"><span class="line">'+destIcon(key)+'<b>'+destName[key]+'</b></span><span class="'+tone+'">'+dot(tone)+esc(text)+'</span>'+(note?'<small>'+esc(note)+'</small>':'')+(proof?'<small class="queue-proof">'+esc(proof)+'</small>':'')+legActions(t,key,leg)+'</li>';
 }
 function queueCard(t){
@@ -90,7 +109,7 @@ function queueCard(t){
 function queueHistory(t){
  const r=state.rows.find(r=>r.id===t.row),events=t.kind==='manual'?(t.events||[]):(r?.events||[]);
  const made=(t.history||[]).map(h=>'<li><time>'+at(h.at)+'</time><span>'+esc(h.why)+' · เคยถึงขั้น '+esc(stage({stage:h.stage})||h.stage)+'</span></li>').join('');
- const proof=Object.entries(t.legs||{}).map(([k,l])=>[destName[k],l.receipt&&'โพสต์ '+String(typeof l.receipt==='object'?JSON.stringify(l.receipt):l.receipt).slice(0,120),l.draftReceipt&&'แบบร่าง',l.url,...(l.evidence||[])].filter(Boolean)).filter(x=>x.length>1).map(x=>'<li>'+x.map(esc).join(' · ')+'</li>').join('');
+ const proof=Object.entries(t.legs||{}).map(([k,l])=>[destName[k],l.receipt&&'โพสต์ '+String(typeof l.receipt==='object'?JSON.stringify(l.receipt):l.receipt).slice(0,120),l.draftReceipt&&'แบบร่าง',queueAiProof(k,l),l.url,...(l.evidence||[])].filter(Boolean)).filter(x=>x.length>1).map(x=>'<li>'+x.map(esc).join(' · ')+'</li>').join('');
  popup('ประวัติ · '+esc(t.product?.name||t.name||'คลิป'),'<div class="stack"><h3>หลักฐานรายช่องทาง</h3>'+(proof?'<ul class="queue-proof-list">'+proof+'</ul>':'<p>ยังไม่มีหลักฐาน</p>')+(made?'<h3>ทำใหม่เพราะเปลี่ยนการตั้งค่า</h3><ol>'+made+'</ol>':'')+'<h3>'+(t.kind==='manual'?'เหตุการณ์':'เหตุการณ์ของทั้งชุด')+'</h3><ol>'+events.slice(0,60).map(e=>'<li><time>'+at(e.at)+'</time><span>'+esc(e.text)+'</span></li>').join('')+'</ol></div>');
 }
 function queueView(){
@@ -115,7 +134,7 @@ function queueUploadFile(file){
   let data={};try{data=JSON.parse(xhr.responseText)}catch{}
   queueUpload.busy=false;
   if(xhr.status!==200){queueUpload.error=data.error||'อัปโหลดไม่สำเร็จ';return queueRedraw()}
-  queueForm.clip=data.clip.id;notify('รับคลิปแล้ว · '+Math.round(data.clip.seconds)+' วินาที');
+  queueForm.clip=data.clip.id;queueForm.aiClip='';notify('รับคลิปแล้ว · '+Math.round(data.clip.seconds)+' วินาที');
   try{await refresh(false)}catch{}
   queueRedraw();
  };
@@ -132,9 +151,10 @@ async function queueSubmit(){
  if(missing)throw Error('เลือก'+(missing==='fb'?'เพจ ':missing==='yt'?'ช่อง ':'')+'บัญชี และเขียนแคปชันของ '+destName[missing]+' ให้ครบ');
  queueRequestId=queueRequestId||crypto.randomUUID();
  const product=f.product==='selected'?{from:'selected'}:{from:'task',id:f.product.slice(5)};
- const result=await act('queueAdd',{requestId:queueRequestId,clip:f.clip,product,intent:f.intent,at:f.intent==='publish'?f.at:'',dest:f.dest,captions:f.captions});
+ const aiLabel=f.dest.ph.on&&(queueAiRequired(f.clip)||f.aiClip===f.clip);
+ const result=await act('queueAdd',{requestId:queueRequestId,clip:f.clip,aiLabel,product,intent:f.intent,at:f.intent==='publish'?f.at:'',dest:f.dest,captions:f.captions});
  queueRequestId='';queueShow='open';
- queueForm={...queueForm,clip:'',captions:{fb:'',yt:'',ph:''}};
+ queueForm={...queueForm,clip:'',aiClip:'',captions:{fb:'',yt:'',ph:''}};
  notify(result.reused?'งานนี้อยู่ในคิวแล้ว':'เพิ่มเข้าคิวแล้ว · '+queueIntents[f.intent][0]);
  queueRedraw();
 }
@@ -171,7 +191,8 @@ document.addEventListener('change',event=>{
  const el=event.target;
  if(el.id==='qFile'&&el.files[0]){queueUploadFile(el.files[0]);el.value='';return}
  const k=el.dataset?.q;if(!k)return;
- if(k==='clip')queueForm.clip=el.value;
+ if(k==='clip'){queueForm.clip=el.value;queueForm.aiClip=''}
+ if(k==='aiLabel')queueForm.aiClip=el.checked?queueForm.clip:'';
  if(k==='product')queueForm.product=el.value;
  if(k==='page'){queueForm.dest.fb.page=el.value;el.size=1}
  if(k==='channel')queueForm.dest.yt.channel=el.value;
