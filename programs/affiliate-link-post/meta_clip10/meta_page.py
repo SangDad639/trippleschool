@@ -86,8 +86,24 @@ class ChromeMetaPage:
         self.sent_prompt = ""
         self.sent_history = []
 
+    @staticmethod
+    def _read_after_navigation(operation):
+        from playwright.sync_api import Error as BrowserError
+
+        # React can replace the document after DOMContentLoaded or just after Send.
+        # Retrying a read is safe. A click or keystroke must never use this helper.
+        for attempt in range(4):
+            try:
+                return operation()
+            except BrowserError as exc:
+                navigation = ("Execution context was destroyed" in str(exc)
+                              or "Cannot find context with specified id" in str(exc))
+                if not navigation or attempt == 3:
+                    raise
+                time.sleep(0.25 * (attempt + 1))
+
     def _look(self):
-        return self.tab.evaluate(_LOOK_JS, [_COMPOSER, _SEND, _MINE])
+        return self._read_after_navigation(lambda: self.tab.evaluate(_LOOK_JS, [_COMPOSER, _SEND, _MINE]))
 
     def open(self, chat=None):
         self.tab.goto(chat if chat and _CHAT.fullmatch(chat) else META_URL, wait_until="domcontentloaded",
@@ -111,7 +127,8 @@ class ChromeMetaPage:
         return url if _CHAT.fullmatch(url) else None
 
     def history_chats(self):
-        hrefs = self.tab.locator('a[href]').evaluate_all("(links) => links.map(link => link.href)")
+        links = self.tab.locator('a[href]')
+        hrefs = self._read_after_navigation(lambda: links.evaluate_all("(nodes) => nodes.map(link => link.href)"))
         return list(dict.fromkeys(url.split("?", 1)[0] for url in hrefs
                                   if _CHAT.fullmatch(url.split("?", 1)[0])))[:20]
 

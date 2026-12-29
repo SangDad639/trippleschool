@@ -1241,9 +1241,16 @@ def produce(d, job):
                         config=p.get("theme",{}).get("video",{}).get("video")
                         if not config:
                             raise ValueError("เลือกเทมเพลตวิดีโอจากคลังกลางก่อนสร้างคลิป")
-                        saved=prepare(folder,config,p,
-                            lambda request, home: agent(home,job,"catalog-video-"+hashlib.sha256(
-                                json.dumps(request,sort_keys=True).encode()).hexdigest()[:12],request,[home/"reference.jpg"]), "ads")
+                        import template_center
+                        from meta_clip10.reference_style import planner
+
+                        def ask_catalog(request, home, images):
+                            key = hashlib.sha256(json.dumps(request,sort_keys=True).encode()).hexdigest()[:12]
+                            return agent(home, job, "catalog-video-"+key, request, images)
+
+                        ask = planner(ask_catalog, template_center.center(), p["theme"]["video"],
+                                      Path(__file__).parent/"bin"/"ffmpeg")
+                        saved=prepare(folder,config,p,ask,"ads")
                         with RENDER:
                             try:
                                 def review_titles(request, home, images):
