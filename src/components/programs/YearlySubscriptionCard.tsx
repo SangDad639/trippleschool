@@ -15,7 +15,7 @@ const benefits = [
 ];
 const baht = (amount: number) => amount.toLocaleString('th-TH', { maximumFractionDigits: 2 });
 
-export default function YearlySubscriptionCard({ onCheckoutClick, showTotal = false }: { onCheckoutClick: () => void; showTotal?: boolean }) {
+export default function YearlySubscriptionCard({ onCheckoutClick, showTotal = false, annualFirst = false }: { onCheckoutClick: () => void; showTotal?: boolean; annualFirst?: boolean }) {
   const { user } = useAuth();
   const [plans, setPlans] = useState<Plan[]>([]);
 
@@ -56,13 +56,25 @@ export default function YearlySubscriptionCard({ onCheckoutClick, showTotal = fa
       <h3 className="text-xl font-bold text-white mt-3">สมาชิกรายปี</h3>
       {yearly ? (
         <div className="mt-3">
-          <p className="flex flex-wrap items-baseline gap-2">
-            <span className="text-lg text-gray-400 line-through">฿{baht(perMonthOfYearly(yearly.subtotal * 2))}</span>
-            <strong className="text-4xl font-extrabold text-[#ffbf36]">฿{baht(perMonthOfYearly(yearly.subtotal))}</strong>
-            <span className="text-gray-300">/เดือน</span>
-            <span className="rounded-md bg-red-500/20 px-2 py-1 text-sm font-medium text-red-400">-50%</span>
-          </p>
-          <p className="mt-1 text-sm text-gray-200">ชำระเป็นรายปี ฿{baht(yearly.subtotal)}</p>
+          {annualFirst ? (
+            <>
+              <p className="flex flex-wrap items-baseline gap-2">
+                <strong className="text-4xl font-extrabold text-[#ffbf36]">฿{baht(yearly.subtotal)}</strong>
+                <span className="text-gray-200">/ปี</span>
+              </p>
+              <p className="mt-1 text-sm text-gray-200">เฉลี่ย ฿{baht(yearly.subtotal / 12)} ต่อเดือน เมื่อชำระรายปี</p>
+            </>
+          ) : (
+            <>
+              <p className="flex flex-wrap items-baseline gap-2">
+                <span className="text-lg text-gray-400 line-through">฿{baht(perMonthOfYearly(yearly.subtotal * 2))}</span>
+                <strong className="text-4xl font-extrabold text-[#ffbf36]">฿{baht(perMonthOfYearly(yearly.subtotal))}</strong>
+                <span className="text-gray-300">/เดือน</span>
+                <span className="rounded-md bg-red-500/20 px-2 py-1 text-sm font-medium text-red-400">-50%</span>
+              </p>
+              <p className="mt-1 text-sm text-gray-200">ชำระเป็นรายปี ฿{baht(yearly.subtotal)}</p>
+            </>
+          )}
           {showTotal && <p className="mt-1 text-sm text-gray-200">รวม VAT ฿{baht(yearly.total)}</p>}
           {saving > 0 && <p className="mt-1 text-sm text-green-400">ประหยัด ฿{baht(saving)} ต่อปี เทียบจ่ายรายเดือน</p>}
         </div>

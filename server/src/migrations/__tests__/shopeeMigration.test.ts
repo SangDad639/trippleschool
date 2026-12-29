@@ -7,6 +7,7 @@ import { readdirSync, readFileSync } from 'fs';
 import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
 import pgDriver from 'pg';
+import { PRICING } from '../../config/pricing.js';
 import { PGlite } from '@electric-sql/pglite';
 
 process.env.DATABASE_URL = 'postgres://nobody:nobody@127.0.0.1:1/none';
@@ -86,6 +87,11 @@ test('apply all: every numbered migration runs in order on the base schema, noth
   await runMigrations();
   assert.deepEqual(await names(), FILES.map((f) => f.replace(/\.sql$/, '')).sort());
   assert.ok(FILES.includes(`${NAME}.sql`));
+  const seeded = await pg.query<{ slug: 'monthly' | 'yearly'; amount: number }>(
+    "SELECT slug, subtotal::int AS amount FROM subscription_plans WHERE slug IN ('monthly', 'yearly')",
+  );
+  assert.equal(seeded.rows.length, 2);
+  for (const { slug, amount } of seeded.rows) assert.equal(amount, PRICING[slug].subtotal);
   assert.equal(FILES.some((f) => /down|restore|rollback/.test(f)), false, 'a rollback file in sql/ would run at the next boot');
   const [product] = await schema() as { size: number; is_nullable: string; def: string; rule: string }[];
   assert.deepEqual([product.size, product.is_nullable], [32, 'NO']);

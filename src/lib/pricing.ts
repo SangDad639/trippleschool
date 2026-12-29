@@ -19,12 +19,10 @@ interface PlanPricing {
   days: number;
 }
 
-// 50% launch discount — actual charged subtotal is halved (595 / 2945).
-// The pre-discount price (1,190 / 5,890 = subtotal × 2) is shown struck-through
-// with a "-50%" badge in the UI. VAT/total are computed from the discounted subtotal.
+// Legacy fallback only. Use /api/subscription/plans for current prices.
 export const PRICING: Record<PlanType, PlanPricing> = {
-  monthly: { subtotal: 595, vat: 41.65, total: 636.65, days: 30 },
-  yearly: { subtotal: 2945, vat: 206.15, total: 3151.15, days: 365 },
+  monthly: { subtotal: 695, vat: 48.65, total: 743.65, days: 30 },
+  yearly: { subtotal: 3945, vat: 276.15, total: 4221.15, days: 365 },
 };
 
 export function planFromDays(days: number): PlanType {
@@ -32,7 +30,7 @@ export function planFromDays(days: number): PlanType {
 }
 
 /**
- * ราคา/เดือนของยอดรายปี ปัดลงจำนวนเต็ม (สไตล์ TradingView: "฿245 /เดือน")
+ * ราคา/เดือนของยอดรายปี ปัดลงจำนวนเต็ม
  * ยอดจ่ายจริงต้องระบุคู่กันในบรรทัด "ชำระเป็นรายปี ฿X" เสมอ
  */
 export const perMonthOfYearly = (yearlySubtotal: number) => Math.floor(yearlySubtotal / 12);

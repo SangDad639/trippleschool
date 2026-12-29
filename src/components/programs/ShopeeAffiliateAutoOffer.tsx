@@ -111,10 +111,10 @@ function Purchase() {
       <p className="mb-9 mt-3 text-sm leading-relaxed text-gray-300">สำหรับ Windows · ใช้ Chrome, Codex CLI และบัญชี Meta AI ของคุณเอง เปิดเครื่องและโปรแกรมไว้ระหว่างทำงาน</p>
       <div className="grid gap-7 md:grid-cols-[1.35fr_1fr]">
         <div className="flex min-w-0 flex-col [&>div]:flex-1">
-          <YearlySubscriptionCard showTotal onCheckoutClick={() => track('saa_yearly_click', { source: 'pricing' })} />
+          <YearlySubscriptionCard annualFirst showTotal onCheckoutClick={() => track('saa_yearly_click', { source: 'pricing' })} />
         </div>
         <div className="order-first flex min-w-0 flex-col rounded-2xl border border-white/20 bg-white/[0.035] p-5 md:order-last md:p-6">
-          <h3 className="mt-3 flex items-center gap-2 text-xl font-bold"><img width={32} height={32} src={program.logo} alt="" />{program.name}</h3>
+          <h3 className="mt-3 flex items-center gap-2 text-xl font-bold"><img width={36} height={36} src="/programs/shopee-affiliate-auto/shopee.svg" alt="" className="size-9 shrink-0 rounded-lg bg-white p-1" />{program.name}</h3>
           {owned
             ? <p className="mt-3 text-gray-300">Windows · v{program.version} เปิดไฟล์ .exe เพื่อติดตั้ง แล้วเข้าสู่ระบบด้วยบัญชี Triple School ที่มีสิทธิ์</p>
             : <Price amount={price} />}

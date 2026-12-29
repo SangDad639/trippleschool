@@ -83,8 +83,8 @@ def check(browser, mode, evidence):
                 result = []
             elif path.endswith("/subscription/plans"):
                 result = {"plans": [
-                    {"slug": "monthly", "is_active": True, "subtotal": 595, "total": 636.65},
-                    {"slug": "yearly", "is_active": True, "subtotal": 2945, "total": 3151.15},
+                    {"slug": "monthly", "is_active": True, "subtotal": 695, "total": 743.65},
+                    {"slug": "yearly", "is_active": True, "subtotal": 3945, "total": 4221.15},
                 ]}
             return route.fulfill(json=result)
         if path == "/fixture-download":
@@ -152,8 +152,11 @@ def check(browser, mode, evidence):
             expect(download).to_be_visible()
         else:
             expect(pricing.get_by_text(re.compile(r"1,059\.30"))).to_be_visible()
-            expect(pricing.get_by_text("฿245", exact=True)).to_be_visible()
-            expect(pricing.get_by_text("รวม VAT ฿3,151.15")).to_be_visible()
+            expect(pricing.get_by_text("฿3,945", exact=True)).to_be_visible()
+            expect(pricing.get_by_text("เฉลี่ย ฿328.75 ต่อเดือน เมื่อชำระรายปี", exact=True)).to_be_visible()
+            expect(pricing.get_by_text("ประหยัด ฿4,395 ต่อปี เทียบจ่ายรายเดือน")).to_be_visible()
+            expect(pricing.locator('img[src$="/shopee.svg"]')).to_be_visible()
+            expect(pricing.get_by_text("รวม VAT ฿4,221.15")).to_be_visible()
             if mode in {"pending", "rejected"}:
                 pricing.get_by_role("button", name="ส่งสลิปใหม่").click()
             else:

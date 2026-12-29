@@ -1,15 +1,7 @@
 /**
- * Single source of truth for subscription pricing + tax rates.
- * Imported by routes/subscription.ts, routes/admin.ts, services/stripeService.ts.
- *
- * Pricing model: VAT-Exclusive
- *   - Subtotal = product price. 50% launch discount → ฿595 monthly / ฿2,945 yearly
- *     (pre-discount ฿1,190 / ฿5,890 shown struck-through + "-50%" in the UI).
- *   - VAT 7% added on top of the discounted subtotal
- *   - Total (vat-inclusive) = what user actually pays / transfers
- *
- * Affiliate commission base = Total (vat-inclusive) — per business decision
- * WHT 3% deducted from gross commission before payout to affiliate.
+ * Fallback for legacy callers. Public prices come from subscription_plans.
+ * VAT is added to the subtotal. The VAT-inclusive total is the commission base.
+ * Keep the fallback in sync with src/lib/pricing.ts.
  */
 
 export const VAT_RATE = 7; // %
@@ -27,18 +19,18 @@ interface PlanPricing {
 
 export const PRICING: Record<PlanType, PlanPricing> = {
   monthly: {
-    subtotal: 595,
-    vat: 41.65,
-    total: 636.65,
+    subtotal: 695,
+    vat: 48.65,
+    total: 743.65,
     days: 30,
-    centsTotal: 63665,
+    centsTotal: 74365,
   },
   yearly: {
-    subtotal: 2945,
-    vat: 206.15,
-    total: 3151.15,
+    subtotal: 3945,
+    vat: 276.15,
+    total: 4221.15,
     days: 365,
-    centsTotal: 315115,
+    centsTotal: 422115,
   },
 };
 

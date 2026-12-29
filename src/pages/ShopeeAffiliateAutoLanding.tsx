@@ -43,7 +43,7 @@ function Hero() {
         <div className="mt-6 grid items-center gap-8 md:grid-cols-[1.12fr_1fr] lg:gap-14">
           <div className="min-w-0">
             <div className="mb-6 flex items-center gap-3">
-              <img src={program.logo} alt="" width={44} height={44} className="rounded-xl" />
+              <img src="/programs/shopee-affiliate-auto/shopee.svg" alt="" width={48} height={48} className="size-12 shrink-0 rounded-xl bg-white p-1.5" />
               <div>
                 <strong className="block text-lg font-semibold">{program.name}</strong>
                 <span className="text-sm text-[#ffa276]">Windows · v{program.version}</span>
