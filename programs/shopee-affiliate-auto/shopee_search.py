@@ -10,6 +10,7 @@ from contextlib import suppress
 from datetime import datetime
 import hashlib
 import json
+import math
 from pathlib import Path
 import random
 import threading
@@ -78,29 +79,83 @@ class Cooldown:
             except (OSError, ValueError):
                 return {}
 
-    def remaining(self, key):
-        return max(0, int(self._all().get(key, 0) - self.clock()))
+    def window(self, keys, saved=None):
+        """Use the longest unexpired timer, including old per-card entries."""
+        saved = self._all() if saved is None else saved
+        key = max(keys, key=lambda k: saved.get(k, 0))
+        until = saved.get(key, 0)
+        return max(0, math.ceil(until - self.clock())), until, saved.get("cause:" + key, "")
 
-    def start(self, key, seconds):
+    def remaining(self, key):
+        return self.window([key])[0]
+
+    def start(self, key, seconds, *, peers=()):
         """Never shortens a pause that is already running."""
         with self.lock:
             saved = self._all()
-            write(self.path, {**saved, key: max(saved.get(key, 0), self.clock() + seconds)})
+            until = self.clock() + seconds
+            for k in (key, *peers):
+                saved[k] = max(saved.get(k, 0), until)
+            write(self.path, saved)
 
-    def wall(self, key, seconds):
-        """A pause that grows while Shopee keeps refusing."""
+    def wall(self, key, seconds, *, peers=(), cause="", escalate=True):
+        """One refusal per window. A second check cannot move a running deadline."""
         with self.lock:
-            count = self._all().get("walls:" + key, 0)
-            if not self.remaining(key):
-                self.start(key, seconds * _ESCALATE[min(count, len(_ESCALATE) - 1)])
-                write(self.path, {**self._all(), "walls:" + key: count + 1})
-            else:
-                self.start(key, seconds)
+            saved, keys = self._all(), (key, *peers)
+            remaining, _, _ = self.window(keys, saved)
+            if remaining:
+                return remaining
+            count = max(saved.get("walls:" + k, 0) for k in keys)
+            delay = seconds * (_ESCALATE[min(count, len(_ESCALATE) - 1)] if escalate else 1)
+            until = self.clock() + delay
+            for k in keys:
+                saved[k] = until
+                saved["cause:" + k] = cause
+                if escalate:
+                    saved["walls:" + k] = count + 1
+            write(self.path, saved)
+            return delay
 
-    def calm(self, key):
+    def verification_window(self, keys, saved, base):
+        """Only the extra local delay on a repeated refusal can be released manually."""
+        left, until, cause = self.window(keys, saved)
+        if not left or cause not in ("search/antibot", "link/antibot"):
+            return 0
+        for key in keys:
+            if saved.get("manualUntil:" + key, 0) > self.clock():
+                return 0
+            if saved.get(key, 0) <= self.clock():
+                continue
+            count = saved.get("walls:" + key, 0)
+            if (count < 2 or saved[key] != until or saved.get("cause:" + key) != cause
+                    or left > base * (_ESCALATE[min(count, len(_ESCALATE))-1] - 1)):
+                return 0
+        return until
+
+    def retry_verification(self, keys, base, expected):
+        """Consume a single explicit retry, leaving other cooldowns and refusal counts intact."""
         with self.lock:
             saved = self._all()
-            if saved.pop("walls:" + key, None) is not None:
+            until = self.verification_window(keys, saved, base)
+            if not until or until != expected:
+                raise ValueError("สถานะการพักเปลี่ยนแล้ว กรุณาตรวจเวลาที่หน้าบัญชีอีกครั้ง")
+            for key in keys:
+                saved["manualUntil:" + key] = until
+                if saved.get(key) == until:
+                    saved.pop(key)
+                    saved.pop("cause:" + key, None)
+            write(self.path, saved)
+
+    def calm(self, key, *, peers=()):
+        with self.lock:
+            saved = self._all()
+            keys = (key, *peers)
+            if self.window(keys, saved)[0]:
+                return
+            if any("walls:" + k in saved or "cause:" + k in saved for k in keys):
+                for k in keys:
+                    saved.pop("walls:" + k, None)
+                    saved.pop("cause:" + k, None)
                 write(self.path, saved)
 
 
@@ -219,13 +274,19 @@ def make_link(portal, item, *, memory=None, sp="", owner=None):
     if resolve:
         try:
             target = resolve(link)
+        except (api.ShopeeBusy, ServiceError):
+            raise  # a service hold must stop the batch, not just skip this URL
         except Exception:       # offline or Shopee slow: the link stays, marked as not followed
             target = None
         if target and tuple(target) != (item["shopId"], item["itemId"]):
+            if hasattr(portal, "link_checked"):
+                portal.link_checked("different")
             if memory and known:
                 memory.forget(sp, owner, item)
             raise api.LinkRejected(LINK_ELSEWHERE)
         checked = "same" if target else "unknown"
+    if hasattr(portal, "link_checked"):
+        portal.link_checked(checked)
     made = dict(link=link, productUrl=api.product_url(item["shopId"], item["itemId"]), shopId=item["shopId"],
                 itemId=item["itemId"], checked=checked, at=time.time())
     if memory:
@@ -365,7 +426,7 @@ class _Choice:
 
 
 def run(task, state, folder, portal, classify, cache, *, now, rng=random, refused=None, pace=None, links=None,
-        blocked=None, claims=None):
+        blocked=None, claims=None, on_found=None):
     """``{"product", "affiliate"}``, ``{"wait", "note"}`` (``empty`` marks that nothing qualified) or
     ``{"stop", "note"}``. The link is made and proven here, before any later step can spend a clip quota on it."""
     folder = Path(folder)
@@ -384,6 +445,8 @@ def run(task, state, folder, portal, classify, cache, *, now, rng=random, refuse
                      used=used, shown=preview, blocked=blocked)
         if "wait" in found:
             return dict(wait=found["wait"], note=found["note"])
+        if on_found:
+            on_found(found)
         result = choice.first_with_a_link(_trial_order(found["candidates"], rules["pick"], rng))
         if not result:
             preview["message"] = "ยังไม่มีสินค้าผ่านกฎสินค้า"
@@ -424,7 +487,11 @@ class LinkMemory(Saved):
         return "|".join((sp, owner or "", str(item["shopId"]), str(item["itemId"])))
 
     def get(self, sp, owner, item):
-        found = self.load().get(self.key(sp, owner, item))
+        return self.lookup(self.load(), sp, owner, item)
+
+    @classmethod
+    def lookup(cls, saved, sp, owner, item):
+        found = saved.get(cls.key(sp, owner, item))
         ok = (isinstance(found, dict) and api.is_short_link(found.get("link"))
               and (found.get("shopId"), found.get("itemId")) == (str(item["shopId"]), str(item["itemId"]))
               and found.get("checked") in ("same", "unknown"))

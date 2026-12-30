@@ -160,6 +160,81 @@ class ConnectTests(Case):
         self.assertFalse(saved["checks"]["links"]["ok"])
         self.assertTrue(self.provider.cooldown.remaining(account["id"]))
 
+    def test_shopee_only_checks_access_on_first_login_and_recovery(self):
+        account = self.add("sp")
+        with patch.object(account_checks.shopee_portal, "sign_in", return_value=("ร้าน", "")) as sign_in:
+            self.provider.connect(account, lambda _: None)
+            self.assertTrue(sign_in.call_args.kwargs["check_access"])
+            saved = self.live(account)
+            self.assertTrue(saved["checks"]["signedIn"]["ok"])
+            self.assertIsNone(saved["checks"]["links"]["ok"])
+            self.provider.connect(saved, lambda _: None)
+            self.assertFalse(sign_in.call_args.kwargs["check_access"])
+        with patch.object(account_checks, "_shopee_look", return_value="ร้าน"):
+            self.provider.connect(saved, lambda _: None, recheck=True)
+        self.assertIsNone(self.live(account)["checks"]["links"]["ok"])
+
+    def test_captcha_is_a_user_hold_and_not_a_timed_refusal(self):
+        account = self.add("sp")
+        with patch.object(account_checks.shopee_portal, "sign_in", return_value=("ร้าน", "captcha")):
+            self.provider.connect(account, lambda _: None)
+        saved = self.live(account)
+        self.assertTrue(saved["connected"])
+        self.assertEqual(self.engine.snapshot()["holds"][account["id"]], "captcha")
+        self.assertEqual(self.provider.cooldown.remaining(account["id"]), 0)
+        self.assertFalse(account_checks._look_at_launch(self.provider, saved))
+        with patch.object(account_checks, "_shopee_look") as look:
+            account_checks.connect(self.provider, saved, lambda _: None, recheck=True)
+        look.assert_not_called()
+        for reason in ("network", "unreadable", "api_error"):
+            with patch.object(account_checks.shopee_portal, "sign_in", return_value=("ร้าน", reason)):
+                self.provider.connect(saved, lambda _: None)
+            self.assertEqual(self.engine.snapshot()["holds"][account["id"]], "captcha")
+            self.assertEqual(self.provider.cooldown.remaining(account["id"]), 0)
+            self.assertIsNone(self.live(account)["checks"]["links"]["ok"])
+        with patch.object(account_checks.shopee_portal, "sign_in", return_value=("ร้าน", "")) as sign_in:
+            self.provider.connect(saved, lambda _: None)
+            self.assertTrue(sign_in.call_args.kwargs["check_access"])
+        self.assertNotIn(account["id"], self.engine.snapshot()["holds"])
+
+    def test_background_captcha_does_not_sign_out_or_erase_the_hold(self):
+        account = self.add("sp")
+        self.engine.set_account(account["id"], connected=True, email="ร้าน")
+        with patch.object(account_checks, "_shopee_look", side_effect=ServiceError("captcha", "ยืนยัน")):
+            self.provider.connect(self.live(account), lambda _: None, recheck=True)
+        self.assertTrue(self.live(account)["connected"])
+        self.assertEqual(self.engine.snapshot()["holds"][account["id"]], "captcha")
+        self.assertEqual(self.provider.cooldown.remaining(account["id"]), 0)
+
+    def test_active_pause_skips_visible_and_background_shopee_checks(self):
+        account = self.add("sp")
+        self.engine.set_account(account["id"], connected=True, email="ร้าน")
+        saved = self.live(account)
+        self.provider.cooldown.start(account["id"], 300)
+        self.assertFalse(account_checks._look_at_launch(self.provider, saved))
+        with patch.object(account_checks, "_check") as check:
+            for recheck in (False, True):
+                account_checks.connect(self.provider, saved, lambda _: None, recheck=recheck)
+        check.assert_not_called()
+        self.assertEqual(self.live(account)["checkedAt"], saved["checkedAt"])
+
+    def test_a_new_card_checks_owner_limits_before_asking_for_products(self):
+        first, second = self.add("sp", "หนึ่ง"), self.add("sp", "สอง")
+        self.engine.set_account(first["id"], connected=True, email="ร้าน")
+        self.provider.cooldown.start(first["id"], 300)
+
+        def login(*args, probe_allowed, **kwargs):
+            self.assertFalse(probe_allowed("ร้าน"))
+            self.assertTrue(probe_allowed("ร้านอื่น"))
+            return "ร้าน", "profile"
+
+        with patch.object(account_checks.shopee_portal, "sign_in", side_effect=login):
+            self.provider.connect(second, lambda _: None)
+        saved = self.live(second)
+        self.assertTrue(saved["connected"])
+        self.assertTrue(account_checks.shopee_limits.blocker(self.provider, saved))
+        self.assertIsNone(saved["checks"]["links"]["ok"])
+
     def test_a_shopee_card_saved_before_still_refuses_another_shop(self):
         account = self.add("sp")
         self.engine.set_account(account["id"], connected=True, email="ร้านเดิม")

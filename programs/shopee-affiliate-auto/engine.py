@@ -32,10 +32,11 @@ import clip_store
 from history import History
 import issue_report
 import legs
+import product_reserve
 import scheduler
 import style_gate
 from errors import ServiceError
-from rows import DESTS
+from rows import DESTS, reserve_goal
 from scheduler import BKK
 from storage import lock_folder
 from datetime import datetime
@@ -77,6 +78,7 @@ class Engine:
         self.sql = sqlite3.connect(self.root / "state.sqlite", check_same_thread=False)
         self.sql.execute("PRAGMA journal_mode=WAL")
         self.sql.execute("CREATE TABLE IF NOT EXISTS store (key TEXT PRIMARY KEY,value TEXT NOT NULL)")
+        product_reserve.init(self.sql)
         self.history = History(self.sql)
         self._unsaved = []                # what steps did but could not be written yet: (job, step, result, error)
         self.fault = None                 # the queue itself failed: shown on every page until a round works again
@@ -91,6 +93,7 @@ class Engine:
         self.offline = None               # {since, next} while it is gone: nothing new starts until it is back
         self.paused = False               # an update is about to close the program: nothing new starts
         self._waiting = None              # --wait-for-run: see wait_for_run
+        self.prompt_shopee = None
         self.phones = None                # PhoneService: ``live`` is what the latest scan saw (None: not looked yet)
         with self.lock:
             if self.get("state") is None:
@@ -101,6 +104,14 @@ class Engine:
         """A step cut off by a closed program runs again; a cut-off post or clip request must be checked first.
         Tasks from an earlier build get an intent once (legs.settle_intent); rows, history and proof stay."""
         state = self.get("state")
+        # Saved automatic targets are derived from the schedule. Refresh them on upgrade
+        # without re-enabling a paused refill, changing its timer or resetting its stock.
+        for row in state["rows"]:
+            if row.get("reserveAuto"):
+                goal = reserve_goal(row["schedule"])
+                if goal > row.get("reserveTarget", 0) and row.get("reserveCheck", {}).get("full"):
+                    del row["reserveCheck"]["full"]
+                row["reserveTarget"] = goal
         for task in state["tasks"]:
             legs.settle_intent(task)
             self._interrupted(task)
@@ -179,7 +190,7 @@ class Engine:
         for row in state["rows"]:
             targets = [row["dest"][k]["account"] for k in DESTS if row["dest"][k]["on"]]
             chosen = [scheduler.target_key(row, k) for k in DESTS if row["dest"][k]["on"]]
-            holders = (row["sp"], row["ai"], "codex", style_gate.hold_key(row["id"]), *targets, *chosen)
+            holders = (row["ai"], "codex", style_gate.hold_key(row["id"]), *targets, *chosen, row["sp"])
             row["hold"] = next((k for k in map(state["holds"].get, holders) if k), None)
             row["waitingForRun"] = self._idle_row(row["id"]) and (row["active"] or any(
                 t["row"] == row["id"] and self._idle_task(t["id"]) for t in state["tasks"]))
@@ -256,12 +267,17 @@ class Engine:
                 self.busy.intersection_update(busy)
                 raise
         for item in claimed:
-            self.pool.submit(self.execute, *item)
+            if item[1] == "reserve":
+                self.pool.submit(product_reserve.execute, self, item[0], item[2])
+            else:
+                self.pool.submit(self.execute, *item)
 
     def _round_of_work(self, now, waiting):
         raw = self._raw("state")
         state = json.loads(raw)
         self._housekeeping(state, now)
+        if not waiting and self.prompt_shopee:
+            self.prompt_shopee(state)
         claimed = [] if waiting else self._claim(state, now)
         if json.dumps(state, ensure_ascii=False) != raw:       # an idle round writes nothing
             self.commit(state)
@@ -322,6 +338,9 @@ class Engine:
         hour = now.strftime("%Y-%m-%d %H")
         if self._compacted != hour:
             self._compacted = hour
+            with self.sql:
+                self.sql.execute("DELETE FROM product_reserve WHERE saved<=?", (now.timestamp()-product_reserve.LIFETIME,))
+                self.sql.execute("DELETE FROM reserve_candidates WHERE found<=?", (now.timestamp()-product_reserve.BATCH_TTL,))
             clip_store.sweep(self.root, state, now, (state.get("settings") or {}).get("keepClips", 0))
             self.history.compact(state, now)
         keep_late = (state.get("settings") or {}).get("late") == "keep"
@@ -418,6 +437,11 @@ class Engine:
             if self._idle_task(task["id"]):
                 continue
             keys = scheduler.busy_keys(state, task, step)
+            # A verification window may own the Chrome profile for ten minutes.
+            # Keep the row lock but give the worker no right to open the portal.
+            local_only = step == "search" and scheduler.local_search(state, task["config"])
+            if local_only:
+                keys = {"row:" + task["row"], "task:" + task["id"]}
             if self.jobs >= (WORKERS if step in DESTS else WORKERS - 1) or keys & self.busy:
                 continue
             if step == "ph":
@@ -432,7 +456,16 @@ class Engine:
             self.jobs += 1
             self.busy.update(keys)
             self._mark_running(task, step)
-            claimed.append((copy.deepcopy(task), step, keys))
+            work = copy.deepcopy(task)
+            if local_only:
+                work["reserveOnly"] = True
+            claimed.append((work, step, keys))
+        if self.jobs < WORKERS - 1 and any(r.get("reserveTarget") for r in state["rows"]):
+            refill = product_reserve.claim(self, state, now)
+            if refill:
+                self.jobs += 1
+                self.busy.update(refill[2])
+                claimed.append(refill)
         return claimed
 
     @staticmethod
@@ -694,8 +727,10 @@ class Engine:
             else:
                 self.event(row, "กำลังแก้ไขอัตโนมัติ · " + str(error)[:180])
             return error
-        task.update({k: result[k] for k in ("product", "affiliate", "creative", "styleSet", "image", "video", "clip")
+        task.update({k: result[k] for k in ("product", "affiliate", "creative", "styleSet", "image", "video", "clip", "fromReserve")
                      if k in result})
+        if step == "search" and result.get("fromReserve"):
+            product_reserve.consume(self, task, row)
         task.pop("error", None)
         task.update(attempts=0, retryAt=0)
         if result.get("wait"):
@@ -710,7 +745,7 @@ class Engine:
             self.event(row, result.get("note") or _DONE_TEXT[step])
             return None
         task["stage"] = NEXT_STAGE.get(step) or ("review" if legs.intent_of(task) == "preview" else "publish")
-        self.event(row, _DONE_TEXT[step])
+        self.event(row, "ใช้สินค้าและลิงก์จากคลังสำรอง" if result.get("fromReserve") else _DONE_TEXT[step])
         return None
 
     def _say(self, row, text):

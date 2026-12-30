@@ -123,12 +123,12 @@ class AgentQueueTests(QueueCase):
                                            (self.row_id,)).fetchone()[0]
         self.assertGreater(kept, 0, "replaced work is kept as history")
 
-    def test_a_set_never_gets_more_than_thirty_a_day(self):
+    def test_a_set_never_gets_more_than_96_a_day(self):
         row_id = self.spread_row()
         with self.engine.lock:
             s = self.engine.get("state")
             row = next(r for r in s["rows"] if r["id"] == row_id)
-            s["tasks"] += [dict(scheduler.new_task(row, NOW + timedelta(minutes=i)), key=f"k{i}") for i in range(30)]
+            s["tasks"] += [dict(scheduler.new_task(row, NOW + timedelta(minutes=i)), key=f"k{i}") for i in range(96)]
             self.engine.commit(s)
         self.engine.action({"action": "run", "id": row_id})
         self.engine.tick()

@@ -7,6 +7,7 @@ import uuid
 
 import agent_plan
 import legs
+import shopee_api
 import style_gate
 from rows import DESTS, EVERY_DAY, MAX_PER_DAY
 
@@ -15,7 +16,8 @@ BKK = timezone(timedelta(hours=7))
 
 def config_of(row):
     """The settings a task works with, frozen. The picture and the story of the set stay with the set."""
-    return copy.deepcopy({k: v for k, v in row.items() if k not in ("photo", "events", "hold", "waitingForRun")})
+    return copy.deepcopy({k: v for k, v in row.items()
+                          if k not in ("photo", "events", "hold", "waitingForRun", "reserveCheck", "reserveStatus")})
 
 
 def on_day(row, at):
@@ -23,11 +25,15 @@ def on_day(row, at):
     return at.astimezone(BKK).weekday() in row["schedule"].get("days", EVERY_DAY)
 
 
+def _slot_key(row, at, auto=False):
+    return ":".join(filter(None, (row["id"], "auto" if auto else "", at.strftime("%Y-%m-%d:%H:%M"),
+                                  row.get("flowGeneration"))))
+
+
 def new_task(row, at, *, test=False, publish=False, auto=False):
     """``at`` is the scheduled time, or now for a task started by hand."""
     slot = None if test else at.isoformat()
-    key = uuid.uuid4().hex if test else ":".join(
-        filter(None, (row["id"], "auto" if auto else "", at.strftime("%Y-%m-%d:%H:%M"), row.get("flowGeneration"))))
+    key = uuid.uuid4().hex if test else _slot_key(row, at, auto)
     jitter = 0 if test or auto else row["schedule"]["jitter"]
     at += timedelta(minutes=random.randint(-jitter, jitter))
     deadline = (at + legs.LATE_MAX).timestamp()
@@ -58,10 +64,11 @@ def enqueue_due(state, row, now):
             at = datetime.fromisoformat(f"{day}T{text}").replace(tzinfo=BKK)
             if at + jitter < now or not on_day(row, at):
                 continue
+            if _slot_key(row, at) in known or at.isoformat() in used:
+                continue
             task = new_task(row, at)
-            if task["key"] not in known and task["slot"] not in used:
-                state["tasks"].append(task)
-                known.add(task["key"])
+            state["tasks"].append(task)
+            known.add(task["key"])
 
 
 # ----- Auto Agent: times spread over every set together -------------------------------------------
@@ -135,7 +142,7 @@ def enqueue_auto(state, now):
         row = rows.get(item["set"])
         if (not row or at + agent_plan.LATE_MAX < now or not on_day(row, at)
                 or _day_count(state, row["id"], at) >= MAX_PER_DAY):
-            continue        # passed over: too late, not a day the set posts on, or it already has its 30 clips that day
+            continue        # too late, outside the selected days, or at this set's daily limit
         task = new_task(row, at, auto=True)
         if task["key"] not in known:
             state["tasks"].append(task)
@@ -173,12 +180,27 @@ def busy_keys(state, task, step):
     return keys
 
 
+def local_search(state, config):
+    if not config.get("reserveTarget"):
+        return False
+    key = config["sp"]
+    hold = state["holds"].get(key)
+    if hold == "captcha":
+        return True
+    return hold == "login" and any(a["id"] == key and shopee_api.listing_only_failure(a)
+                                   for a in state["accounts"])
+
+
 def held(state, task, step):
     holds = state["holds"]
     if step in ("search", "creative") and ("codex" in holds or style_gate.hold_key(task["row"]) in holds):
         return True
     if step in DESTS and target_key(task["config"], step) in holds:
         return True
+    # A Flow job can still read a local product. The provider must leave the
+    # account on hold and must not open a portal while a challenge is pending.
+    if step == "search" and local_search(state, task["config"]):
+        return False
     return any(a in holds for a in accounts_for(task, step))
 
 

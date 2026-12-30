@@ -12,6 +12,7 @@ import inspect
 import threading
 
 import account_checks
+import shopee_limits
 import capabilities
 
 _LISTS = ("fb", "yt")
@@ -65,7 +66,8 @@ def _recheck(server, payload):
     account = _find(server, payload.get("id"))
     if payload.get("action") == "reloadPages" and account["service"] not in _LISTS:
         raise ValueError("เลือกบัญชี Facebook หรือ YouTube ที่ต้องการโหลดรายชื่อ")
-    refused = account_checks.refusal(server.engine.provider, account)
+    refused = (account_checks.refusal(server.engine.provider, account)
+               or shopee_limits.blocker(server.engine.provider, account, recheck=True))
     if refused:
         raise ValueError(refused)
     return _start(server, account)

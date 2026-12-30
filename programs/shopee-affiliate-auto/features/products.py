@@ -27,6 +27,7 @@ import product_history
 from product_judge import BLOCKED, LABELS, removed
 from product_lists import Blacklist
 import shopee_api as api
+import shopee_limits as limits
 import shopee_portal
 import shopee_search as search
 from errors import ServiceError
@@ -84,10 +85,7 @@ def _ready_to_ask(server, state, account):
         return "Shopee ขอให้ยืนยันตัวตน ไปที่หน้าเชื่อมต่อบัญชี กดเข้าสู่ระบบ Shopee แล้วยืนยันก่อน"
     if hold == "login":
         return "กรุณาเข้าสู่ระบบ Shopee Affiliate อีกครั้งที่หน้าเชื่อมต่อบัญชีก่อน"
-    paused = server.engine.provider.cooldown.remaining(sp)
-    if paused:
-        return f"Shopee จำกัดการใช้งานบัญชีนี้ชั่วคราว ลองใหม่ในอีก {_minutes(paused)} นาที"
-    return ""
+    return limits.blocker(server.engine.provider, account, state=state)
 
 
 def _simulated(server):
@@ -198,15 +196,17 @@ def _ask(server, account, folder, work):
     """``work(portal, classify, pace)`` with this account's Shopee; its answer, or ``{"outcome"}`` for the page when
     Shopee or the AI refused. ``{"wait"}`` in the answer becomes an outcome too."""
     provider, sp = server.engine.provider, account["id"]
-    store, simulated = search.Previews(_root(server)), _simulated(server)
-    portal, classify = _tools(server, account, folder)
+    store = search.Previews(_root(server))
     try:
-        with provider.account_lock(sp), portal as opened:
-            found = work(opened, classify, None if simulated else provider.pace)
+        with limits.requests(provider, account) as pace:
+            portal, classify = _tools(server, account, folder)
+            with portal as opened:
+                observer = limits.ObservedPortal(provider, account, opened)
+                found = work(observer, classify, pace)
+                if observer.asked and "wait" not in found:
+                    limits.calm(provider, account)
     except api.ShopeeBusy as busy:
-        provider.cooldown.wall(sp, busy.seconds)
-        return dict(outcome=dict(status="wait", message="Shopee จำกัดการใช้งานชั่วคราว พักบัญชีนี้ "
-                                 f"{_minutes(provider.cooldown.remaining(sp))} นาที แล้วค่อยลองใหม่"))
+        return dict(outcome=dict(status="wait", message=limits.wait_text(provider, account, busy)))
     except ServiceError as exc:
         if exc.account == "codex":
             return dict(outcome=dict(status="error", message=str(exc)))
@@ -219,7 +219,6 @@ def _ask(server, account, folder, work):
         return dict(outcome=dict(status="wait", retryAt=time.time() + found["wait"], message=(
             f"เพิ่งค้นหาด้วยบัญชีนี้ไป รออีก {found['wait']} วินาที แล้วกดอีกครั้ง")))
     store.succeeded(sp)
-    provider.cooldown.calm(sp)
     return found
 
 
@@ -296,17 +295,19 @@ def create_link(server, payload):
 
 def _link(server, account, owner, item):
     provider, sp = server.engine.provider, account["id"]
-    portal, _ = _tools(server, account, _root(server) / "product-previews")
     try:
-        with provider.account_lock(sp), portal as opened:
-            made = search.make_link(opened, item, memory=search.LinkMemory(_root(server)), sp=sp, owner=owner)
+        with limits.requests(provider, account):
+            portal, _ = _tools(server, account, _root(server) / "product-previews")
+            with portal as opened:
+                observer = limits.ObservedPortal(provider, account, opened)
+                made = search.make_link(observer, item, memory=search.LinkMemory(_root(server)), sp=sp, owner=owner)
+                if observer.asked and made["checked"] == "same":
+                    limits.calm(provider, account)
     except api.LinkRejected as exc:
         provider.refused.start(sp + ":" + item["itemId"], search.REFUSED_FOR)
         return dict(status="error", message=str(exc) + " พักสินค้านี้ 1 วัน เลือกสินค้าอื่นแทน")
     except api.ShopeeBusy as busy:
-        provider.cooldown.wall(sp, busy.seconds)
-        return dict(status="wait", message="Shopee จำกัดการใช้งานชั่วคราว พักบัญชีนี้ "
-                                           f"{_minutes(provider.cooldown.remaining(sp))} นาที แล้วค่อยลองใหม่")
+        return dict(status="wait", message=limits.wait_text(provider, account, busy))
     except ServiceError as exc:
         if exc.kind in ("captcha", "login"):
             return _human(server, sp, exc)

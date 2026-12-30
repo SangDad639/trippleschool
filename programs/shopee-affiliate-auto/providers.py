@@ -16,7 +16,9 @@ import threading
 import ai
 import capabilities
 import incidents
+import product_reserve
 import shopee_api as api
+import shopee_limits as limits
 import shopee_portal
 import shopee_search as search
 from errors import ServiceError
@@ -43,6 +45,7 @@ class Provider:
         self.refused = search.Cooldown(engine.root, clock, "shopee-refused.json")
         self.pace = search.Cooldown(engine.root, clock, "shopee-walks.json")
         self.locks, self.guard = {}, threading.Lock()
+        self.sho_results = {}
 
     def capabilities(self):
         return capabilities.production()
@@ -102,7 +105,11 @@ class Provider:
         if refused:
             self.engine.set_account(account["id"], connected=False, error=refused)
             return
-        account_checks.connect(self, account, progress, cancel, recheck=recheck)
+        if account["service"] != "sp":
+            return account_checks.connect(self, account, progress, cancel, recheck=recheck)
+        with limits.owner_lock(self, account):
+            if not limits.blocker(self, account, recheck=recheck):
+                account_checks.connect(self, account, progress, cancel, recheck=recheck)
 
     def open_portal(self, account):
         return shopee_portal.Portal(self.profile(account["id"]))
@@ -124,31 +131,39 @@ class Provider:
         account = next((a for a in state["accounts"] if a["id"] == task["config"]["sp"]), None)
         if not account:
             raise ServiceError("technical", "ไม่พบบัญชี Shopee ของชุดนี้")
-        paused = self.cooldown.remaining(account["id"])
-        if paused:
-            return dict(wait=paused, note="Shopee พักการค้นหาชั่วคราว จะลองใหม่เอง")
         folder, now = self.engine.root / "tasks" / task["id"], self.engine.clock()
         try:
             days = max(repeat_days(validate_product_rules(task["config"]["productRules"])))
             state = with_older(self.engine, state, now, days)
             blocked = Blacklist(self.engine.root).checker()
-            with self.account_lock(account["id"]), self.open_portal(account) as portal:
+            saved = product_reserve.take(self, state, task, now, folder, blocked)
+            if saved:
+                return saved
+            if task.get("reserveOnly") or state["holds"].get(account["id"]) in ("captcha", "login"):
+                reason = limits.blocker(self, account, state=state) or "รอตรวจบัญชี Shopee"
+                return dict(wait=120, note="คลังสำรองไม่มีสินค้าพร้อมใช้ · " + reason)
+            with limits.requests(self, account) as pace, self.open_portal(account) as opened:
+                portal = limits.ObservedPortal(self, account, opened)
                 # Links made on the "สินค้า Shopee" page for the same Shopee user are used again.
+                def save_candidates(found):
+                    config = task["config"]
+                    job = dict(id=task["row"], scope=product_reserve.scope(state, config))
+                    product_reserve.remember(self.engine, job, now, found)
+
                 result = search.run(task, state, folder, portal, self.classify(folder), self.cache,
-                                    now=now, refused=self.refused, pace=self.pace,
+                                    now=now, refused=self.refused, pace=pace,
                                     links=search.LinkMemory(self.engine.root), blocked=blocked,
+                                    on_found=save_candidates if task["config"].get("reserveTarget") else None,
                                     claims=Claims(self.engine.root))
+                if portal.asked and ("product" in result or result.get("empty")):
+                    limits.calm(self, account)
         except api.ShopeeBusy as busy:
-            self.cooldown.wall(account["id"], busy.seconds)
-            return dict(wait=self.cooldown.remaining(account["id"]),
-                        note="Shopee จำกัดการใช้งานชั่วคราว จะลองใหม่เอง")
+            return dict(wait=busy.seconds, note=limits.wait_text(self, account, busy))
         except Exception as exc:
             kind = getattr(exc, "kind", "technical")
             if kind != "technical" or task.get("attempts", 0) + 1 < SEARCH_ATTEMPTS:
                 raise
             return dict(stop=True, note="ค้นหาไม่สำเร็จ 5 ครั้ง หยุดงานนี้ · " + str(exc)[:150])
-        if "product" in result:
-            self.cooldown.calm(account["id"])
         # A look-only test never expires, so it must end here rather than search again every hour.
         if result.get("empty") and task["test"] and not task["publish"]:
             return dict(stop=True, note="ยังไม่มีสินค้าผ่านกฎสินค้า ดูเหตุผลที่ปุ่มกฎสินค้า แล้วทดสอบใหม่")

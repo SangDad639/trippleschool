@@ -200,6 +200,105 @@ class HistoryLibraryTests(PageCase):
 
 
 class ScheduleTests(PageCase):
+    def test_auto_reserve_quick_intervals_and_low_inventory_warning(self):
+        self.set_row(schedule=dict(times=["00:00","03:00","06:00"], lead=60, jitter=0, days=[2]),
+                     reserveTarget=50, primeReserve=True)
+        self.open("flow")
+        self.click("schedule:" + self.row_id)
+        self.page.select_option("#reserveTarget", "auto")
+        self.text("เป้าอัตโนมัติ 100 รายการ", "dialog")
+        self.text("คลังรวมทุกชุดสูงสุด 1,000 รายการ", "dialog")
+        self.assertEqual(self.page.locator("#times [data-time]").count(), 3)
+        for minutes, expected in ((45, 100), (30, 100), (20, 100), (15, 120)):
+            self.click(f"everySlots:{minutes}")
+            self.text(f"เป้าอัตโนมัติ {expected} รายการ", "dialog")
+            self.assertEqual(self.page.locator("#times [data-time]").count(), 1440//minutes)
+        self.fits("auto-reserve-375.png")
+        self.click("saveSchedule")
+        self.page.wait_for_selector("dialog[open]", state="detached", timeout=WAIT)
+        row = self.row()
+        self.assertEqual(row["reserveTarget"], 120)
+        self.assertTrue(row["reserveAuto"])
+        self.assertTrue(row["primeReserve"])
+        self.assertFalse(row["active"])
+        self.assertEqual(row["schedule"]["times"][-1], "23:45")
+        self.assertEqual(row["schedule"]["days"], [2])
+        with self.engine.lock:
+            state = self.engine.get("state")
+            state["rows"][0]["active"] = True
+            state["rows"][0]["schedule"]["days"] = list(range(7))
+            state["rows"][0].pop("primeReserve", None)
+            self.engine.commit(state)
+        self.open("dashboard")
+        self.text("สินค้าสำรองพร้อมใช้ 0 / 120 รายการ")
+        self.text("ขั้นต่ำ 100 รายการต่อชุด")
+        self.text("คลังรวมทุกชุด ใช้พื้นที่ 0 / 1,000 รายการ")
+        self.text("เก็บ 7 วันนับจากเวลาที่แต่ละรายการเข้าคลัง")
+        self.text("ค้นพบล่าสุด")
+        self.text("ผ่านกฎรอบล่าสุด")
+        self.text("รอสร้างลิงก์หรือตรวจลิงก์")
+        self.text("เติมรอบละไม่เกิน 5 รายการ")
+        self.assertEqual(self.page.locator(".reserve-counts dd").all_text_contents(),
+                         ["ยังไม่มีข้อมูล", "ยังไม่มีข้อมูล", "0 รายการ"])
+        self.text("คลังเหลือใช้ไม่ถึง 6 ชั่วโมง")
+        self.text("คาดว่าจะพอใช้อีก")
+        self.shot("auto-reserve-dashboard.png")
+
+    def test_prime_30_only_keeps_the_actual_times(self):
+        self.set_row(schedule=dict(times=["00:00","03:00","06:00"], lead=60, jitter=0, days=[2]))
+        initial = self.row()["schedule"]
+        self.open("flow")
+        self.click("schedule:" + self.row_id)
+        self.page.select_option("#reserveTarget", "30")
+        self.page.locator("#primeReserve").check()
+        self.click("saveSchedule")
+        self.page.wait_for_selector("dialog[open]", state="detached", timeout=WAIT)
+        self.assertTrue(self.row()["primeReserve"])
+        self.assertEqual(self.row()["reserveTarget"], 30)
+        self.assertEqual(self.row()["schedule"], initial)
+        self.assertFalse(self.row()["active"])
+
+    def test_expand_50_to_100_preserves_prime_and_schedule(self):
+        self.set_row(schedule=dict(times=["00:00","03:00","06:00"], lead=60, jitter=0, days=[2]),
+                     reserveTarget=50, primeReserve=True)
+        initial = self.row()["schedule"]
+        self.open("flow")
+        self.click("schedule:" + self.row_id)
+        self.page.select_option("#reserveTarget", "100")
+        self.assertTrue(self.page.locator("#primeReserve").is_checked())
+        self.click("saveSchedule")
+        self.page.wait_for_selector("dialog[open]", state="detached", timeout=WAIT)
+        row = self.row()
+        self.assertEqual(row["reserveTarget"], 100)
+        self.assertEqual(row["schedule"], initial)
+        self.assertTrue(row["primeReserve"])
+        self.assertFalse(row["active"])
+        self.click("schedule:" + self.row_id)
+        self.click("hourlySlots")
+        self.assertEqual(self.page.locator("#reserveTarget").input_value(), "100")
+
+    def test_hourly_reserve_is_editable_and_does_not_start_the_flow(self):
+        self.set_row(schedule=dict(times=["04:15"], lead=45, jitter=5, auto=True, days=[2]))
+        self.open("flow")
+        self.click("schedule:" + self.row_id)
+        self.page.select_option("#reserveTarget", "24")
+        self.assertEqual(self.page.locator("#times [data-time]").count(), 1)
+        self.click("hourlySlots")
+        self.assertEqual(self.page.locator("#reserveTarget").input_value(), "100")
+        self.assertEqual(self.page.locator("#times [data-time]").count(), 24)
+        self.assertEqual(self.row()["schedule"]["times"], ["04:15"])
+        self.shot("hourly-reserve.png")
+        self.fits("hourly-reserve-375.png")
+        self.click("saveSchedule")
+        self.page.wait_for_selector("dialog[open]", state="detached", timeout=WAIT)
+        row = self.row()
+        self.assertFalse(row["active"])
+        self.assertEqual(row["reserveTarget"], 100)
+        self.assertEqual(row["schedule"], dict(times=[f"{h:02}:15" for h in range(24)],
+                                               lead=45, jitter=0, days=[2], auto=False))
+        self.open("dashboard")
+        self.text("สินค้าสำรองพร้อมใช้ 0 / 100 รายการ")
+
     def test_days_and_priority_are_saved_and_a_preset_keeps_the_agent_on(self):
         self.engine.action({"action": "preset", "value": dict(name="เช้าเย็น", times=["08:00", "18:00"], lead=30, jitter=5)})
         self.set_row(schedule=dict(times=["10:00"], lead=60, jitter=0, auto=True))

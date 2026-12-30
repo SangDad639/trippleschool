@@ -2,6 +2,11 @@
 #aff9{max-width:1440px;font-size:15px}
 #aff9:has(.flow){max-width:1840px}
 #aff9 .scene{min-width:0;container-type:inline-size}
+#aff9 .reserve-counts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,165px),1fr));gap:8px 20px;margin:12px 0;max-width:820px}
+#aff9 .reserve-counts div{border-left:2px solid var(--soft);padding-left:12px}
+#aff9 .reserve-counts div:last-child{border-color:var(--gold)}
+#aff9 .reserve-counts dt{font-size:13px;color:var(--soft)}
+#aff9 .reserve-counts dd{margin:2px 0 0;font-size:16px;font-variant-numeric:tabular-nums;font-weight:500}
 #aff9 .rail{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));margin-bottom:20px}
 #aff9 .rail button{position:relative;min-width:0}
 #aff9 .rail-count{display:inline-grid;place-items:center;min-width:20px;height:20px;padding:0 6px;border-radius:10px;background:#ff9b9b;color:#2a1113;font-size:12px;font-style:normal;font-weight:500;font-variant-numeric:tabular-nums}

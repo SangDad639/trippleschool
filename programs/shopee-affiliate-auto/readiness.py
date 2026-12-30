@@ -77,6 +77,15 @@ def _step_state(account, service):
         return False, account.get("error") or "ยังไม่ได้เชื่อมต่อ"
     if service == "ph":
         return (True, "ผูกเครื่องแล้ว") if account.get("serial") else (False, "ยังไม่ได้ผูกกับเครื่องจริง")
+    if service == "sp" and (status := account.get("spStatus")):
+        if status["hold"]:
+            return False, status["reason"]
+        if status["remaining"]:
+            # A schedule can still be prepared and an explicitly verified product reused.
+            return None, "พักค้นหาและสร้างลิงก์ใหม่ถึง " + status["until"][11:16] + " น. (เวลาไทย)"
+        if not account.get("fresh") or status["search"]["state"] != "ok" or status["link"]["state"] != "ok":
+            return None, "ยังไม่ได้ยืนยันทั้งการค้นหาและลิงก์ในรอบนี้"
+        return True, "ค้นหาและตรวจลิงก์แล้ว"
     check = (account.get("checks") or {}).get(STEP_OF[service]) or {}
     if check.get("ok") is False:
         return False, check.get("reason") or "ยังใช้งานไม่ได้"
@@ -126,6 +135,18 @@ def _account_item(state, row, key):
                                                                          else f"sp:{row['id']}", "เลือกบัญชี"))
     held = _held(state, [account["id"]])
     ok, text = (False, held) if held else _step_state(account, key)
+    if key == "sp" and (account.get("connected") or (account.get("spStatus") or {}).get("listDenied")):
+        sp = account.get("spStatus") or {}
+        ready = (row.get("reserveStatus") or {}).get("ready", 0)
+        reason = state["holds"].get(account["id"])
+        if sp.get("listDenied") or (reason in (None, "captcha") and (reason or sp.get("remaining"))):
+            if sp.get("listDenied"):
+                text = "อ่านรายการสินค้าใหม่ไม่ได้"
+            if sp.get("remaining"):
+                text = "พักค้นหาและเติมคลังถึง " + sp["until"][11:16] + " น."
+            if ready:
+                return item(key, f"{SERVICE_NAMES[key]} · {account['name']}", False,
+                            f"ใช้สินค้าจากคลังได้ {ready} รายการ · " + text, must=False)
     return item(key, f"{SERVICE_NAMES[key]} · {account['name']}", ok, text,
                 fix("tab:input", "ไปที่บัญชี") if ok is False else None)
 

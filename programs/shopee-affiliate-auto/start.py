@@ -64,6 +64,7 @@ class Server(ThreadingHTTPServer):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.login_status = {}
+        self.shown_captchas = set()
         self.login_cancel = {}
         self.ui_only = False
         self.page_key = ""              # build_server sets it; see page_key.py
@@ -245,6 +246,10 @@ class Handler(SimpleHTTPRequestHandler):
                 account["progress"] = self.server.login_status.get(account["id"])
             state["mode"] = getattr(engine.provider, "MODE", "production")
             state["capabilities"] = engine.capabilities() or capabilities.simulation()
+            import shopee_limits
+            shopee_limits.describe(engine.provider, state)
+            import product_reserve
+            product_reserve.describe(engine, state)
             state["phones"] = self.server.phones.public(state)
             state.update(features.public(self.server, state))
         for account in state["accounts"]:
@@ -450,6 +455,7 @@ class Handler(SimpleHTTPRequestHandler):
         return self.reply(result)
 
     def connect(self, payload):
+        import shopee_limits
         server = self.server
         engine = server.engine
         account = next((a for a in engine.snapshot()["accounts"] if a["id"] == payload.get("id")), None)
@@ -457,31 +463,79 @@ class Handler(SimpleHTTPRequestHandler):
             raise ValueError("ไม่พบบัญชี")
         if payload["action"] == "reloadPages" and account["service"] != "fb":
             raise ValueError("เลือกบัญชี Facebook ที่ต้องการโหลดเพจ")
-        key = account["id"]
-        cancellation = threading.Event()
-        with engine.lock:
-            if key in engine.busy:
-                raise ValueError("บัญชีนี้กำลังทำงาน กรุณารอขั้นตอนปัจจุบันจบ")
-            server.login_cancel[key] = cancellation
-            server.login_status[key] = "opening"
-            engine.busy.add(key)
-
-        def progress(status):
+        if payload["action"] == "connect" and payload.get("verifyNow") is True:
             with engine.lock:
-                if not cancellation.is_set():
-                    server.login_status[key] = status
-
-        def work():
-            try:
-                engine.provider.connect(account, progress, cancellation)
-            finally:
-                with engine.lock:
-                    server.login_status.pop(key, None)
-                    server.login_cancel.pop(key, None)
-                    engine.busy.discard(key)
-
-        threading.Thread(target=work, daemon=True).start()
+                state = engine.get("state")
+                live = next((a for a in state["accounts"] if a["id"] == account["id"]), None)
+                if not live or live["service"] != "sp" or server.ui_only or engine.paused:
+                    raise ValueError("เปิดยืนยันบัญชีนี้ไม่ได้")
+                shopee_limits.release_for_verification(engine.provider, live, state, payload.get("until"))
+                open_connection(server, live, verification=True)
+            return self.reply({"ok": True})
+        blocked = shopee_limits.blocker(engine.provider, account)
+        if blocked:
+            raise ValueError(blocked)
+        open_connection(server, account)
         return self.reply({"ok": True})
+
+
+def open_connection(server, account, *, verification=False):
+    """Use the same interactive sign-in, ownership check and cancellation path as the account card."""
+    engine, key = server.engine, account["id"]
+    cancellation = threading.Event()
+    with engine.lock:
+        if key in engine.busy:
+            raise ValueError("บัญชีนี้กำลังทำงาน กรุณารอขั้นตอนปัจจุบันจบ")
+        server.login_cancel[key] = cancellation
+        server.login_status[key] = "verification" if verification else "opening"
+        engine.busy.add(key)
+
+    def progress(status):
+        with engine.lock:
+            if not cancellation.is_set():
+                server.login_status[key] = "verification" if verification and status != "challenge" else status
+
+    def work():
+        try:
+            engine.provider.connect(account, progress, cancellation)
+        finally:
+            with engine.lock:
+                if account["service"] == "sp" and not engine.closed.is_set():
+                    if engine.get("state")["holds"].get(key) == "captcha":
+                        server.shown_captchas.add(key)
+                    else:
+                        server.shown_captchas.discard(key)
+                server.login_status.pop(key, None)
+                server.login_cancel.pop(key, None)
+                engine.busy.discard(key)
+                engine.wake.set()
+
+    threading.Thread(target=work, daemon=True).start()
+
+
+def prompt_shopee(server, state):
+    """Run under the engine lock. Prompt once per challenge, even with the Dashboard closed."""
+    import shopee_limits
+    engine = server.engine
+    pending = {k for k, v in state["holds"].items() if v == "captcha"}
+    server.shown_captchas.intersection_update(pending)
+    if (not pending or server.ui_only or engine.closed.is_set() or engine.paused
+            or getattr(engine.provider, "MODE", "simulation") == "simulation"
+            or not capabilities.allowed(engine.capabilities(), "connectSp")):
+        return
+    preferred = {r.get("sp") for r in state["rows"] if r["active"] or r.get("primeReserve")}
+    for account in sorted(state["accounts"], key=lambda a: a["id"] not in preferred):
+        key = account["id"]
+        if (account["service"] != "sp" or account.get("standIn") or key not in pending
+                or key in server.shown_captchas or key in engine.busy or key in server.login_status
+                or shopee_limits.blocker(engine.provider, account, state=state)):
+            continue
+        keys = shopee_limits._keys(account, state)
+        if any(k in server.login_status for k in keys):
+            continue
+        # Only one automatic verification window per owner, keeping other profiles on hold.
+        server.shown_captchas.update(pending.intersection(keys))
+        open_connection(server, account, verification=True)
 
 
 def build_server(port, data, account_factory=DesktopAccount, provider_factory=Provider, scanner_factory=Scanner,
@@ -586,6 +640,7 @@ def start_workers(server):
     if not server.ui_only:
         if getattr(engine.provider, "MODE", "production") != "simulation":
             engine.online = netcheck.online
+            engine.prompt_shopee = lambda state: prompt_shopee(server, state)
         threading.Thread(target=queue, daemon=True).start()
         server.phones.start_watch()     # so a phone plugged back in is noticed with its page closed
     # The catalog is read-only and has its own sign-in and entitlement checks.

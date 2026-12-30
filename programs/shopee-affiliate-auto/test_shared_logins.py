@@ -19,6 +19,7 @@ class SharedLoginTests(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
+        self.enterContext(patch.object(shared_logins, "_motion_root", return_value=self.root / "motion"))
         self.program, self.data = self.root / "program", self.root / "ads-data"
         self.program.mkdir()
         (self.program / "data-root.local.txt").write_text(str(self.data), "utf-8")

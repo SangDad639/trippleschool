@@ -18,7 +18,8 @@ import re
 _NODE_RE = re.compile(r"<node\b([^>]*?)/?>")
 _ATTR_RE = re.compile(r'([\w-]+)="([^"]*)"')
 _BOUNDS_RE = re.compile(r"\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]")
-_ENTITIES = (("&lt;", "<"), ("&gt;", ">"), ("&quot;", '"'), ("&apos;", "'"), ("&#10;", "\n"), ("&amp;", "&"))
+_ENTITIES = {"lt": "<", "gt": ">", "quot": '"', "apos": "'", "amp": "&"}
+_ENTITY_RE = re.compile(r"&([a-z]+|#[0-9]+|#x[0-9a-fA-F]+);")
 _DUMPED = "dumped to"
 
 
@@ -28,10 +29,25 @@ def dump_written(stdout):
     return _DUMPED in (stdout or "").lower()
 
 
+def _decode_entity(match):
+    ref = match[1]
+    if not ref.startswith("#"):
+        return _ENTITIES.get(ref, match[0])
+    hex_ref = ref.startswith("#x")
+    digits = ref[2:] if hex_ref else ref[1:]
+    digits = digits.lstrip("0") or "0"
+    if len(digits) > 7:
+        return match[0]
+    code = int(digits, 16 if hex_ref else 10)
+    # XML 1.0 characters only. Keep malformed input visible to the read-back check.
+    if code in (9, 10, 13) or 32 <= code <= 0xD7FF or 0xE000 <= code <= 0xFFFD or 0x10000 <= code <= 0x10FFFF:
+        return chr(code)
+    return match[0]
+
+
 def _unescape(text):
-    for a, b in _ENTITIES:
-        text = text.replace(a, b)
-    return text
+    # Android can report 🌶 as &#127798;. One pass keeps literal &amp;#127798; distinct.
+    return _ENTITY_RE.sub(_decode_entity, text) if "&" in text else text
 
 
 @dataclass(frozen=True)

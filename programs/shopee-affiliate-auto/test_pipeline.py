@@ -24,6 +24,7 @@ import render_plan
 from test_creative import CATALOG, FakeCodex, answer
 from test_facebook_publish import CHANNEL, FB, YT, Crash, FakeSite, add_checked, accounts, look_again, opener
 import test_phone_publish as phone
+from test_phone_ai_label import DisclosureShopee
 import test_render
 from test_shopee import FakePortal, offer
 import video_artifact
@@ -66,7 +67,7 @@ class Outside:
         self.codex = FakeCodex(*[answer(length, captions=dict(
             fb="ขวดน้ำเก็บความเย็น 900ml พกง่าย", yt="ขวดน้ำเก็บความเย็น 900ml พกง่าย #shorts", ph=phone.CAPTION))] * 3)
         self.meta = test_render.FakeMeta(("done", test_render.PNG), *[("done", part(n)) for n in range(length // 10)])
-        self.fb, self.yt, self.phone = FakeSite(), FakeSite(), phone.FakeShopee()
+        self.fb, self.yt, self.phone = FakeSite(), FakeSite(), DisclosureShopee()
         self.phone.clip_ms = length * 1000
 
 
@@ -197,6 +198,7 @@ class OneProductThreePostsTests(PipelineCase):
         self.assertEqual(len(pushed), 1)
         self.assertIn("clip.mp4", pushed[0])
         self.assertEqual(self.outside.phone.sent, ["post"])
+        self.assertIs(task["legs"]["ph"]["receipt"]["aiLabel"], True)
         self.assertEqual({k: leg["state"] for k, leg in task["legs"].items()}, dict(fb="done", yt="done", ph="done"))
         self.assertTrue(all(leg["receipt"] for leg in task["legs"].values()))
 

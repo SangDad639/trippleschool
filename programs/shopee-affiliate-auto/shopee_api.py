@@ -10,6 +10,21 @@ from urllib.parse import parse_qs, unquote, urlencode, urlsplit
 IMG_HOST = "https://down-th.img.susercontent.com/file/"
 PRICE_SCALE = 100_000           # prices arrive as baht x 100000
 ANTIBOT = 90309999              # Shopee's "you look like a robot" refusal
+LIST_DENIED = "เข้าสู่ระบบแล้วแต่ยังอ่านรายการสินค้าไม่ได้ ตรวจว่าบัญชีนี้สมัคร Shopee Affiliate แล้ว"
+
+
+def listing_only_failure(account):
+    """A known profile was read successfully but its offer list refused access.
+
+    Older versions persisted this as a login hold. Never treat a missing identity,
+    a changed owner or an ordinary sign-out as a list-only failure.
+    """
+    return bool(account and account.get("service") == "sp" and not account.get("standIn")
+                and account.get("checkedAt") and account.get("email")
+                and account.get("owner") == account["email"]
+                and account.get("error") == LIST_DENIED)
+
+
 OFFER_LIST_PATH = "/api/v3/offer/product/list"
 PAGE_SIZE = 20
 MAX_CALLS = 10                  # list calls per search; the account was walled on the 15th

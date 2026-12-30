@@ -3,7 +3,8 @@
 Started without automation flags and controlled over a local debugging port. The person signs in
 by hand; the program never types a password.
 """
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
+from errors import ServiceError
 import json
 import os
 from pathlib import Path
@@ -109,7 +110,7 @@ def _bring_up(page):
 
 
 @contextmanager
-def background_tab(folder):
+def background_tab(folder, *, show_verification=False):
     """A tab for unattended work. Chrome opens off screen and closes again afterwards; a visible
     window the person is still using is left open."""
     from playwright.sync_api import sync_playwright
@@ -117,17 +118,27 @@ def background_tab(folder):
     with sync_playwright() as pw:
         browser = pw.chromium.connect_over_cdp(address)
         page = browser.contexts[0].new_page()
+        keep = False
         try:
             yield page
+        except ServiceError as exc:
+            # Let the person use the original challenge tab, including its current page state.
+            # No challenge URL is written to the profile metadata or forwarded to the dashboard.
+            if show_verification and exc.kind == "captcha" and not page.is_closed():
+                with suppress(Exception):
+                    _bring_up(page)
+                    _record(folder, hidden=False)
+                    keep = True
+            raise
         finally:
-            if not page.is_closed():
+            if not keep and not page.is_closed():
                 page.close()
-            if _saved(folder).get("hidden"):    # ours, also one a killed program left running
+            if not keep and _saved(folder).get("hidden"):    # ours, also one a killed program left running
                 _close(browser, folder)
 
 
 @contextmanager
-def sign_in_window(folder, url):
+def sign_in_window(folder, url, *, resume=None):
     """A visible window for the person. It closes after success (or when the account is removed);
     an unfinished sign-in stays open. The profile is this program's own, so so is the window."""
     from playwright.sync_api import sync_playwright
@@ -140,8 +151,10 @@ def sign_in_window(folder, url):
         context = browser.contexts[0]
         if not started:
             _record(folder, hidden=False)
-            page = context.new_page()
-            page.goto(url, wait_until="domcontentloaded")
+            page = next((p for p in reversed(context.pages) if resume and resume(p)), None)
+            if page is None:
+                page = context.new_page()
+                page.goto(url, wait_until="domcontentloaded")
             _bring_up(page)
         try:
             yield context

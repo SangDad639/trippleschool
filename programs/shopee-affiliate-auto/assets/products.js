@@ -189,6 +189,9 @@ function ppCheckRules(focus=false){
 function ppStatus(kinds){
  const job=ppJob();
  if(!job||(job.status!=='running'&&!kinds.includes(job.kind)))return '';
+ // A completed job's static wait message can outlive the restriction. The account shows the live time.
+ const sp=acct(pp.account)?.spStatus;
+ if(sp&&((job.status==='hold'&&!sp.hold)||(job.status==='wait'&&(!job.retryAt||job.retryAt<=Date.now()/1000||sp.remaining>0))))return '';
  const tone={running:'',done:'',wait:'is-wait',hold:'is-error',error:'is-error'}[job.status]||'';
  const mark=job.status==='running'?'<i class="phone-spin" aria-hidden="true"></i>':icon(job.status==='done'?'CircleCheck':'TriangleAlert');
  return '<div class="phone-scanline pp-status '+tone+'" role="'+(tone==='is-error'?'alert':'status')+'">'+mark+'<div><b>'+esc(job.message||'')+'</b>'+
@@ -221,7 +224,7 @@ function ppActions(item,sim){
  if(item.reason)return '<small class="product-preview-reason">'+esc(item.reason)+'</small><div class="line pp-actions">'+block+'</div>';
  const job=ppJob(),making=job?.status==='running'&&job.kind==='link'&&job.resultId===item.id;
  const link=ppShort(item.link?.link),chosen=state.selectedProduct?.resultId===item.id;
- return ppLinkState(item,sim)+'<div class="line pp-actions">'+((!link||item.link.checked!=='same')&&!(item.pausedFor>0)?button('ppLink:'+item.id,making?'<i class="phone-spin" aria-hidden="true"></i> กำลังสร้างลิงก์…':icon('Link2')+(link?' ตรวจลิงก์อีกครั้ง':' สร้างลิงก์'),link?'':'hot',ppRunning()||!cap('makeLink').on):'')+
+ return ppLinkState(item,sim)+'<div class="line pp-actions">'+((!link||item.link.checked!=='same')&&!(item.pausedFor>0)?button('ppLink:'+item.id,making?'<i class="phone-spin" aria-hidden="true"></i> กำลังสร้างลิงก์…':icon('Link2')+(link?' ตรวจลิงก์อีกครั้ง':' สร้างลิงก์'),link?'':'hot',ppRunning()||!cap('makeLink').on||spBlocked(acct(pp.account))):'')+
   button('ppSelect:'+item.id,icon(chosen?'CircleCheck':'Video')+(chosen?' เลือกแล้ว':' ใช้ทำคลิป'),chosen?'bare green':'bare',chosen)+block+'</div>';
 }
 function ppItem(item,preview){
@@ -259,9 +262,9 @@ function ppAccountPicker(){
  const list=ppAccounts(),acc=list.find(a=>a.id===pp.account);
  return (list.length?'<label>บัญชี Shopee<select id="pp-account">'+list.map(a=>opt(a.id,a.name+(a.email?' · '+a.email:'')+(a.connected?'':' (ยังไม่เชื่อม)'),pp.account)).join('')+'</select></label>':
   '<p class="phone-fix">'+icon('TriangleAlert')+'<span>ยังไม่มีบัญชี Shopee เพิ่มและเข้าสู่ระบบที่หน้าเชื่อมต่อบัญชีก่อน</span></p>'+button('tab:input',icon('Plug')+' ไปหน้าเชื่อมต่อบัญชี','hot'))+
-  (acc&&!acc.connected?'<small class="orange">บัญชีนี้ยังไม่ได้เชื่อม กดเข้าสู่ระบบที่หน้าเชื่อมต่อบัญชี</small>':'');
+  shopeeNotice(acc)+(acc&&!acc.connected&&!spBlocked(acc)?'<small class="orange">บัญชีนี้ยังไม่ได้เชื่อม กดเข้าสู่ระบบที่หน้าเชื่อมต่อบัญชี</small>':'');
 }
-const ppCannotAsk=()=>!cap('search').on||!acct(pp.account)?.connected||ppRunning();
+const ppCannotAsk=()=>!cap('search').on||!acct(pp.account)?.connected||ppRunning()||spBlocked(acct(pp.account));
 function ppFindView(){
  return capNote('search')+capNote('makeLink')+ppSelected()+
   '<section class="block pp-form" aria-label="บัญชีและกฎสินค้า"><div class="stack">'+ppAccountPicker()+ppRulesForm()+
@@ -327,6 +330,11 @@ async function ppClick(action,key,index,el){
  if(action==='ppFilter'){pp.filter=key;pp.rule='';ppRedrawResults();return true}
  if(action==='ppRule'){const again=pp.filter==='out'&&pp.rule===key;pp.filter='out';pp.rule=again?'':key;ppRedrawResults();return true}
  if(action==='ppAgain'){await ppLoad();return true}
+ if(['ppSearch','ppLink','ptCheckLinks'].includes(action)&&spBlocked(acct(pp.account))){
+  const sp=acct(pp.account).spStatus;
+  notify(sp.remaining>0?'บัญชีนี้พักอยู่ ลองอีกครั้ง '+dayTime(sp.until):sp.reason,true);
+  return true;
+ }
  if(action==='ppSearch'){
   if(!ppCheckRules(true)){notify($('#pp-problem').textContent,true);return true}
   ppReadRules();await request({action:'productPreview',account:pp.account,rules:pp.rules});await refresh();notify('เริ่มค้นหาแล้ว ผลจะขึ้นด้านล่าง');return true;

@@ -33,6 +33,7 @@ import facebook_account
 import meta_account
 import shopee_api as api
 import shopee_chrome as chrome
+import shopee_limits
 import shopee_portal
 import youtube_account
 from chrome_session import ProfileBusy
@@ -216,7 +217,7 @@ def look(folder, module, progress, cancel=None):
 
 def _shopee_look(folder, progress):
     progress("checking")
-    with chrome.background_tab(folder) as page:
+    with chrome.background_tab(folder, show_verification=True) as page:
         page.goto(shopee_portal.OFFER_PAGE, wait_until="domcontentloaded", timeout=45000)
         page.wait_for_timeout(shopee_portal.SETTLE_LIST * 1000)
         shopee_portal.require(page)
@@ -227,20 +228,57 @@ def _shopee_look(folder, progress):
 
 
 def _shopee(provider, account, folder, progress, cancel, recheck):
-    key = account["id"]
+    # A profile look is not a product search or a link check. Probe the list only
+    # on first sign-in or when the user is resolving a pending verification.
+    with provider.engine.lock:
+        held = provider.engine.get("state")["holds"].get(account["id"])
+    check_access = not recheck and (held in ("captcha", "login") or not account.get("checkedAt")
+                                    or not account.get("connected"))
+
+    def probe_allowed(name):
+        # A new card may turn out to belong to an owner who is already paused.
+        before = account.get("checkedAt") and (account.get("owner") or account.get("email"))
+        if before and name != before:
+            return False
+        resolved = dict(account, owner=name, email=name)
+        if shopee_limits.blocker(provider, resolved):
+            return False
+        # A pending challenge must be shown in the visible sign-in, never cleared
+        # by a profile-only result. Ordinary duplicate cards can skip this probe.
+        return held in ("captcha", "login") or not shopee_limits.probe_wait(provider, resolved)
+
     try:
         name, refused = (_shopee_look(folder, progress), "") if recheck else \
-            shopee_portal.sign_in(folder, progress, cancel)
+            shopee_portal.sign_in(folder, progress, cancel, check_access=check_access, probe_allowed=probe_allowed)
     except api.ShopeeBusy as busy:
-        provider.cooldown.wall(key, busy.seconds)
-        raise ServiceError("technical", str(busy)) from busy
-    # A running pause is never lifted here: the sign-in check cannot test every wall.
-    if refused in ("verify_traffic", "antibot", "captcha"):
-        provider.cooldown.wall(key, shopee_portal.WALL_PAUSE)
-    elif refused == "http_429":
-        provider.cooldown.start(key, shopee_portal.RATE_PAUSE)
-    links = dict(ok=False, reason="Shopee พักการใช้งานบัญชีนี้ชั่วคราว จะลองใหม่เอง") if refused else _OK
-    return dict(name=name, owner=name, email=name, checks=dict(signedIn=_OK, links=links))
+        if getattr(busy, "checked_owner", "") and getattr(busy, "step", "") == "link":
+            name, refused = busy.checked_owner, "link/" + busy.reason
+        else:
+            shopee_limits.wall(provider, account, busy.reason, busy.seconds)
+            raise ServiceError("technical", str(busy)) from busy
+    # Record the result only after record() has verified the owner. A successful
+    # sign-in never proves that a real affiliate link can be made.
+    return dict(name=name, owner=name, email=name, checks=dict(signedIn=_OK),
+                _spProbe=refused or ("passed" if check_access else "profile"))
+
+
+def _save_shopee_probe(provider, account, result):
+    if result == "profile":
+        return
+    shopee_limits.record_probe(provider, account)
+    step = "search"
+    if result.startswith("link/"):
+        step, result = result.split("/", 1)
+        shopee_limits.note(provider, account, "search", "ok", "ตรวจรายการสินค้าแล้ว")
+    if result in ("verify_traffic", "antibot", "http_429"):
+        seconds = shopee_portal.RATE_PAUSE if result == "http_429" else shopee_portal.WALL_PAUSE
+        shopee_limits.wall(provider, account, result, seconds, step=step)
+    elif result == "passed":
+        shopee_limits.note(provider, account, "search", "ok", "ตรวจรายการสินค้าแล้ว")
+    elif result != "captcha":
+        text = ("เชื่อมต่อ Shopee ไม่สำเร็จ" if result == "network" else
+                "อ่านผลตรวจรายการสินค้าไม่ได้" if result == "unreadable" else "ตรวจรายการสินค้าไม่สำเร็จ")
+        shopee_limits.note(provider, account, "search", "error", text)
 
 
 def _check(provider, account, folder, progress, cancel, recheck):
@@ -261,7 +299,7 @@ def _live(engine, account_id):
         return next((a for a in engine.get("state")["accounts"] if a["id"] == account_id), None)
 
 
-def _hold(engine, account_id, values):
+def _hold(engine, account_id, values, kind="login"):
     """Save ``values`` and stop the work waiting on this account until it is signed in again."""
     with engine.lock:
         state = engine.get("state")
@@ -269,7 +307,7 @@ def _hold(engine, account_id, values):
         if account is None:
             return
         account.update(values)
-        state["holds"][account_id] = "login"
+        state["holds"][account_id] = kind
         engine.commit(state)
 
 
@@ -291,7 +329,11 @@ def record(engine, account, found):
             return False
         module = MODULES.get(live["service"])
         values = module.merge(live, found) if module else dict(found)
+        probe = values.pop("_spProbe", None)
         checks = dict({"signedIn": _OK}, **(values.pop("checks", None) or {}))
+        if probe:
+            _save_shopee_probe(engine.provider, dict(live, owner=owner, email=owner), probe)
+            checks["links"] = dict(ok=None, reason=UNCHECKED["links"])
         for gone in ("connected", "name", "owner", "checkedAt", "checkedBoot"):
             values.pop(gone, None)
         values.update(checks={k: dict(v, at=now) for k, v in checks.items()}, error="", failedAt="")
@@ -299,8 +341,21 @@ def record(engine, account, found):
             values["owner"] = owner
         if found.get("name"):
             values["accountName"] = str(found["name"])[:120]
+        if probe == "captcha":
+            _hold(engine, key, dict(values, connected=True, checkedAt=now, checkedBoot=engine.boot), "captcha")
+            return True
         engine.set_account(key, connected=True, **values)
-    engine.clear_hold(key)
+        # Only a successful access check can clear a CAPTCHA. A verified sign-in
+        # followed by a timed refusal resolves login alone. Leave the cooldown,
+        # retries and any pending destination decisions unchanged.
+        if not probe or probe == "passed":
+            engine.clear_hold(key)
+        elif (owner and live["service"] == "sp" and probe.removeprefix("link/") in
+              ("verify_traffic", "antibot", "http_429")):
+            state = engine.get("state")
+            if state["holds"].get(key) == "login":
+                del state["holds"][key]
+                engine.commit(state)
     return True
 
 
@@ -308,6 +363,9 @@ def record_failure(engine, account, error):
     """A signed-out answer holds the account; any other failure only says why, so a working
     account is not dropped because Chrome or the network failed once."""
     now = engine.clock().isoformat()
+    if account.get("service") == "sp" and isinstance(error, ServiceError) and error.kind == "captcha":
+        _hold(engine, account["id"], dict(error=str(error)[:300], failedAt=now), "captcha")
+        return
     if isinstance(error, ServiceError) and error.kind == "login" and not engine.cut_off():
         text = str(error)[:300]
         _hold(engine, account["id"], dict(connected=False, error=text, failedAt=now,
@@ -336,8 +394,12 @@ def run_check(engine, account, work, cancel=None):
 
 def connect(provider, account, progress, cancel=None, *, recheck=False):
     """Sign in (or, with ``recheck``, look in the background) and save the result."""
+    if account.get("service") == "sp" and shopee_limits.blocker(provider, account, recheck=recheck):
+        return
     try:
         with holding(provider, account) as folder:
+            if account.get("service") == "sp" and shopee_limits.blocker(provider, account, recheck=recheck):
+                return
             run_check(provider.engine, account,
                       lambda: _check(provider, account, folder, progress, cancel, recheck), cancel)
     except Exception as exc:        # noqa: BLE001 - the profile is busy or its folder is not valid
@@ -389,6 +451,8 @@ def ready_profile(provider, account_id, need, target=None, *, reserved=frozenset
     if account is None:
         raise ServiceError("technical", MISSING, nothing_sent=True)
     with holding(provider, account, reserved=reserved) as folder:
+        if account.get("service") == "sp" and (blocked := shopee_limits.blocker(provider, account, recheck=True)):
+            raise ServiceError("technical", blocked, nothing_sent=True)
         if stale(account, engine.boot, engine.clock()):
             run_check(engine, account, lambda: _check(provider, account, folder, lambda s: None, None, True))
             account = _live(engine, account_id)
@@ -409,7 +473,7 @@ def _look_at_launch(provider, account):
         return False
     if account["service"] not in SERVICES or account.get("standIn") or refusal(provider, account):
         return False
-    return not (account["service"] == "sp" and provider.cooldown.remaining(account["id"]))
+    return not (account["service"] == "sp" and shopee_limits.blocker(provider, account, recheck=True))
 
 
 def _recheck(server, account):
@@ -438,6 +502,47 @@ def _recheck(server, account):
             engine.busy.discard(key)
 
 
+def _recover_timed_logins(engine):
+    """Older builds kept a login hold even after a successful interactive sign-in.
+    Require the same card's recorded sign-in, list probe and refusal to coincide.
+    A prior login, a sibling's timer or a background profile check is insufficient.
+    """
+    from shopee_search import WALK_GAP, _ESCALATE
+    provider = engine.provider
+    if not getattr(provider, "pace", None) or not hasattr(provider, "cooldown"):
+        return
+    with engine.lock:
+        state = engine.get("state")
+        changed = False
+        for account in state["accounts"]:
+            key = account["id"]
+            signed = (account.get("checks") or {}).get("signedIn") or {}
+            if (account["service"] != "sp" or state["holds"].get(key) != "login"
+                    or not account.get("connected") or account.get("standIn") or account.get("error")
+                    or not account.get("owner") or account["owner"] != account.get("email")
+                    or signed.get("ok") is not True or not signed.get("at")):
+                continue
+            try:
+                stamp = datetime.fromisoformat(signed["at"]).timestamp()
+                checked = datetime.fromisoformat(account["checkedAt"]).timestamp()
+            except (TypeError, ValueError, KeyError, OverflowError, OSError):
+                continue
+            left, until, cause = provider.cooldown.window([key])
+            step, _, reason = cause.partition("/")
+            if (not left or step not in ("search", "link")
+                    or reason not in ("verify_traffic", "antibot", "http_429")):
+                continue
+            delays = ((shopee_portal.RATE_PAUSE,) if reason == "http_429" else
+                      tuple(shopee_portal.WALL_PAUSE * n for n in _ESCALATE))
+            probe = provider.pace.window([key])[1] - WALK_GAP
+            if (abs(checked - stamp) <= 3 and abs(probe - stamp) <= 3
+                    and any(abs(until - stamp - delay) <= 3 for delay in delays)):
+                del state["holds"][key]
+                changed = True
+        if changed:
+            engine.commit(state)
+
+
 def _launch_round(server):
     import shared_logins
     engine = server.engine
@@ -447,9 +552,28 @@ def _launch_round(server):
     if stopped():
         return
     shared_logins.add_to(engine, shared_logins.discover())
-    for account in engine.snapshot()["accounts"]:
+    _recover_timed_logins(engine)
+    state = engine.snapshot()
+    # Prefer the card a Flow uses and avoid opening the same Shopee account twice on startup.
+    used = {r.get("sp") for r in state["rows"] if r["active"] or r.get("primeReserve")}
+    checked = set()
+    for account in sorted(state["accounts"], key=lambda a: a["id"] not in used):
         if stopped():
             return
+        if account["service"] == "sp":
+            keys = shopee_limits._keys(account, state)
+            if checked.intersection(keys):
+                continue
+            checked.update(keys)
+            # A recent login or reserve fill needs no extra visit to the product page.
+            # Do not mark the account fresh or clear any holds on this basis.
+            last = max((r.get("reserveCheck", {}).get("last", 0)
+                        for r in state["rows"] if r.get("sp") in keys), default=0)
+            for a in state["accounts"]:
+                if a["id"] in keys and a.get("checkedAt"):
+                    last = max(last, datetime.fromisoformat(a["checkedAt"]).timestamp())
+            if engine.clock().timestamp() - last < FRESH_SECONDS:
+                continue
         if _look_at_launch(engine.provider, account):
             _recheck(server, account)
 

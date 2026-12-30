@@ -118,7 +118,7 @@ class ScreenTests(BrowserCase):
         with self.assertRaises(ServiceError) as caught:
             portal.wait_signed_in(self.context, seconds=30)
         self.assertIn("สมัคร Shopee Affiliate", str(caught.exception))
-        self.assertEqual(len(self.shop.asked), 3, "the list must not be hammered")
+        self.assertEqual(len(self.shop.asked), 1, "do not keep asking a list that refused access")
 
     def test_a_refusing_shopee_is_reported_with_the_sign_in(self):
         self.go()
@@ -167,6 +167,55 @@ class ChallengeTests(BrowserCase):
         with self.assertRaises(ServiceError) as caught:
             portal.fetch_offers(self.go(), [[api.offer_url(keyword="x")]], pause_ms=0)
         self.assertEqual(caught.exception.kind, "captcha")
+        self.assertEqual(self.page.url, self.CHECK)
+
+    def test_a_visible_challenge_takes_precedence_over_traffic_and_refusal(self):
+        self.go("https://shopee.co.th/verify/traffic")
+        self.page.set_content('<div id="captcha">ยืนยัน</div>')
+        self.assertEqual(portal.screen(self.page), "captcha")
+        self.go()
+        self.page.set_content('<div id="captcha">ยืนยัน</div>')
+        self.shop.lists = [(200, {"error": 90309999})]
+        with self.assertRaises(ServiceError) as caught:
+            portal.fetch_offers(self.page, [[api.offer_url(keyword="x")]], pause_ms=0)
+        self.assertEqual(caught.exception.kind, "captcha")
+        self.assertEqual(len(self.shop.asked), 1)
+
+    def test_traffic_redirect_only_prompts_for_a_visible_widget(self):
+        self.context.add_init_script(self.WALL.replace("verify/captcha", "verify/traffic"))
+        self.context.route("**/verify/traffic*", lambda route: route.fulfill(content_type="text/html",
+                           body='<div id="captcha">verify</div>'))
+        with self.assertRaises(ServiceError) as caught:
+            portal.fetch_offers(self.go(), [[api.offer_url(keyword="x")]], pause_ms=0)
+        self.assertEqual(caught.exception.kind, "captcha")
+        self.context.unroute("**/verify/traffic*")
+        with self.assertRaises(api.ShopeeBusy) as timed:
+            portal.fetch_offers(self.go(), [[api.offer_url(keyword="x")]], pause_ms=0)
+        self.assertEqual(timed.exception.reason, "verify_traffic")
+
+    def test_an_untrusted_challenge_location_is_never_opened(self):
+        self.go()
+        portal._show_redirect(self.page, dict(stop="captcha", at="https://shopee.co.th.invalid/verify/test"))
+        self.assertEqual(self.page.url, portal.OFFER_PAGE)
+
+    def test_background_tab_is_retained_and_visible_login_reuses_it(self):
+        self.go("https://shopee.co.th/verify/captcha")
+        with mock.patch.object(chrome, "endpoint", return_value="local"), \
+                mock.patch("playwright.sync_api.sync_playwright") as play, \
+                mock.patch.object(chrome, "_bring_up") as show, mock.patch.object(chrome, "_record"), \
+                mock.patch.object(chrome, "_close"), mock.patch.object(portal, "wait_signed_in",
+                      return_value=("ร้าน", "")) as check:
+            context = mock.Mock(pages=[self.page])
+            context.new_page.return_value = self.page
+            play.return_value.__enter__.return_value.chromium.connect_over_cdp.return_value.contexts = [context]
+            with self.assertRaises(ServiceError):
+                with portal.Portal("mock") as opened:
+                    portal.require(opened._open())
+            show.assert_called_once_with(self.page)
+            self.assertFalse(self.page.is_closed())
+            portal.sign_in("mock", lambda _: None)
+            self.assertIs(check.call_args.kwargs["challenged"], self.page)
+            context.new_page.assert_called_once()
 
     def test_a_challenge_that_keeps_returning_is_not_hammered(self):
         self.context.add_init_script(self.WALL)
@@ -179,7 +228,7 @@ class ChallengeTests(BrowserCase):
         self.context.route("**/verify/captcha*", back_to_the_portal)
         with mock.patch.object(portal, "PROBE_GAP", 0), mock.patch.object(portal, "PROFILE_PAUSE_MS", 200):
             self.assertEqual(portal.wait_signed_in(self.context, seconds=60), ("ร้านของฉัน", "captcha"))
-        self.assertEqual(visits.count(self.CHECK), portal.PROBES - 1)
+        self.assertEqual(visits.count(self.CHECK), 1)
 
     def test_signing_in_also_shows_a_challenge_on_the_link_form(self):
         self.shop.form = '<!doctype html><div id="captcha">verify</div>' \
@@ -189,6 +238,74 @@ class ChallengeTests(BrowserCase):
             self.assertEqual(portal.wait_signed_in(self.context, seconds=30), ("ร้านของฉัน", ""))
         self.assertEqual(self.shop.forms, 1)
         self.assertEqual(self.page.locator("#captcha").count(), 0)
+
+
+class SignInPolicyTests(unittest.TestCase):
+    """The sign-in policy, with no browser or profile."""
+    def new_page(self):
+        page = mock.Mock(url=portal.OFFER_PAGE)
+        page.locator.return_value.count.return_value = 0
+        return page, mock.Mock(pages=[page])
+
+    def test_verification_address_is_not_reported_as_a_visible_puzzle(self):
+        page, _ = self.new_page()
+        page.url = "https://shopee.co.th/verify/captcha"
+        events = []
+        portal._report_check(page, events.append)
+        page.locator.return_value.count.return_value = 1
+        portal._report_check(page, events.append)
+        self.assertEqual(events, ["checking", "challenge"])
+
+    def test_known_account_looks_only_at_identity(self):
+        page, context = self.new_page()
+        page.evaluate.return_value = "ร้าน"
+        self.assertEqual(portal.wait_signed_in(context, check_access=False), ("ร้าน", ""))
+        page.evaluate.assert_called_once_with(portal._PROFILE)
+        page.goto.assert_not_called()
+
+    def test_resolved_owner_can_skip_the_probe_during_a_pause(self):
+        page, context = self.new_page()
+        page.evaluate.return_value = "ร้าน"
+        check = mock.Mock(return_value=False)
+        self.assertEqual(portal.wait_signed_in(context, probe_allowed=check), ("ร้าน", "profile"))
+        check.assert_called_once_with("ร้าน")
+        page.evaluate.assert_called_once_with(portal._PROFILE)
+        page.goto.assert_not_called()
+
+    def test_profile_challenge_can_be_shown_before_identity_is_known(self):
+        page, context = self.new_page()
+        address = "https://shopee.co.th/verify/captcha"
+        page.evaluate.side_effect = [dict(stop="captcha", at=address), "ร้าน"]
+        with mock.patch.object(portal, "PROBE_GAP", 0):
+            self.assertEqual(portal.wait_signed_in(context, check_access=False), ("ร้าน", ""))
+        page.goto.assert_called_once_with(address)
+
+    def test_a_challenge_can_be_shown_once_and_only_on_shopee(self):
+        for host, count in (("shopee.co.th", 1), ("shopee.co.th.example.org", 0)):
+            page, context = self.new_page()
+            challenge = dict(stop="captcha", at=f"https://{host}/verify/captcha")
+            page.evaluate.side_effect = ["ร้าน", challenge, "ร้าน", challenge]
+            with mock.patch.object(portal, "PROBE_GAP", 0):
+                self.assertEqual(portal.wait_signed_in(context), ("ร้าน", "captcha"))
+            self.assertEqual(page.goto.call_count, count)
+            self.assertEqual(page.evaluate.call_count, 2 * (count + 1))
+
+    def test_bad_profile_response_is_not_a_lost_login(self):
+        page, _ = self.new_page()
+        for reason in ("network", "unreadable"):
+            page.evaluate.return_value = dict(stop=reason)
+            with self.assertRaises(ServiceError) as caught:
+                portal.profile_name(page)
+            self.assertEqual(caught.exception.kind, "technical")
+
+    def test_form_redirected_to_traffic_check_is_not_a_success(self):
+        page, context = self.new_page()
+        page.evaluate.side_effect = ["ร้าน", dict(stop="")]
+        with mock.patch.object(portal, "screen", side_effect=["ok", "traffic", "traffic"]):
+            with self.assertRaises(api.ShopeeBusy) as caught:
+                portal.wait_signed_in(context)
+        self.assertEqual(caught.exception.step, "link")
+        self.assertEqual(caught.exception.checked_owner, "ร้าน")
 
 
 class LinkTests(BrowserCase):

@@ -7,12 +7,15 @@ from product_rules import validate_product_rules
 DESTS = ("fb", "yt", "ph")
 SERVICES = ("sp", "ai") + DESTS
 LENGTHS = ("auto", 10, 20, 30)
-MAX_PER_DAY = 30
+MAX_PER_DAY = 96
 EVERY_DAY = [0, 1, 2, 3, 4, 5, 6]       # Monday is 0
 PRIORITIES = (-1, 0, 1)
 _TIME = re.compile(r"(?:[01]\d|2[0-3]):[0-5]\d")
 _PHOTO = re.compile(r"data:image/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+")
-_EDITABLE = ("name", "photo", "sp", "ai", "dest", "schedule", "productRules",
+RESERVE_TARGETS = (0, 6, 12, 15, 24, 30, 40, 50, 60, 90, 100, 120)
+AUTO_RESERVE_MIN = 100
+RESERVE_POOL_LIMIT = 1000
+_EDITABLE = ("name", "photo", "sp", "ai", "dest", "schedule", "productRules", "reserveTarget", "reserveAuto", "primeReserve",
              "length", "designs", "styles", "custom", "autoTemplates", "seenTemplates", "priority")
 SEEN_MAX = 1000
 
@@ -102,6 +105,12 @@ def _clean_templates(row):
     row["seenTemplates"] = list(dict.fromkeys(seen))
 
 
+def reserve_goal(schedule):
+    """One item per clip plus 25%, rounded up and bounded for automatic stock only."""
+    goal = (5 * len(schedule["times"]) + 3) // 4
+    return min(RESERVE_TARGETS[-1], max(AUTO_RESERVE_MIN, goal))
+
+
 def updated_row(state, row, value):
     """A validated copy of ``row`` with the editable settings in ``value``."""
     new = copy.deepcopy(row)
@@ -111,8 +120,21 @@ def updated_row(state, row, value):
             raise ValueError("บัญชีไม่ถูกต้อง")
     new["dest"] = _clean_dest(state, new["dest"])
     new["schedule"] = validate_schedule(new["schedule"])
+    if type(new.get("reserveAuto", False)) is not bool:
+        raise ValueError("ตัวเลือกคำนวณคลังอัตโนมัติไม่ถูกต้อง")
+    if new.get("reserveAuto"):
+        new["reserveTarget"] = reserve_goal(new["schedule"])
+    target = new.get("reserveTarget", 0)
+    if type(target) is not int or (not new.get("reserveAuto") and target not in RESERVE_TARGETS):
+        raise ValueError("เลือกจำนวนสินค้าสำรองจากรายการ หรือใช้โหมดอัตโนมัติ สูงสุด 120 รายการ")
     if "productRules" in value:
         new["productRules"] = validate_product_rules(new["productRules"])
+    if type(new.get("primeReserve", False)) is not bool:
+        raise ValueError("ตัวเลือกเติมคลังขณะพักไม่ถูกต้อง")
+    if not target or any(row[k] != new[k] for k in ("sp", "productRules")):
+        new.pop("primeReserve", None)
+    if new.get("primeReserve") and not (new["sp"] and new["productRules"] and new["designs"]):
+        raise ValueError("เลือกบัญชี Shopee กฎสินค้า และแนวคลิปก่อนเติมคลัง")
     if new["length"] not in LENGTHS:
         raise ValueError("ความยาวคลิปไม่ถูกต้อง")
     if new.setdefault("priority", 0) not in PRIORITIES or type(new["priority"]) is not int:
@@ -127,17 +149,17 @@ def needs_channel(account, dest):
     return len((account or {}).get("channels") or []) > 1 and not dest.get("channel")
 
 
-def ensure_ready(state, row, look_only=False, clip_only=False):
+def ensure_ready(state, row, look_only=False, clip_only=False, *, local_stock=False):
     """Raise unless the row has everything a clip needs. Looking at products and links needs only
     the Shopee account and the product rules; a clip that is not posted needs no destination."""
     connected = {a["id"] for a in state["accounts"] if a.get("connected")}
     if look_only:
-        if row["sp"] not in connected:
+        if row["sp"] not in connected and not local_stock:
             raise ValueError("เชื่อมบัญชี Shopee ของชุดนี้ก่อน")
         if not row["productRules"] or not row["designs"]:
             raise ValueError("ตั้งกฎสินค้าและเลือกแนวคลิปอย่างน้อย 1 แบบ")
         return
-    if row["sp"] not in connected or row["ai"] not in connected:
+    if (row["sp"] not in connected and not local_stock) or row["ai"] not in connected:
         raise ValueError("เชื่อมบัญชี Shopee และ Meta AI ให้ครบ")
     if not row["productRules"] or not row["designs"] or not (row["styles"] or row["custom"]):
         raise ValueError("ตั้งกฎสินค้า แนวคลิป และสไตล์ให้ครบ")

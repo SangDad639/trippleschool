@@ -74,6 +74,12 @@ class FakeClient:
 
 
 class ResolveTests(unittest.TestCase):
+    def test_rate_limited_hop_signals_a_pause(self):
+        client = FakeClient({"https://s.shopee.co.th/abc": FakeResponse(429)})
+        with self.assertRaises(api.ShopeeBusy) as caught:
+            shopee_portal.resolve_short_link("https://s.shopee.co.th/abc", client)
+        self.assertEqual(caught.exception.reason, "http_429")
+
     def test_first_hop_naming_the_product_ends_the_walk(self):
         client = FakeClient({"https://s.shopee.co.th/abc": FakeResponse(301, "https://shopee.co.th/opaanlp/7/11?x=1")})
         self.assertEqual(shopee_portal.resolve_short_link("https://s.shopee.co.th/abc", client), ("7", "11"))

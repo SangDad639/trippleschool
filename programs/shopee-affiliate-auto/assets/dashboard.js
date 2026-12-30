@@ -1,4 +1,4 @@
-// หน้า Dashboard. Every number is counted from the jobs saved in this program; nothing here is an estimate.
+// หน้า Dashboard. Job counts are actuals. Reserve coverage is a labelled estimate.
 const legState=(t,key)=>t.legs?.[key]?.state;
 const isPosted=t=>Object.values(t.legs||{}).some(l=>['done','comment'].includes(l.state));
 const realTasks=()=>state.tasks.filter(t=>!(t.test&&!t.publish)&&t.intent!=='preview');
@@ -17,6 +17,17 @@ function healthList(){
  const items=['sp','ai','fb','yt'].map(key=>{
   const all=state.accounts.filter(a=>a.service===key),good=all.filter(a=>a.connected&&!state.holds?.[a.id]);
   if(!all.length)return line(required.includes(key)?'red':'dim',services[key],'ยังไม่มีบัญชี',button('tab:input','เชื่อม','bare'));
+  if(key==='sp'&&all.some(a=>a.spStatus)){
+   const waiting=all.filter(a=>a.spStatus?.remaining>0),available=good.filter(a=>!spBlocked(a));
+   const checked=available.filter(a=>a.fresh&&a.spStatus?.search?.state==='ok'&&a.spStatus?.link?.state==='ok');
+   const soonest=waiting.map(a=>a.spStatus.until).sort()[0];
+   const challenge=all.find(a=>a.progress==='challenge'&&!a.spStatus?.remaining);
+   const detail=challenge?spWaitLabel(challenge):waiting.length?'พักค้นหา '+waiting.length+' จาก '+all.length+' รายการ · ลองได้เร็วสุด '+dayTime(soonest):
+    all.some(a=>a.spStatus?.listDenied)?'อ่านรายการสินค้าใหม่ไม่ได้':
+    all.some(a=>a.spStatus?.hold==='captcha')?'รอตรวจบัญชี':
+    !available.length?'รอเข้าสู่ระบบ':'ตรวจค้นหาและลิงก์ผ่าน '+checked.length+' จาก '+all.length+' รายการ';
+   return line(checked.length===all.length?'green':'orange',services[key],detail,button('tab:input','ดู','bare'));
+  }
   return line(good.length===all.length?'green':good.length?'orange':'red',services[key],good.length+' จาก '+all.length+' บัญชีใช้ได้',good.length<all.length?button('tab:input','ดู','bare'):'');
  });
  const phones=(state.phones?.devices||[]).filter(d=>d.saved),ready=phones.filter(d=>d.state==='ready').length;
@@ -28,7 +39,8 @@ function dashboard(){
  const real=realTasks(),today=dayKey(Date.now()),mine=real.filter(t=>dayKey(t.at)===today&&t.stage!=='cancelled');
  const top=title('ภาพรวม',new Date().toLocaleDateString('th-TH',{weekday:'long',day:'numeric',month:'long',year:'numeric',timeZone:'Asia/Bangkok'})+' · เวลาไทย','<span class="line wrap">'+button('tab:queue',icon('ListVideo')+' คิวโพสต์')+button('tab:history',icon('History')+' ประวัติโพสต์')+'</span>');
  const need=attentionHtml(6);
- if(!state.rows.length&&!real.length)return top+need+empty('ยังไม่มีงาน','ทำตามหน้าเริ่มต้นใช้งานทีละข้อ แล้วกลับมาดูผลที่นี่',button('tab:setup','เริ่มต้นใช้งาน','hot'));
+ if(!state.rows.length&&!real.length)return top+need+empty('ยังไม่มีงาน','ทำตามหน้าเริ่มต้นใช้งานทีละข้อ แล้วกลับมาดูผลที่นี่',button('tab:setup','เริ่มต้นใช้งาน','hot'))+
+  (state.accounts.some(a=>a.spStatus?.remaining>0)?'<section class="block"><h2>ความพร้อม</h2>'+healthList()+'</section>':'');
  const waiting=real.filter(t=>!taskEnded(t)&&t.intent!=='hold'),next=waiting.slice().sort((a,b)=>a.at.localeCompare(b.at));
  const week=real.filter(t=>Date.now()-new Date(t.at)<7*864e5),sent=countLegs(week,['done','comment']),failed=countLegs(week,['failed']);
  const metric=(label,value,hint='',tone='')=>'<div><small>'+label+'</small><strong class="'+tone+'">'+value+'</strong><small class="metric-hint">'+hint+'</small></div>';
@@ -46,6 +58,7 @@ function dashboard(){
  }).join('');
  return top+(need?'<section aria-label="รอคุณจัดการ" class="attention-list"><h2>รอคุณจัดการ</h2>'+need+'</section>':'')+
   '<div class="block metrics dash-metrics">'+metrics+'</div>'+
+  state.rows.filter(r=>r.reserveTarget).map(r=>'<section class="block"><h2>คลังสินค้าสำรอง · '+esc(name(r))+'</h2>'+reserveInfo(r)+'</section>').join('')+
   '<div class="split"><section class="block"><h2>โพสต์สำเร็จ 7 วัน</h2>'+weekChart(real)+'</section><section class="block"><h2>ความพร้อม</h2>'+healthList()+'</section></div>'+
   '<div class="split"><section class="block"><div class="pair"><h2>คิวถัดไป</h2>'+button('tab:queue','ดูทั้งหมด','bare')+'</div>'+(queue||'<p>ยังไม่มีงานรอ</p>')+'</section>'+
   '<section class="block"><div class="pair"><h2>โพสต์ล่าสุด</h2>'+button('tab:history','ดูประวัติ','bare')+'</div>'+(done.map(t=>button('task:'+t.id,'<span class="grow"><b>'+esc(t.product?.name||t.name)+'</b><small class="blockline">'+dayTime(t.at)+' · '+esc(rowName(t))+'</small></span>'+legDots(t),'queue')).join('')||'<p>ยังไม่มีโพสต์ที่ยืนยันแล้ว</p>')+'</section></div>'+

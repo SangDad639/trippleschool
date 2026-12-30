@@ -19,7 +19,7 @@ from engine import Engine
 from errors import ServiceError
 import legs
 from phones import adb as adb_mod
-from phones import discovery, ime, locks, media, publish
+from phones import discovery, ime, locks, media, publish, ui
 from phones.locks import PhoneLocks
 from phones.publish import Publisher, Timings
 from providers import Provider
@@ -421,6 +421,43 @@ class PublishCase(unittest.TestCase):
         self.assertEqual(self.fake.sent, [])
         self.assertEqual(self.journal(), {})
         self.assertTrue(self.locks.free(SERIAL), "the phone's lane must be let go")
+
+
+class CaptionReadbackTests(PublishCase):
+    def test_android_decimal_emoji_passes_both_caption_checks(self):
+        caption = "ข้าวสวยร้อน ๆ กับน้ำพริกกากหมู 🌶️ สูตรโฮมเมด #น้ำพริกกากหมู"
+        original = self.fake.xml
+        self.fake.xml = lambda: original().replace("🌶", "&#127798;")
+        self.assertEqual(self.run_task(task("publish", caption))["state"], "done")
+        self.assertEqual(self.fake.caption, caption)
+        self.assertEqual(self.fake.sent, ["post"])
+
+    def test_changed_emoji_after_attaching_product_still_stops(self):
+        original = self.fake.xml
+        self.fake.xml = lambda: original().replace("🌶", "&#127799;" if self.fake.attached else "&#127798;")
+        with self.assertRaisesRegex(publish.Refused, "แคปชันบนหน้าโพสต์ไม่ตรง"):
+            self.run_task(task("publish", "น้ำพริก 🌶️ #อร่อย"))
+        self.assert_nothing_sent()
+
+    def test_truncated_caption_still_stops_before_attaching_product(self):
+        original = self.fake.xml
+        self.fake.xml = lambda: original().replace("🌶️ #อร่อย", "&#127798;&#65039;")
+        with self.assertRaisesRegex(publish.Refused, "แคปชันไม่ลงช่อง"):
+            self.run_task(task("publish", "น้ำพริก 🌶️ #อร่อย"))
+        self.assertFalse(self.fake.attached)
+        self.assert_nothing_sent()
+
+    def test_xml_decodes_each_reference_once_in_text_and_description(self):
+        xml = node("ไทย 🌶️ & &#127798; &lt;", desc="👩‍🍳").replace("🌶️", "&#x1F336;&#65039;")
+        xml = xml.replace("👩‍🍳", "&#128105;&#x200D;&#127859;")
+        item, = ui.parse_nodes(xml)
+        self.assertEqual(item.text, "ไทย 🌶️ & &#127798; &lt;")
+        self.assertEqual(item.content_desc, "👩‍🍳")
+
+    def test_invalid_references_are_never_dropped_or_replaced_with_an_emoji(self):
+        for bad in ("&#0;", "&#xD800;", "&#x110000;", "&#127798", "&#xZZ;", "&#" + "9" * 5000 + ";"):
+            item, = ui.parse_nodes(node("raw").replace("raw", bad))
+            self.assertEqual(item.text, bad)
 
 
 class HappyPathTests(PublishCase):

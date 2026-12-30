@@ -47,13 +47,34 @@ function taskView(t){
  $('#modal').append(foot);
 }
 function activity(r){
- popup('กำลังทำอะไรอยู่',activityContent(r),r.hold==='template'?button('templates:'+r.id,'เลือกแนวคลิป','hot'):status(r)[1]==='red'?button('reconnectHold','แก้ไข')+button('resume','ตรวจสอบและทำต่อ','hot'):button('results:'+r.id,'ดูผลลัพธ์'));
+ popup('กำลังทำอะไรอยู่',activityContent(r),r.hold==='template'?button('templates:'+r.id,'เลือกแนวคลิป','hot'):status(r)[1]==='red'?button('reconnectHold','แก้ไข')+button('resume','ตรวจสอบและทำต่อ','hot',stockBlocked(r)):button('results:'+r.id,'ดูผลลัพธ์'));
  activityRow=r.id;
+}
+function nextCheck(t,r){
+ if(t.stage==='search'&&r.reserveStatus?.ready)return t.retryAt||0;
+ const sp=t.stage==='search'?acct(t.config?.sp||r.sp)?.spStatus:null;
+ return Math.max(t.retryAt||0,sp?.remaining>0?Date.parse(sp.until)/1000:0);
+}
+// Later slots can also expire during a shared pause, before their own search has even started.
+function searchDeadlineWarning(r){
+ const risks=[];
+ let ready=r.reserveStatus?.ready||0;
+ for(const t of jobs(r).slice().sort((a,b)=>a.at.localeCompare(b.at))){
+  if(t.stage!=='search'||t.running||t.paused||t.intent!=='publish'||(!r.active&&!t.go))continue;
+  if(ready>0){ready--;continue}
+  const retry=nextCheck(t,{...r,reserveStatus:null});
+  const deadlines=Object.values(t.legs||{}).map(l=>l.deadline).filter(d=>d>0&&d<retry);
+  if(deadlines.length)risks.push('รอบ '+dayTime(t.at)+' · หมดเวลา '+dayTime(Math.min(...deadlines)*1000)+' · ค้นได้เร็วสุด '+dayTime(retry*1000));
+ }
+ return risks.length?'<div class="modal-notice is-error" role="note"><b>ถ้ายังต้องรอถึงรอบค้นหาถัดไป โปรแกรมจะข้ามงานเหล่านี้</b>'+
+  risks.map(s=>'<small class="blockline">'+esc(s)+'</small>').join('')+'</div>':'';
 }
 function activityContent(r){
  const pending=jobs(r).find(t=>t.running&&t.stage!=='cancelled')||jobs(r).find(t=>!taskEnded(t));
  const waits=pending?Object.entries(pending.legs||{}).filter(([,l])=>l.phoneWait||l.holdKind==='noPhone').map(([k,l])=>'<small class="blockline orange">'+esc(destName[k]+' · '+(l.phoneWait||l.note))+'</small>').join(''):'';
- return '<div class="pair"><b>'+esc(name(r))+'</b><span class="'+status(r)[1]+'">'+esc(status(r)[0])+'</span></div>'+(pending?'<p class="activity-task">ขั้นปัจจุบัน · '+esc(stage(pending))+' · '+intentLabel(pending)+(pending.retryAt>Date.now()/1000?' · ตรวจอีกครั้ง '+at(pending.retryAt*1000):'')+'</p>'+waits:'')+'<ol>'+r.events.map(e=>'<li><time>'+at(e.at)+'</time><span>'+esc(e.text)+'</span></li>').join('')+'</ol>'+(r.hold==='template'?'<p>เลือกแนวคลิปใหม่ แล้วกด Play อีกครั้ง</p>':r.hold?'<p>แก้ไขในหน้าบริการ แล้วกดตรวจสอบและทำต่อ</p>':'');
+ const retry=pending?nextCheck(pending,r):0;
+ const timing=retry>Date.now()/1000?(pending.stage==='search'?' · ค้นหาได้เร็วสุด ':' · ตรวจอีกครั้ง ')+dayTime(retry*1000):'';
+ return reserveInfo(r)+'<div class="pair"><b>'+esc(name(r))+'</b><span class="'+status(r)[1]+'">'+esc(status(r)[0])+'</span></div>'+(pending?'<p class="activity-task">ขั้นปัจจุบัน · '+esc(stage(pending))+' · '+intentLabel(pending)+timing+'</p>'+waits:'')+searchDeadlineWarning(r)+'<ol>'+r.events.map(e=>'<li><time>'+at(e.at)+'</time><span>'+esc(e.text)+'</span></li>').join('')+'</ol>'+(r.hold==='template'?'<p>เลือกแนวคลิปใหม่ แล้วกด Play อีกครั้ง</p>':spBlocked(acct(r.sp))?'<p>'+esc(spWaitLabel(acct(r.sp)))+(stockReady(r)?' · คลังยังใช้ได้':'')+'</p>':r.hold?'<p>แก้ไขในหน้าบริการ แล้วกดตรวจสอบและทำต่อ</p>':'');
 }
 function legProof(leg){
  const parts=[leg.draftReceipt&&'บันทึกแบบร่างแล้ว',...(leg.evidence||[]).map(f=>'หลักฐาน '+f)].filter(Boolean);
@@ -78,7 +99,7 @@ function holdFixes(r){
  const holds=state.holds||{},fixes=[];
  if(holds.codex)fixes.push(['Codex เขียนบท',codexButtons()]);
  for(const [key,id] of [['sp',r.sp],['ai',r.ai],...usedDests(r).map(k=>[k,r.dest[k].account])]){
-  if(id&&holds[id])fixes.push([services[key]+' · '+(acct(id)?.name||''),key==='ph'?button('tab:phones','เปิดหน้ามือถือ','hot'):button('connect:'+id,'เข้าสู่ระบบ','hot')]);
+  if(id&&holds[id])fixes.push([services[key]+' · '+(acct(id)?.name||''),key==='ph'?button('tab:phones','เปิดหน้ามือถือ','hot'):button('connect:'+id,'เข้าสู่ระบบ','hot',acct(id)?.spStatus?.remaining>0)]);
  }
  for(const k of usedDests(r))if(holds['target:'+r.dest[k].account+':'+(r.dest[k].page||r.dest[k].channel||'')])fixes.push([destName[k]+' · เพจหรือช่องใช้ไม่ได้',button('dest:'+r.id,'เลือกใหม่','hot')]);
  if(holds['row:'+r.id])fixes.push(['แนวคลิปถูกถอน',button('templates:'+r.id,'เลือกแนวคลิป','hot')]);
@@ -87,7 +108,7 @@ function holdFixes(r){
 }
 function holdView(r){
  const fixes=holdFixes(r);
- popup('แก้ไข · '+esc(name(r)),fixes.length?'<ul class="check-list">'+fixes.map(([label,go])=>'<li><b class="grow">'+esc(label)+'</b><span class="line wrap">'+go+'</span></li>').join('')+'</ul><small>แก้แล้ว งานที่รออยู่จะทำต่อเอง</small>':'<p>ไม่พบเรื่องที่ค้างแล้ว กดตรวจสอบและทำต่อได้เลย</p>',button('close','ปิด')+button('resume','ตรวจสอบและทำต่อ',fixes.length?'':'hot'));
+ popup('แก้ไข · '+esc(name(r)),fixes.length?'<ul class="check-list">'+fixes.map(([label,go])=>'<li><b class="grow">'+esc(label)+'</b><span class="line wrap">'+go+'</span></li>').join('')+'</ul><small>แก้แล้ว งานที่รออยู่จะทำต่อเอง</small>':'<p>ไม่พบเรื่องที่ค้างแล้ว กดตรวจสอบและทำต่อได้เลย</p>',button('close','ปิด')+button('resume','ตรวจสอบและทำต่อ',fixes.length?'':'hot',stockBlocked(r)));
 }
 async function showTask(id){
  const live=state.tasks.find(t=>t.id===id);

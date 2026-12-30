@@ -10,6 +10,7 @@ import uuid
 import clip_store
 from errors import ServiceError
 import legs
+import product_reserve
 from phones import publish as phone_journal
 from product_lists import Blacklist
 import scheduler
@@ -114,7 +115,7 @@ _PHONE_CHOSEN = "เลือกมือถือแล้ว กดลอง�
 _STALE = dict(sp="search", productRules="search", designs="creative", styles="creative", custom="creative",
               length="creative")
 _ORDER = ("search", "creative", "render", "publish")
-_OUTPUTS = dict(search=("product", "affiliate"), creative=("creative",), render=("image", "video", "clip"))
+_OUTPUTS = dict(search=("product", "affiliate", "fromReserve"), creative=("creative",), render=("image", "video", "clip"))
 
 
 def _stale_from(old, new):
@@ -204,6 +205,22 @@ def _edit(engine, state, p):
     if row["active"] or _running(state, row["id"]):
         raise ValueError("พักชุดนี้ก่อนแก้การตั้งค่า")
     new = updated_row(state, row, p["value"])
+    if any(row.get(k) != new.get(k) for k in ("sp", "productRules", "reserveTarget", "primeReserve")):
+        # A capacity change must not restart the account's refill clock.
+        if new.get("reserveTarget") and row.get("reserveTarget") and all(
+                row[k] == new[k] for k in ("sp", "productRules")):
+            if new.get("reserveTarget") > row["reserveTarget"]:
+                new.get("reserveCheck", {}).pop("full", None)
+        else:
+            new.pop("reserveCheck", None)
+        if not new.get("reserveTarget") or any(row[k] != new[k] for k in ("sp", "productRules")):
+            engine.sql.execute("DELETE FROM product_reserve WHERE flow=?", (row["id"],))
+            engine.sql.execute("DELETE FROM reserve_candidates WHERE flow=?", (row["id"],))
+        for task in state["tasks"]:
+            if task["row"] == row["id"] and not task["test"] and task["stage"] == "search":
+                task["config"]["reserveTarget"] = new.get("reserveTarget", 0)
+                if new.get("reserveTarget"):
+                    task["retryAt"] = 0
     state["rows"][state["rows"].index(row)] = new
     _follow_edit(engine, state, row, new)
     if row["designs"] != new["designs"]:
@@ -250,6 +267,8 @@ def _delete(engine, state, p):
                 leg.pop("forced", None)
         kept.append(task)
     state["rows"] = [r for r in state["rows"] if r["id"] != p["id"]]
+    engine.sql.execute("DELETE FROM product_reserve WHERE flow=?", (p["id"],))
+    engine.sql.execute("DELETE FROM reserve_candidates WHERE flow=?", (p["id"],))
     state["tasks"] = kept
     engine.put("delete:" + p["id"], {})
 
@@ -262,6 +281,7 @@ def _cancel(engine, task):
 def _pause_row(engine, state, row):
     """Stops everything not yet started, including work that was started by hand."""
     row.update(active=False, pausedAt=engine.clock().isoformat())
+    row.pop("primeReserve", None)
     for task in state["tasks"]:
         if task["row"] == row["id"]:
             task["go"] = False
@@ -500,8 +520,9 @@ def _retry_task(engine, state, p):
         raise ValueError("ชุดของงานนี้ถูกลบแล้ว")
     if row.get("id"):
         look, clip = legs.intent_of(task) == "preview", bool(task.get("clipTest"))
-        ensure_ready(state, row, look_only=look and not clip, clip_only=clip)
-        release(state, _used_keys(row))
+        ensure_ready(state, row, look_only=look and not clip, clip_only=clip,
+                     local_stock=scheduler.local_search(state, row))
+        _release_flow(engine, state, row, needs_product=stopped["stage"] == "search")
     _refuse_blocked(engine, task, stopped["stage"])
     task.update(stage=stopped["stage"], attempts=0, retryAt=0)
     for key in ("stopped", "error", "parked", "paused"):
@@ -525,6 +546,21 @@ def _launch_request(row, p):
 def _used_keys(row):
     return ({row["sp"], row["ai"], "codex", style_gate.hold_key(row["id"])} | {row["dest"][k]["account"] for k in DESTS}
             | {scheduler.target_key(row, k) for k in DESTS})
+
+
+def _release_flow(engine, state, row, *, needs_product=True):
+    # Play and resume are not proof of a completed Shopee challenge.
+    hold = state["holds"].get(row["sp"])
+    local = scheduler.local_search(state, row) and (not needs_product or product_reserve.available(engine, state, row))
+    if hold == "captcha" and not local and needs_product:
+        from shopee_limits import blocker
+        account = next((a for a in state["accounts"] if a["id"] == row["sp"]), None)
+        if account and (wait := blocker(engine.provider, account, state=state)):
+            raise ValueError("ไม่มีสินค้าสำรองพร้อมใช้ · " + wait)
+        raise ValueError("Shopee ขอให้ยืนยันตัวตน ไปที่หน้าบัญชีแล้วกดเข้าสู่ระบบอีกครั้งก่อนเริ่ม Flow")
+    if hold == "login" and not local:
+        raise ValueError("ไปที่หน้าบัญชีแล้วเข้าสู่ระบบ Shopee Affiliate อีกครั้งก่อนเริ่ม Flow")
+    release(state, _used_keys(row) - {row["sp"]})
 
 
 def _kept(task):
@@ -612,7 +648,8 @@ def _start(engine, state, p):
                 raise ValueError("รหัสคำสั่งนี้ถูกใช้เริ่มงานอีกแบบแล้ว")
             return copy.deepcopy(previous["result"])
     look = p["action"] == "test" and p.get("publish") is not True
-    ensure_ready(state, row, look_only=look and not _clip_test(p), clip_only=_clip_test(p))
+    ensure_ready(state, row, look_only=look and not _clip_test(p), clip_only=_clip_test(p),
+                 local_stock=scheduler.local_search(state, row) and "verifiedTask" not in p)
     styles = style_gate.read(engine.provider)
     if style_gate.verdict(row, styles) == "gone":
         raise ValueError(style_gate.GONE)
@@ -623,10 +660,11 @@ def _start(engine, state, p):
     if p.get("fresh") is True and not selected:
         _restart(engine, state, row, result)
     if not selected:
-        release(state, _used_keys(row))
+        _release_flow(engine, state, row)
     if p["action"] == "run":
         _choose_spread(engine, state, row, p.get("spread"))
         row["active"] = True
+        row.pop("primeReserve", None)
         engine.event(row, "ทำงานตามตาราง · " + ("เกลี่ยเวลาอัตโนมัติรวมทุกชุด" if row["schedule"].get("auto")
                                                 else "เวลาที่ตั้งเอง"))
     else:
@@ -645,7 +683,8 @@ def _start(engine, state, p):
 
 def _resume(engine, state, p):
     row = _row(state, p.get("id"))
-    release(state, _used_keys(row))
+    pending = [t for t in state["tasks"] if t["row"] == row["id"] and t["stage"] not in legs.TERMINAL]
+    _release_flow(engine, state, row, needs_product=not pending or any(t["stage"] == "search" for t in pending))
     for task in state["tasks"]:
         if task["row"] == row["id"]:
             task["retryAt"] = 0

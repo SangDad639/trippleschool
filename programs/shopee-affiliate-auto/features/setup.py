@@ -24,7 +24,11 @@ def _computer(server, fresh):
 
 
 def _state(server):
+    import shopee_limits
+    import product_reserve
     state = server.engine.snapshot()
+    shopee_limits.describe(server.engine.provider, state)
+    product_reserve.describe(server.engine, state)
     state["phones"] = server.phones.public(state)
     return state
 

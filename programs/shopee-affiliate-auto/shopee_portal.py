@@ -19,7 +19,7 @@ WALL_PAUSE, RATE_PAUSE = 20 * 60, 5 * 60
 SETTLE_LIST, SETTLE_LINK = 6, 14
 CALL_PAUSE_MS = 1500
 PROFILE_PAUSE_MS = 3000         # how often the sign-in window is looked at
-PROBES, PROBE_GAP = 3, 10       # list checks during one sign-in, and the seconds between them
+PROBE_GAP = 10                  # minimum wait before confirming a challenge solved by the person
 MAX_HOPS, HOP_TIMEOUT = 5, 15   # a short link's redirect walk
 _REDIRECTS = {301, 302, 303, 307, 308}
 _CHALLENGE = ('#captcha:visible, #captcha-container:visible, #shopee-captcha:visible, '
@@ -28,12 +28,21 @@ _CHALLENGE = ('#captcha:visible, #captcha-container:visible, #shopee-captcha:vis
               '[role="dialog"]:visible:has-text("เลื่อนตัวเลื่อน")')
 _BUTTON = re.compile(r"^\s*((เอา|รับ)\s*ลิงก์|get link)\s*$", re.I)
 _PROFILE = """async () => {
+  let r, j;
   try {
-    const r = await fetch('/api/v3/user/profile', {credentials: 'include', headers: {accept: 'application/json'}});
-    const j = await r.json();
-    const d = j && j.code === 0 && j.data;
-    return d ? String(d.shopee_user_name || d.affiliate_name || d.name || '') : '';
-  } catch (e) { return ''; }
+    r = await fetch('/api/v3/user/profile', {credentials: 'include', headers: {accept: 'application/json'}});
+  } catch (e) { return {stop:'network'}; }
+  if (r.status === 429) return {stop:'http_429'};
+  if (/\\/verify\\/traffic/i.test(r.url)) return {stop:'verify_traffic', at:r.url};
+  if (/\\/verify\\//i.test(r.url)) return {stop:'captcha', at:r.url};
+  if (r.status === 401 || r.status === 403) return '';
+  if (r.status >= 400) return {stop:'unreadable'};
+  try { j = await r.json(); } catch (e) { return {stop:'unreadable'}; }
+  if (j && j.error === 90309999) return {stop:'antibot'};
+  if (j && j.code === 30002) return '';
+  const d = j && j.code === 0 && j.data;
+  const name = d && (d.shopee_user_name || d.affiliate_name || d.name);
+  return name ? String(name) : {stop:'unreadable'};
 }"""
 _WALK = """async ({groups, pause}) => {
   const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -45,14 +54,16 @@ _WALK = """async ({groups, pause}) => {
       let r, j;
       try { r = await fetch(url, {credentials: 'include', headers: {accept: 'application/json'}}); }
       catch (e) { return {rows, stop: 'network'}; }
-      if (/\\/verify\\/traffic/i.test(r.url)) return {rows, stop: 'verify_traffic'};
+      if (r.status === 429) return {rows, stop: 'http_429'};
+      if (/\\/verify\\/traffic/i.test(r.url)) return {rows, stop: 'verify_traffic', at:r.url};
       if (/\\/verify\\//i.test(r.url)) return {rows, stop: 'captcha', at: r.url};
       if (r.status === 401 || r.status === 403) return {rows, stop: 'login'};
-      if (r.status === 429) return {rows, stop: 'http_429'};
+      if (r.status >= 400) return {rows, stop: 'unreadable'};
       try { j = await r.json(); } catch (e) { return {rows, stop: 'unreadable'}; }
       if (j && j.error === 90309999) return {rows, stop: 'antibot'};
       if (j && j.error) return {rows, stop: 'api_' + j.error};
-      const list = j && j.data && Array.isArray(j.data.list) ? j.data.list : [];
+      if (!j || !j.data || !Array.isArray(j.data.list)) return {rows, stop: 'unreadable'};
+      const list = j.data.list;
       if (!list.length) break;
       rows.push(...list);
     }
@@ -67,9 +78,11 @@ def screen(page):
     host = url.hostname or ""
     if url.scheme != "https" or not (host == "shopee.co.th" or host.endswith(".shopee.co.th")):
         return "other"
+    if page.locator(_CHALLENGE).count():
+        return "captcha"
     if url.path.startswith("/verify/traffic"):
         return "traffic"
-    if url.path.startswith("/verify/") or page.locator(_CHALLENGE).count():
+    if url.path.startswith("/verify/"):
         return "captcha"
     if "/login" in url.path:
         return "login"
@@ -88,8 +101,52 @@ def require(page):
         raise ServiceError("technical", "เปิดหน้า Shopee Affiliate ไม่สำเร็จ")
 
 
+def _has_challenge(page, result):
+    """An in-page puzzle is actionable. A bare rate refusal is not."""
+    if not isinstance(result, dict) or result.get("stop") not in ("antibot", "verify_traffic"):
+        return False
+    if screen(page) == "captcha":
+        return True
+    if result["stop"] == "verify_traffic" and _challenge_address(result.get("at")):
+        from playwright.sync_api import Error as PlaywrightError
+        try:
+            page.goto(result["at"], wait_until="domcontentloaded", timeout=15000)
+            page.wait_for_timeout(1000)
+            return screen(page) == "captcha"
+        except PlaywrightError:
+            return False
+    return False
+
+
+def _show_redirect(page, result):
+    """Only navigate to a Shopee verification page explicitly returned by Shopee."""
+    if not isinstance(result, dict):
+        return
+    if result.get("stop") == "captcha" and _challenge_address(result.get("at")):
+        from playwright.sync_api import Error as PlaywrightError
+        try:
+            page.goto(result["at"], wait_until="domcontentloaded", timeout=15000)
+        except PlaywrightError:
+            pass  # leave the hold in place even when the challenge page failed to load
+    if _has_challenge(page, result):
+        _stopped("captcha")
+
+
 def profile_name(page):
-    return page.evaluate(_PROFILE)
+    result = page.evaluate(_PROFILE)
+    _show_redirect(page, result)
+    return _profile_result(result)
+
+
+def _profile_result(result):
+    if isinstance(result, dict):
+        reason = result["stop"]
+        if reason == "network":
+            raise ServiceError("technical", "เชื่อมต่อ Shopee ไม่สำเร็จ ยังตรวจบัญชีไม่ได้")
+        if reason == "unreadable":
+            raise ServiceError("technical", "อ่านผลตรวจบัญชี Shopee ไม่ได้")
+        _stopped(reason)
+    return result
 
 
 def _stopped(reason):
@@ -107,6 +164,7 @@ def _stopped(reason):
 def fetch_offers(page, groups, *, pause_ms=CALL_PAUSE_MS):
     found = page.evaluate(_WALK, dict(groups=groups, pause=pause_ms))
     if found["stop"]:
+        _show_redirect(page, found)
         _stopped(found["stop"])
     return found["rows"]
 
@@ -131,6 +189,8 @@ def short_link(page, shop_id, item_id, *, settle=SETTLE_LINK):
     if link:
         return link
     if why == "antibot":
+        if screen(page) == "captcha":
+            _stopped("captcha")
         raise api.ShopeeBusy(why, WALL_PAUSE)
     if why == "login":
         raise ServiceError("login", "กรุณาเข้าสู่ระบบ Shopee Affiliate อีกครั้ง")
@@ -147,6 +207,8 @@ def download_image(url):
         raise ValueError("ที่อยู่รูปสินค้าไม่ถูกต้อง")
     try:
         with httpx.stream("GET", url, timeout=30, follow_redirects=False) as response:
+            if response.status_code == 429:
+                raise api.ShopeeBusy("http_429", RATE_PAUSE)
             response.raise_for_status()
             data = b""
             for chunk in response.iter_bytes():
@@ -178,6 +240,8 @@ def resolve_short_link(url, client=None):
         for _ in range(MAX_HOPS):
             with client.stream("GET", current) as response:
                 status, location = response.status_code, response.headers.get("location") or ""
+            if status == 429:
+                raise api.ShopeeBusy("http_429", RATE_PAUSE)
             if status not in _REDIRECTS or not location:
                 return None
             current = urljoin(current, location.strip())
@@ -202,11 +266,11 @@ class Portal:
 
     def __exit__(self, *error):
         if self._tab:
-            self._tab.__exit__(None, None, None)
+            self._tab.__exit__(*error)
 
     def _open(self):
         if self.page is None:
-            tab = chrome.background_tab(self.folder)
+            tab = chrome.background_tab(self.folder, show_verification=True)
             self.page, self._tab = tab.__enter__(), tab
         return self.page
 
@@ -239,59 +303,135 @@ def _pause(context):
         time.sleep(.5)          # that tab closed, or none appeared; the next round notices
 
 
-def _check_link_form(page, deadline, cancel):
+def _report_check(page, progress):
+    # A redirect can precede the actual puzzle. Only a visible control needs a person.
+    if progress:
+        progress("challenge" if page.locator(_CHALLENGE).count() else "checking")
+
+
+def _check_link_form(page, deadline, cancel, progress=None):
     """The link form can be challenged on its own; show it while the person is still here."""
     page.goto(LINK_PAGE, wait_until="domcontentloaded", timeout=45000)
     page.wait_for_timeout(SETTLE_LINK * 1000)
     while screen(page) == "captcha":
+        _report_check(page, progress)
         if cancel and cancel.is_set():
             raise InterruptedError()
         if time.monotonic() > deadline:
             raise ServiceError("captcha", "Shopee ขอให้ยืนยันตัวตน กรุณาเปิดบัญชี Shopee แล้วยืนยัน")
         page.wait_for_timeout(PROFILE_PAUSE_MS)
+    if progress:
+        progress("checking")
+    try:
+        require(page)
+    except api.ShopeeBusy as busy:
+        busy.step = "link"
+        raise
 
 
-def wait_signed_in(context, cancel=None, *, seconds=600):
-    """``(account name, refusal)`` once a tab is signed in; ``refusal`` is empty when the product
-    list answers, else why Shopee is refusing it for now. Raises when nobody signs in."""
+def _challenge_address(url):
+    parts = urlsplit(url or "")
+    host = parts.hostname or ""
+    return (parts.scheme == "https" and (host == "shopee.co.th" or host.endswith(".shopee.co.th"))
+            and parts.path.startswith("/verify/"))
+
+
+def wait_signed_in(context, cancel=None, *, seconds=600, check_access=True, probe_allowed=None, challenged=None,
+                   progress=None):
+    """Check identity. Only first sign-in or explicit recovery also needs an access check.
+    A challenge stays with the user. Confirm once after their return, then stop."""
     from playwright.sync_api import Error as PlaywrightError
     deadline = time.monotonic() + seconds
-    without_tab = probes = 0
-    next_probe = 0
+    without_tab = 0
+    waiting = challenged is not None
+    next_probe = None
     while time.monotonic() < deadline:
         if cancel and cancel.is_set():
             raise InterruptedError()
         without_tab = 0 if context.pages else without_tab + 1
         if without_tab > 3:
             raise ServiceError("login", "หน้าต่าง Shopee ถูกปิดก่อนเข้าสู่ระบบเสร็จ กดเชื่อมต่ออีกครั้ง")
-        for page in list(context.pages):
+        if challenged is not None and challenged not in context.pages:
+            raise ServiceError("captcha", "หน้าต่างยืนยันตัวตน Shopee ถูกปิดก่อนตรวจเสร็จ")
+        for page in ([challenged] if challenged is not None else reversed(context.pages)):
             try:
-                if screen(page) != "ok" or not (name := profile_name(page)):
+                state = screen(page)
+                if state == "captcha":
+                    _report_check(page, progress)
+                elif progress and waiting:
+                    progress("checking")
+                if state == "traffic":
+                    raise api.ShopeeBusy("verify_traffic", WALL_PAUSE)
+                if state == "captcha":
+                    waiting = True
+                    challenged = page
+                    break
+                if state != "ok" or (next_probe is not None and time.monotonic() < next_probe):
                     continue
-                if time.monotonic() < next_probe:
-                    continue
-                probe = page.evaluate(_WALK, dict(groups=[[api.offer_url(list_type=2)]], pause=0))
-                probes, next_probe = probes + 1, time.monotonic() + PROBE_GAP
+                waiting = False
+                identity = page.evaluate(_PROFILE)
+                if _has_challenge(page, identity):
+                    challenged, waiting = page, True
+                    break
+                if isinstance(identity, dict) and identity.get("stop") == "captcha":
+                    name, probe = "", identity
+                else:
+                    name = _profile_result(identity)
+                    if not name:
+                        continue
+                    if not check_access:
+                        return name, ""
+                    if probe_allowed and not probe_allowed(name):
+                        return name, "profile"
+                    try:
+                        probe = page.evaluate(_WALK, dict(groups=[[api.offer_url(list_type=2)]], pause=0))
+                    except PlaywrightError:
+                        return name, "unreadable"
                 stop = probe["stop"]
-                if stop in ("captcha", "login") and probes < PROBES:
-                    if stop == "captcha":
-                        page.goto(probe["at"])      # show the challenge to the person
-                    continue
+                if _has_challenge(page, probe):
+                    challenged, waiting = page, True
+                    break
+                if stop == "captcha" and next_probe is None and _challenge_address(probe.get("at")):
+                    challenged, waiting = page, True
+                    next_probe = time.monotonic() + PROBE_GAP
+                    page.goto(probe["at"])      # show the challenge to the person
+                    break
+                if stop == "captcha" and not name:
+                    _stopped(stop)
                 if stop == "login":
-                    raise ServiceError("login", "เข้าสู่ระบบแล้วแต่ยังอ่านรายการสินค้าไม่ได้ "
-                                                "ตรวจว่าบัญชีนี้สมัคร Shopee Affiliate แล้ว")
+                    raise ServiceError("login", api.LIST_DENIED)
                 if not stop:
-                    _check_link_form(page, deadline, cancel)
+                    try:
+                        _check_link_form(page, deadline, cancel, progress)
+                    except api.ShopeeBusy as busy:
+                        # The profile and list succeeded. Preserve their identity so the
+                        # subsequent link-form refusal also covers any existing aliases.
+                        busy.checked_owner = name
+                        raise
+                    except PlaywrightError as exc:
+                        raise ServiceError("technical", "เปิดหน้าสร้างลิงก์ของ Shopee ไม่สำเร็จ") from exc
                 return name, stop
             except PlaywrightError:
                 continue                        # the page is still moving
         _pause(context)
+    if waiting:
+        raise ServiceError("captcha", "Shopee ขอให้ยืนยันตัวตน กรุณาเปิดบัญชี Shopee แล้วยืนยัน")
     raise ServiceError("login", "ยังไม่พบการเข้าสู่ระบบ Shopee Affiliate กดเชื่อมต่ออีกครั้ง")
 
 
-def sign_in(folder, progress, cancel=None):
-    with chrome.sign_in_window(folder, OFFER_PAGE) as context:
+def sign_in(folder, progress, cancel=None, *, check_access=True, probe_allowed=None):
+    original = None
+
+    def resume(page):
+        nonlocal original
+        if not page.is_closed() and screen(page) == "captcha":
+            original = page
+            return True
+        return False
+
+    with chrome.sign_in_window(folder, OFFER_PAGE, resume=resume) as context:
         progress("login")
-        result = wait_signed_in(context, cancel)
+        result = wait_signed_in(context, cancel, check_access=check_access, probe_allowed=probe_allowed,
+                                challenged=original, progress=progress)
         progress("checking")
         return result

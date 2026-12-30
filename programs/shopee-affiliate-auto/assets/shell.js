@@ -35,11 +35,23 @@ function attention(){
  if(state.fault)add('red','คิวงานสะดุด '+(state.fault.count>1?state.fault.count+' ครั้ง':''),state.fault.text+' · โปรแกรมกำลังลองใหม่เอง ถ้ายังขึ้นอยู่ ให้ปิดแล้วเปิดโปรแกรมใหม่',button('tab:settings','แจ้งปัญหา'));
  if(holds.codex)add('red','Codex เขียนบทไม่ได้',holds.codex==='credit'?'โควตา Codex หมด งานเขียนบทจะรอจนกว่าจะใช้ได้':'Codex ต้องเข้าสู่ระบบใหม่ งานอื่นที่ไม่ใช้ Codex ทำต่อได้',codexButtons());
  for(const a of state.accounts){
+  if(a.service==='sp'&&(holds[a.id]==='captcha'||a.progress==='challenge'||a.spStatus?.listDenied)){
+   // Timed waits are already in account health and the reserve panel. They need no action.
+   if(a.spStatus?.remaining>0||a.progress==='verification')continue;
+   const opened=a.progress==='challenge';
+   const detail=opened?'แก้ในหน้าต่าง Shopee ที่เปิดไว้ โปรแกรมจะตรวจผลให้ภายใน 10 นาที':
+    'ตรวจบัญชีเพื่อค้นหาและเติมสินค้าใหม่ สินค้าที่พร้อมในคลังยังใช้ได้';
+   add('orange',services.sp+' · '+a.name+' · '+spWaitLabel(a),detail,
+    a.progress?button('tab:input','ดูบัญชี','bare'):button('connect:'+a.id,'เปิด Shopee เพื่อตรวจบัญชี','hot'));
+   continue;
+  }
   if(!holds[a.id])continue;
   const why={login:'ต้องเข้าสู่ระบบใหม่',captcha:'ต้องยืนยันตัวตนในหน้าต่าง Chrome',credit:'เครดิตหรือโควตาหมด',phone:'มือถือต้องตรวจ'}[holds[a.id]]||'รอคุณแก้ไข';
   add('red',services[a.service]+' · '+a.name+' · '+why,'งานที่ใช้บัญชีนี้พักไว้ แก้แล้วจะทำต่อเอง บัญชีอื่นไม่กระทบ',a.service==='ph'?button('tab:phones','ตรวจมือถือ','hot'):button('connect:'+a.id,'เข้าสู่ระบบ','hot'));
  }
  for(const r of state.rows){
+  if(r.active&&r.reserveStatus?.low)add('orange',name(r)+' · คลังเหลือใช้ไม่ถึง 6 ชั่วโมง',
+   coverageText(r)+' · พร้อมใช้ '+r.reserveStatus.ready+' รายการ',button('activity:'+r.id,'ดูสถานะคลัง'));
   const target=destinations.find(k=>r.dest[k].on&&holds['target:'+r.dest[k].account+':'+(r.dest[k].page||r.dest[k].channel||'')]);
   if(target)add('red',name(r)+' · '+destName[target]+' ใช้เพจหรือช่องที่เลือกไม่ได้','เลือกเพจหรือช่องใหม่ แล้วกดทำต่อ',button('dest:'+r.id,'เลือกใหม่','hot'));
   if(holds['row:'+r.id])add('red',name(r)+' · แนวคลิปที่เลือกใช้ไม่ได้แล้ว','เลือกแนวคลิปใหม่ แล้วเริ่มอีกครั้ง',button('templates:'+r.id,'เลือกแนวคลิป','hot'));

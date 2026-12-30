@@ -100,17 +100,33 @@ function popup(text,body,foot='',large=false){
   if(!modal.open)modal.showModal();
 }
 const footer=(a,label='บันทึก')=>button('close','ยกเลิก')+button(a,label,'hot');
+const stockReady=r=>r.reserveTarget&&(acct(r.sp)?.spStatus?.listDenied||
+ (acct(r.sp)?.connected&&state.holds?.[r.sp]!=='login'))?r.reserveStatus?.ready||0:0;
+const stockLabel=r=>'ใช้สินค้าในคลังได้ '+stockReady(r)+' / '+r.reserveTarget+' รายการ';
+const stockBlocked=r=>spBlocked(acct(r.sp))&&!stockReady(r);
+function spWaitLabel(a){
+ const sp=a?.spStatus;
+ if(sp?.remaining>0)return 'พักค้นหาและเติมคลังถึง '+dayTime(sp.until);
+ if(a?.progress==='challenge')return 'รอคุณแก้ CAPTCHA ใน Chrome';
+ if(a?.progress==='verification')return 'กำลังตรวจบัญชีใน Chrome';
+ if(sp?.listDenied)return 'อ่านรายการสินค้าใหม่ไม่ได้';
+ if(sp?.hold==='login')return 'รอเข้าสู่ระบบ Shopee';
+ return 'รอตรวจบัญชี Shopee';
+}
 function status(r){
+ const sp=acct(r.sp),stock=stockReady(r);
+ const spHeld=(r.hold==='captcha'&&state.holds?.[r.sp]==='captcha')||
+  (r.hold==='login'&&sp?.spStatus?.listDenied);
  const held=jobs(r).flatMap(t=>taskEnded(t)?[]:Object.entries(t.legs||{})).find(([,l])=>l.state==='hold');
  if(held)return [destName[held[0]]+' · '+held[1].note,'red'];
  if(state.holds?.codex&&r.hold===state.holds.codex&&!holdFixes(r).slice(1).length)return [r.hold==='credit'?'โควตา Codex หมด':'เข้าสู่ระบบ Codex','red'];
- if(r.hold)return [{login:'เข้าสู่ระบบอีกครั้ง',captcha:'ยืนยันตัวตน '+(services[[['sp',r.sp],['ai',r.ai],...usedDests(r).map(k=>[k,r.dest[k].account])].find(([,id])=>state.holds?.[id]==='captcha')?.[0]]||'ในบัญชีที่ใช้'),credit:'เติมเครดิต',phone:'ตรวจมือถือ',target:'เลือกเพจหรือช่องใหม่',template:'เลือกแนวคลิปใหม่'}[r.hold]||'รอคุณแก้ไข','red'];
+ if(r.hold&&!spHeld)return [{login:'เข้าสู่ระบบอีกครั้ง',captcha:'ยืนยันตัวตน '+(services[[['ai',r.ai],...usedDests(r).map(k=>[k,r.dest[k].account])].find(([,id])=>state.holds?.[id]==='captcha')?.[0]]||'ในบัญชีที่ใช้'),credit:'เติมเครดิต',phone:'ตรวจมือถือ',target:'เลือกเพจหรือช่องใหม่',template:'เลือกแนวคลิปใหม่'}[r.hold]||'รอคุณแก้ไข','red'];
  if(r.waitingForRun)return ['รอเริ่มงาน · กด Play เพื่อทำต่อ','dim'];
  const away=jobs(r).find(t=>!taskEnded(t)&&t.legs?.ph?.phoneWait&&t.intent!=='hold');
  if(away)return ['Shopee Video · รอมือถือ · ช่องทางอื่นทำต่อได้','orange'];
  const kept=jobs(r).find(t=>!taskEnded(t)&&t.intentNote);
  if(kept)return ['พักไว้ให้ตรวจ · งานจากรุ่นก่อน','dim'];
- const task=jobs(r).find(t=>t.running&&t.stage!=='cancelled')||jobs(r).find(t=>t.error&&t.stage!=='cancelled');
+ const task=jobs(r).find(t=>t.running&&t.stage!=='cancelled')||jobs(r).find(t=>t.error&&!taskEnded(t)&&!(t.stage==='search'&&spBlocked(sp)));
  if(task?.running&&stepMinutes(task)>=LONG_STEP_MINUTES)return ['ขั้นนี้ใช้เวลานานผิดปกติ '+stepMinutes(task)+' นาที','orange'];
  if(task?.running)return [{search:'กำลังค้นหาสินค้า',creative:'กำลังเขียนบทและแคปชัน',render:'กำลังสร้างคลิป',publish:'กำลังโพสต์'}[task.stage],'blue'];
  if(task?.error&&!task.stopped)return ['กำลังแก้ไขอัตโนมัติ','purple'];
@@ -119,6 +135,10 @@ function status(r){
  const pending=jobs(r).find(t=>!taskEnded(t)&&(t.test||r.active));
  if(pending?.parked)return ['พักไว้ · '+pending.parked,'dim'];
  if(pending?.waitingStyles)return ['รอดึงแนวคลิปจาก Server','blue'];
+ if(!pending||pending.stage==='search'){
+  if(stock)return [(r.active||pending?'':'พักโพสต์ · ')+stockLabel(r),r.active||pending?'green':'dim'];
+  if(spHeld||sp?.spStatus?.remaining>0)return [spWaitLabel(sp),sp?.spStatus?.remaining>0?'orange':'red'];
+ }
  if(pending?.test)return ['รอทำงานต่อ · '+stage(pending),'blue'];
  if(r.active&&!cap('schedule').on)return ['เปิดตามตารางไว้จากรุ่นก่อน · รุ่นนี้ยังไม่เริ่มตามตาราง','dim'];
  return r.active?[r.schedule.auto?'รอรอบถัดไป · เกลี่ยเวลาอัตโนมัติ':'รอรอบถัดไป','green']:['พัก / ยังไม่เริ่ม','dim'];
@@ -136,6 +156,7 @@ function draw(quiet=false){
   }
   if(!quiet||html!==drawn.html||tab!==drawn.tab)pageShow(html);
   drawn={tab,html,menu};
+  updateShopeeTimers();
   restore();
   if(tab==='flow')filterRows();
   phonesWatch();
@@ -183,17 +204,48 @@ function inputAccount(key){
  if(selected)inputAccounts[key]=selected.id;
  return selected;
 }
+const spBlocked=a=>a?.spStatus?.remaining>0||!!a?.spStatus?.hold;
+// Keep the HTML identical between the normal state polls. Only the clock text changes.
+function updateShopeeTimers(){
+ for(const el of $$('[data-sp-wait]')){
+  const left=acct(el.dataset.spWait)?.spStatus?.remaining||0;
+  const clock=[Math.floor(left/3600),Math.floor(left/60)%60,left%60].map(n=>String(n).padStart(2,'0')).join(':');
+  el.textContent=left>0?'เหลือ '+clock:'ครบเวลาพักแล้ว';
+ }
+}
+function shopeeNotice(a){
+ const sp=a?.spStatus;
+ if(!sp)return '';
+ const shared=sp.shared?'<span class="blockline">ใช้เวลาพักร่วมกับรายการอื่นของบัญชี Shopee เดียวกัน</span>':'';
+ if(sp.remaining>0)return '<small class="connection-detail orange blockline"><b>โปรแกรมพักค้นหาและสร้างลิงก์ใหม่</b>'+
+  '<span class="blockline">'+esc(sp.reason)+'</span>ลองได้อีกครั้ง '+esc(dayTime(sp.until))+' (เวลาไทย)'+
+  ' · <span role="timer" data-sp-wait="'+esc(a.id)+'"></span>'+shared+'</small>'+
+  (sp.canVerifyNow?button('verifyNow:'+a.id,'รีเซ็ตเวลาพักส่วนเพิ่มและเปิดยืนยัน 1 ครั้ง','hot',!!a.progress):'');
+ if(sp.hold)return '<small class="connection-detail orange blockline">'+esc(spWaitLabel(a))+shared+'</small>';
+ return shared?'<small class="connection-detail">'+shared+'</small>':'';
+}
+function shopeeCheck(sp,key,label){
+ const check=sp[key];
+ const [iconName,tone]=({ok:['CircleCheck','green'],error:['CircleX','red'],wait:['Clock','orange']})[check?.state]||['CircleDashed','dim'];
+ const stamp=check?.at?' · '+dayTime(check.at):'';
+ const detail=check?.state==='wait'&&check.text===sp.reason?(sp.remaining>0?'พักชั่วคราว':sp.listDenied?'พักคำขอใหม่':'รอตรวจบัญชี'):check?.text;
+ return '<li class="'+tone+'">'+icon(iconName)+'<span><b>'+label+'</b><small>'+esc((detail||'ยังไม่ได้ตรวจจากงานจริง')+stamp)+'</small></span></li>';
+}
 function connectionStatus(a){
+ if(a?.spStatus?.remaining>0)return 'พักค้นหาชั่วคราว';
+ if(a?.progress==='challenge'||a?.progress==='verification')return spWaitLabel(a);
  if(a?.progress)return a.progress.startsWith('pages:')?'กำลังโหลดเพจ':a.progress==='checking'?'กำลังตรวจ':'กำลังเชื่อมต่อ';
  if(a?.standIn)return 'บัญชีจำลองเดิม';
+ if(a?.spStatus?.hold)return spWaitLabel(a);
  if(!a?.connected)return a?.checks?.signedIn?.ok===false?'หลุดจากระบบ':'ยังไม่เชื่อม';
  if(!a.fresh)return 'ยังไม่ได้ตรวจใหม่';
+ if(a.spStatus)return 'ล็อกอินแล้ว';
  const held=Object.entries(a.checks||{}).some(([k,c])=>k!=='signedIn'&&c.ok===false);
  return held?'ล็อกอินแล้ว · ยังใช้งานไม่ได้':'ล็อกอินแล้ว';
 }
 function accountOptionLabel(a){
  const who=a.accountName||a.email||a.name;
- return (a.connected&&a.fresh&&!a.progress?'✓ ':'')+who+(a.name&&a.name!==who?' ('+a.name+')':'')+' · '+connectionStatus(a);
+ return (a.connected&&a.fresh&&!a.progress&&!spBlocked(a)?'✓ ':'')+who+(a.name&&a.name!==who?' ('+a.name+')':'')+' · '+connectionStatus(a);
 }
 function connectionText(a){
  if(a?.progress?.startsWith('pages:'))return 'กำลังโหลดเพจ พบแล้ว '+a.progress.slice(6)+' เพจ…';
@@ -216,29 +268,31 @@ function facebookPageSummary(account){
 function connectionCard(key){
  const rows=state.accounts.filter(a=>a.service===key),selected=inputAccount(key);
  if(key==='ph')return phoneSummaryCard();
- const tone=selected?.connected&&selected.fresh&&!selected.progress?'green':'orange';
+ const sp=selected?.spStatus,paused=sp?.remaining>0;
+ const tone=selected?.connected&&selected.fresh&&!selected.progress&&!spBlocked(selected)?'green':'orange';
  const connectOff=cap(connectCap[key]);
  const uses={sp:capNote('search')+capNote('makeLink'),ai:capNote('render','สร้างคลิป'),fb:capNote('publishFb','โพสต์'),yt:capNote('publishYt','โพสต์')}[key];
  const hint={sp:'ค้นหาสินค้าและสร้างลิงก์สั้น Affiliate',ai:'สร้างคลิปสินค้าแนวตั้ง 9:16',fb:'ลง Reels ของเพจ พร้อมแปะลิงก์',yt:'ลง Shorts ของช่อง พร้อมแปะลิงก์',ph:'ลง Shopee Video พร้อมปักสินค้า'}[key];
  const stale=selected?.connected&&!selected.fresh&&!selected.progress?'ผลตรวจมาจากการเปิดโปรแกรมครั้งก่อน'+(selected.checkedAt?' ('+new Date(selected.checkedAt).toLocaleString('th-TH',{dateStyle:'short',timeStyle:'short',timeZone:'Asia/Bangkok'})+')':'')+' กดเข้าสู่ระบบอีกครั้งเพื่อตรวจใหม่':'';
- const detail=connectionText(selected)||stale;
+ const detail=spBlocked(selected)&&!selected.progress?'':connectionText(selected)||stale;
  // Each part on its own: signed in, and what that sign-in can do. A pass from an earlier launch is not shown as a pass.
  const parts={sp:[['signedIn','เข้าสู่ระบบ'],['links','สร้างลิงก์ได้']],ai:[['signedIn','เข้าสู่ระบบ'],['make','สร้างคลิปได้']],fb:[['signedIn','เข้าสู่ระบบ'],['post','โพสต์ลงเพจได้']],yt:[['signedIn','เข้าสู่ระบบ'],['post','โพสต์ลงช่องได้']]}[key];
  const part=([k,label])=>{const c=selected.checks?.[k],known=c&&(c.ok===false||selected.fresh);const [i,t]=!known?['CircleDashed','dim']:c.ok?['CircleCheck','green']:['CircleX','red'];return '<li class="'+t+'">'+icon(i)+'<span><b>'+label+'</b><small>'+esc(!known?(c?'ผลจากการเปิดโปรแกรมครั้งก่อน · ยังไม่ได้ตรวจใหม่':'ยังไม่ได้ตรวจ'):c.ok?'ผ่าน · ตรวจเมื่อ '+(c.at?at(c.at)+' น.':''):c.reason)+'</small></span></li>'};
- const checks=selected&&!selected.standIn?'<ul class="phone-check-list" aria-label="ผลตรวจบัญชี">'+parts.map(part).join('')+'</ul>':'';
+ const checks=selected&&!selected.standIn?'<ul class="phone-check-list" aria-label="ผลตรวจบัญชี">'+
+  (sp?part(parts[0])+shopeeCheck(sp,'search','ค้นหาสินค้า')+shopeeCheck(sp,'link','สร้างลิงก์ Affiliate'):parts.map(part).join(''))+'</ul>':'';
  const channel=key==='yt'&&selected?.channel?'<small class="connection-hint">ช่องที่โพสต์ · '+esc(selected.channel.name)+(selected.channels?.length>1?' · บัญชีนี้มี '+selected.channels.length+' ช่อง เลือกช่องได้ที่ปลายทางในหน้า Flow':'')+'</small>'+button('reloadPages:'+selected.id,icon('RefreshCw')+' อัปเดตรายชื่อช่อง','bare',!!selected.progress||!connectOff.on):'';
  return '<section class="social-account-card connection-card '+(selected?.connected?'selected':'')+'" aria-label="บัญชี '+services[key]+'">'+
  '<div class="pair connection-card-head"><h3>'+services[key]+'</h3><span class="connection-state '+tone+'" role="status">'+dot(tone)+connectionStatus(selected)+'</span></div>'+
  '<small class="connection-hint">'+hint+'</small>'+
  '<label for="input-'+key+'">'+(key==='ph'?'มือถือ Android ที่เสียบสาย USB':key==='yt'?'ช่อง YouTube':'อีเมล / บัญชี '+services[key])+'</label><select id="input-'+key+'" data-input-account="'+key+'"><option value="" disabled '+(!selected?'selected':'')+'>'+(key==='ph'?'เลือกมือถือ':key==='yt'?'เลือกช่อง':'เลือกบัญชี '+services[key])+'</option>'+
  rows.map(a=>opt(a.id,accountOptionLabel(a),selected?.id)).join('')+'</select>'+
- (key==='fb'?facebookPageSummary(selected):key==='ph'?phoneSummary(selected):'')+channel+checks+
+ (key==='fb'?facebookPageSummary(selected):key==='ph'?phoneSummary(selected):'')+channel+checks+shopeeNotice(selected)+
  (detail?'<small class="connection-detail orange" role="status">'+esc(detail)+'</small>':'')+uses+(connectOff.on?(connectOff.note?'<small class="connection-cap">'+esc(connectOff.note)+'</small>':''):capNote(connectCap[key]))+
  '<div class="line connection-actions">'+
- (selected?button('connect:'+selected.id,selected.progress?'กำลังเชื่อมต่อ…':selected.connected?'เข้าสู่ระบบอีกครั้ง':'เข้าสู่ระบบ',selected.connected&&selected.fresh?'':'hot',!!selected.progress||!connectOff.on):'')+
+ (selected?button('connect:'+selected.id,selected.progress?'กำลังเชื่อมต่อ…':!paused&&sp?.hold==='captcha'?'เปิด Shopee เพื่อตรวจบัญชี':selected.connected?'เข้าสู่ระบบอีกครั้ง':'เข้าสู่ระบบ',selected.connected&&selected.fresh&&!sp?.hold?'':'hot',!!selected.progress||!connectOff.on||paused):'')+
  button('addAccount:'+key,icon('Plus')+' เพิ่มบัญชี','',!connectOff.on)+'</div>'+
  '<div class="pair connection-card-foot"><small>'+(selected?.source?'จาก '+esc(selected.source)+' · ใช้โปรไฟล์ที่ล็อกอินไว้แล้ว':selected?'Chrome ของบัญชีนี้ในโปรแกรมนี้':'ยังไม่มีบัญชี')+'</small>'+
- '<span class="line">'+(selected?.connected?button('accountRecheck:'+selected.id,icon('RefreshCw')+' ตรวจอีกครั้ง','bare',!!selected.progress||!connectOff.on):'')+
+ '<span class="line">'+(selected?.connected?button('accountRecheck:'+selected.id,icon('RefreshCw')+' ตรวจอีกครั้ง','bare',!!selected.progress||!connectOff.on||spBlocked(selected)):'')+
  (selected?button('deleteAccount:'+selected.id,icon('Trash2')+' ลบบัญชี','bare red'):'')+'</span></div></section>';
 }
 function inputView(){
@@ -483,8 +537,9 @@ function edit(action,r){
   launchRequestId=crypto.randomUUID();
   const why=text=>text?'<small class="connection-cap" role="note">'+icon('TriangleAlert')+' '+esc(text)+'</small>':'';
   const runOff=cap('schedule').reason,publishOff=publishBlock(r),lookOff=firstOff(['search','makeLink']),clipOff=lookOff||firstOff(['creative','render']);
-  const parked=pending?.parked?'<p class="modal-notice">งานเดิมพักไว้ ไม่ได้ส่งอะไรออกไป · '+esc(pending.parked)+'</p>':
-   (!pending&&!busy&&!r.active?reuseProductForm(r,publishOff):'');
+  const supply=stockReady(r)?'<p class="modal-notice">'+esc(stockLabel(r))+' · โพสต์คลิปใหม่ใช้ 1 รายการรวมทุกช่องทาง ดูตัวอย่างไม่หักคลัง</p>':'';
+  const parked=supply+(pending?.parked?'<p class="modal-notice">งานเดิมพักไว้ ไม่ได้ส่งอะไรออกไป · '+esc(pending.parked)+'</p>':
+   (!pending&&!busy&&!r.active?reuseProductForm(r,publishOff):''));
   preflightLoad(r.id);
   return popup('เริ่มงาน · '+esc(name(r)),'<div class="stack">'+notice+parked+preflightHtml(r.id)+phoneChoiceLine(r)+(runOff?'':spreadChoice(r))+button('run',icon('Play')+' เริ่ม Flow ใหม่ · ตามตาราง','choice',!!runOff)+why(runOff)+button('test',icon('Search')+' ดูสินค้าและลิงก์ 1 ครั้ง · ไม่สร้างคลิป ไม่โพสต์','choice',!!lookOff)+why(lookOff)+button('testClip',icon('Eye')+' ทดลองทำคลิป 1 ครั้ง · ได้คลิปและแคปชัน ไม่โพสต์','choice',!!clipOff)+why(clipOff)+button('testPublish',icon('Play')+' เริ่มใหม่ทันที 1 ครั้ง · โพสต์และแปะลิงก์จริง','choice',!!publishOff)+why(publishOff)+(pending?button('resume',icon('Play')+' ทำงานเดิมต่อ · '+esc(stage(pending)),'choice',busy):'')+((r.active||busy)?button('pause','พัก Flow','choice'):'')+'<label>บัญชี Meta AI<select id="ai">'+opt('','เลือกบัญชี',r.ai)+state.accounts.filter(a=>a.service==='ai'&&a.connected).map(a=>opt(a.id,a.name,r.ai)).join('')+'</select></label></div>');
  }
@@ -680,6 +735,17 @@ document.addEventListener('click',async event=>{
  }
  if(action==='restoreAccount'){await act('restoreAccount',{id:key});modal.close();notify('กู้คืนบัญชีแล้ว');return}
  if(action==='addAccount'){connection=key;return popup('เพิ่มบัญชี '+services[key],field('ชื่อบัญชี','accountName','','text','maxlength="80"'),footer('createAccount','เชื่อมต่อ'))}
+ if(action==='verifyNow'){
+  const sp=acct(key)?.spStatus;
+  if(!sp?.canVerifyNow)return notify('กรุณาตรวจเวลาพักอีกครั้ง',true);
+  await act('connect',{id:key,verifyNow:true,until:sp.until});
+  return notify('เปิด Chrome เพื่อตรวจบัญชีอีกครั้ง หากมี CAPTCHA ให้แก้ในหน้าต่าง Shopee');
+ }
+ if(action==='connect'||action==='accountRecheck'){
+  const sp=acct(key)?.spStatus;
+  if(sp?.remaining>0)return notify('บัญชีนี้พักอยู่ ลองอีกครั้ง '+dayTime(sp.until),true);
+  if(action==='accountRecheck'&&sp?.hold)return notify(sp.reason,true);
+ }
  if(action==='createAccount'||action==='connect'||action==='reloadPages'){
   const a=action==='createAccount'?await act('account',{service:connection,name:$('#accountName').value}):acct(key);
   inputAccounts[a.service]=a.id;
@@ -750,13 +816,22 @@ document.addEventListener('click',async event=>{
   await act('retryLeg',{taskId:key,dest:index});if(modal.open)await showTask(key);
   return notify(look?'กำลังตรวจหาโพสต์เดิม ไม่ส่งซ้ำ':'จะลองใหม่เฉพาะ '+destName[index]);
  }
+ if(action==='hourlySlots'||action==='everySlots'){
+  const step=action==='hourlySlots'?60:Number(key);
+  if(![60,45,30,20,15].includes(step))return;
+  const first=clockTime.test(draft.schedule.times[0])?minutesOfDay(draft.schedule.times[0])%step:0;
+  draft.schedule.times=Array.from({length:1440/step},(_,i)=>timeOfDay(i*step+first));
+  draft.schedule.jitter=0;draft.schedule.auto=false;preset='';
+  if(step===60&&!draft.reserveAuto)draft.reserveTarget=Math.max(autoReserveGoal(24),draft.reserveTarget||0);
+  return scheduleView();
+ }
  if(action==='spread'){
   const n=draft.schedule.times.length,first=clockTime.test(draft.schedule.times[0])?minutesOfDay(draft.schedule.times[0]):540;
   draft.schedule.times=Array.from({length:n},(_,i)=>timeOfDay(first+Math.round(i*1440/n)));return timeFields();
  }
  if(action==='clock'||action==='closeClock')return toggleClock(el.closest('.slot'));
  if((action==='saveSchedule'||action==='commitPreset')&&!$$('#qty,#lead,#times input').every(input=>input.reportValidity()))return;
- if(action==='saveSchedule')return await saveRow({schedule:draft.schedule,priority:draft.priority||0});
+ if(action==='saveSchedule')return await saveRow({schedule:draft.schedule,priority:draft.priority||0,reserveAuto:!!draft.reserveAuto,reserveTarget:draft.reserveTarget||0,primeReserve:!!draft.primeReserve});
  if(action==='newPreset'||action==='updatePreset'){
   const p=state.presets.find(p=>p.id===preset);
   $('#presetEdit').innerHTML='<div class="stack">'+field('ชื่อ Preset (เปลี่ยนชื่อได้)','presetName',action==='updatePreset'?p.name:'','text','maxlength="60"')+button('commitPreset:'+action,'บันทึก','hot')+'</div>';return;
@@ -862,7 +937,8 @@ async function boot(){
    if(center&&catalog.center&&(center.releaseId!==catalog.center.releaseId||center.usingFallback!==catalog.center.usingFallback)){
     if(await loadCatalog())refreshStylePicker();
    }
-   if(!modal.open&&!document.activeElement?.matches('input,select,textarea'))draw(true);
+   if(!modal.open&&(tab==='input'||!document.activeElement?.matches('input,select,textarea')))draw(true);
+   else updateShopeeTimers();
    if(activityRow&&modal.open&&!startPending){
     const row=state.rows.find(r=>r.id===activityRow);
     if(row)activity(row);
