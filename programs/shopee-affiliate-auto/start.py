@@ -9,6 +9,8 @@ import secrets
 import socket
 import sys
 import threading
+import urllib.error
+import urllib.request
 import webbrowser
 from urllib.parse import parse_qs, urlencode, urlsplit
 
@@ -587,6 +589,33 @@ def show_running(port, open_browser, key=""):
     say(f"{NAME} เปิดอยู่แล้ว {url}")
 
 
+class _Stay(urllib.request.HTTPRedirectHandler):
+    """The answer to our own key is a redirect: read it instead of following it."""
+    def redirect_request(self, *args):
+        return None
+
+
+def takes_key(port, key):
+    """Is it this copy that answers on the port? Only the copy that made the key gives a cookie for it."""
+    ask = urllib.request.build_opener(urllib.request.ProxyHandler({}), _Stay)
+    try:
+        with ask.open(page_url(port, key), timeout=3) as answer:
+            return bool(answer.headers.get("Set-Cookie"))
+    except urllib.error.HTTPError as answer:
+        with answer:
+            return bool(answer.headers.get("Set-Cookie"))
+    except OSError:
+        return False
+
+
+def print_link(port, data):
+    """For an AI that shows the page in its own window (AGENTS.md). Starts nothing and opens nothing."""
+    key = page_key.read(data)
+    if not key or not takes_key(port, key):
+        raise SystemExit(f"{NAME} ในโฟลเดอร์นี้ยังไม่ได้เปิด หรือกำลังติดตั้งอยู่ เปิดโปรแกรมก่อนแล้วลองอีกครั้ง")
+    print(page_url(port, key), flush=True)
+
+
 def claim(port, data, **factories):
     """build_server, but a port in use ends with a sentence a person can act on instead of a traceback."""
     try:
@@ -682,11 +711,14 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, default=PORT)
     parser.add_argument("--no-browser", action="store_true")
+    parser.add_argument("--link", action="store_true", help="Print the address of the copy that is open, for an AI's own window")
     parser.add_argument("--ui-only", action="store_true", help="Serve settings and saved results without workers")
     parser.add_argument("--wait-for-run", action="store_true",
                         help="Keep saved work idle until Run, Test or Resume is pressed")
     parser.add_argument("--data", default=str(APP / "data"))
     args = parser.parse_args()
+    if args.link:
+        return print_link(args.port, args.data)
     reopened = os.environ.pop(REOPENED, None) == "1"
     # After an update the open page goes on with the key it has. One from a version without keys has none: open a new page.
     kept = page_key.read(args.data) if reopened else ""

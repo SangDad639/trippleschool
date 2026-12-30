@@ -188,6 +188,11 @@ class SyntheticBuildTests(unittest.TestCase):
         self.assertTrue(text.startswith("# รับข้อความแจ้งปัญหา"), text)
         self.assertNotIn("กฎผู้พัฒนา", text)
 
+    def test_the_customers_ai_is_told_how_to_open_the_page_in_its_own_window(self):
+        guide = package.agent_guide()
+        for needed in (package.LAUNCHER, "--no-browser", "start.py --link"):
+            self.assertIn(needed, guide)
+
     def test_missing_program_file_stops_the_build(self):
         (self.app / "install.ps1").unlink()
         with self.assertRaisesRegex(package.PackageError, "install.ps1"):

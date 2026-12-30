@@ -244,8 +244,13 @@ class LauncherTests(unittest.TestCase):
                            (".venv/requirements.installed", "httpx\n")):
             (self.app / name).write_text(text, encoding="utf-8")
 
-    def open(self):
-        done = subprocess.run(["cmd.exe", "/c", str(self.app / LAUNCHER.name)], cwd=self.app, capture_output=True, timeout=60,
+    def test_what_an_ai_asks_for_reaches_the_program(self):
+        (self.app / "start.py").write_text("import sys; print('asked', sys.argv[1:])", encoding="utf-8")
+        self.assertIn("asked ['--no-browser']", self.open("--no-browser"))
+        self.assertIn("asked []", self.open())
+
+    def open(self, *arguments):
+        done = subprocess.run(["cmd.exe", "/c", str(self.app / LAUNCHER.name), *arguments], cwd=self.app, capture_output=True, timeout=60,
                               stdin=subprocess.DEVNULL, env=windows_env(PYTHONIOENCODING="utf-8"))
         return done.stdout.decode("utf-8", "replace") + done.stderr.decode("utf-8", "replace")
 

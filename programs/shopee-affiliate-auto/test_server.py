@@ -264,6 +264,49 @@ class OpeningTests(unittest.TestCase):
         shown.assert_called_once_with(8875, True, "k" * 40)
 
 
+class PageLinkTests(unittest.TestCase):
+    """--link: the address an AI opens in its own window."""
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(temp.cleanup)
+        self.data = temp.name
+        self.server = start.build_server(0, self.data, account_factory=lambda data, port: Mock(), key_maker=start.page_key.make)
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.engine.close)
+        self.addCleanup(self.server.phones.close)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.server.shutdown)
+        self.port = self.server.server_port
+
+    def link(self, data):
+        with patch.object(start.sys, "argv", ["start.py", "--link", "--port", str(self.port), "--data", data]), \
+                patch.object(start, "claim") as claim, patch.object(start.webbrowser, "open") as browser, \
+                contextlib.redirect_stdout(io.StringIO()) as said:
+            try:
+                start.main()
+            finally:
+                claim.assert_not_called()
+                browser.assert_not_called()
+        return said.getvalue().strip()
+
+    def test_the_address_of_the_open_copy_is_printed_and_nothing_is_opened(self):
+        self.assertEqual(self.link(self.data), start.page_url(self.port, self.server.page_key))
+
+    def test_a_copy_that_is_not_open_gives_no_address(self):
+        """Another folder's copy answers on the port: its page would refuse this folder's key."""
+        with tempfile.TemporaryDirectory() as other:
+            with self.assertRaisesRegex(SystemExit, "ยังไม่ได้เปิด"):
+                self.link(other)
+            start.page_key.make(other)
+            with self.assertRaisesRegex(SystemExit, "ยังไม่ได้เปิด"):
+                self.link(other)
+
+    def test_nothing_on_the_port_gives_no_address(self):
+        with patch.object(start.urllib.request.OpenerDirector, "open", side_effect=OSError), \
+                self.assertRaisesRegex(SystemExit, "ยังไม่ได้เปิด"):
+            self.link(self.data)
+
+
 class LaunchCheckTests(unittest.TestCase):
     def launched(self, mode):
         looked = threading.Event()

@@ -26,7 +26,7 @@ if defined NEEDED (
   powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0install.ps1"
   if errorlevel 1 goto failed
 )
-".venv\Scripts\python.exe" start.py
+".venv\Scripts\python.exe" start.py %*
 if errorlevel 1 goto failed
 goto :eof
 :failed
