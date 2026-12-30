@@ -37,6 +37,8 @@ class ShopeePauseTests(PageCase):
           draw();
         }""")
         self.assertNotIn("CAPTCHA", self.page.locator("main").inner_text())
+        self.page.evaluate("() => { acct('second').progress='loginRequired';draw(); }")
+        self.text("รอคุณเข้าสู่ระบบ Shopee ใน Chrome")
         self.page.evaluate("() => { acct('second').progress='challenge';draw(); }")
         self.text("รอคุณแก้ CAPTCHA ใน Chrome")
         self.assertFalse(self.page.locator('main [data-action="connect:second"]').count())
@@ -113,6 +115,7 @@ class ShopeePauseTests(PageCase):
         self.assertEqual(card.locator('[role="timer"]').count(), 0)
         self.page.evaluate("() => {acct('second').spStatus.hold='';draw(true)}")
         self.assertTrue(connect.is_enabled() and recheck.is_enabled())
+        self.assertEqual(connect.inner_text().strip(), "เปิด Shopee เพื่อตรวจบัญชี")
 
     def test_verified_links_remain_usable_and_fresh_requests_are_disabled(self):
         self.page.evaluate("""() => {

@@ -12,7 +12,7 @@ _REASONS = {
     "antibot": "Shopee ปฏิเสธคำขอด้วยรหัส 90309999",
     "http_429": "Shopee จำกัดจำนวนคำขอ (HTTP 429)",
 }
-_HOLDS = {"captcha": "Shopee ขอให้ยืนยันตัวตน กดเข้าสู่ระบบอีกครั้งในหน้าบัญชี",
+_HOLDS = {"captcha": "Shopee ขอให้ยืนยันตัวตน ตรวจสถานะในหน้าบัญชี",
           "login": "กรุณาเข้าสู่ระบบ Shopee Affiliate อีกครั้งในหน้าบัญชี"}
 
 
@@ -141,6 +141,27 @@ def describe(provider, state):
                 event = dict(state="wait", text=status["reason"], at="")
             status[part] = event
         account["spStatus"] = status
+
+
+def log_check(engine, state, key, screens, paused):
+    """Keep only the observed screen types and final outcome in the Flow history."""
+    rows = [r for r in state["rows"] if r.get("sp") == key]
+    if not rows:
+        return
+    parts = ["ตรวจบัญชี Shopee"]
+    if "loginRequired" in screens:
+        parts.append("พบหน้าเข้าสู่ระบบ")
+    if "challenge" in screens:
+        parts.append("พบ CAPTCHA")
+    if paused:
+        parts.append("พักตามเวลาที่แสดงในหน้าบัญชี")
+    elif key in state["holds"]:
+        parts.append("ยังตรวจไม่ผ่าน")
+    else:
+        parts.append("ตรวจผ่าน" if screens else "ตรวจผ่านโดยไม่พบหน้าล็อกอินหรือ CAPTCHA")
+    for row in rows:
+        engine.event(row, " · ".join(parts))
+    engine.commit(state)
 
 
 def probe_wait(provider, account):

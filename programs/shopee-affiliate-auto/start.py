@@ -67,6 +67,7 @@ class Server(ThreadingHTTPServer):
         super().__init__(*args, **kwargs)
         self.login_status = {}
         self.shown_captchas = set()
+        self.shopee_followups = set()
         self.login_cancel = {}
         self.ui_only = False
         self.page_key = ""              # build_server sets it; see page_key.py
@@ -483,11 +484,15 @@ class Handler(SimpleHTTPRequestHandler):
 
 def open_connection(server, account, *, verification=False):
     """Use the same interactive sign-in, ownership check and cancellation path as the account card."""
+    import shopee_limits
     engine, key = server.engine, account["id"]
     cancellation = threading.Event()
+    screens = set()
     with engine.lock:
         if key in engine.busy:
             raise ValueError("บัญชีนี้กำลังทำงาน กรุณารอขั้นตอนปัจจุบันจบ")
+        log_check = account["service"] == "sp" and (
+            verification or engine.get("state")["holds"].get(key) in ("captcha", "login"))
         server.login_cancel[key] = cancellation
         server.login_status[key] = "verification" if verification else "opening"
         engine.busy.add(key)
@@ -495,37 +500,67 @@ def open_connection(server, account, *, verification=False):
     def progress(status):
         with engine.lock:
             if not cancellation.is_set():
-                server.login_status[key] = "verification" if verification and status != "challenge" else status
+                if status in ("challenge", "loginRequired"):
+                    screens.add(status)
+                elif verification:
+                    status = "verification"
+                server.login_status[key] = status
 
     def work():
         try:
             engine.provider.connect(account, progress, cancellation)
         finally:
             with engine.lock:
-                if account["service"] == "sp" and not engine.closed.is_set():
-                    if engine.get("state")["holds"].get(key) == "captcha":
-                        server.shown_captchas.add(key)
-                    else:
-                        server.shown_captchas.discard(key)
                 server.login_status.pop(key, None)
                 server.login_cancel.pop(key, None)
                 engine.busy.discard(key)
                 engine.wake.set()
+                if account["service"] == "sp" and not engine.closed.is_set():
+                    state = engine.get("state")
+                    paused = bool(shopee_limits.blocker(engine.provider, account, state=state))
+                    if state["holds"].get(key) in ("captcha", "login"):
+                        server.shown_captchas.add(key)
+                        # A timed refusal can interrupt an otherwise valid session check.
+                        # Allow one follow-up after the timer, never shorten or clear it here.
+                        if paused and not cancellation.is_set() and key not in server.shopee_followups:
+                            server.shopee_followups.add(key)
+                            server.shown_captchas.discard(key)
+                    else:
+                        server.shown_captchas.discard(key)
+                        server.shopee_followups.discard(key)
+                    if log_check and not cancellation.is_set():
+                        shopee_limits.log_check(engine, state, key, screens, paused)
 
     threading.Thread(target=work, daemon=True).start()
 
 
 def prompt_shopee(server, state):
-    """Run under the engine lock. Prompt once per challenge, even with the Dashboard closed."""
+    """Reopen an existing session for pending work. Never enter credentials or approve a challenge."""
+    import shopee_api
     import shopee_limits
     engine = server.engine
-    pending = {k for k, v in state["holds"].items() if v == "captcha"}
-    server.shown_captchas.intersection_update(pending)
+    held = {k for k, v in state["holds"].items() if v in ("captcha", "login")}
+    server.shown_captchas.intersection_update(held)
+    server.shopee_followups.intersection_update(held)
+    if not held:
+        return
+    preferred = {r.get("sp") for r in state["rows"] if r["active"] or r.get("primeReserve")}
+    preferred.update(t["config"].get("sp") for t in state["tasks"]
+                     if t.get("go") and not t.get("paused") and t["stage"] == "search")
+    pending = {k for k in held if state["holds"][k] == "captcha"}
+    for a in state["accounts"]:
+        key = a["id"]
+        # A list request can ask for a login while Chrome still has the original
+        # account. Never adopt an unknown, switched, or explicitly signed-out account.
+        if (a["service"] == "sp" and key in held and key in preferred
+                and not a.get("sharedProfile") and a.get("checkedAt") and a.get("email")
+                and (a.get("owner") or a["email"]) == a["email"]
+                and (a.get("connected") or shopee_api.listing_only_failure(a))):
+            pending.add(key)
     if (not pending or server.ui_only or engine.closed.is_set() or engine.paused
             or getattr(engine.provider, "MODE", "simulation") == "simulation"
             or not capabilities.allowed(engine.capabilities(), "connectSp")):
         return
-    preferred = {r.get("sp") for r in state["rows"] if r["active"] or r.get("primeReserve")}
     for account in sorted(state["accounts"], key=lambda a: a["id"] not in preferred):
         key = account["id"]
         if (account["service"] != "sp" or account.get("standIn") or key not in pending
@@ -533,7 +568,7 @@ def prompt_shopee(server, state):
                 or shopee_limits.blocker(engine.provider, account, state=state)):
             continue
         keys = shopee_limits._keys(account, state)
-        if any(k in server.login_status for k in keys):
+        if any(k in server.login_status or k in engine.busy for k in keys):
             continue
         # Only one automatic verification window per owner, keeping other profiles on hold.
         server.shown_captchas.update(pending.intersection(keys))

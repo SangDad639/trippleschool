@@ -108,7 +108,8 @@ function spWaitLabel(a){
  const sp=a?.spStatus;
  if(sp?.remaining>0)return 'พักค้นหาและเติมคลังถึง '+dayTime(sp.until);
  if(a?.progress==='challenge')return 'รอคุณแก้ CAPTCHA ใน Chrome';
- if(a?.progress==='verification')return 'กำลังตรวจบัญชีใน Chrome';
+ if(a?.progress==='loginRequired')return 'รอคุณเข้าสู่ระบบ Shopee ใน Chrome';
+ if(a?.progress==='verification')return 'กำลังตรวจบัญชีเดิมใน Chrome';
  if(sp?.listDenied)return 'อ่านรายการสินค้าใหม่ไม่ได้';
  if(sp?.hold==='login')return 'รอเข้าสู่ระบบ Shopee';
  return 'รอตรวจบัญชี Shopee';
@@ -119,6 +120,7 @@ function status(r){
   (r.hold==='login'&&sp?.spStatus?.listDenied);
  const held=jobs(r).flatMap(t=>taskEnded(t)?[]:Object.entries(t.legs||{})).find(([,l])=>l.state==='hold');
  if(held)return [destName[held[0]]+' · '+held[1].note,'red'];
+ if(r.hold==='login'&&state.holds?.[r.sp]==='login'&&['verification','challenge','loginRequired'].includes(sp?.progress))return [spWaitLabel(sp),'orange'];
  if(state.holds?.codex&&r.hold===state.holds.codex&&!holdFixes(r).slice(1).length)return [r.hold==='credit'?'โควตา Codex หมด':'เข้าสู่ระบบ Codex','red'];
  if(r.hold&&!spHeld)return [{login:'เข้าสู่ระบบอีกครั้ง',captcha:'ยืนยันตัวตน '+(services[[['ai',r.ai],...usedDests(r).map(k=>[k,r.dest[k].account])].find(([,id])=>state.holds?.[id]==='captcha')?.[0]]||'ในบัญชีที่ใช้'),credit:'เติมเครดิต',phone:'ตรวจมือถือ',target:'เลือกเพจหรือช่องใหม่',template:'เลือกแนวคลิปใหม่'}[r.hold]||'รอคุณแก้ไข','red'];
  if(r.waitingForRun)return ['รอเริ่มงาน · กด Play เพื่อทำต่อ','dim'];
@@ -233,7 +235,7 @@ function shopeeCheck(sp,key,label){
 }
 function connectionStatus(a){
  if(a?.spStatus?.remaining>0)return 'พักค้นหาชั่วคราว';
- if(a?.progress==='challenge'||a?.progress==='verification')return spWaitLabel(a);
+ if(['challenge','verification','loginRequired'].includes(a?.progress))return spWaitLabel(a);
  if(a?.progress)return a.progress.startsWith('pages:')?'กำลังโหลดเพจ':a.progress==='checking'?'กำลังตรวจ':'กำลังเชื่อมต่อ';
  if(a?.standIn)return 'บัญชีจำลองเดิม';
  if(a?.spStatus?.hold)return spWaitLabel(a);
@@ -289,7 +291,7 @@ function connectionCard(key){
  (key==='fb'?facebookPageSummary(selected):key==='ph'?phoneSummary(selected):'')+channel+checks+shopeeNotice(selected)+
  (detail?'<small class="connection-detail orange" role="status">'+esc(detail)+'</small>':'')+uses+(connectOff.on?(connectOff.note?'<small class="connection-cap">'+esc(connectOff.note)+'</small>':''):capNote(connectCap[key]))+
  '<div class="line connection-actions">'+
- (selected?button('connect:'+selected.id,selected.progress?'กำลังเชื่อมต่อ…':!paused&&sp?.hold==='captcha'?'เปิด Shopee เพื่อตรวจบัญชี':selected.connected?'เข้าสู่ระบบอีกครั้ง':'เข้าสู่ระบบ',selected.connected&&selected.fresh&&!sp?.hold?'':'hot',!!selected.progress||!connectOff.on||paused):'')+
+ (selected?button('connect:'+selected.id,selected.progress?'กำลังเชื่อมต่อ…':sp&&(selected.connected||sp.hold==='captcha'||sp.listDenied)?'เปิด Shopee เพื่อตรวจบัญชี':selected.connected?'เข้าสู่ระบบอีกครั้ง':'เข้าสู่ระบบ',selected.connected&&selected.fresh&&!sp?.hold?'':'hot',!!selected.progress||!connectOff.on||paused):'')+
  button('addAccount:'+key,icon('Plus')+' เพิ่มบัญชี','',!connectOff.on)+'</div>'+
  '<div class="pair connection-card-foot"><small>'+(selected?.source?'จาก '+esc(selected.source)+' · ใช้โปรไฟล์ที่ล็อกอินไว้แล้ว':selected?'Chrome ของบัญชีนี้ในโปรแกรมนี้':'ยังไม่มีบัญชี')+'</small>'+
  '<span class="line">'+(selected?.connected?button('accountRecheck:'+selected.id,icon('RefreshCw')+' ตรวจอีกครั้ง','bare',!!selected.progress||!connectOff.on||spBlocked(selected)):'')+

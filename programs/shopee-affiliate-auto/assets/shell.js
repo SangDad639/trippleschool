@@ -35,11 +35,12 @@ function attention(){
  if(state.fault)add('red','คิวงานสะดุด '+(state.fault.count>1?state.fault.count+' ครั้ง':''),state.fault.text+' · โปรแกรมกำลังลองใหม่เอง ถ้ายังขึ้นอยู่ ให้ปิดแล้วเปิดโปรแกรมใหม่',button('tab:settings','แจ้งปัญหา'));
  if(holds.codex)add('red','Codex เขียนบทไม่ได้',holds.codex==='credit'?'โควตา Codex หมด งานเขียนบทจะรอจนกว่าจะใช้ได้':'Codex ต้องเข้าสู่ระบบใหม่ งานอื่นที่ไม่ใช้ Codex ทำต่อได้',codexButtons());
  for(const a of state.accounts){
-  if(a.service==='sp'&&(holds[a.id]==='captcha'||a.progress==='challenge'||a.spStatus?.listDenied)){
+  if(a.service==='sp'&&(holds[a.id]==='captcha'||['challenge','verification','loginRequired'].includes(a.progress)||a.spStatus?.listDenied)){
    // Timed waits are already in account health and the reserve panel. They need no action.
    if(a.spStatus?.remaining>0||a.progress==='verification')continue;
    const opened=a.progress==='challenge';
-   const detail=opened?'แก้ในหน้าต่าง Shopee ที่เปิดไว้ โปรแกรมจะตรวจผลให้ภายใน 10 นาที':
+   const detail=a.progress==='loginRequired'?'เข้าสู่ระบบบัญชีเดิมในหน้าต่าง Shopee ที่เปิดไว้':
+    opened?'แก้ในหน้าต่าง Shopee ที่เปิดไว้ โปรแกรมจะตรวจผลให้ภายใน 10 นาที':
     'ตรวจบัญชีเพื่อค้นหาและเติมสินค้าใหม่ สินค้าที่พร้อมในคลังยังใช้ได้';
    add('orange',services.sp+' · '+a.name+' · '+spWaitLabel(a),detail,
     a.progress?button('tab:input','ดูบัญชี','bare'):button('connect:'+a.id,'เปิด Shopee เพื่อตรวจบัญชี','hot'));

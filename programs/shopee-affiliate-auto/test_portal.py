@@ -256,6 +256,16 @@ class SignInPolicyTests(unittest.TestCase):
         portal._report_check(page, events.append)
         self.assertEqual(events, ["checking", "challenge"])
 
+    def test_real_login_page_is_reported_without_typing_or_approving(self):
+        page, context = self.new_page()
+        events = []
+        page.evaluate.return_value = "ร้าน"
+        with mock.patch.object(portal, "screen", side_effect=["login", "ok"]), mock.patch.object(portal, "_pause"):
+            self.assertEqual(portal.wait_signed_in(context, check_access=False, progress=events.append), ("ร้าน", ""))
+        self.assertEqual(events, ["loginRequired", "checking"])
+        page.click.assert_not_called()
+        page.fill.assert_not_called()
+
     def test_known_account_looks_only_at_identity(self):
         page, context = self.new_page()
         page.evaluate.return_value = "ร้าน"

@@ -344,6 +344,7 @@ def wait_signed_in(context, cancel=None, *, seconds=600, check_access=True, prob
     deadline = time.monotonic() + seconds
     without_tab = 0
     waiting = challenged is not None
+    login_visible = False
     next_probe = None
     while time.monotonic() < deadline:
         if cancel and cancel.is_set():
@@ -358,8 +359,11 @@ def wait_signed_in(context, cancel=None, *, seconds=600, check_access=True, prob
                 state = screen(page)
                 if state == "captcha":
                     _report_check(page, progress)
-                elif progress and waiting:
+                elif progress and state == "login":
+                    progress("loginRequired")
+                elif progress and (waiting or login_visible):
                     progress("checking")
+                login_visible = state == "login"
                 if state == "traffic":
                     raise api.ShopeeBusy("verify_traffic", WALL_PAUSE)
                 if state == "captcha":

@@ -21,6 +21,8 @@ class SharedWindows(QueueCase):
         self.sp = self.engine.snapshot()["accounts"][0]
         self.alias = self.add_shop("testshop")
         self.other = self.add_shop("OtherShop")
+        self.server = SimpleNamespace(engine=self.engine, ui_only=False, login_status={}, login_cancel={},
+                                      shown_captchas=set(), shopee_followups=set())
 
     def add_shop(self, email):
         key = self.engine.action(dict(action="account", service="sp", name=email))["id"]
@@ -45,8 +47,7 @@ class SharedWindows(QueueCase):
             self.assertCountEqual(ids, ["sp1", self.other["id"]])
 
     def test_prompt_once_per_challenge_even_when_dashboard_closed_and_never_during_cooldown(self):
-        server = SimpleNamespace(engine=self.engine, ui_only=False, login_status={}, login_cancel={},
-                                 shown_captchas=set())
+        server = self.server
         self.engine.prompt_shopee = lambda state: start.prompt_shopee(server, state)
         self.p.cooldown.start("sp1", 300)
         with self.engine.lock:
@@ -77,7 +78,7 @@ class SharedWindows(QueueCase):
             self.assertEqual(launch.call_count, 2)
 
     def test_two_aliases_prefer_the_profile_used_for_stock_without_clearing_either_hold(self):
-        server = SimpleNamespace(engine=self.engine, ui_only=False, login_status={}, shown_captchas=set())
+        server = self.server
         state = self.engine.snapshot()
         chosen = self.alias["id"]
         state["rows"][0].update(sp=chosen, primeReserve=True)
@@ -90,8 +91,7 @@ class SharedWindows(QueueCase):
             self.assertEqual(state["holds"], {chosen: "captcha", "sp1": "captcha"})
 
     def test_auto_window_closes_without_creating_posts_and_only_verified_owner_unblocks(self):
-        server = SimpleNamespace(engine=self.engine, ui_only=False, login_status={}, login_cancel={},
-                                 shown_captchas=set())
+        server = self.server
         self.engine.prompt_shopee = lambda state: start.prompt_shopee(server, state)
         with self.engine.lock:
             state = self.engine.get("state")
@@ -118,6 +118,85 @@ class SharedWindows(QueueCase):
             self.assertNotIn("sp1", self.engine.snapshot()["holds"])
             login.assert_called_once()
         self.assertFalse(self.engine.snapshot()["tasks"])
+
+    def test_login_reopens_once_only_for_work_with_known_identity(self):
+        state = self.engine.snapshot()
+        state["holds"]["sp1"] = "login"
+        card = next(a for a in state["accounts"] if a["id"] == "sp1")
+        with patch.object(start, "open_connection") as launch:
+            start.prompt_shopee(self.server, state)
+            state["rows"][0]["primeReserve"] = True
+            for change in (dict(checkedAt=""), dict(connected=False), dict(owner="OtherShop"), dict(standIn=True)):
+                card.update(change)
+                start.prompt_shopee(self.server, state)
+                card.clear()
+                card.update(self.sp)
+            self.engine.busy.add(self.alias["id"])
+            start.prompt_shopee(self.server, state)
+            self.engine.busy.remove(self.alias["id"])
+            launch.assert_not_called()
+            start.prompt_shopee(self.server, state)
+            start.prompt_shopee(self.server, state)
+            launch.assert_called_once_with(self.server, card, verification=True)
+            self.assertEqual(state["holds"]["sp1"], "login")
+
+    def test_existing_session_can_recover_listing_access_without_click_or_post(self):
+        with self.engine.lock:
+            state = self.engine.get("state")
+            state["holds"]["sp1"] = "login"
+            state["rows"][0].update(primeReserve=True, reserveTarget=100)
+            state["accounts"][0].update(connected=False, owner="TestShop", error=api.LIST_DENIED)
+            self.engine.commit(state)
+        self.engine.wake.clear()
+        with patch.object(self.p, "profile", return_value=self.engine.root / "sp1"), \
+                patch("shopee_portal.sign_in", return_value=("TestShop", "")) as opened:
+            start.prompt_shopee(self.server, self.engine.snapshot())
+            self.assertTrue(self.engine.wake.wait(5))
+            opened.assert_called_once()
+            self.assertTrue(opened.call_args.kwargs["check_access"])
+        state = self.engine.snapshot()
+        self.assertNotIn("sp1", state["holds"])
+        self.assertTrue(state["accounts"][0]["connected"])
+        self.assertTrue(state["rows"][0]["primeReserve"])
+        self.assertIn("ตรวจผ่านโดยไม่พบหน้าล็อกอินหรือ CAPTCHA", state["rows"][0]["events"][0]["text"])
+        self.assertFalse(state["rows"][0]["active"])
+        self.assertFalse(state["tasks"])
+
+    def test_interrupted_auto_check_reopens_once_after_timer_without_retry_loop(self):
+        with self.engine.lock:
+            state = self.engine.get("state")
+            state["holds"]["sp1"] = "captcha"
+            self.engine.commit(state)
+        def attempt():
+            self.engine.wake.clear()
+            start.prompt_shopee(self.server, self.engine.snapshot())
+            self.assertTrue(self.engine.wake.wait(5))
+        with patch.object(self.p, "profile", return_value=self.engine.root / "sp1"), \
+                patch("shopee_portal.sign_in", return_value=("TestShop", "antibot")) as opened:
+            attempt()
+            self.assertEqual(self.status(self.sp)["remaining"], 1200)
+            self.now += timedelta(seconds=1199)
+            start.prompt_shopee(self.server, self.engine.snapshot())
+            opened.assert_called_once()
+            self.now += timedelta(seconds=1)
+            attempt()
+            self.assertEqual(self.status(self.sp)["remaining"], 3600)
+            self.now += timedelta(hours=1)
+            start.prompt_shopee(self.server, self.engine.snapshot())
+            self.assertEqual(opened.call_count, 2)
+            self.assertEqual(self.engine.snapshot()["holds"]["sp1"], "captcha")
+            self.assertIn("พักตามเวลา", self.engine.snapshot()["rows"][0]["events"][0]["text"])
+
+    def test_history_distinguishes_real_login_and_visible_challenge_from_redirect(self):
+        with self.engine.lock:
+            state = self.engine.get("state")
+            state["holds"]["sp1"] = "captcha"
+            limits.log_check(self.engine, state, "sp1", {"loginRequired", "challenge"}, False)
+            message = self.engine.snapshot()["rows"][0]["events"][0]["text"]
+            self.assertIn("พบหน้าเข้าสู่ระบบ", message)
+            self.assertIn("พบ CAPTCHA", message)
+            self.assertIn("ยังตรวจไม่ผ่าน", message)
+            self.assertNotIn("TestShop", message)
 
     def test_legacy_wait_survives_restart_and_disables_both_cards_only(self):
         self.p.cooldown.start("sp1", 3600)
