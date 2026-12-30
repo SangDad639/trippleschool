@@ -12,6 +12,7 @@ from pathlib import Path
 import secrets
 
 FILE = "page.key"
+PORT_FILE = "page.port"         # where the copy that made the key answers: not always the usual port
 HEADER = "X-App-Key"            # for our own command line helper (feedback_cli.py)
 KEEP_SECONDS = 400 * 24 * 3600  # the longest a browser keeps one: an open page goes on working after a restart
 _SHORTEST = 32
@@ -33,6 +34,19 @@ def make(root):
     Path(root).mkdir(parents=True, exist_ok=True)
     (Path(root) / FILE).write_text(key, "ascii")
     return key
+
+
+def keep_port(root, port):
+    (Path(root) / PORT_FILE).write_text(str(port), "ascii")
+
+
+def port_of(root, usual):
+    """The port the copy of this data folder opened last, or the usual one."""
+    try:
+        port = int((Path(root) / PORT_FILE).read_text("ascii"))
+    except (OSError, ValueError):
+        return usual
+    return port if 0 < port < 65536 else usual
 
 
 def _name(port):

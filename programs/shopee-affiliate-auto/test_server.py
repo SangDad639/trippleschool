@@ -279,7 +279,7 @@ class PageLinkTests(unittest.TestCase):
         self.port = self.server.server_port
 
     def link(self, data):
-        with patch.object(start.sys, "argv", ["start.py", "--link", "--port", str(self.port), "--data", data]), \
+        with patch.object(start.sys, "argv", ["start.py", "--link", "--data", data]), \
                 patch.object(start, "claim") as claim, patch.object(start.webbrowser, "open") as browser, \
                 contextlib.redirect_stdout(io.StringIO()) as said:
             try:
@@ -298,6 +298,7 @@ class PageLinkTests(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, "ยังไม่ได้เปิด"):
                 self.link(other)
             start.page_key.make(other)
+            start.page_key.keep_port(other, self.port)
             with self.assertRaisesRegex(SystemExit, "ยังไม่ได้เปิด"):
                 self.link(other)
 

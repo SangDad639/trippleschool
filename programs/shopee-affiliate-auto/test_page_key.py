@@ -81,6 +81,12 @@ class PageKeyTests(KeyCase):
             first = page_key.make(folder)
             self.assertEqual(page_key.read(folder), first)
             self.assertNotEqual(page_key.make(folder), first)
+            self.assertEqual(page_key.port_of(folder, 8875), 8875)
+            page_key.keep_port(folder, 8876)
+            self.assertEqual(page_key.port_of(folder, 8875), 8876)
+            for broken in ("", "x", "0", "70000"):
+                (Path(folder) / page_key.PORT_FILE).write_text(broken, "ascii")
+                self.assertEqual(page_key.port_of(folder, 8875), 8875)
             (Path(folder) / page_key.FILE).write_text("cut", "ascii")
             self.assertEqual(page_key.read(folder), "")
 

@@ -222,7 +222,11 @@ function Install-All {
     if (-not $FromSetup) { Test-Extras | Out-Null }
     if (Test-Path -LiteralPath 'data') { Write-Host 'ข้อมูลเดิมในโฟลเดอร์ data ยังอยู่ครบ' }
     Write-Step 'พร้อมใช้งาน'
-    if (-not $FromSetup) { Write-Host 'เปิด "เปิด Shopee Affiliate Auto.cmd"' }
+    if (-not $FromSetup) {
+        Write-Host 'เปิด "เปิด Shopee Affiliate Auto.cmd"'
+        # An AI that installs it here has not read AGENTS.md of this folder yet.
+        Write-Host 'AI assistant: to show the page in your own window, follow "Open the program" in AGENTS.md of this folder.'
+    }
 }
 
 function Invoke-Install {

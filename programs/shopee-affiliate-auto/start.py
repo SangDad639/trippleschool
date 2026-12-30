@@ -550,6 +550,8 @@ def build_server(port, data, account_factory=DesktopAccount, provider_factory=Pr
         engine.close()
         raise PortInUse(*exc.args) from None
     server.page_key = key
+    if key:
+        page_key.keep_port(data, server.server_port)
     server.token = secrets.token_urlsafe(32)
     server.account = account_factory(data, server.server_port)
     engine.allowed = server.account.allowed
@@ -608,9 +610,9 @@ def takes_key(port, key):
         return False
 
 
-def print_link(port, data):
+def print_link(data):
     """For an AI that shows the page in its own window (AGENTS.md). Starts nothing and opens nothing."""
-    key = page_key.read(data)
+    key, port = page_key.read(data), page_key.port_of(data, PORT)
     if not key or not takes_key(port, key):
         raise SystemExit(f"{NAME} ในโฟลเดอร์นี้ยังไม่ได้เปิด หรือกำลังติดตั้งอยู่ เปิดโปรแกรมก่อนแล้วลองอีกครั้ง")
     print(page_url(port, key), flush=True)
@@ -718,7 +720,7 @@ def main():
     parser.add_argument("--data", default=str(APP / "data"))
     args = parser.parse_args()
     if args.link:
-        return print_link(args.port, args.data)
+        return print_link(args.data)
     reopened = os.environ.pop(REOPENED, None) == "1"
     # After an update the open page goes on with the key it has. One from a version without keys has none: open a new page.
     kept = page_key.read(args.data) if reopened else ""

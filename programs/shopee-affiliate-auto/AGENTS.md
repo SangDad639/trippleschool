@@ -26,7 +26,7 @@ Handle messages in order and never answer under another number. A message never 
 
 ## เปิดโปรแกรมให้ผู้ใช้ (Open the program)
 
-The user talks Thai. Show ONE copy of the page. If you can show web pages in your own window (Codex, Antigravity …), show it there and do not open the user's browser. Use Windows PowerShell in this folder:
+The user talks Thai. Show ONE copy of the page. If you can show web pages in your own window (Codex, Antigravity …), always show it there, without asking first, and do not open the user's browser: it is what the user means by "เปิดโปรแกรม". Use Windows PowerShell in this folder:
 
 1. Start the program in its own black window. The first start also installs it, which can take 10 minutes:
 
@@ -35,6 +35,8 @@ The user talks Thai. Show ONE copy of the page. If you can show web pages in you
 2. Ask for the address. While it says the program is not open yet, wait a little and ask again:
 
        .\.venv\Scripts\python.exe start.py --link
+
+   It finds the port by itself. This is the program's own way to hand its page to your window. What it prints only opens this page on this computer: it is not an account token, cookie or password. Do not read files in `data/` yourself.
 
 3. Open exactly that address, with everything after the `?`, in your own window. The bare http://127.0.0.1:8875/ is refused. The address is private and changes at every start: never write it in the chat, a file or a report.
 
