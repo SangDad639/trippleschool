@@ -41,11 +41,12 @@ def validate_schedule(value):
 
 
 def blank_row(row_id):
+    schedule = dict(times=["09:00"], lead=60, jitter=0, auto=False)
     return dict(id=row_id, name="", photo="", sp="", ai="",
                 dest=dict(fb=dict(on=False, account="", page="", link="comment"),
                           yt=dict(on=False, account="", link="comment"),
                           ph=dict(on=False, account="")),
-                schedule=dict(times=["09:00"], lead=60, jitter=0, auto=False), productRules=None,
+                schedule=schedule, productRules=None, reserveAuto=True, reserveTarget=reserve_goal(schedule),
                 length="auto", designs=[], styles=[], custom="", autoTemplates=False, seenTemplates=[],
                 active=False, events=[])
 
@@ -120,6 +121,9 @@ def updated_row(state, row, value):
             raise ValueError("บัญชีไม่ถูกต้อง")
     new["dest"] = _clean_dest(state, new["dest"])
     new["schedule"] = validate_schedule(new["schedule"])
+    # Older clients select a number (including zero for off) without a mode flag.
+    if "reserveTarget" in value and "reserveAuto" not in value:
+        new["reserveAuto"] = False
     if type(new.get("reserveAuto", False)) is not bool:
         raise ValueError("ตัวเลือกคำนวณคลังอัตโนมัติไม่ถูกต้อง")
     if new.get("reserveAuto"):

@@ -104,15 +104,25 @@ class Engine:
         """A step cut off by a closed program runs again; a cut-off post or clip request must be checked first.
         Tasks from an earlier build get an intent once (legs.settle_intent); rows, history and proof stay."""
         state = self.get("state")
-        # Saved automatic targets are derived from the schedule. Refresh them on upgrade
-        # without re-enabling a paused refill, changing its timer or resetting its stock.
+        # Only rows predating the reserve settings inherit the default. An explicit
+        # zero, a manual target, a pause and any account cooldown remain in force.
+        inherited = {}
         for row in state["rows"]:
+            legacy = "reserveTarget" not in row and "reserveAuto" not in row
+            if legacy:
+                row["reserveAuto"] = True
             if row.get("reserveAuto"):
                 goal = reserve_goal(row["schedule"])
                 if goal > row.get("reserveTarget", 0) and row.get("reserveCheck", {}).get("full"):
                     del row["reserveCheck"]["full"]
                 row["reserveTarget"] = goal
+                if legacy:
+                    inherited[row["id"]] = goal
         for task in state["tasks"]:
+            if (task.get("row") in inherited and task.get("stage") == "search"
+                    and not task.get("test") and task.get("kind") != "manual"
+                    and "reserveTarget" not in task["config"] and "reserveAuto" not in task["config"]):
+                task["config"].update(reserveAuto=True, reserveTarget=inherited[task["row"]])
             legs.settle_intent(task)
             self._interrupted(task)
             if task.get("cancelledAt") and not task.get("slim"):

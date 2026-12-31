@@ -200,6 +200,21 @@ class HistoryLibraryTests(PageCase):
 
 
 class ScheduleTests(PageCase):
+    def test_default_auto_refill_can_be_switched_off_even_with_hourly_schedule(self):
+        self.open("flow")
+        self.click("schedule:" + self.row_id)
+        target = self.page.locator("#reserveTarget")
+        self.assertEqual(target.input_value(), "auto")
+        self.text("เป้าอัตโนมัติ 100 รายการ", "dialog")
+        self.text("รวมถึงวันที่ไม่มีโพสต์", "dialog")
+        target.select_option("0")
+        self.click("hourlySlots")
+        self.assertEqual(target.input_value(), "0")
+        self.click("saveSchedule")
+        self.page.wait_for_selector("dialog[open]", state="detached", timeout=WAIT)
+        self.assertFalse(self.row()["reserveAuto"])
+        self.assertEqual(self.row()["reserveTarget"], 0)
+
     def test_auto_reserve_quick_intervals_and_low_inventory_warning(self):
         self.set_row(schedule=dict(times=["00:00","03:00","06:00"], lead=60, jitter=0, days=[2]),
                      reserveTarget=50, primeReserve=True)

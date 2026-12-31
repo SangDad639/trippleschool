@@ -77,6 +77,91 @@ class StockTests(QueueCase):
         status = state["rows"][0]["reserveStatus"]
         return tuple(status[k] for k in ("discovered", "passed", "pending", "ready"))
 
+    def test_new_flow_refills_on_non_posting_days_and_resumes_after_restart(self):
+        day = (self.now.weekday() + 3) % 7
+        self.row_id = self.add_row(productRules=dict(terms="", repeat=7),
+                                   schedule=dict(times=["09:00"], lead=0, jitter=0, days=[day]))
+        row = self.engine.snapshot()["rows"][-1]
+        self.assertTrue(row["reserveAuto"])
+        self.assertEqual(row["reserveTarget"], 100)
+        self.drain(2)
+        self.assertFalse(self.shop.fetched)
+        self.run_row()
+        self.drain(2)
+        self.assertEqual(len(self.shop.linked), 5)
+        self.engine.close()
+        self.engine = self.open_engine()
+        self.install()
+        self.now += timedelta(seconds=stock.INTERVAL - 1)
+        self.drain(2)
+        self.assertEqual(len(self.shop.linked), 5)
+        self.now += timedelta(seconds=1)
+        self.drain(2)
+        self.assertEqual(len(self.shop.linked), 10)
+        self.assertFalse(self.engine.snapshot()["tasks"])
+        self.assertFalse(self.provider.calls)
+        self.engine.action(dict(action="pause", id=self.row_id))
+        self.now += timedelta(seconds=stock.INTERVAL)
+        self.drain(2)
+        self.assertEqual(len(self.shop.linked), 10)
+
+    def test_legacy_rows_and_queued_search_inherit_only_missing_settings(self):
+        self.run_row()
+        with patch.object(stock, "claim", return_value=None):
+            self.drain(1)
+        self.add_row(reserveTarget=0)
+        self.add_row(reserveTarget=30)
+        self.add_row()
+        with self.engine.lock:
+            state = self.engine.get("state")
+            task = next(t for t in state["tasks"] if t["row"] == self.row_id)
+            self.assertEqual(task["stage"], "search")
+            for config in (state["rows"][0], state["rows"][-1], task["config"]):
+                config.pop("reserveAuto", None)
+                config.pop("reserveTarget", None)
+            self.engine.commit(state)
+        self.engine.close()
+        self.engine = self.open_engine()
+        self.install()
+        rows = self.engine.snapshot()["rows"]
+        self.assertEqual([r["reserveTarget"] for r in rows], [100, 0, 30, 100])
+        self.assertEqual([r["reserveAuto"] for r in rows], [True, False, False, True])
+        self.assertEqual([r["active"] for r in rows], [True, False, False, False])
+        self.assertEqual(self.task()["id"], task["id"])
+        self.assertEqual(self.task()["config"]["reserveTarget"], 100)
+        self.assertTrue(self.task()["config"]["reserveAuto"])
+
+    def test_resume_uses_stock_for_existing_queue_and_refills_when_cooldown_ends(self):
+        self.edit(reserveAuto=True, schedule=dict(times=["13:30", "19:00", "21:30", "23:30"],
+                                                  lead=40, jitter=0, days=[self.now.weekday()]))
+        self.fill(19)
+        self.engine.action(dict(action="pause", id=self.row_id))
+        self.edit(primeReserve=True)
+        self.now = self.now.replace(hour=12, minute=44)
+        end = self.now.replace(hour=18, minute=28)
+        self.real.cooldown.start("sp1", int((end - self.now).total_seconds()))
+        keys = [t["key"] for t in self.engine.snapshot()["tasks"]]
+        self.assertEqual(len(keys), 4)
+        self.run_row()
+        with patch.object(self.real, "open_portal", side_effect=AssertionError("cooldown")) as opened:
+            self.now = self.now.replace(minute=50)
+            self.drain(6)
+            self.assertEqual(self.ready(), 18)
+            self.assertEqual(self.task()["stage"], "publish")
+            self.now = self.now.replace(hour=13, minute=30)
+            self.drain(5)
+            self.assertEqual(self.legs(), dict(fb="done", yt="done", ph="done"))
+            self.now = end - timedelta(minutes=8)
+            self.drain(6)
+            self.assertEqual(self.ready(), 17)
+            opened.assert_not_called()
+        self.now = end
+        self.drain(3)
+        self.assertEqual(self.ready(), 22)
+        state = self.engine.snapshot()
+        self.assertTrue(state["rows"][0]["active"])
+        self.assertEqual([t["key"] for t in state["tasks"]], keys)
+
     def test_batch_filters_counts_and_saves_before_first_link_and_after_each_success(self):
         self.shop.rows = self.shop.rows[:9] + [self.shop.rows[0]]
         Blacklist(self.root).add([entry_of(api.product(self.shop.rows[0], extra=False), PRODUCT)], self.now.isoformat())

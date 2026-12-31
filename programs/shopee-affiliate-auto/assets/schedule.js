@@ -14,7 +14,7 @@ function reserveField(){
   '</select></label><small id="reserveHint" class="blockline"></small>'+
   '<label class="spread-choice" id="reserveWhilePaused"><input type="checkbox" id="primeReserve" '+(draft.primeReserve?'checked':'')+'><span>เติมคลังให้ครบหนึ่งครั้งระหว่างพัก Flow<small class="blockline">เริ่มเมื่อบัญชีพร้อม ใช้การค้นหาและลิงก์จริง ยังไม่สร้างคลิปหรือโพสต์</small></span></label>'+
   '</fieldset><fieldset class="spread-set"><legend>ตั้งเวลาแบบด่วน</legend>'+
-  button('hourlySlots',icon('Clock')+' ตั้ง 24 รอบ ทุกชั่วโมง · สำรอง <span id="hourlyTarget"></span> รายการ','bare')+
+  button('hourlySlots',icon('Clock')+' ตั้ง 24 รอบ ทุกชั่วโมง · <span id="hourlyTarget"></span>','bare')+
   '<div class="line wrap">'+[45,30,20,15].map(m=>button('everySlots:'+m,'ทุก '+m+' นาที · '+1440/m+' รอบ','bare')).join('')+
   '</div><small>ปุ่มนาทีจะจัดเวลาตลอดวัน ปิดการสุ่ม และคงโหมดคลังที่เลือกไว้</small></fieldset>';
 }
@@ -22,11 +22,11 @@ function reserveHint(){
  const slots=draft.schedule.times.length;
  if(draft.reserveAuto)draft.reserveTarget=autoReserveGoal(slots);
  const n=draft.reserveTarget||0;
- $('#hourlyTarget').textContent=draft.reserveAuto?autoReserveGoal(24):Math.max(autoReserveGoal(24),n);
+ $('#hourlyTarget').textContent=n?'สำรอง '+(draft.reserveAuto?autoReserveGoal(24):Math.max(autoReserveGoal(24),n))+' รายการ':'ปิดคลังอยู่';
  $('#reserveWhilePaused').hidden=!n;
  if(!n){draft.primeReserve=false;$('#primeReserve').checked=false}
  $('#reserveHint').textContent=!n?'ค้นหาเมื่อถึงรอบผลิต ยังไม่เติมคลัง':
-  (draft.reserveAuto?'เป้าอัตโนมัติ '+n+' รายการ · เผื่อ 25% ขั้นต่ำ 100 รายการต่อชุด · ':'')+'ใช้ '+slots+' รายการต่อวันโพสต์ รวมทุกปลายทาง · คลังรวมทุกชุดสูงสุด 1,000 รายการ · เติมรอบละไม่เกิน 5 รายการด้วยลิงก์จริง เว้นอย่างน้อย 10 นาทีต่อบัญชีระหว่างรอบ เก็บ 7 วันนับจากเวลาที่แต่ละรายการเข้าคลัง ตรวจราคาและสต็อกซ้ำเมื่อข้อมูลครบ 48 ชม.';
+  (draft.reserveAuto?'เป้าอัตโนมัติ '+n+' รายการ · เผื่อ 25% ขั้นต่ำ 100 รายการต่อชุด · ':'')+'เมื่อเปิด Flow จะเติมระหว่างรอทุกวัน รวมถึงวันที่ไม่มีโพสต์ · ใช้ '+slots+' รายการต่อวันโพสต์ รวมทุกปลายทาง · คลังรวมทุกชุดสูงสุด 1,000 รายการ · เติมรอบละไม่เกิน 5 รายการด้วยลิงก์จริง เว้นอย่างน้อย 10 นาทีต่อบัญชีระหว่างรอบ เก็บ 7 วันนับจากเวลาที่แต่ละรายการเข้าคลัง ตรวจราคาและสต็อกซ้ำเมื่อข้อมูลครบ 48 ชม.';
 }
 function coverageText(row){
  const m=row.reserveStatus?.minutes;
@@ -49,7 +49,7 @@ function reserveInfo(row){
   (row.primeReserve?'เปิดเติมคลังครั้งเดียว · พักโพสต์อยู่ · ':'')+
   (sp?.remaining||sp?.hold?spWaitLabel(acct(row.sp))+(n?' · ใช้สินค้าที่เตรียมไว้ได้':''):
    s.poolFull?'คลังรวมเต็ม จะเติมต่อเมื่อมีที่ว่าง':
-   s.note||(row.primeReserve?'ทยอยเติมสินค้า':'ทยอยเติมในวันโพสต์และก่อนหน้า 1 วัน'));
+   s.note||(row.primeReserve?'ทยอยเติมสินค้า':'เติมคลังอัตโนมัติระหว่างรอรอบโพสต์ รวมถึงวันที่ไม่มีโพสต์'));
  const summary=[row.reserveAuto?autoReserveLabel:'กำหนดจำนวนเอง',coverageText(row),
   s.stale?'รอตรวจราคาและสต็อกอีก '+s.stale+' รายการ':''].filter(Boolean).join(' · ');
  return '<div class="modal-notice"><b>สินค้าสำรองพร้อมใช้ '+n+' / '+row.reserveTarget+' รายการ</b>'+

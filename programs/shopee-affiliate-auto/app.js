@@ -539,7 +539,8 @@ function edit(action,r){
   launchRequestId=crypto.randomUUID();
   const why=text=>text?'<small class="connection-cap" role="note">'+icon('TriangleAlert')+' '+esc(text)+'</small>':'';
   const runOff=cap('schedule').reason,publishOff=publishBlock(r),lookOff=firstOff(['search','makeLink']),clipOff=lookOff||firstOff(['creative','render']);
-  const supply=stockReady(r)?'<p class="modal-notice">'+esc(stockLabel(r))+' · โพสต์คลิปใหม่ใช้ 1 รายการรวมทุกช่องทาง ดูตัวอย่างไม่หักคลัง</p>':'';
+  const supply=r.reserveTarget?'<p class="modal-notice">'+esc(stockLabel(r))+
+   ' · เมื่อเปิดตามตาราง โปรแกรมจะค้นหาและสร้างลิงก์จริงเพื่อเติมคลังระหว่างรอทุกวัน รวมถึงวันที่ไม่มีโพสต์ ปิดได้ที่ คลิป/วัน · หนึ่งคลิปใช้สินค้าเดียวทุกช่องทาง ดูตัวอย่างไม่หักคลัง</p>':'';
   const parked=supply+(pending?.parked?'<p class="modal-notice">งานเดิมพักไว้ ไม่ได้ส่งอะไรออกไป · '+esc(pending.parked)+'</p>':
    (!pending&&!busy&&!r.active?reuseProductForm(r,publishOff):''));
   preflightLoad(r.id);
@@ -824,7 +825,7 @@ document.addEventListener('click',async event=>{
   const first=clockTime.test(draft.schedule.times[0])?minutesOfDay(draft.schedule.times[0])%step:0;
   draft.schedule.times=Array.from({length:1440/step},(_,i)=>timeOfDay(i*step+first));
   draft.schedule.jitter=0;draft.schedule.auto=false;preset='';
-  if(step===60&&!draft.reserveAuto)draft.reserveTarget=Math.max(autoReserveGoal(24),draft.reserveTarget||0);
+  if(step===60&&!draft.reserveAuto&&draft.reserveTarget)draft.reserveTarget=Math.max(autoReserveGoal(24),draft.reserveTarget);
   return scheduleView();
  }
  if(action==='spread'){

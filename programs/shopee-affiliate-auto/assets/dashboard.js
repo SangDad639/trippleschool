@@ -58,7 +58,7 @@ function dashboard(){
  }).join('');
  return top+(need?'<section aria-label="รอคุณจัดการ" class="attention-list"><h2>รอคุณจัดการ</h2>'+need+'</section>':'')+
   '<div class="block metrics dash-metrics">'+metrics+'</div>'+
-  state.rows.filter(r=>r.reserveTarget).map(r=>'<section class="block"><h2>คลังสินค้าสำรอง · '+esc(name(r))+'</h2>'+reserveInfo(r)+'</section>').join('')+
+  state.rows.filter(r=>r.reserveTarget&&r.productRules&&r.sp).map(r=>'<section class="block"><h2>คลังสินค้าสำรอง · '+esc(name(r))+'</h2>'+reserveInfo(r)+'</section>').join('')+
   '<div class="split"><section class="block"><h2>โพสต์สำเร็จ 7 วัน</h2>'+weekChart(real)+'</section><section class="block"><h2>ความพร้อม</h2>'+healthList()+'</section></div>'+
   '<div class="split"><section class="block"><div class="pair"><h2>คิวถัดไป</h2>'+button('tab:queue','ดูทั้งหมด','bare')+'</div>'+(queue||'<p>ยังไม่มีงานรอ</p>')+'</section>'+
   '<section class="block"><div class="pair"><h2>โพสต์ล่าสุด</h2>'+button('tab:history','ดูประวัติ','bare')+'</div>'+(done.map(t=>button('task:'+t.id,'<span class="grow"><b>'+esc(t.product?.name||t.name)+'</b><small class="blockline">'+dayTime(t.at)+' · '+esc(rowName(t))+'</small></span>'+legDots(t),'queue')).join('')||'<p>ยังไม่มีโพสต์ที่ยืนยันแล้ว</p>')+'</section></div>'+

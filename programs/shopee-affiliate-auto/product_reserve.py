@@ -351,8 +351,7 @@ def claim(engine, state, now):
     for row in state["rows"]:
         if row.get("reserveCheck", {}).get("next", 0) > now.timestamp() or not _enabled(engine, row, state):
             continue
-        if not row.get("primeReserve") and not any(scheduler.on_day(row, now + timedelta(days=d)) for d in (0, 1)):
-            continue
+        # Scheduling limits publication days. An active Flow can restock on idle days too.
         keys = {"restock", "row:" + row["id"], row["sp"]}
         if engine.busy & keys:
             continue
