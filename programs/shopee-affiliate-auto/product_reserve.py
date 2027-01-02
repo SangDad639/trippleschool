@@ -3,6 +3,7 @@ from datetime import datetime, timedelta
 from io import BytesIO
 import json
 import random
+import re
 import tempfile
 
 import capabilities
@@ -21,7 +22,9 @@ import style_gate
 INTERVAL = 600                  # at most one refill round per owner per ten minutes
 BATCH_SIZE = 5                 # serial attempts, including rejected or unverified links
 LIFETIME = 7 * 86400           # seven days from each insert, unchanged by rechecks or restarts
-RECHECK = 48 * 3600            # do not spend an older item without fresh price and stock
+RECHECK = 48 * 3600            # maximum age for ordinary stock
+REFRESH_AFTER = 36 * 3600      # leave twelve hours for paced price/stock checks
+REFRESH_BATCH = 3
 BATCH_TTL = 6 * 3600
 LOW = 6 * 3600
 EMPTY_WAIT = 3600
@@ -42,6 +45,18 @@ def scope(state, row):
 
 def _job(row):
     return dict(id="reserve-" + row["id"], row=row["id"], config=row, legs={})
+
+
+def _usable(item, link, sp, owner, links, refused, rules, used, blocked, now):
+    """The same owner, destination, relevance, exclusion and repeat rules apply to every source."""
+    proof = search.LinkMemory.lookup(links, sp, owner, item)
+    url = item["url"]
+    return (proof and proof["checked"] == "same" and proof["link"] == link
+            and url == api.product_url(item["shopId"], item["itemId"])
+            and refused.get(sp + ":" + item["itemId"], 0) <= now.timestamp()
+            and not blocked(item) and not search.verdict(item, rules)[0]
+            and verified_relevance(item, rules["terms"], item.get("relevance"))
+            and not search._too_soon(used.get(url) or search._never_used(), rules))
 
 
 def _eligible(provider, state, task, now, blocked):
@@ -65,15 +80,8 @@ def _eligible(provider, state, task, now, blocked):
     ready = []
     for url, data, link, saved in entries:
         item = json.loads(data)
-        proof = search.LinkMemory.lookup(links, sp, owner, item)
-        if (not proof or proof["checked"] != "same" or proof["link"] != link
-                or url != api.product_url(item["shopId"], item["itemId"]) or item["url"] != url
-                or refused.get(sp + ":" + item["itemId"], 0) > now.timestamp()
-                or blocked(item) or search.verdict(item, rules)[0]
-                or not verified_relevance(item, rules["terms"], item.get("relevance"))
-                or search._too_soon(used.get(url) or search._never_used(), rules)):
-            continue
-        ready.append((item, link, saved))
+        if item["url"] == url and _usable(item, link, sp, owner, links, refused, rules, used, blocked, now):
+            ready.append((item, link, saved))
     return ready
 
 
@@ -84,6 +92,18 @@ def _expires(entry):
 
 def _fresh(entries, now):
     return [entry for entry in entries if _expires(entry) > now.timestamp()]
+
+
+def _due_checks(entries, now, early):
+    """Oldest assessments first. Do not refresh items expiring before their next assessment."""
+    due = []
+    for entry in entries:
+        product, _, saved = entry
+        checked = product.get("reserveCheckedAt", saved)
+        if checked + RECHECK <= now.timestamp() or (
+                early and checked + REFRESH_AFTER <= now.timestamp() and checked + RECHECK < saved + LIFETIME):
+            due.append(entry)
+    return sorted(due, key=_expires)
 
 
 def _requirements(state, row, now):
@@ -135,13 +155,21 @@ def _coverage(state, row, now, fresh):
     return LIFETIME
 
 
-def _inventory(engine, state, row, now):
+def _inventory(engine, state, row, now, details=None):
     account = _account(state, row)
     if not _can_read_stock(account):
         return 0, 0, 0
     history = product_history.with_older(engine, state, now, max(repeat_days(row["productRules"])))
     entries = _eligible(engine.provider, history, _job(row), now, Blacklist(engine.root).checker())
     fresh = _fresh(entries, now)
+    if details is not None:
+        details["early"] = len(_due_checks(fresh, now, row["active"]))
+        scheduled = dict(_job(row), slot=True, intent="publish")
+        if not fresh and _fallback_allowed(engine.provider, history, scheduled):
+            rules = validate_product_rules(row["productRules"])
+            past = _old_products(engine.provider, history, scheduled, now, rules, Blacklist(engine.root).checker(),
+                                 {item["url"] for item, _, _ in entries})
+            details["fallback"] = sum(1 for _ in past)
     return len(fresh), len(entries) - len(fresh), _coverage(state, row, now, fresh)
 
 
@@ -168,7 +196,7 @@ def _recheck(provider, state, row, stale, now, blocked):
             or any(state["holds"].get(k) in ("captcha", "login") for k in limits._keys(account, state))):
         return []
     rules = validate_product_rules(row["productRules"])
-    batch = stale[:3]
+    batch = stale[:REFRESH_BATCH]
     groups = [[api.offer_url(keyword=name, extra=rules["extra"])]
               for name in dict.fromkeys(item["name"] for item, _, _ in batch)]
     with limits.requests(provider, account) as pace:
@@ -232,7 +260,8 @@ def remember(engine, job, now, found):
         items = {p["url"]: p for p in batch["items"]}
         for p in found["items"]:
             items.pop(p["url"], None)
-        items.update((p["url"], dict(p, reserveCheckedAt=now.timestamp())) for p in found["candidates"])
+        checked = now.timestamp() - found.get("listingAge", 0)
+        items.update((p["url"], dict(p, reserveCheckedAt=checked)) for p in found["candidates"])
         batch.update(items=list(items.values()), discovered=len(found["items"]), passed=len(found["candidates"]))
         engine.sql.execute("INSERT OR REPLACE INTO reserve_candidates VALUES (?,?,?,?)",
                            (job["id"], job["scope"], now.timestamp(), json.dumps(batch, ensure_ascii=False)))
@@ -266,6 +295,99 @@ def _pending(engine, state, row, now, batch, blocked, used):
             and verified_relevance(p, rules["terms"], p.get("relevance"))]
 
 
+def _has_stock(item):
+    return type(item.get("stock")) in (int, float) and item["stock"] > 0
+
+
+def fresh_history(item, saved, now):
+    """Only a dated product assessment counts. A post or link timestamp is not a stock check."""
+    checked = item.get("reserveCheckedAt")
+    stamp = now.timestamp()
+    return (type(checked) in (int, float) and type(saved) in (int, float)
+            and stamp - LIFETIME < saved <= stamp and stamp - RECHECK < checked <= stamp)
+
+
+def return_for_check(engine, state, task, row, now):
+    """Restore an unsent reserve choice with its ORIGINAL dates before rewinding the job."""
+    item, saved = task["product"], task.get("fromReserve")
+    if (not saved or not row.get("reserveTarget") or not now.timestamp()-LIFETIME < saved <= now.timestamp()
+            or not re.fullmatch("[a-f0-9]{32}", task["id"]) or item.get("reference") != "reference.jpg"
+            or sum(_stored(engine, now).values()) >= RESERVE_POOL_LIMIT):
+        return
+    identity = scope(state, row)
+    if not identity or identity != scope(state, task["config"]):
+        return
+    owner = search.owner_of(state, row["sp"])
+    proof = search.LinkMemory(engine.root).get(row["sp"], owner, item)
+    if not proof or proof["checked"] != "same" or proof["link"] != task.get("affiliate"):
+        return
+    try:
+        photo = (engine.root / "tasks" / task["id"] / "reference.jpg").read_bytes()
+    except OSError:
+        return
+    original = {k: v for k, v in item.items()
+                if k not in ("fallbackSource", "reference", "reserveOriginAt", "linkCheck")}
+    engine.sql.execute("INSERT OR IGNORE INTO product_reserve VALUES (?,?,?,?,?,?,?)",
+                       (row["id"], identity, item["url"], saved, json.dumps(original, ensure_ascii=False),
+                        task["affiliate"], photo))
+
+
+def _old_products(provider, state, task, now, rules, blocked, exclude):
+    """Only a verified listing and a local picture from this Flow, never an old clip or a new link."""
+    engine, config = provider.engine, task["config"]
+    sp = config["sp"]
+    owner = search.owner_of(state, sp)
+    if not owner:
+        return
+    links = search.LinkMemory(engine.root).load()
+    refused = provider.refused._all()
+    used = product_history.recent(state, task, now)
+    seen = set(exclude)
+    for source in sorted(state["tasks"], key=lambda t: t.get("at", ""), reverse=True):
+        if (source.get("row") != task["row"] or source.get("stage") not in ("done", "partial", "review")
+                or source.get("config", {}).get("sp") != sp or not source.get("product")
+                or source.get("at", "") < (now - timedelta(seconds=LIFETIME)).isoformat()
+                or not re.fullmatch("[a-f0-9]{32}", source["id"])):
+            continue
+        if source.get("slim"):
+            with engine.lock:
+                source = engine.history.full(source["id"])
+            if not source:
+                continue
+        item = source.get("product") or {}
+        url = item.get("url")
+        if not url or url in seen:
+            continue
+        seen.add(url)
+        if (item.get("linkCheck") != "same" or not _has_stock(item)
+                or not item.get("shopId") or not item.get("itemId")
+                or not re.fullmatch(r"reference\.(?:jpg|jpeg|png|webp)", item.get("reference") or "")):
+            continue
+        try:
+            if not _usable(item, source.get("affiliate"), sp, owner, links, refused, rules, used, blocked, now):
+                continue
+            saved = item.get("reserveOriginAt") or source.get("fromReserve") or item.get("reserveCheckedAt")
+            if not fresh_history(item, saved, now):
+                continue
+            picture = engine.root / "tasks" / source["id"] / item["reference"]
+            if not picture.is_file():
+                continue
+        except (KeyError, OSError, TypeError, ValueError):
+            continue
+        yield item, source["affiliate"], saved, picture
+
+
+def _fallback_allowed(provider, state, task):
+    config = task["config"]
+    if (not task.get("slot") or task.get("test") or task.get("kind") == "manual"
+            or task.get("intent") != "publish" or not config.get("reserveTarget")
+            or not config.get("reserveFallback", True)):
+        return False
+    account = _account(state, config)
+    return bool(_can_read_stock(account) and (scheduler.local_search(state, config)
+                or limits.blocker(provider, account, state=state)))
+
+
 def take(provider, state, task, now, folder, blocked):
     """Use the oldest suitable entry first. The engine consumes it in the same commit as the task."""
     if not task["config"].get("reserveTarget") or not (task.get("slot") or task["test"]):
@@ -278,7 +400,8 @@ def take(provider, state, task, now, folder, blocked):
     claims = product_history.Claims(engine.root)
     entries = _eligible(provider, state, task, now, blocked)
     fresh = _fresh(entries, now)
-    if entries and not fresh:
+    fallback = not fresh and _fallback_allowed(provider, state, task)
+    if entries and not fresh and not fallback:
         if task.get("reserveOnly") or scheduler.local_search(state, task["config"]):
             return None
         fresh = _recheck(provider, state, task["config"], entries, now, blocked)
@@ -288,7 +411,7 @@ def take(provider, state, task, now, folder, blocked):
     for item, affiliate, saved in fresh:
         with engine.lock:
             # A remote recheck can run past this individual item's retention deadline.
-            if saved + LIFETIME <= engine.clock().timestamp():
+            if _expires((item, affiliate, saved)) <= engine.clock().timestamp():
                 continue
             result = engine.sql.execute("SELECT photo FROM product_reserve WHERE flow=? AND url=? AND saved=?",
                                         (task["row"], item["url"], saved)).fetchone()
@@ -299,8 +422,23 @@ def take(provider, state, task, now, folder, blocked):
         tmp = picture.with_suffix(".reserve-tmp")
         tmp.write_bytes(result[0])
         tmp.replace(picture)
-        return dict(product=dict(item, reference=picture.name, linkCheck="same"), affiliate=affiliate,
-                    fromReserve=saved)
+        product = dict(item, reference=picture.name, linkCheck="same", reserveOriginAt=saved)
+        return dict(product=product, affiliate=affiliate, fromReserve=saved)
+    if fallback:
+        for item, affiliate, saved, source in _old_products(
+                provider, state, task, now, rules, blocked, {p["url"] for p, _, _ in entries}):
+            try:
+                photo = _jpeg(source.read_bytes())
+            except (OSError, ValueError):
+                continue
+            if _expires((item, affiliate, saved)) <= engine.clock().timestamp() or not claims.take(
+                    task, item["url"], state, now, repeat_days(rules)):
+                continue
+            folder.mkdir(parents=True, exist_ok=True)
+            picture = folder / "reference.jpg"
+            picture.write_bytes(photo)
+            product = dict(item, reference=picture.name, reserveOriginAt=saved, fallbackSource="history")
+            return dict(product=product, affiliate=affiliate)
     return None
 
 
@@ -366,18 +504,20 @@ def claim(engine, state, now):
                for r in state["rows"]):
             continue
         try:
-            count, stale, seconds = _inventory(engine, state, row, now)
+            details = {}
+            count, stale, seconds = _inventory(engine, state, row, now, details)
         except (ServiceError, ValueError, TypeError, KeyError, OSError):
             row.setdefault("reserveCheck", {}).update(next=now.timestamp()+EMPTY_WAIT, note="ตรวจคลังไม่ได้ จะลองใหม่")
             continue
-        if count >= row["reserveTarget"] and not stale:
+        checking = stale or details.get("early")
+        if count >= row["reserveTarget"] and not checking:
             # A full Flow must not spend another Flow's 10-minute account budget.
             row.pop("primeReserve", None)
             row.setdefault("reserveCheck", {}).update(next=now.timestamp()+EMPTY_WAIT, full=True)
             continue
         if stored is None:
             stored = _stored(engine, now)
-        if not stale and not _has_space(stored, row["id"], count):
+        if not checking and not _has_space(stored, row["id"], count):
             continue
         last = row.get("reserveCheck", {}).get("last", 0)
         eligible.append(((count >= AUTO_RESERVE_MIN, seconds, count / row["reserveTarget"], last), row, keys))
@@ -422,10 +562,11 @@ def _fill(engine, job):
     state = product_history.with_older(engine, state, now, max(repeat_days(rules)))
     task = _job(row)
     ready = _eligible(provider, state, task, now, blocked)
-    stale = [entry for entry in ready if _expires(entry) <= now.timestamp()]
-    if stale:
-        refreshed = _recheck(provider, state, row, stale, now, blocked)
-        return dict(note="ตรวจราคาและสต็อกซ้ำแล้ว" if refreshed else "รอสินค้าที่ตรวจราคาและสต็อกได้")
+    due = _due_checks(ready, now, row["active"])
+    if due:
+        refreshed = _recheck(provider, state, row, due, now, blocked)
+        return dict(note=f"ตรวจราคาและสต็อกซ้ำแล้ว {len(refreshed)} รายการ" if refreshed
+                    else "รอสินค้าที่ตรวจราคาและสต็อกได้")
     urls = {item["url"] for item, _, _ in ready}
     if len(urls) >= row["reserveTarget"]:
         return dict(full=True, delay=EMPTY_WAIT)
@@ -604,9 +745,9 @@ def describe(engine, state):
         if not row.get("reserveTarget") or not row.get("productRules"):
             continue
         check = row.get("reserveCheck", {})
-        batch, pending = {}, None
+        batch, pending, details = {}, None, {}
         try:
-            n, stale, seconds = _inventory(engine, state, row, now)
+            n, stale, seconds = _inventory(engine, state, row, now, details)
             note = check.get("note", "")
         except (ServiceError, ValueError, TypeError, KeyError, OSError, AttributeError):
             n, stale, seconds, note = 0, 0, 0, "ยังตรวจคลังสินค้าไม่ได้"
@@ -621,7 +762,8 @@ def describe(engine, state):
                 pending = len(_pending(engine, history, row, now, batch, Blacklist(engine.root).checker(), used))
         except (ServiceError, ValueError, TypeError, KeyError, OSError, AttributeError):
             note = "ยังตรวจคิวสร้างลิงก์ไม่ได้"
-        row["reserveStatus"] = dict(ready=n, stale=stale, minutes=int(seconds // 60),
+        row["reserveStatus"] = dict(ready=n, stale=stale, early=details.get("early", 0),
+                                    fallback=details.get("fallback", 0), minutes=int(seconds // 60),
                                     firstExpiry=first_expiry.get((row["id"], scope(state, row))),
                                     discovered=batch.get("discovered"), passed=batch.get("passed"),
                                     pending=pending, batchSize=BATCH_SIZE,

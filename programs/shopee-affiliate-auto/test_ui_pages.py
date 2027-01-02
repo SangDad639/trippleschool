@@ -207,12 +207,15 @@ class ScheduleTests(PageCase):
         self.assertEqual(target.input_value(), "auto")
         self.text("เป้าอัตโนมัติ 100 รายการ", "dialog")
         self.text("รวมถึงวันที่ไม่มีโพสต์", "dialog")
+        self.assertTrue(self.page.locator("#reserveFallback").is_checked())
+        self.page.locator("#reserveFallback").uncheck()
         target.select_option("0")
         self.click("hourlySlots")
         self.assertEqual(target.input_value(), "0")
         self.click("saveSchedule")
         self.page.wait_for_selector("dialog[open]", state="detached", timeout=WAIT)
         self.assertFalse(self.row()["reserveAuto"])
+        self.assertFalse(self.row()["reserveFallback"])
         self.assertEqual(self.row()["reserveTarget"], 0)
 
     def test_auto_reserve_quick_intervals_and_low_inventory_warning(self):

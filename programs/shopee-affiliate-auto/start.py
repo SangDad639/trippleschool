@@ -727,6 +727,9 @@ def start_catalog_sync(engine):
 
 
 def serve(server, open_browser):
+    if getattr(server, "watch_entry", None):
+        import recovery
+        recovery.arm(server.watch_entry, server.start_args)
     url = f"http://127.0.0.1:{server.server_port}/"
     if open_browser:
         webbrowser.open(page_url(server.server_port, server.page_key))
@@ -764,6 +767,8 @@ def main():
     except FolderInUse:
         return show_running(args.port, not args.no_browser, page_key.read(args.data))
     server.ui_only = args.ui_only
+    if not args.ui_only:
+        server.watch_entry = "start.py"
     if args.wait_for_run:
         server.engine.wait_for_run = True
     start_workers(server)

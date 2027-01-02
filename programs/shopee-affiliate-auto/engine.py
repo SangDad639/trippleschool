@@ -125,9 +125,24 @@ class Engine:
                 task["config"].update(reserveAuto=True, reserveTarget=inherited[task["row"]])
             legs.settle_intent(task)
             self._interrupted(task)
+            self._check_old_product(state, task, self.clock())
             if task.get("cancelledAt") and not task.get("slim"):
                 legs.close(task, self.clock())      # stopped while a step ran, then cut off: what it sent is still open
         self.put("state", state)
+
+    def _check_old_product(self, state, task, now):
+        item = task.get("product") or {}
+        if (not item.get("fallbackSource") or task["stage"] not in ("creative", "render", "publish")
+                or task.get("running") or legs.sent(task) or task.get("cancelledAt")):
+            return
+        if product_reserve.fresh_history(item, item.get("reserveOriginAt"), now):
+            return
+        row = actions.row_for(state, task)
+        if row:
+            product_reserve.return_for_check(self, state, task, row, now)
+            reason = "รอตรวจราคาและสต็อกใหม่ · สินค้าเก่าไม่มีผลตรวจภายใน 48 ชั่วโมง"
+            actions.rewind(self, task, "search", reason)
+            self.event(row, reason)
 
     @staticmethod
     def _interrupted(task):
@@ -438,6 +453,8 @@ class Engine:
     def _claim(self, state, now):
         """Take only what a free worker can start now, so nothing waits unchecked inside the pool.
         Posts go first and one worker is always left for them."""
+        for task in state["tasks"]:
+            self._check_old_product(state, task, now)
         ready = [(task, step) for task in state["tasks"]
                  for step in scheduler.due_steps(state, task, actions.row_for(state, task), now)]
         first = {r["id"]: -r.get("priority", 0) for r in state["rows"]}
@@ -755,7 +772,11 @@ class Engine:
             self.event(row, result.get("note") or _DONE_TEXT[step])
             return None
         task["stage"] = NEXT_STAGE.get(step) or ("review" if legs.intent_of(task) == "preview" else "publish")
-        self.event(row, "ใช้สินค้าและลิงก์จากคลังสำรอง" if result.get("fromReserve") else _DONE_TEXT[step])
+        fallback = (result.get("product") or {}).get("fallbackSource")
+        if fallback:
+            self.event(row, "ใช้สินค้าเก่าจากประวัติชุดนี้ที่ตรวจภายใน 48 ชั่วโมง · ไม่อ้างราคาและสต็อก")
+        else:
+            self.event(row, "ใช้สินค้าและลิงก์จากคลังสำรอง" if result.get("fromReserve") else _DONE_TEXT[step])
         return None
 
     def _say(self, row, text):

@@ -79,12 +79,18 @@
     byId('schoolAccount').onclick = () => { showing = true; render(account); };
     byId('backToStudio').onclick = () => { showing = false; render(account); };
     render(await request());
+    let disconnected = false;
     async function poll() {
       // update.js showUpdating(): the program closes and reopens on purpose; that page reloads itself.
       if (window.shopeeUpdating) return;
       if (!busy) {
         try {
           const data = await request();
+          if (disconnected) {
+            disconnected = false;
+            if (!studio.hidden) byId('schoolAccount').textContent = data.email || 'บัญชี';
+            else byId('loginErr').textContent = data.error || '';
+          }
           if (!busy && (data.allowed !== account.allowed || data.email !== account.email ||
               data.error !== account.error || data.saved !== account.saved)) {
             pending = 0;
@@ -94,9 +100,13 @@
             pending = 0;
             byId('loginErr').textContent = 'หมดเวลา กรุณาเข้าสู่ระบบด้วย Google อีกครั้ง';
           }
-        } catch {
-          if (!studio.hidden) location.reload();
-          else byId('loginErr').textContent = 'ขาดการเชื่อมต่อกับโปรแกรม กรุณาเปิดใหม่';
+        } catch (e) {
+          // A reload while the server is down would replace this polling page with a browser error.
+          if (e.code === 'PAGE_KEY') { location.reload(); return; }
+          disconnected = true;
+          const text = 'ขาดการเชื่อมต่อ · กำลังรอโปรแกรมกลับมา';
+          if (!studio.hidden) byId('schoolAccount').textContent = text;
+          else byId('loginErr').textContent = text;
         }
       }
       setTimeout(poll, pending ? 1200 : 4000);

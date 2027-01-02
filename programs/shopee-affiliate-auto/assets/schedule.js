@@ -12,6 +12,7 @@ function reserveField(){
    opt(0,'ปิด',target)+opt('auto',autoReserveLabel,target)+
    [6,12,15,24,30,40,50,60,90,100,120].map(n=>opt(n,n+' รายการ',target)).join('')+
   '</select></label><small id="reserveHint" class="blockline"></small>'+
+  '<label class="spread-choice" id="oldStockChoice"><input type="checkbox" id="reserveFallback" '+(draft.reserveFallback!==false?'checked':'')+'><span>ใช้สินค้าเก่าระหว่างพักค้นหาเมื่อคลังพร้อมใช้หมด<small class="blockline">เฉพาะประวัติชุดเดิมที่ตรวจราคาและสต็อกภายใน 48 ชั่วโมง ผ่านกฎห้ามซ้ำ มีรูปและลิงก์ยืนยัน ถ้าไม่มีให้รอ</small></span></label>'+
   '<label class="spread-choice" id="reserveWhilePaused"><input type="checkbox" id="primeReserve" '+(draft.primeReserve?'checked':'')+'><span>เติมคลังให้ครบหนึ่งครั้งระหว่างพัก Flow<small class="blockline">เริ่มเมื่อบัญชีพร้อม ใช้การค้นหาและลิงก์จริง ยังไม่สร้างคลิปหรือโพสต์</small></span></label>'+
   '</fieldset><fieldset class="spread-set"><legend>ตั้งเวลาแบบด่วน</legend>'+
   button('hourlySlots',icon('Clock')+' ตั้ง 24 รอบ ทุกชั่วโมง · <span id="hourlyTarget"></span>','bare')+
@@ -24,9 +25,10 @@ function reserveHint(){
  const n=draft.reserveTarget||0;
  $('#hourlyTarget').textContent=n?'สำรอง '+(draft.reserveAuto?autoReserveGoal(24):Math.max(autoReserveGoal(24),n))+' รายการ':'ปิดคลังอยู่';
  $('#reserveWhilePaused').hidden=!n;
+ $('#oldStockChoice').hidden=!n;
  if(!n){draft.primeReserve=false;$('#primeReserve').checked=false}
  $('#reserveHint').textContent=!n?'ค้นหาเมื่อถึงรอบผลิต ยังไม่เติมคลัง':
-  (draft.reserveAuto?'เป้าอัตโนมัติ '+n+' รายการ · เผื่อ 25% ขั้นต่ำ 100 รายการต่อชุด · ':'')+'เมื่อเปิด Flow จะเติมระหว่างรอทุกวัน รวมถึงวันที่ไม่มีโพสต์ · ใช้ '+slots+' รายการต่อวันโพสต์ รวมทุกปลายทาง · คลังรวมทุกชุดสูงสุด 1,000 รายการ · เติมรอบละไม่เกิน 5 รายการด้วยลิงก์จริง เว้นอย่างน้อย 10 นาทีต่อบัญชีระหว่างรอบ เก็บ 7 วันนับจากเวลาที่แต่ละรายการเข้าคลัง ตรวจราคาและสต็อกซ้ำเมื่อข้อมูลครบ 48 ชม.';
+  (draft.reserveAuto?'เป้าอัตโนมัติ '+n+' รายการ · เผื่อ 25% ขั้นต่ำ 100 รายการต่อชุด · ':'')+'เมื่อเปิด Flow จะเติมระหว่างรอทุกวัน รวมถึงวันที่ไม่มีโพสต์ · ใช้ '+slots+' รายการต่อวันโพสต์ รวมทุกปลายทาง · คลังรวมทุกชุดสูงสุด 1,000 รายการ · เติมรอบละไม่เกิน 5 รายการด้วยลิงก์จริง เว้นอย่างน้อย 10 นาทีต่อบัญชีระหว่างรอบ เก็บ 7 วันนับจากเวลาที่แต่ละรายการเข้าคลัง เริ่มทยอยตรวจราคาและสต็อกตั้งแต่ 36 ชม. รอบละไม่เกิน 3 รายการ เมื่อครบ 48 ชม. จะแยกไว้รอตรวจ';
 }
 function coverageText(row){
  const m=row.reserveStatus?.minutes;
@@ -51,12 +53,14 @@ function reserveInfo(row){
    s.poolFull?'คลังรวมเต็ม จะเติมต่อเมื่อมีที่ว่าง':
    s.note||(row.primeReserve?'ทยอยเติมสินค้า':'เติมคลังอัตโนมัติระหว่างรอรอบโพสต์ รวมถึงวันที่ไม่มีโพสต์'));
  const summary=[row.reserveAuto?autoReserveLabel:'กำหนดจำนวนเอง',coverageText(row),
+  s.early?'รอตรวจล่วงหน้า '+s.early+' รายการ':'',
   s.stale?'รอตรวจราคาและสต็อกอีก '+s.stale+' รายการ':''].filter(Boolean).join(' · ');
  return '<div class="modal-notice"><b>สินค้าสำรองพร้อมใช้ '+n+' / '+row.reserveTarget+' รายการ</b>'+
   reserveCounts(s)+
   '<small class="blockline">เก็บคิวที่ผ่านกฎไว้ 6 ชม. · เติมรอบละไม่เกิน '+(s.batchSize||5)+' รายการ · เว้นอย่างน้อย 10 นาทีต่อบัญชีระหว่างรอบ</small>'+
   (state.reservePool?'<small class="blockline">คลังรวมทุกชุด ใช้พื้นที่ '+state.reservePool.used+' / '+state.reservePool.limit.toLocaleString('en-US')+' รายการ</small>':'')+
-  '<small class="blockline">เก็บ 7 วันนับจากเวลาที่แต่ละรายการเข้าคลัง'+(s.firstExpiry?' · รายการแรกหมดอายุ '+esc(dayTime(s.firstExpiry)):'')+' · ตรวจราคาและสต็อกก่อนใช้เมื่อข้อมูลครบ 48 ชม.</small>'+
+  '<small class="blockline">เก็บ 7 วันนับจากเวลาที่แต่ละรายการเข้าคลัง'+(s.firstExpiry?' · รายการแรกหมดอายุ '+esc(dayTime(s.firstExpiry)):'')+' · เริ่มตรวจราคาและสต็อกซ้ำเมื่อครบ 36 ชม. รอบละไม่เกิน 3 รายการ</small>'+
+  (s.fallback?'<small class="blockline">สินค้าเก่าที่ตรวจภายใน 48 ชม. ใช้ได้ระหว่างพักค้นหา '+s.fallback+' รายการ · ไม่อ้างราคาและสต็อก</small>':'')+
   '<small class="blockline">'+esc(summary)+'</small>'+
   (s.low?'<b class="orange blockline" role="status">คลังเหลือใช้ไม่ถึง 6 ชั่วโมง</b>':'')+
   (s.capacity?'<small class="orange blockline">'+esc(s.capacity)+'</small>':'')+
@@ -125,4 +129,5 @@ document.addEventListener('change',event=>{
  if(el.id==='priority')draft.priority=Number(el.value);
  if(el.id==='reserveTarget'){draft.reserveAuto=el.value==='auto';draft.reserveTarget=draft.reserveAuto?0:Number(el.value);reserveHint()}
  if(el.id==='primeReserve')draft.primeReserve=el.checked;
+ if(el.id==='reserveFallback')draft.reserveFallback=el.checked;
 });

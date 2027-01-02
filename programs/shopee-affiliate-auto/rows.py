@@ -16,7 +16,7 @@ RESERVE_TARGETS = (0, 6, 12, 15, 24, 30, 40, 50, 60, 90, 100, 120)
 AUTO_RESERVE_MIN = 100
 RESERVE_POOL_LIMIT = 1000
 _EDITABLE = ("name", "photo", "sp", "ai", "dest", "schedule", "productRules", "reserveTarget", "reserveAuto", "primeReserve",
-             "length", "designs", "styles", "custom", "autoTemplates", "seenTemplates", "priority")
+             "reserveFallback", "length", "designs", "styles", "custom", "autoTemplates", "seenTemplates", "priority")
 SEEN_MAX = 1000
 
 
@@ -133,6 +133,8 @@ def updated_row(state, row, value):
         raise ValueError("เลือกจำนวนสินค้าสำรองจากรายการ หรือใช้โหมดอัตโนมัติ สูงสุด 120 รายการ")
     if "productRules" in value:
         new["productRules"] = validate_product_rules(new["productRules"])
+    if type(new.get("reserveFallback", True)) is not bool:
+        raise ValueError("ตัวเลือกใช้สินค้าเก่าไม่ถูกต้อง")
     if type(new.get("primeReserve", False)) is not bool:
         raise ValueError("ตัวเลือกเติมคลังขณะพักไม่ถูกต้อง")
     if not target or any(row[k] != new[k] for k in ("sp", "productRules")):

@@ -162,6 +162,14 @@ class ShopeePauseTests(PageCase):
         self.assertIn('00:30', warning)
         self.assertNotIn('20:00', warning)
         self.assertEqual(warning.count('หมดเวลา'), 2)
+        warning = self.page.evaluate("""() => {
+          const a=state.accounts.find(a=>a.service==='sp');
+          const row={active:true,id:'flow',sp:a.id,reserveStatus:{ready:0,fallback:1}};
+          for(const t of state.tasks)t.slot=t.at;
+          return searchDeadlineWarning(row);
+        }""")
+        self.assertNotIn('21:00', warning)
+        self.assertIn('22:00', warning)
 
 
 if __name__ == "__main__":

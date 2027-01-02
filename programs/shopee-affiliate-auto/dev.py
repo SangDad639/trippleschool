@@ -7,13 +7,14 @@ already hold on this computer, the same as in the sold program. Phones are found
     python dev.py
 """
 import argparse
+import os
 
 import capabilities
 import page_key
 import shared_logins
 from providers import Provider
 from simulate import LocalAccount
-from start import APP, build_server, serve, show_running, start_workers
+from start import APP, REOPENED, build_server, serve, show_running, start_workers
 from storage import FolderInUse
 
 PORT = 8877
@@ -43,16 +44,21 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, default=PORT)
     parser.add_argument("--no-browser", action="store_true")
+    parser.add_argument("--ui-only", action="store_true", help="Inspect the saved queue without workers")
     parser.add_argument("--data", default=str(APP / "dev-data"))
     args = parser.parse_args()
+    kept = page_key.read(args.data) if os.environ.pop(REOPENED, None) == "1" else ""
     try:
         server = build_server(args.port, args.data, account_factory=DevAccount, provider_factory=DevProvider,
-                              key_maker=page_key.make)
+                              key_maker=lambda root: kept or page_key.make(root))
     except FolderInUse:
         return show_running(args.port, not args.no_browser, page_key.read(args.data))
-    seed(server.engine)
+    server.ui_only = args.ui_only
+    if not args.ui_only:
+        seed(server.engine)
+        server.watch_entry = "dev.py"
     start_workers(server)
-    serve(server, not args.no_browser)
+    serve(server, not args.no_browser and not kept)
 
 
 if __name__ == "__main__":

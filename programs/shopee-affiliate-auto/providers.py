@@ -158,6 +158,10 @@ class Provider:
                 if portal.asked and ("product" in result or result.get("empty")):
                     limits.calm(self, account)
         except api.ShopeeBusy as busy:
+            if product_reserve._fallback_allowed(self, state, task):
+                saved = product_reserve.take(self, state, task, now, folder, blocked)
+                if saved:
+                    return saved
             return dict(wait=busy.seconds, note=limits.wait_text(self, account, busy))
         except Exception as exc:
             kind = getattr(exc, "kind", "technical")

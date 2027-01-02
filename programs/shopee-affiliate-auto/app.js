@@ -139,6 +139,7 @@ function status(r){
  if(pending?.waitingStyles)return ['รอดึงแนวคลิปจาก Server','blue'];
  if(!pending||pending.stage==='search'){
   if(stock)return [(r.active||pending?'':'พักโพสต์ · ')+stockLabel(r),r.active||pending?'green':'dim'];
+  if(r.active&&!pending?.test&&r.reserveStatus?.fallback)return ['ใช้สินค้าเก่าได้ '+r.reserveStatus.fallback+' รายการ · '+spWaitLabel(sp),'orange'];
   if(spHeld||sp?.spStatus?.remaining>0)return [spWaitLabel(sp),sp?.spStatus?.remaining>0?'orange':'red'];
  }
  if(pending?.test)return ['รอทำงานต่อ · '+stage(pending),'blue'];
@@ -540,7 +541,9 @@ function edit(action,r){
   const why=text=>text?'<small class="connection-cap" role="note">'+icon('TriangleAlert')+' '+esc(text)+'</small>':'';
   const runOff=cap('schedule').reason,publishOff=publishBlock(r),lookOff=firstOff(['search','makeLink']),clipOff=lookOff||firstOff(['creative','render']);
   const supply=r.reserveTarget?'<p class="modal-notice">'+esc(stockLabel(r))+
-   ' · เมื่อเปิดตามตาราง โปรแกรมจะค้นหาและสร้างลิงก์จริงเพื่อเติมคลังระหว่างรอทุกวัน รวมถึงวันที่ไม่มีโพสต์ ปิดได้ที่ คลิป/วัน · หนึ่งคลิปใช้สินค้าเดียวทุกช่องทาง ดูตัวอย่างไม่หักคลัง</p>':'';
+   ' · เมื่อเปิดตามตาราง โปรแกรมจะค้นหาและสร้างลิงก์จริงเพื่อเติมคลังระหว่างรอทุกวัน รวมถึงวันที่ไม่มีโพสต์'+
+   (r.reserveFallback!==false?' เมื่อพักค้นหาและคลังพร้อมใช้หมด จะใช้เฉพาะสินค้าเก่าที่ตรวจใน 48 ชม. และผ่านกฎ หากไม่มีให้รอ':'')+
+   ' ปิดได้ที่ คลิป/วัน · หนึ่งคลิปใช้สินค้าเดียวทุกช่องทาง ดูตัวอย่างไม่หักคลัง</p>':'';
   const parked=supply+(pending?.parked?'<p class="modal-notice">งานเดิมพักไว้ ไม่ได้ส่งอะไรออกไป · '+esc(pending.parked)+'</p>':
    (!pending&&!busy&&!r.active?reuseProductForm(r,publishOff):''));
   preflightLoad(r.id);
@@ -834,7 +837,7 @@ document.addEventListener('click',async event=>{
  }
  if(action==='clock'||action==='closeClock')return toggleClock(el.closest('.slot'));
  if((action==='saveSchedule'||action==='commitPreset')&&!$$('#qty,#lead,#times input').every(input=>input.reportValidity()))return;
- if(action==='saveSchedule')return await saveRow({schedule:draft.schedule,priority:draft.priority||0,reserveAuto:!!draft.reserveAuto,reserveTarget:draft.reserveTarget||0,primeReserve:!!draft.primeReserve});
+ if(action==='saveSchedule')return await saveRow({schedule:draft.schedule,priority:draft.priority||0,reserveAuto:!!draft.reserveAuto,reserveTarget:draft.reserveTarget||0,primeReserve:!!draft.primeReserve,reserveFallback:draft.reserveFallback!==false});
  if(action==='newPreset'||action==='updatePreset'){
   const p=state.presets.find(p=>p.id===preset);
   $('#presetEdit').innerHTML='<div class="stack">'+field('ชื่อ Preset (เปลี่ยนชื่อได้)','presetName',action==='updatePreset'?p.name:'','text','maxlength="60"')+button('commitPreset:'+action,'บันทึก','hot')+'</div>';return;

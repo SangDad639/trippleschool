@@ -51,7 +51,7 @@ function activity(r){
  activityRow=r.id;
 }
 function nextCheck(t,r){
- if(t.stage==='search'&&r.reserveStatus?.ready)return t.retryAt||0;
+ if(t.stage==='search'&&(r.reserveStatus?.ready||(!t.test&&t.slot&&r.reserveStatus?.fallback)))return t.retryAt||0;
  const sp=t.stage==='search'?acct(t.config?.sp||r.sp)?.spStatus:null;
  return Math.max(t.retryAt||0,sp?.remaining>0?Date.parse(sp.until)/1000:0);
 }
@@ -59,9 +59,11 @@ function nextCheck(t,r){
 function searchDeadlineWarning(r){
  const risks=[];
  let ready=r.reserveStatus?.ready||0;
+ let fallback=r.reserveStatus?.fallback||0;
  for(const t of jobs(r).slice().sort((a,b)=>a.at.localeCompare(b.at))){
   if(t.stage!=='search'||t.running||t.paused||t.intent!=='publish'||(!r.active&&!t.go))continue;
   if(ready>0){ready--;continue}
+  if(!t.test&&t.slot&&fallback>0){fallback--;continue}
   const retry=nextCheck(t,{...r,reserveStatus:null});
   const deadlines=Object.values(t.legs||{}).map(l=>l.deadline).filter(d=>d>0&&d<retry);
   if(deadlines.length)risks.push('รอบ '+dayTime(t.at)+' · หมดเวลา '+dayTime(Math.min(...deadlines)*1000)+' · ค้นได้เร็วสุด '+dayTime(retry*1000));
@@ -73,7 +75,8 @@ function activityContent(r){
  const pending=jobs(r).find(t=>t.running&&t.stage!=='cancelled')||jobs(r).find(t=>!taskEnded(t));
  const waits=pending?Object.entries(pending.legs||{}).filter(([,l])=>l.phoneWait||l.holdKind==='noPhone').map(([k,l])=>'<small class="blockline orange">'+esc(destName[k]+' · '+(l.phoneWait||l.note))+'</small>').join(''):'';
  const retry=pending?nextCheck(pending,r):0;
- const timing=retry>Date.now()/1000?(pending.stage==='search'?' · ค้นหาได้เร็วสุด ':' · ตรวจอีกครั้ง ')+dayTime(retry*1000):'';
+ const fallback=pending?.stage==='search'&&pending.slot&&!pending.test&&r.reserveStatus?.fallback;
+ const timing=retry>Date.now()/1000?(fallback?' · ตรวจสินค้าเก่าอีกครั้ง ':pending.stage==='search'?' · ค้นหาได้เร็วสุด ':' · ตรวจอีกครั้ง ')+dayTime(retry*1000):'';
  return reserveInfo(r)+'<div class="pair"><b>'+esc(name(r))+'</b><span class="'+status(r)[1]+'">'+esc(status(r)[0])+'</span></div>'+(pending?'<p class="activity-task">ขั้นปัจจุบัน · '+esc(stage(pending))+' · '+intentLabel(pending)+timing+'</p>'+waits:'')+searchDeadlineWarning(r)+'<ol>'+r.events.map(e=>'<li><time>'+at(e.at)+'</time><span>'+esc(e.text)+'</span></li>').join('')+'</ol>'+(r.hold==='template'?'<p>เลือกแนวคลิปใหม่ แล้วกด Play อีกครั้ง</p>':spBlocked(acct(r.sp))?'<p>'+esc(spWaitLabel(acct(r.sp)))+(stockReady(r)?' · คลังยังใช้ได้':'')+'</p>':r.hold?'<p>แก้ไขในหน้าบริการ แล้วกดตรวจสอบและทำต่อ</p>':'');
 }
 function legProof(leg){

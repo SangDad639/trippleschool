@@ -759,6 +759,159 @@ class StockTests(QueueCase):
         state["rows"][2]["schedule"]["days"] = [2]
         self.assertFalse(stock._capacity(state, state["rows"][0]))
 
+    def test_scheduled_search_waits_when_only_stale_stock_during_cooldown(self):
+        self.edit(reserveTarget=6, primeReserve=True)
+        self.drain(2)
+        self.edit(primeReserve=False, schedule=dict(times=["10:00"], lead=60, jitter=0))
+        self.now += timedelta(hours=49)
+        self.real.cooldown.start("sp1", 3600)
+        state = self.engine.snapshot()
+        stock.describe(self.engine, state)
+        self.assertEqual(state["rows"][0]["reserveStatus"]["fallback"], 0)
+        self.assertEqual(self.ready(), 0)
+        self.run_row()
+        with patch.object(self.real, "open_portal", side_effect=AssertionError("no network")) as opened:
+            self.drain(8)
+            opened.assert_not_called()
+        self.assertEqual(self.task()["stage"], "search")
+        self.assertFalse(self.provider.calls)
+        self.assertEqual(self.real.cooldown.remaining("sp1"), 3600)
+        self.assertEqual(len(self.shop.linked), 5)
+        state = self.engine.snapshot()
+        stock.describe(self.engine, state)
+        self.assertEqual(state["rows"][0]["reserveStatus"]["stale"], 5)
+
+    def test_resume_returns_unpublished_old_choice_unchanged_and_waits(self):
+        self.edit(primeReserve=True)
+        self.drain(2)
+        self.edit(primeReserve=False, schedule=dict(times=["10:00"], lead=60, jitter=0))
+        self.real.cooldown.start("sp1", 7 * 86400)
+        self.run_row()
+        self.drain(2)
+        with self.engine.lock:
+            state = self.engine.get("state")
+            task = state["tasks"][0]
+            task["product"]["fallbackSource"] = "reserve"
+            task["stage"] = "render"
+            self.engine.commit(state)
+        self.assertEqual(self.ready(), 4)
+        self.now += timedelta(hours=48)
+        self.engine.close()
+        self.engine = self.open_engine()
+        self.install()
+        self.assertEqual(self.task()["stage"], "search")
+        self.assertNotIn("product", self.task())
+        self.assertEqual(self.ready(), 0)
+        state = self.engine.snapshot()
+        stock.describe(self.engine, state)
+        self.assertEqual(state["rows"][0]["reserveStatus"]["stale"], 5)
+        self.assertEqual(state["rows"][0]["reserveStatus"]["fallback"], 0)
+
+    def test_reuse_history_only_after_repeat_and_never_after_original_seven_days(self):
+        self.edit(productRules=dict(terms="", repeat=1, repeatDest=1),
+                  schedule=dict(times=["10:00"], lead=60, jitter=0))
+        self.edit(primeReserve=True)
+        self.shop.rows = self.shop.rows[:1]
+        self.drain(2)
+        self.edit(primeReserve=False)
+        self.real.cooldown.start("sp1", 9 * 86400)
+        self.run_row()
+        self.drain(6)
+        source = self.task()
+        self.assertTrue(source["fromReserve"])
+        self.now += timedelta(hours=1)
+        self.drain(6)
+        self.assertEqual(self.task()["stage"], "done")
+        def fallback_count():
+            state = self.engine.snapshot()
+            stock.describe(self.engine, state)
+            return state["rows"][0]["reserveStatus"]["fallback"]
+        self.assertEqual(fallback_count(), 0)
+        self.now += timedelta(days=1)
+        self.assertEqual(fallback_count(), 1)
+        with patch.object(self.real, "open_portal", side_effect=AssertionError("no network")) as opened:
+            self.drain(9)
+            opened.assert_not_called()
+        other = next(t for t in self.engine.snapshot()["tasks"] if t.get("product", {}).get("fallbackSource"))
+        self.assertEqual(other["stage"], "done")
+        self.assertEqual(other["product"]["fallbackSource"], "history")
+        self.assertEqual(other["product"]["reserveOriginAt"], source["fromReserve"])
+        self.assertEqual(other["affiliate"], source["affiliate"])
+        self.assertEqual(self.provider.steps().count("creative"), 2)
+        self.assertEqual(self.provider.steps().count("render"), 2)
+        self.now += timedelta(hours=23)
+        self.assertEqual(fallback_count(), 0)
+
+    def test_stale_fallback_respects_opt_out_blacklist_proof_and_expiry(self):
+        self.edit(productRules=dict(terms="", repeat=0, repeatDest=0))
+        self.edit(reserveTarget=6, primeReserve=True)
+        self.shop.rows = self.shop.rows[:2]
+        self.drain(2)
+        self.edit(primeReserve=False, reserveFallback=False)
+        for _ in range(2):
+            self.engine.action(dict(action="test", id=self.row_id, fresh=True, publish=True))
+            self.drain(8)
+        self.now += timedelta(hours=24)
+        self.real.cooldown.start("sp1", 9 * 86400)
+        def count():
+            state = self.engine.snapshot()
+            stock.describe(self.engine, state)
+            return state["rows"][0]["reserveStatus"]["fallback"]
+        self.assertEqual(count(), 0)
+        self.edit(reserveFallback=True)
+        self.assertEqual(count(), 1)
+        item = next(t["product"] for t in self.engine.snapshot()["tasks"] if t.get("product"))
+        with patch.object(stock.Blacklist, "checker", return_value=lambda p: True):
+            self.assertEqual(count(), 0)
+        LinkMemory(self.root).forget("sp1", "shopA", item)
+        self.assertEqual(count(), 0)
+        self.now += timedelta(days=5)
+        self.assertEqual(count(), 0)
+
+    def test_full_active_flow_refreshes_three_at_a_time_before_48h_without_new_links(self):
+        self.edit(reserveTarget=6, schedule=dict(times=["21:00"], lead=0, jitter=0, days=[0]))
+        self.fill(6)
+        with self.engine.lock:
+            initial = self.engine.sql.execute("SELECT url, saved FROM product_reserve ORDER BY url").fetchall()
+        self.now += timedelta(hours=36)
+        self.shop.rows = [offer(n, shop=777, price=155, stock=8) for n in range(1000, 1060)]
+        self.drain(2)
+        state = self.engine.snapshot()
+        stock.describe(self.engine, state)
+        self.assertEqual(state["rows"][0]["reserveStatus"]["early"], 3)
+        self.assertEqual(self.ready(), 6)
+        calls = len(self.shop.fetched)
+        self.now += timedelta(seconds=stock.INTERVAL-1)
+        self.drain(2)
+        self.assertEqual(len(self.shop.fetched), calls)
+        self.now += timedelta(seconds=1)
+        self.drain(2)
+        self.assertEqual(len(self.shop.fetched), calls + 1)
+        self.assertEqual(len(self.shop.linked), 6)
+        self.assertFalse(self.provider.calls)
+        with self.engine.lock:
+            self.assertEqual(self.engine.sql.execute("SELECT url, saved FROM product_reserve ORDER BY url").fetchall(),
+                             initial)
+        self.now += timedelta(hours=13)
+        self.assertEqual(self.ready(), 6)
+
+    def test_early_checks_observe_pause_and_cooldown_and_remove_sold_out_items(self):
+        self.edit(schedule=dict(times=["21:00"], lead=0, jitter=0, days=[0]))
+        self.fill(3)
+        self.now += timedelta(hours=37)
+        self.shop.rows = [offer(n, shop=777, stock=0) for n in range(1000, 1060)]
+        self.real.cooldown.start("sp1", 601)
+        with patch.object(self.real, "open_portal") as opened:
+            self.drain(1)
+            self.engine.action(dict(action="pause", id=self.row_id))
+            self.now += timedelta(seconds=602)
+            self.drain(1)
+            opened.assert_not_called()
+        self.assertEqual(self.ready(), 3)
+        self.run_row()
+        self.drain(2)
+        self.assertEqual(self.ready(), 0)
+
     def test_aged_items_require_stock_and_fresh_price_without_extending_lifetime(self):
         self.edit(reserveTarget=6, primeReserve=True)
         self.shop.rows = self.shop.rows[:3]

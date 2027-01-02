@@ -205,6 +205,10 @@ def _edit(engine, state, p):
     if row["active"] or _running(state, row["id"]):
         raise ValueError("พักชุดนี้ก่อนแก้การตั้งค่า")
     new = updated_row(state, row, p["value"])
+    if new.get("reserveFallback", True) != row.get("reserveFallback", True):
+        for task in state["tasks"]:
+            if task["row"] == row["id"] and task.get("slot") and task["stage"] == "search":
+                task["config"]["reserveFallback"] = new["reserveFallback"]
     if any(row.get(k) != new.get(k) for k in ("sp", "productRules", "reserveTarget", "primeReserve")):
         # A capacity change must not restart the account's refill clock.
         if new.get("reserveTarget") and row.get("reserveTarget") and all(

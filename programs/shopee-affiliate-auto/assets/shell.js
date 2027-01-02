@@ -52,7 +52,7 @@ function attention(){
  }
  for(const r of state.rows){
   if(r.active&&r.reserveStatus?.low)add('orange',name(r)+' · คลังเหลือใช้ไม่ถึง 6 ชั่วโมง',
-   coverageText(r)+' · พร้อมใช้ '+r.reserveStatus.ready+' รายการ',button('activity:'+r.id,'ดูสถานะคลัง'));
+   coverageText(r)+' · พร้อมใช้ '+r.reserveStatus.ready+' รายการ'+(r.reserveStatus.fallback?' · ใช้สินค้าเก่าระหว่างพักค้นหาได้ '+r.reserveStatus.fallback+' รายการ':''),button('activity:'+r.id,'ดูสถานะคลัง'));
   const target=destinations.find(k=>r.dest[k].on&&holds['target:'+r.dest[k].account+':'+(r.dest[k].page||r.dest[k].channel||'')]);
   if(target)add('red',name(r)+' · '+destName[target]+' ใช้เพจหรือช่องที่เลือกไม่ได้','เลือกเพจหรือช่องใหม่ แล้วกดทำต่อ',button('dest:'+r.id,'เลือกใหม่','hot'));
   if(holds['row:'+r.id])add('red',name(r)+' · แนวคลิปที่เลือกใช้ไม่ได้แล้ว','เลือกแนวคลิปใหม่ แล้วเริ่มอีกครั้ง',button('templates:'+r.id,'เลือกแนวคลิป','hot'));

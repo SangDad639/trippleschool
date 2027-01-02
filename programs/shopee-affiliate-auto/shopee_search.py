@@ -51,11 +51,15 @@ class SearchCache:
         return self.folder / (hashlib.sha256(json.dumps(key, ensure_ascii=False).encode()).hexdigest() + ".json")
 
     def get(self, key, newer_than=None):
+        return self.dated(key, newer_than)[0]
+
+    def dated(self, key, newer_than=None):
         try:
             saved = read(self._file(key))
         except (OSError, ValueError):
-            return None
-        return saved["rows"] if self.clock() - saved["at"] < (newer_than or self.ttl) else None
+            return None, 0
+        age = self.clock() - saved["at"]
+        return (saved["rows"], age) if 0 <= age < (newer_than or self.ttl) else (None, 0)
 
     def put(self, key, rows):
         self.folder.mkdir(parents=True, exist_ok=True)
@@ -238,7 +242,7 @@ def find(sp, owner, rules, portal, classify, cache, *, used=None, refused=None, 
     groups = api.search_pages(split_terms(rules["terms"]), rules["order"], rules["extra"],
                               setting(rules, "categories"))
     key = [sp, owner, groups]
-    rows = cache.get(key)
+    rows, age = cache.dated(key) if isinstance(cache, SearchCache) else (cache.get(key), 0)
     candidates = []
 
     def held(item):
@@ -250,12 +254,13 @@ def find(sp, owner, rules, portal, classify, cache, *, used=None, refused=None, 
             if pace:
                 pace.start(sp, WALK_GAP)
             rows = portal.fetch(groups)
+            age = 0
             cache.put(key, rows)
         shown["items"] = api.products(rows, extra=rules["extra"])
         candidates = _judge(shown["items"], rules, classify, used or {}, held, blocked or (lambda item: None))
         if candidates or fresh or cache.get(key, REFRESH_AFTER) is not None:
             break
-    return dict(items=shown["items"], candidates=candidates)
+    return dict(items=shown["items"], candidates=candidates, listingAge=age)
 
 
 def make_link(portal, item, *, memory=None, sp="", owner=None):
@@ -447,6 +452,9 @@ def run(task, state, folder, portal, classify, cache, *, now, rng=random, refuse
             return dict(wait=found["wait"], note=found["note"])
         if on_found:
             on_found(found)
+        checked = now.timestamp() - found.get("listingAge", 0)
+        for item in found["candidates"]:
+            item["reserveCheckedAt"] = checked
         result = choice.first_with_a_link(_trial_order(found["candidates"], rules["pick"], rng))
         if not result:
             preview["message"] = "ยังไม่มีสินค้าผ่านกฎสินค้า"

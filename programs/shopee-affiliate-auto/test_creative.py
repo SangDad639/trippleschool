@@ -68,6 +68,14 @@ class FakeCodex:
 
 
 class CreativeCase(unittest.TestCase):
+    def test_old_product_request_and_caption_have_no_price_or_stock_claims(self):
+        job = task()
+        job["product"]["fallbackSource"] = "reserve"
+        self.assertNotIn("price", creative_plan._facts(job))
+        for text in ("ราคา 1,290 บาท", "มีสต็อกพร้อมส่ง", "เหลือเพียง 3 ชิ้น"):
+            self.assertTrue(creative_plan.fact_errors(text, job["product"], "บทพูด"))
+        self.assertFalse(creative_plan.fact_errors("แวะดูรายละเอียดที่ร้านได้เลย", job["product"], "แคปชัน"))
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
